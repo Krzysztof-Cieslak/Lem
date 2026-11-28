@@ -245,6 +245,16 @@ export type ForkStatus =
   | { kind: "ready" }
   | { kind: "failed"; reason: string };
 
+/** Lines an edit replaced: removed lines of the old version, from line, became added lines. */
+export interface Hunk {
+  /** Integer. */
+  line: number;
+  /** Integer. */
+  removed: number;
+  /** Integer. */
+  added: number;
+}
+
 export interface IdRef {
   /** Non-empty. */
   id: string;
@@ -435,7 +445,7 @@ export interface PendingRequest {
   seq: number;
 }
 
-/** A piece of context: text, a file's content, a withheld file, a reference, media, or text quoting files. */
+/** A piece of context: text, a file's content, a withheld file, a reference, media, text quoting files, or what an edit changed (shows nothing). */
 export type Piece =
   | { kind: "text"; text: string }
   | {
@@ -465,6 +475,16 @@ export type Piece =
       text: string;
       /** @default [] */
       sources?: ContentSource[];
+    }
+  | {
+      /** What an edit changed in a file: the version it changed, the one it left, and the lines it replaced. */
+      kind: "edit";
+      /** Non-empty. */
+      path: string;
+      from: string;
+      to: string;
+      /** @default [] */
+      hunks?: Hunk[];
     };
 
 export type Pin =

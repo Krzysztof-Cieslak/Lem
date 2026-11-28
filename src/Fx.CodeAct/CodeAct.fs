@@ -155,6 +155,12 @@ type CodeAct<'R, 'K
     let contextOf (session: string) : ContextAsks =
         contexts.GetOrAdd(session, (fun _ -> ContextAsks()))
 
+    let seenLines = ConcurrentDictionary<string, SeenLines>(StringComparer.Ordinal)
+
+    /// What a session's model has seen, for the edit guard (T204b).
+    let seenOf (session: string) : SeenLines =
+        seenLines.GetOrAdd(session, (fun _ -> SeenLines()))
+
     /// A session's `HistoryRange` handles (T201b): one table per session, so they resolve only there.
     let rangesOf (session: string) : HandleKind<string> =
         HistoryBindings.rangeKind (ranges.GetOrAdd(session, (fun _ -> HandleTable<string>())))
@@ -894,6 +900,11 @@ type CodeAct<'R, 'K
                         Words = ShellSyntax.words (Workplace.create hands.Workspace hands.Os).Shell
                         Sandbox = hands.Sandbox
                         BlobRoot = hands.BlobRoot
+                        EditGuard =
+                            match settings.EditGuard with
+                            | Fx.Variants.EditGuard.Off -> None
+                            | Fx.Variants.EditGuard.Warn -> Some((seenOf session).Guard false)
+                            | Fx.Variants.EditGuard.Require -> Some((seenOf session).Guard true)
                     }
 
                 let limits: KernelLimits =
@@ -920,6 +931,7 @@ type CodeAct<'R, 'K
                 asks.Mode <- settings.Compaction.Mode
                 asks.TakeCompact() |> ignore
                 (contextOf session).Take() |> ignore
+                (seenOf session).Take() |> ignore
 
                 // The session's jobs: their numbers go on from the journal (T143).
                 let sessionJobs = jobsOf session
@@ -1165,6 +1177,8 @@ type CodeAct<'R, 'K
 
                             while outcome.IsNone do
                                 let rendered = Render.render cfg transcript live
+                                // What the edit guard checks against while this step's actions run.
+                                (seenOf session).Observe rendered.Seen
                                 let request = Render.request cfg template rendered
 
                                 match! call settings request with
@@ -1312,7 +1326,9 @@ type CodeAct<'R, 'K
                                                             Step = step
                                                             Call = Some toolCall.Id
                                                             Name = toolCall.Name
-                                                            Pieces = executed.Pieces
+                                                            // What the edit guard said and what
+                                                            // edits changed (T204b).
+                                                            Pieces = executed.Pieces @ (seenOf session).Take()
                                                             IsError = executed.IsError
                                                             Restarted = executed.Restarted
                                                             Approvals = executed.Approvals
