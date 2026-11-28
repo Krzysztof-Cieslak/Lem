@@ -34,7 +34,7 @@ module Originals =
 
     let private piecesText (exclusions: Fx.Models.Exclusions) (pieces: Piece list) : string =
         let pieces, _ = Withhold.pieces exclusions pieces
-        pieces |> List.map Piece.render |> String.concat "\n"
+        Piece.join pieces
 
     let private endedText (turn: int) (ended: TurnEnd) : string =
         match ended with
