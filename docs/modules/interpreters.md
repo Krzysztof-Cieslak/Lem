@@ -137,6 +137,13 @@ environment, `EnvClient`'s proxies.
   untouched lines keep their endings and fresh ranges are exactly the changed lines. A file without a
   final line ending keeps lacking one. `fs.edit`, `fs.editRange` and ranged reads read the whole file
   (the digest is the whole file's) and check content exclusions before reading, as `fs.read` does.
+- **The edit guard** (spec §6.8, T204b): `CoreSettings.EditGuard` holds the strategy's hooks (`None`: off).
+  `fs.edit` asks `Unseen` which of the lines its changes matched or wrote (`Changed.Touched`, in the version
+  read) were never shown: with `Require`, any is an `unseen` failure and nothing is written; otherwise the
+  edit is made and `Warn` gets what to tell the model. Both name the lines and the ranged read that shows
+  them. `fs.editRange` checks nothing (an anchor's lines count as seen). Every edit either makes goes to
+  `Changed` as an `EditMade` (path, the digests before and after, the line edits as `(line, removed,
+  added)`).
 - **Why two edit bindings**: `fs.edit(path, changes)` and `fs.editRange(range, text)` rather than one
   `fs.edit(string | FileRange, …)`: with one, the second argument would be `TextChange | TextChange[] |
   string`, and the declaration could not say which goes with which; with two, each signature says
@@ -321,7 +328,6 @@ environment, a missing runtime).
 |---|---|
 | A session's bridge and kernel: the strategy builds the bridge (its `TurnResult` codec and `Ensure`), reads the core settings and whether type errors block (`check`) through variants, numbers cells, passes intents, restarts killed kernels and restores kept values with `recall` (done: [codeact.md](codeact.md)) | T127, T128 |
 | Brokered host-side bindings (`ledger`, `grants`, `llm`, `agents`, `runs`, `context`, `history`, …; `recall` is the CodeAct strategy's, T128) | their tasks (T201, T301, T213, …) |
-| `repo.*` bindings and smart previews (anchored edits, `fs.edit`, are T204a's and readable results T203a's: done); the edit guard over `SeenRanges` | T202, T203b, T204b |
 | Handles inside data (an inline value with the paths of the references it holds) | T213 |
 | Values as blobs in kernels, host-call arguments as blobs (remote environments) | T501 |
 | Activity wrappers around bindings and per-cell diffs | T205 |

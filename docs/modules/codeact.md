@@ -185,6 +185,12 @@ Keys derive from the turn's start event and the step: `<session>#<seq>/step/<n>/
   workspace, a ranged `fs.read` of three lines around what changed for the receipt (outside the
   workspace that read would ask a person again, so the receipt shows the changed lines alone); `read`
   shows numbered lines as a `Piece.File` (they count as seen).
+- **The edit guard** (spec §6.8, T204b; `edit.guard`: `off`, `warn` by default, `require`): a session's
+  `SeenLines` holds the `SeenRanges` of the prompt the step sent (`Observe`, at each render) and gives the
+  bindings their hooks (`CoreSettings.EditGuard`). An edit carries it at once, so the same action may edit
+  again; what the guard warned of (text) and each edit (`Piece.Edit`) are appended to the action's receipt
+  (`Take`), so the next render's `SeenRanges` carries the edits from the log, through replays, restarts and
+  compaction alike. Cells and hybrid's `edit` are guarded the same way.
 - **A conversation keeps the surface and the tools its frame recorded** (the `tools` section's version):
   tools come before the system prompt in providers' prefix checks, so changing them mid-conversation would
   break Anthropic's check on preserved thinking. A new surface applies to new sessions.
