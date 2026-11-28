@@ -69,6 +69,7 @@ let tests =
                         Output = 148
                         CacheRead = 256
                         CacheWrite = 0
+                        CacheWriteLong = 0
                         Reasoning = 64
                     }
                     "usage"
@@ -252,6 +253,7 @@ let tests =
                         Output = 5
                         CacheRead = 4
                         CacheWrite = 2
+                        CacheWriteLong = 0
                         Reasoning = 5
                     }
                     "usage"

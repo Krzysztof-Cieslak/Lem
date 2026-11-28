@@ -369,6 +369,7 @@ let all: WireCase list =
                 Output = 15
                 CacheRead = 2400
                 CacheWrite = 1800
+                CacheWriteLong = 1200
                 Reasoning = 0
             }
 

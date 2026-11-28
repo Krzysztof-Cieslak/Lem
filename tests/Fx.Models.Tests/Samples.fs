@@ -124,6 +124,7 @@ let usage: Usage =
         Output = 89
         CacheRead = 2048
         CacheWrite = 0
+        CacheWriteLong = 0
         Reasoning = 40
     }
 
@@ -287,6 +288,7 @@ let info: ModelInfo =
                     Output = 15m
                     CacheRead = Some 0.3m
                     CacheWrite = Some 3.75m
+                    CacheWriteLong = Some 6m
                 }
         PlanBacked = false
     }

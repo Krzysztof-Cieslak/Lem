@@ -187,6 +187,7 @@ let private model
                     Output = output
                     CacheRead = Some cacheRead
                     CacheWrite = cacheWrite
+                    CacheWriteLong = None
                 }
         PlanBacked = false
     }

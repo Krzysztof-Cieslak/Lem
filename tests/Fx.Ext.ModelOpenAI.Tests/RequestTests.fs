@@ -693,6 +693,7 @@ let tests =
                                 Output = 15
                                 CacheRead = 2048
                                 CacheWrite = 2150
+                                CacheWriteLong = 0
                                 Reasoning = 0
                             }
                             "cache reads and writes"

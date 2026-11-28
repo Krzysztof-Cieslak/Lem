@@ -204,6 +204,8 @@ type Cost =
         CacheRead: decimal option
         /// Input written to the cache; `Input` if absent.
         CacheWrite: decimal option
+        /// Input written to the cache with the long lifetime (`CacheTtl.Long`); `CacheWrite` if absent.
+        CacheWriteLong: decimal option
     }
 
     override this.ToString() =
@@ -212,7 +214,7 @@ type Cost =
             | Some(d: decimal) -> string d
             | None -> "-"
 
-        $"${this.Input} in, ${this.Output} out, ${show this.CacheRead} cache read, ${show this.CacheWrite} cache write"
+        $"${this.Input} in, ${this.Output} out, ${show this.CacheRead} cache read, ${show this.CacheWrite} cache write, ${show this.CacheWriteLong} long cache write"
 
 /// A model in a catalog (spec §10.2).
 type ModelInfo =
@@ -533,12 +535,16 @@ module Cost =
             and! cacheWrite =
                 Codec.optionalField "cacheWrite" (fun c -> c.CacheWrite) Codec.decimal
 
+            and! cacheWriteLong =
+                Codec.optionalField "cacheWriteLong" (fun c -> c.CacheWriteLong) Codec.decimal
+
             return
                 {
                     Input = input
                     Output = output
                     CacheRead = cacheRead
                     CacheWrite = cacheWrite
+                    CacheWriteLong = cacheWriteLong
                 }
         }
         |> Codec.describe "Prices in US dollars per million tokens."

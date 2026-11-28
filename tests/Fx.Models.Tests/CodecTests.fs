@@ -148,6 +148,39 @@ let tests =
                 Expect.equal cost (472m * 3m / 1_000_000m + 2048m * 0.3m / 1_000_000m + 89m * 15m / 1_000_000m) "cost"
             }
 
+            test "cache writes with the long lifetime cost their own price (T144)" {
+                let written =
+                    { usage with
+                        CacheRead = 0
+                        CacheWrite = 2000
+                        CacheWriteLong = 1500
+                    }
+
+                // 520 uncached × $3, 500 short writes × $3.75, 1500 long writes × $6, 89 output × $15.
+                Expect.equal
+                    (Usage.cost info.Cost.Value written)
+                    ((520m * 3m + 500m * 3.75m + 1500m * 6m + 89m * 15m) / 1_000_000m)
+                    "cost"
+
+                // Without a long price, long writes cost what writes cost.
+                Expect.equal
+                    (Usage.cost
+                        { info.Cost.Value with
+                            CacheWriteLong = None
+                        }
+                        written)
+                    ((520m * 3m + 2000m * 3.75m + 89m * 15m) / 1_000_000m)
+                    "at the write price"
+
+                let json = Usage.codec.Encode written
+                Expect.equal (Json.tryField "cacheWriteLong" json) (Some(Json.Number(JsonNumber.ofInt 1500))) "written"
+                roundTrip Usage.codec written
+
+                Expect.isNone (Json.tryField "cacheWriteLong" (Usage.codec.Encode usage)) "left out when there is none"
+
+                Expect.equal (Usage.add written written).CacheWriteLong 3000 "added up"
+            }
+
             test "the canonical JSON of the samples (golden)" {
                 let document =
                     Json.Object

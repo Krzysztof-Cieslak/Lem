@@ -189,12 +189,15 @@ let private model
                     Output = outputPrice
                     CacheRead = Some cacheRead
                     CacheWrite = Some cacheWrite
+                    // 1-hour cache writes cost twice the input price.
+                    CacheWriteLong = Some(2m * input)
                 }
         PlanBacked = false
     }
 
 /// The bundled catalog: current Claude models, with limits, capabilities and prices (dollars per
-/// million tokens; cache writes at the 5-minute rate) as Anthropic documents them in November 2026.
+/// million tokens; cache writes at the 5-minute rate, 1-hour writes at twice the input price) as
+/// Anthropic documents them in November 2026.
 /// Discovery (`/v1/models`) and probes are T208's.
 let models: ModelInfo list =
     [
