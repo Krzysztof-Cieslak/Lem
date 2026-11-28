@@ -282,7 +282,8 @@ show a block only when its version differs from what the visible history last sh
 
 ## Sections
 
-`Sections.instructions`, `interpreter` (the prompt pack with its declarations, `PromptPack.render`), `agents`
+`Sections.instructions`, `interpreter` (the prompt pack with its declarations, `PromptPack.render`; the
+strategy gives both in its prompt style, codeact.md "Prompt style"), `agents`
 (sorted by name, as `<global>.agents.<name>`), `repoMap` (when `prompt.repoMap` is on; T202 makes it), `file`
 (a file pinned by configuration, e.g. a project's agent instructions), `ordered`.
 

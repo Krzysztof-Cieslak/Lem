@@ -92,7 +92,8 @@ Each step:
 2. **History**: the session's events and its context events, merged (below), folded by
    `Transcript.ofItems`.
 3. **Frame**: the prefix's sections (instructions, the surface's tools, the interpreter's prompt with the
-   bridge's declarations, and, when a driver confines the hands' processes, the sandbox's description:
+   bridge's declarations, both in the turn's prompt style (below, "Prompt style"), and, when a driver
+   confines the hands' processes, the sandbox's description:
    `Instructions.sandbox` of `Hands.Sandbox`, [sandbox.md](sandbox.md) "In the host") through
    `Transcript.reconcile`: recorded once (`Framed`), later changes as `Updated` at the end of the
    history.
@@ -202,6 +203,35 @@ Keys derive from the turn's start event and the step: `<session>#<seq>/step/<n>/
     with a version this host does not know (a newer fx's) gets the current tools, as an `Updated` frame.
   - Arguments decode with the newest codecs, whose older versions are subsets: `texts` works in a
     conversation framed with version 1 too, although its `cell` tool does not declare it.
+
+### Prompt style (spec §6.10; T146a)
+
+`codeact.prompt.style` (`kernel-first` by default, or `concise`; `CodeActSettings.PromptStyle`, read
+once per turn like every slot) chooses how much the prompt teaches working in the kernel. The
+dogfooding sessions after T139–T143 still read files through the shell in most commands (`sed -n`,
+`cat`, `head`, `tail`; most of them piped or chained) and printed the output, which gives no ranges, no
+`matches` and nothing the edit guard counts as seen; `fx.repo.grep` was never mentioned.
+
+- **The instructions** (`Instructions.text style`): `concise` is the text as it was before T146a, byte
+  for byte (`golden/instructions-concise.md`). `kernel-first` says "work in steps you can check … one
+  cell can take several steps" instead of "small steps", and adds a language-neutral **"Working in the
+  kernel"** section with its reasons (`golden/instructions-kernel-first.md`): the kernel keeps values
+  exactly while the context is re-read every step and retyped text costs output and goes wrong, so keep
+  results in variables and pass them on by name; end a cell with what decides the next step; take known
+  steps in one cell; read with `fx.fs.read` and a range of lines (numbered lines, a range `fs.editRange`
+  takes, lines shown count as seen) rather than `sed -n`/`cat`/`head`/`tail`; search with
+  `fx.repo.grep` (matches as ranges, filtered in the kernel) rather than `grep | head`, one command per
+  `fx.shell.run`; change what was read or found with `fx.fs.editRange` rather than retyping old text.
+  Plain wording with reasons, no "MUST": recent models over-apply loud rules.
+- **The interpreter's prompt** is `provider.PromptPack style` (`Interpreter.Prompt style surface`): the
+  pack says how in its language and shows it in examples (bun-ts: [interpreters.md](interpreters.md)).
+- **Fixed per frame, not per conversation:** the instructions and the interpreter's prompt are frame
+  sections, so the same profile gives the same frame at every step (nothing is recorded), and a profile
+  with another style reaches a conversation once, as an `Updated` frame of those two sections (as any
+  changed section does; tools stay what the frame recorded). Sessions framed before T146a get one such
+  update when the default applies to them.
+- **Comparing:** `bun scripts/cells.ts` over sessions of each style (docs/research/kernel-first-prompting.md
+  §4.4); later an axis of T217's eval matrix.
 
 ## Kernels (spec §6.5)
 
@@ -796,6 +826,7 @@ recorded and replayable (spec §15): `agent.actionSurface`, `model.role.main`, t
 | `codeact.recall.maxBytes`, `codeact.recall.restore` | 1048576, 20 |
 | `codeact.grants.mode`, `.allowCommands`, `.askCommands`, `.protectedPaths`, `.timeoutMs` | see Grants |
 | `codeact.compaction.mode`, `.threshold`, `.keep`, `.summaryTokens` | `auto`, 80 (percent of the window), 30 (percent), 8192 |
+| `codeact.prompt.style` | `kernel-first` (or `concise`: the prompt before T146a; above, "Prompt style") |
 
 Defaults are provisional until evals decide (spec §1, principle 7).
 
@@ -807,7 +838,9 @@ Defaults are provisional until evals decide (spec §1, principle 7).
   rendered as it was (golden: `tools-v1.json` kept, the current version's rewritten with
   `UPDATE_GOLDEN=1`), the loop guard, line edits (line endings kept), `read` receipts, the merged
   history's order, the checks of a result, questions, the recorded surface and tools' version, quotes'
-  provenance, the slots.
+  provenance, the slots; the instructions in each prompt style (golden: `instructions-concise.md`, the
+  text before T146a, must not change; `instructions-kernel-first.md`), the bindings they name, and a
+  changed style reaching the frame as an update of the instructions and the interpreter's prompt.
 - **Turns** on the real session host (in-memory store of payloads: every event through its JSON), with the
   script kernel in process and a scripted model that can hold a request: both surfaces doing a small
   coding task (read, edit, run a command, finish with evidence; each request a prefix of the next),
@@ -863,8 +896,8 @@ Defaults are provisional until evals decide (spec §1, principle 7).
 - **Live** (the pinned Bun; skipped offline, required in CI): TypeScript cells on the bun-ts kernel for
   both surfaces, a rejected `finish`, a cell writing a file with backticks from its texts (type-checked;
   a reserved word refused), a turn in an environment of `fx.env.local` opened through `IEnvs`, TypeScript
-  cells that start jobs, wait for one and end a turn waiting for another (and the prompt's jobs examples
-  type-check in the session's kernel), and a host stopped during a TypeScript cell (the decision shows what it printed; `Out` and `fx.recall` give a
+  cells that start jobs, wait for one and end a turn waiting for another (and the prompt's jobs examples,
+  of every style, type-check in the session's kernel), and a host stopped during a TypeScript cell (the decision shows what it printed; `Out` and `fx.recall` give a
   kept value back to the new kernel).
 
 Native AOT: `codeact-hybrid`, `codeact-text-only` (a session on the session host with the script

@@ -1,6 +1,8 @@
 # Research: prompting models to work in the kernel
 
-Status: **proposal** (research, November 2026). Nothing here is decided; it suggests an implementation path.
+Status: **partly adopted.** §4.1, §4.2 and §4.4 are adopted by T146a (spec §6.10, [codeact.md](../modules/codeact.md)
+"Prompt style", [interpreters.md](../modules/interpreters.md)), with the changes noted there; §4.3 is T146b's.
+The rest is research (November 2026).
 Spec: §6.5 (kernels), §6.6 (values and references), §6.9 (action surfaces), §6.10 (example cells),
 §15 (variants and evaluation). Tasks it touches: T139–T143, T203a, T204a (landed), T201 (values &
 references), T217 (eval harness), T218 (default action surface). Builds on
@@ -196,6 +198,14 @@ working directory for cells (T147).
 
 ### 4.1 Instructions: a "working in the kernel" section
 
+**Adopted by T146a**, sharpened by the sessions after T139–T143 (most shell commands still read files
+with `sed -n`, `cat`, `head` or `tail`, piped or chained, and `fx.repo.grep` was never used): besides
+the draft's bullets, the section says to read with `fx.fs.read` and ranges (numbered lines, ranges
+`fx.fs.editRange` takes, lines shown count as seen by the edit guard), to search with `fx.repo.grep`
+rather than `grep | head`, one command per `fx.shell.run`, and to edit what was read or found with
+`fx.fs.editRange`. `texts` stays in the pack, where it already worked. The text as built:
+`tests/Fx.CodeAct.Tests/golden/instructions-kernel-first.md`.
+
 The section is language-neutral, lives in `Instructions` (the core), uses `{global}`, and is shown on
 both surfaces, since hybrid includes `cell`. Draft:
 
@@ -221,6 +231,15 @@ The pack's bullets then drop what this section now says (variables, `texts`, edi
 specific to the language.
 
 ### 4.2 Prompt pack: examples that carry values across cells
+
+**Adopted by T146a**, for the `kernel-first` pack only (`concise` keeps the pack as it was, so the two
+can be compared): its search uses `fx.repo.grep` instead of `shell.run("git grep -n …")`; a search kept
+in a variable is followed by a cell that reads one of its matches with the lines after it and replaces
+exactly them (`fx.fs.editRange`); one cell edits every match by its range, runs the tests and ends with
+only the failing lines; one reads several files (`fx.repo.files`) and shows only what matters; `finish`
+builds its summary from an earlier cell's value. The pack's live test type-checks each example after
+the ones before it, as a session would run them. The pack as built:
+`tests/Fx.Ext.InterpreterBunTs.Tests/golden/prompt-kernel-first.md`.
 
 Keep the examples that already teach something specific (ranges, `texts`, jobs, finish), and add two.
 
@@ -286,6 +305,11 @@ waits until the first hint shows its worth.
 
 ### 4.4 A variant slot, and measuring it
 
+**Adopted by T146a**, with two changes: the default is `kernel-first` (open question 2: dogfooding is
+the comparison, and `concise` stays selectable for it), and the examples follow the style too
+(`InterpreterProvider.PromptPack` is a function of `PromptStyle`, so `concise` renders byte for byte
+as before).
+
 **The slot.** `codeact.prompt.style` = `concise | kernel-first` is a core slot read once per turn, like
 the others. It selects whether §4.1's section and bullet are rendered.
 - The examples (§4.2) apply either way, because they are correct under both.
@@ -312,7 +336,8 @@ the others. It selects whether §4.1's section and bullet are rendered.
    included), and report them with `scripts/cells.ts` next to §2.1.
 1. **Instructions.** Add the §4.1 section behind `codeact.prompt.style` (default `concise`) and the §4.2
    examples. Rewrite the goldens: the prompt pack's `prompt.md`, frame renders, and a deliberate
-   re-record of `session-v1.jsonl`.
+   re-record of `session-v1.jsonl`. (Done in T146a, with `kernel-first` as the default and the
+   examples per style: `prompt.md` stays the `concise` pack, `prompt-kernel-first.md` is new.)
 2. **The retyped-text hint** (§4.3), with its slot. Tests:
    - the window matching, as pure unit tests;
    - a turn test where a cell retypes a receipt's text;

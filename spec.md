@@ -275,7 +275,8 @@ type InterpreterProvider =
     Launch: InterpreterLaunch                       // a runtime (its RuntimeSpec's hardened launch) + the program
     Assets: RuntimeFile list                        // the kernel's files, embedded; extracted with hash checks
     Bindings: BindingSurface -> BindingFiles        // bindings' schemas → e.g. <global>.d.ts, prompt declarations
-    PromptPack: PromptPack; Check: CheckSpec option
+    PromptPack: PromptStyle -> PromptPack           // instructions + examples per prompt style (§6.10)
+    Check: CheckSpec option
     Caps: InterpreterCaps }
 and InterpreterCaps =
   { Snapshot: bool; AsyncHostCalls: Await | Transparent
@@ -361,6 +362,8 @@ type Value =
 - Module spec: `docs/modules/codeact.md` (the CodeAct strategy: steps, receipts, kernels per session, policies, loop guard, budgets).
 
 ### 6.10 Example cells
+
+- **Prompt style** (`codeact.prompt.style`, a variant; T146a): `kernel-first` (the default) or `concise`. Models given cells tend to use them as a slower tool call (run one command, print it, retype what they need into the next cell) and to read and search through the shell (`sed -n`, `cat`, `grep | head`), whose output gives no ranges, no `matches`, and does not count as seen for the edit guard (§6.8). `kernel-first` adds a language-neutral "Working in the kernel" section to the instructions, with its reasons: keep results in variables and pass them on by name, end a cell with what decides the next step, take known steps in one cell, read with `fx.fs.read` and ranges, search with `fx.repo.grep`, one command per `fx.shell.run`, edit what was read or found with `fx.fs.editRange`. The interpreter's prompt pack for the style shows it in its language, with examples that carry values across cells (a search kept in a variable, the next cell reading and editing one of its matches). `concise` is the prompt as it was before (how to write cells, examples of single steps), kept byte for byte so the two can be compared on the same sessions (`scripts/cells.ts`; later T217's matrix). The style is part of the frame: the same profile frames every step the same way, and a changed style reaches a conversation once, as an `Updated` frame. Research: `docs/research/kernel-first-prompting.md`.
 
 ```ts
 // intent: find all call sites of the deprecated helper
@@ -958,7 +961,7 @@ type JudgmentPoint<'Input,'Outcome> =
 
 ## 15. Variants, observability, evaluation
 
-- **Variants:** everything through `IVariants` — **action surface** (`cells-only`/`hybrid`), strategies, interpreter, render/previews/repo map, edit guard, value thresholds, compaction/budgets, judgments, ledger retrieval, model roles/providers, agents/goal policies/evaluators/workflows, UX modes, environment/sandbox, Windows shell. **Profile** = hashed selections + extension versions + conformance results + lockfile hash. Eval profiles: API keys only.
+- **Variants:** everything through `IVariants` — **action surface** (`cells-only`/`hybrid`), **prompt style** (`concise`/`kernel-first`, §6.10), strategies, interpreter, render/previews/repo map, edit guard, value thresholds, compaction/budgets, judgments, ledger retrieval, model roles/providers, agents/goal policies/evaluators/workflows, UX modes, environment/sandbox, Windows shell. **Profile** = hashed selections + extension versions + conformance results + lockfile hash. Eval profiles: API keys only.
   - **Slots** are typed values (id, codec, default, choices) in one registry; extensions contribute theirs. Values resolve from layers: defaults < host config < trusted project config < session overrides < explicit (eval profile, then CLI). Policy only tightens: pins and forbids, and a selection that conflicts with them is an error, never silently overridden. **Privileged** slots (e.g. sandboxing) are selectable only from host config, explicit selections and policy. Config files are JSON (`variants` member) for now; a TOML reader can come later without changing resolution.
   - **Profile id** = SHA-256 of the profile's canonical JSON; profiles are stored content-addressed in the blob store. Every session, run and eval stream binds its profile id in its first event and again when an override changes it (each event's profile is the latest binding); the reads of each binding are journaled, so exact replay answers from them. Module spec: `docs/modules/variants.md`.
 - **Observability:** event logs, local OpenTelemetry spans (run → step → session → turn → call), prompt and seen-range viewer. **No telemetry leaves the machine.**
