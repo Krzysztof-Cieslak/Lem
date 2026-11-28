@@ -179,8 +179,15 @@ history's last one if it is the user's).
     provider's look-back still reads what the last one wrote). Each previous request ended exactly where its
     reply begins in this one, because its suffix is in the history.
   - At most the model's `MaxBreakpoints` (four for Anthropic), minus one when the template asks for a
-    breakpoint after the tools. The prefix's lifetime is `prompt.cache.prefixTtl` where the model takes long
-    lifetimes; later ones are short (a long one may not follow a short one).
+    breakpoint after the tools.
+  - **Lifetimes** (T144), where the model takes long ones (`CachingCaps.LongTtl`): the prefix's is
+    `prompt.cache.prefixTtl`, the history's (the end of the request and the earlier ends) is
+    `prompt.cache.historyTtl`, both `long` by default. Sessions pause longer than a short cache lives (a
+    person between turns, a build a cell waits for), and the call after such a pause wrote the whole history
+    again: a third or more of a dogfooding session's cost. A long write costs more per token (twice the input
+    price on Anthropic, against 1.25 times), but each call writes only what it added. A long lifetime may not
+    follow a short one (the API refuses it), so a short tools' breakpoint makes every lifetime short, and a
+    short prefix makes the history's short.
 - **Cache key**: where the model takes one (OpenAI `prompt_cache_key`) and breakpoints are not `off`,
   `Render.cacheKey`: the first 32 hex digits of the SHA-256 of the canonical JSON of the system parts and the
   tools. It changes only with the prefix: never with the history or the suffix.
@@ -285,7 +292,8 @@ show a block only when its version differs from what the visible history last sh
 |---|---|---|---|
 | `prompt.views` | list of `pins`, `status`, `time` (each once) | `["pins", "status"]` | §5 |
 | `prompt.cache.breakpoints` | `off` \| `prefix` \| `rolling` | `rolling` | §5, §10.3 |
-| `prompt.cache.prefixTtl` | `short` \| `long` | `short` | §10.3 |
+| `prompt.cache.prefixTtl` | `short` \| `long` | `long` | §5, §10.3 |
+| `prompt.cache.historyTtl` | `short` \| `long` | `long` | §5, §10.3 |
 | `prompt.repoMap` | boolean | `false` | §6.7 |
 
 `PromptSettings.read` reads them (and `values.previewLimits`) through `IVariants`; `PromptSettings.config

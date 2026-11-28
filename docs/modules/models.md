@@ -46,8 +46,9 @@ types of `ChatRequest`, `ChatEvent`, `ChatResponse`, `ChatFailure`, `ModelInfo` 
   parallel, forced, strict), `StructuredOutput`, `Logprobs`, `Caching` (none, automatic,
   breakpoints with a maximum; cache keys; long time-to-live), `Media`, `Sampling` (which
   parameters), `Transports`.
-- `Cost`: dollars per million tokens for input, output, cache reads and cache writes.
-  `Usage.cost` prices a usage.
+- `Cost`: dollars per million tokens for input, output, cache reads and cache writes, and cache
+  writes with the long lifetime (`cacheWriteLong`; the write price if absent). `Usage.cost` prices a
+  usage.
 - `ModelRole` (spec §10.4): `main`, `fast`, `summarizer`, `review`, `judge`, `embed`, plus agents'
   and extensions' own. Which model plays a role is a variant (T208).
 - `ProviderDef = { Id; Name; Endpoints; Catalog; Auth; Quirks; Transform }` is data:
@@ -125,8 +126,10 @@ before the failure). `ChatEvents.coalesce` merges adjacent deltas (streams that 
 text was split compare equal); `ChatEvents.ofResponse` is the canonical stream of a response.
 
 **Usage** counts every input token in `input` (cached included; `cacheRead` and `cacheWrite` are
-parts of it) and every output token in `output` (`reasoning` is part of it). Adapters convert:
-Anthropic's `input_tokens` excludes cache reads and writes, OpenAI's includes cached tokens.
+parts of it) and every output token in `output` (`reasoning` is part of it). `cacheWriteLong` is the
+part of `cacheWrite` written with the long lifetime, priced apart (T144; written only when there is
+any, so older usages read as none). Adapters convert: Anthropic's `input_tokens` excludes cache reads
+and writes, OpenAI's includes cached tokens.
 
 **Stop reasons:** `endTurn`, `toolUse`, `maxTokens`, `stopSequence {sequence?}`, `refusal`,
 `contentFilter`, `contextWindow` (the window filled while generating), `pause` (Anthropic
@@ -349,7 +352,7 @@ data. Later adapters (T120, T207) mirror its layout:
 `api_key` and `env` (`ANTHROPIC_API_KEY`) sending `x-api-key` (`fx.auth.standard` resolves them, [auth.md](auth.md); the Claude API also
 takes `Authorization: Bearer`). The catalog lists current Claude models (Fable 5.2, Opus 5.5, Sonnet
 5.5, Haiku 5.5, Opus 5, Sonnet 5, Sonnet 4.6, Haiku 4.5) with their limits, prices (cache writes at the
-5-minute rate) and capabilities as data: adaptive thinking with the efforts each model takes (`off`
+5-minute rate, 1-hour writes at twice the input price) and capabilities as data: adaptive thinking with the efforts each model takes (`off`
 only where `thinking: {type: "disabled"}` is accepted), a budget range for the extended-thinking-only
 Haiku 4.5, forced tool choice only where the model takes it, four breakpoints with the 1-hour
 lifetime, image and PDF input, and stop sequences as the only sampling parameter.
@@ -424,8 +427,8 @@ carry only a signature). Not reachable from the canonical efforts yet: `xhigh`, 
 Parts are numbered as they start, so skipped blocks leave no gap. A block started twice, a delta or
 stop for a block that is not open, or data that is not JSON is `invalidResponse`. Usage is
 cumulative: counts a report leaves out keep their values, none decreases; `input` is
-`input_tokens + cache_creation_input_tokens + cache_read_input_tokens`, `reasoning` is
-`output_tokens_details.thinking_tokens`. Stop reasons: `end_turn`, `tool_use`, `max_tokens`,
+`input_tokens + cache_creation_input_tokens + cache_read_input_tokens`, `cacheWriteLong` is
+`cache_creation.ephemeral_1h_input_tokens`, `reasoning` is `output_tokens_details.thinking_tokens`. Stop reasons: `end_turn`, `tool_use`, `max_tokens`,
 `stop_sequence` (with the sequence), `refusal` (a streaming classifier's: a normal stop, parts kept),
 `pause_turn` → `pause`, `model_context_window_exceeded` → `contextWindow`, others → `other`.
 
