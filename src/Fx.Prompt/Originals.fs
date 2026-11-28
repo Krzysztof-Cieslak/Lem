@@ -49,9 +49,9 @@ module Originals =
             items |> List.filter (fun s -> s <> "") |> String.concat "\n"
 
         match entry.Content with
-        | EntryContent.Inputs(_, _, inputs) ->
+        | EntryContent.Inputs(_, step, inputs, seen) ->
             inputs
-            |> List.map Render.inputText
+            |> List.map (Render.deliveredText step seen)
             |> List.filter (fun text -> text <> "")
             |> List.map (fun text -> "[user]\n" + text)
             |> lines

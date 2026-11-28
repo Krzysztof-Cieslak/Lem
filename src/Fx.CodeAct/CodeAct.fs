@@ -682,6 +682,7 @@ type CodeAct<'R, 'K
                             Restarted = None
                             Approvals = []
                             Jobs = []
+                            JobsEnded = []
                         },
                         None
                 | Ok(_, note), Error reason ->
@@ -692,6 +693,7 @@ type CodeAct<'R, 'K
                             Restarted = Receipts.restart note
                             Approvals = []
                             Jobs = []
+                            JobsEnded = []
                         },
                         None
                 | Ok(running, note), Ok() ->
@@ -796,6 +798,7 @@ type CodeAct<'R, 'K
                                 Restarted = Receipts.restart note
                                 Approvals = []
                                 Jobs = []
+                                JobsEnded = []
                             },
                             record.Finished
                     | Error failure ->
@@ -808,6 +811,7 @@ type CodeAct<'R, 'K
                                 Restarted = Receipts.restart note
                                 Approvals = []
                                 Jobs = []
+                                JobsEnded = []
                             },
                             None
         }
@@ -859,6 +863,7 @@ type CodeAct<'R, 'K
                     { executed with
                         Approvals = journaled.Approvals
                         Jobs = journaled.Jobs
+                        JobsEnded = journaled.JobsEnded
                     },
                     finished
             finally
@@ -989,6 +994,7 @@ type CodeAct<'R, 'K
                                         Restarted = None
                                         Approvals = []
                                         Jobs = []
+                                        JobsEnded = []
                                     },
                                     None
                                 )
@@ -1018,6 +1024,7 @@ type CodeAct<'R, 'K
                                     Restarted = None
                                     Approvals = []
                                     Jobs = []
+                                    JobsEnded = []
                                 },
                                 None
                             )
@@ -1036,6 +1043,7 @@ type CodeAct<'R, 'K
                                     Restarted = executed.Restarted
                                     Approvals = executed.Approvals
                                     Jobs = executed.Jobs
+                                    JobsEnded = executed.JobsEnded
                                 })
 
                     match finished with
@@ -1061,6 +1069,7 @@ type CodeAct<'R, 'K
                                         Restarted = None
                                         Approvals = []
                                         Jobs = []
+                                        JobsEnded = []
                                     })
 
                     state.Step <- halted.Step
@@ -1285,6 +1294,7 @@ type CodeAct<'R, 'K
                                                             Restarted = None
                                                             Approvals = []
                                                             Jobs = []
+                                                            JobsEnded = []
                                                         },
                                                         None
                                                     )
@@ -1296,6 +1306,7 @@ type CodeAct<'R, 'K
                                                             Restarted = None
                                                             Approvals = []
                                                             Jobs = []
+                                                            JobsEnded = []
                                                         },
                                                         None
                                                     )
@@ -1336,6 +1347,7 @@ type CodeAct<'R, 'K
                                                             Restarted = executed.Restarted
                                                             Approvals = executed.Approvals
                                                             Jobs = executed.Jobs
+                                                            JobsEnded = executed.JobsEnded
                                                         })
 
                                             // What the cell asked to pin or unpin, after its receipt (T201c).

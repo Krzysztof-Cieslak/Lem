@@ -267,7 +267,8 @@ let thinking (text: string) (signature: string) : Part =
             State = state "signature" signature
         }
 
-let returns (callId: string) (pieces: Piece list) (sim: Sim) : Sim =
+/// A receipt for a call whose host calls showed these jobs' ends (`Receipt.JobsEnded`).
+let returnsSeeing (callId: string) (pieces: Piece list) (jobsEnded: string list) (sim: Sim) : Sim =
     record
         (ContextEvent.Returned
             {
@@ -280,8 +281,19 @@ let returns (callId: string) (pieces: Piece list) (sim: Sim) : Sim =
                 Restarted = None
                 Approvals = []
                 Jobs = []
+                JobsEnded = jobsEnded
             })
         sim
+
+let returns (callId: string) (pieces: Piece list) (sim: Sim) : Sim = returnsSeeing callId pieces [] sim
+
+/// A job's notice as the environment writes it: how it ended on the first line, then its last lines.
+let jobNote =
+    "`make` exited with code 0 after printing 24 bytes.\nIts last lines:\nbuilt ok\nRead more with `jobs.output(\"j1\", { from: 0 })`."
+
+/// The environment tells the session that a background job ended (`Command.NotifyJob`).
+let notify (job: string) (note: string) (sim: Sim) : Sim =
+    send (Attribution.system "jobs") (Command.NotifyJob(job, note)) sim
 
 let pin (name: string) (pin: Pin) (sim: Sim) =
     record (ContextEvent.Pinned { Name = name; Pin = pin }) sim

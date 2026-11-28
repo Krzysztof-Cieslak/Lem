@@ -619,5 +619,102 @@ let tests =
                     (Render.inputText (input (InputContent.JobFinished("j1", "built"))))
                     "Job j1 finished: built"
                     "job"
+
+                let notice = input (InputContent.JobFinished("j1", jobNote))
+
+                Expect.equal (Render.deliveredText 1 [ "j1" ] notice) "" "a seen end, between steps: left out"
+
+                Expect.equal
+                    (Render.deliveredText 0 [ "j1" ] notice)
+                    "Job j1 finished: `make` exited with code 0 after printing 24 bytes."
+                    "a seen end, at a turn's start: its first line"
+
+                Expect.equal (Render.deliveredText 1 [ "j2" ] notice) (Render.inputText notice) "another job's end"
+
+                Expect.equal
+                    (Render.deliveredText 1 [ "j1" ] (input (InputContent.Text "go on")))
+                    "go on"
+                    "other inputs as they are"
+            }
+
+            test "a job's notice is left out between steps when a receipt before its delivery saw the end (T145)" {
+                let waited =
+                    start "s1" cfg
+                    |> steer "build it"
+                    |> call [ toolCall "c1" "start the build and wait for it" ]
+                    // The notice comes while the cell runs; the receipt that saw the end after it.
+                    |> notify "j1" jobNote
+                    |> returnsSeeing "c1" [ Piece.Text "exited with code 0" ] [ "j1" ]
+                    |> boundary
+                    |> call [ toolCall "c2" "go on" ]
+
+                let sent = snd waited.Calls.Head
+                Expect.isFalse ((requestJson sent).Contains "Job j1 finished") "left out"
+                Expect.isFalse ((requestJson sent).Contains "built ok") "its last lines too"
+
+                Expect.isTrue
+                    (isPrefix (flat (snd waited.Calls.Tail.Head)) (flat sent))
+                    "the request before is a prefix of this one"
+
+                match
+                    Transcript.entries waited.Transcript
+                    |> List.map _.Content
+                    |> List.filter _.IsInputs
+                with
+                | [ _; EntryContent.Inputs(1, 1, [ delivered ], [ "j1" ]) ] ->
+                    Expect.equal delivered.Content (InputContent.JobFinished("j1", jobNote)) "the transcript keeps it"
+                | other -> failtest (show other)
+            }
+
+            test "a job's notice shows whole when no receipt before its delivery saw the end, and stays (T145)" {
+                let notSeen =
+                    start "s1" cfg
+                    |> steer "build it"
+                    |> call [ toolCall "c1" "start the build" ]
+                    |> returns "c1" [ Piece.Text "started j1" ]
+                    |> notify "j1" jobNote
+                    |> boundary
+                    |> call [ toolCall "c2" "look at its status" ]
+
+                let shown = requestJson (snd notSeen.Calls.Head)
+                Expect.stringContains shown "Job j1 finished: `make` exited with code 0" "how it ended"
+                Expect.stringContains shown "built ok" "its last lines"
+
+                // A receipt that sees the end after the delivery changes nothing before it.
+                let later =
+                    notSeen
+                    |> returnsSeeing "c2" [ Piece.Text "exited with code 0" ] [ "j1" ]
+                    |> boundary
+                    |> call [ Part.text "Built." ]
+
+                Expect.isTrue
+                    (isPrefix (flat (snd notSeen.Calls.Head)) (flat (snd later.Calls.Head)))
+                    "the earlier request is kept"
+
+                Expect.stringContains (requestJson (snd later.Calls.Head)) "built ok" "still shown"
+            }
+
+            test "a turn that starts with a notice whose end a receipt saw reads its first line (T145)" {
+                let next =
+                    start "s1" cfg
+                    |> steer "build it"
+                    |> call [ toolCall "c1" "start the build, wait for it and finish" ]
+                    |> returnsSeeing "c1" [ Piece.Text "exited with code 0" ] [ "j1" ]
+                    |> finish "built"
+                    // The notice comes after the turn ended: it starts the next one.
+                    |> notify "j1" jobNote
+                    |> call [ Part.text "Noted." ]
+
+                Expect.equal (running next) 2 "a turn of its own"
+                let request = snd next.Calls.Head
+                let last = List.last request.Messages
+                Expect.equal last.Role Role.User "the turn's input"
+
+                Expect.contains
+                    (texts last.Parts)
+                    "Job j1 finished: `make` exited with code 0 after printing 24 bytes."
+                    "how it ended, never nothing new"
+
+                Expect.isFalse ((requestJson request).Contains "built ok") "not its last lines again"
             }
         ]

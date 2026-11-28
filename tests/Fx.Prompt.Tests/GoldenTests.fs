@@ -51,6 +51,7 @@ let coding: Sim =
                 Restarted = None
                 Approvals = []
                 Jobs = []
+                JobsEnded = []
             }
     )
     |> steer "Keep the old API too."
@@ -166,6 +167,7 @@ let private everyKind: Sim =
                 Restarted = None
                 Approvals = []
                 Jobs = []
+                JobsEnded = []
             }
     )
 
@@ -237,6 +239,7 @@ let tests =
                         Restarted = None
                         Approvals = []
                         Jobs = []
+                        JobsEnded = []
                     }
 
                 let encoded = Json.serializeCanonical (ContextCodecs.receipt.Encode receipt)
@@ -262,5 +265,37 @@ let tests =
                     "its jobs"
 
                 Expect.equal (ContextCodecs.receipt.Decode json) (Ok started) "read back"
+            }
+
+            test "a receipt names the jobs whose end it saw, only when it saw some (T145)" {
+                // A receipt as it was written before the field was kept.
+                let before =
+                    "{\"call\":\"call-1\",\"isError\":false,\"name\":\"cell\",\"pieces\":[{\"kind\":\"text\",\"text\":\"ok\"}],\"step\":1,\"turn\":1}"
+
+                let receipt =
+                    match Codec.decodeText ContextCodecs.receipt before with
+                    | Ok receipt -> receipt
+                    | Error issues -> failtest (Issue.render issues)
+
+                Expect.isEmpty receipt.JobsEnded "none in what was written before"
+
+                Expect.equal
+                    (Json.serializeCanonical (ContextCodecs.receipt.Encode receipt))
+                    before
+                    "written back the same"
+
+                let saw =
+                    { receipt with
+                        JobsEnded = [ "j1"; "j3" ]
+                    }
+
+                let json = ContextCodecs.receipt.Encode saw
+
+                Expect.equal
+                    (Json.serializeCanonical json)
+                    "{\"call\":\"call-1\",\"isError\":false,\"jobsEnded\":[\"j1\",\"j3\"],\"name\":\"cell\",\"pieces\":[{\"kind\":\"text\",\"text\":\"ok\"}],\"step\":1,\"turn\":1}"
+                    "its ended jobs"
+
+                Expect.equal (ContextCodecs.receipt.Decode json) (Ok saw) "read back"
             }
         ]

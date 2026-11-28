@@ -123,6 +123,25 @@ module Render =
             $"Request {request} expired; its default answer: {Json.serialize response}"
         | InputContent.JobFinished(job, note) -> $"Job {job} finished: {note}"
 
+    /// The text of an input where it was delivered (`EntryContent.Inputs`), as the model reads it; `""`
+    /// leaves it out. A job's notice that repeats an end a receipt before its delivery showed (`seen`,
+    /// T145: a cell waited for the job, or asked its status) is left out between steps; at a turn's
+    /// start (step 0) it is cut to its first line, how the job ended, so a turn never starts without
+    /// news.
+    let deliveredText (step: int) (seen: string list) (input: Input) : string =
+        match input.Content with
+        | InputContent.JobFinished(job, note) when List.contains job seen ->
+            if step = 0 then
+                let first = (Array.head (note.Split '\n')).TrimEnd()
+
+                if first = "" then
+                    $"Job {job} finished."
+                else
+                    $"Job {job} finished: {first}"
+            else
+                ""
+        | _ -> inputText input
+
     let private endedText (turn: int) (ended: TurnEnd) : string =
         match ended with
         | TurnEnd.Interrupted -> $"[Turn {turn} was interrupted.]"
@@ -254,9 +273,9 @@ module Render =
             | Visible.Summary range -> userPieces range.Start (summaryHeader :: range.Collapse.Summary)
             | Visible.Entry entry ->
                 match entry.Content with
-                | EntryContent.Inputs(_, _, inputs) ->
+                | EntryContent.Inputs(_, step, inputs, seen) ->
                     inputs
-                    |> List.map inputText
+                    |> List.map (deliveredText step seen)
                     |> List.filter (fun text -> text <> "")
                     |> List.map Part.text
                     |> user

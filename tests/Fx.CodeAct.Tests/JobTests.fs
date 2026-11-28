@@ -1,7 +1,7 @@
 /// Background jobs (T143) end to end on the session host, with the script kernel in process, a scripted
 /// model and the local shell: a cell starts a job, reads its output, waits for it and kills one; a turn
-/// that ends waiting for a job resumes when it ends; a running turn hears of a job's end between steps;
-/// a wait shares the cell's timeout; a host restart reports jobs lost.
+/// that ends waiting for a job resumes when it ends; a running turn hears of a job's end between steps,
+/// unless a cell saw it end (T145); a wait shares the cell's timeout; a host restart reports jobs lost.
 module Fx.CodeAct.Tests.JobTests
 
 open System
@@ -298,7 +298,7 @@ let tests =
                                     Expect.isSome ended.Bytes "with its output's size"
                                 | other -> failtest $"{other}"
 
-                                // The model hears of it between steps, as a steer.
+                                // The session hears of it, as a steer: people see it.
                                 let _, note = notices f |> List.exactlyOne
                                 Expect.stringContains note "exited with code 0" "how it ended"
                                 Expect.stringContains note "two" "its last lines"
@@ -311,19 +311,61 @@ let tests =
                                         | _ -> None)
 
                                 // Delivered at the boundary of step 2 or 3, whichever came after it.
-                                let step =
-                                    events f "s1"
-                                    |> List.pick (fun r ->
-                                        match r.Event with
-                                        | Event.InputsDelivered(1, step, ids) when List.contains input ids ->
-                                            Some step
-                                        | _ -> None)
+                                events f "s1"
+                                |> List.pick (fun r ->
+                                    match r.Event with
+                                    | Event.InputsDelivered(1, step, ids) when List.contains input ids -> Some step
+                                    | _ -> None)
+                                |> ignore
+
+                                // The cell's wait saw the job end (T145): its receipt says so, and the
+                                // model is not told again.
+                                Expect.equal first.JobsEnded [ "j1" ] "the receipt names the end it saw"
+
+                                for request in f.Model.Requests do
+                                    Expect.isFalse
+                                        ((requestText request).Contains "Job j1 finished")
+                                        "the notice is left out of what the model reads"
+
+                                do! expectReplays f "s1"
+                            })
+                        ()
+            }
+
+            testTask "a job a cell waited for before it finished: its notice starts a turn with its first line only" {
+                do!
+                    within
+                        "jobs-seen-start"
+                        []
+                        (fun f ->
+                            task {
+                                f.Model.AddAll
+                                    [
+                                        Say.cell (
+                                            "// intent: build, wait for it and finish\n"
+                                            + startJob "echo one; echo two" ""
+                                            + "call w = jobs.wait [\"j1\", {\"timeoutMs\": 30000}]\n"
+                                            + "finish {\"kind\":\"done\",\"summary\":\"Built\"}"
+                                        )
+                                        // The job's notice comes after the turn ended: it starts one.
+                                        Say.finish "Noted"
+                                    ]
+
+                                do! kickoff f "Build it"
+                                let! first = ended f "s1" 1
+                                Expect.equal (completed first) (TurnResult.Done("Built", [], None)) "built"
+                                let! second = ended f "s1" 2
+                                completed second |> ignore
+
+                                Expect.equal (receipts f "s1").Head.JobsEnded [ "j1" ] "the wait saw it end"
+                                let request = requestText (List.last f.Model.Requests)
 
                                 Expect.stringContains
-                                    (requestText f.Model.Requests[step - 1])
-                                    "Job j1 finished: `echo one; echo two` exited with code 0"
-                                    "the model read it"
+                                    request
+                                    "Job j1 finished: `echo one; echo two` exited with code 0 after printing"
+                                    "how it ended: the turn has news"
 
+                                Expect.isFalse (request.Contains "Its last lines") "not its last lines again"
                                 do! expectReplays f "s1"
                             })
                         ()

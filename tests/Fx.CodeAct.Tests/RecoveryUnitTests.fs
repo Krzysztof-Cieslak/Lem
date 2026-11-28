@@ -69,6 +69,7 @@ let private receipt (turn: int) (step: int) (call: string) =
             Restarted = None
             Approvals = []
             Jobs = []
+            JobsEnded = []
         }
 
 let private ref' (turn: int) (step: int) (index: int) (id: string) (attempt: int) : CallRef =

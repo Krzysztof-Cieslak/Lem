@@ -113,12 +113,17 @@ type Receipt =
         Approvals: Approval list
         /// The background jobs it started (T143; empty in receipts recorded before they were kept).
         Jobs: StartedJob list
+        /// The background jobs whose end its host calls' answers showed (`jobs.wait`, `status`, `list`
+        /// or `kill` said they had ended; the last `Receipt.MaxJobs`), by id (T145): the render leaves
+        /// out a later notice of their end (`Render.deliveredText`). Empty in receipts recorded before
+        /// they were kept.
+        JobsEnded: string list
     }
 
     /// The most approvals a receipt keeps (a cell may run many commands; the step journal has each).
     static member MaxApprovals = 16
 
-    /// The most started jobs a receipt keeps (the step journal has each).
+    /// The most started jobs, and the most jobs seen ending, a receipt keeps (the step journal has each).
     static member MaxJobs = 16
 
     override this.ToString() =
@@ -391,6 +396,17 @@ module ContextCodecs =
                         | jobs -> Some jobs)
                     (Codec.list startedJob)
 
+            // Added with job notices (T145): absent when none, so earlier receipts re-encode the same.
+            and! jobsEnded =
+                Codec.optionalField
+                    "jobsEnded"
+                    (fun (r: Receipt) ->
+                        match r.JobsEnded with
+                        | [] -> None
+                        | jobs -> Some jobs)
+                    (Codec.list Codec.string
+                     |> Codec.describe "The background jobs whose end the action's host calls showed, by id.")
+
             return
                 {
                     Turn = turn
@@ -402,6 +418,7 @@ module ContextCodecs =
                     Restarted = restarted
                     Approvals = approved |> Option.defaultValue []
                     Jobs = jobs |> Option.defaultValue []
+                    JobsEnded = jobsEnded |> Option.defaultValue []
                 }
         }
         |> Codec.named "Receipt"

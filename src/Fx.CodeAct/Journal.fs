@@ -623,6 +623,7 @@ type RunningAction(call: CallRef, key: string, cell: string option) =
     let mutable hostCalls = 0
     let approvals = ResizeArray<Fx.Prompt.Approval>()
     let jobs = ResizeArray<Fx.Prompt.StartedJob>()
+    let jobsEnded = ResizeArray<string>()
     let mutable printed = 0
     let mutable printedChars = 0
 
@@ -652,6 +653,20 @@ type RunningAction(call: CallRef, key: string, cell: string option) =
 
     /// The background jobs it started, in order.
     member _.Jobs: Fx.Prompt.StartedJob list = lock gate (fun () -> List.ofSeq jobs)
+
+    /// Notes a background job whose end one of its host calls answered (`Receipt.JobsEnded`).
+    member _.SawEnd(job: string) =
+        lock gate (fun () ->
+            if not (jobsEnded.Contains job) then
+                jobsEnded.Add job)
+
+    /// The background jobs whose end its host calls answered, in the order they started (`j2` before
+    /// `j10`), the newest `Receipt.MaxJobs`: never in the order the answers came, which concurrent
+    /// calls make a matter of timing.
+    member _.JobsEnded: string list =
+        lock gate (fun () ->
+            let all = jobsEnded |> Seq.sortBy (fun id -> id.Length, id) |> List.ofSeq
+            all |> List.skip (max 0 (all.Length - Fx.Prompt.Receipt.MaxJobs)))
 
     /// The number of its next host call, from 1.
     member _.NextHostCall() =

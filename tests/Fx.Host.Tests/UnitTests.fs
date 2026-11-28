@@ -361,6 +361,7 @@ let tests =
                                     Restarted = restarted
                                     Approvals = []
                                     Jobs = []
+                                    JobsEnded = []
                                 }
 
                         let restart =
@@ -408,6 +409,7 @@ let tests =
                                                 Command = "gh pr checks --watch"
                                             }
                                         ]
+                                    JobsEnded = []
                                 }
 
                         Expect.equal

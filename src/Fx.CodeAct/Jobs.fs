@@ -1141,13 +1141,26 @@ module JobBindings =
         : HostBinding<'K> list =
         let reference (id: string) : JobRef = { Session = jobs.Session; Id = id }
 
+        /// A status the cell gets: its end journaled, and, when it ended, noted on the running action,
+        /// whose receipt then says the cell saw it (`Receipt.JobsEnded`), so the render leaves out its
+        /// notice when it comes (T145). From the answer alone, which a recording journals.
+        let observe (info: JobInfo) : Eff<'K, unit> =
+            eff {
+                do! jobs.Observe info
+
+                match info.State, writer.Running with
+                | JobState.Running, _
+                | _, None -> ()
+                | _, Some action -> action.SawEnd info.Id
+            }
+
         /// What a call answered about a job: its end journaled, then its status.
         let answered (id: string) (found: JobInfo option) : Eff<'K, Result<JobStatus, HostCallError>> =
             eff {
                 match found with
                 | None -> return Error(missing jobs id)
                 | Some info ->
-                    do! jobs.Observe info
+                    do! observe info
                     return Ok(statusOf jobs info)
             }
 
@@ -1225,7 +1238,7 @@ module JobBindings =
                         let! found = jobs.Hands.List jobs.Session
 
                         for info in found do
-                            do! jobs.Observe info
+                            do! observe info
 
                         return Ok(found |> List.map (statusOf jobs))
                     })
