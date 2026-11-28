@@ -19,6 +19,8 @@ type Executed =
         Approvals: Approval list
         /// The background jobs it started (`Receipt.Jobs`).
         Jobs: StartedJob list
+        /// The background jobs whose end its host calls answered (`Receipt.JobsEnded`).
+        JobsEnded: string list
     }
 
     override this.ToString() =
@@ -38,6 +40,7 @@ module Hybrid =
             Restarted = None
             Approvals = []
             Jobs = []
+            JobsEnded = []
         }
 
     /// A refused or failed host call, as the model reads it.
@@ -78,6 +81,7 @@ module Hybrid =
                         Restarted = None
                         Approvals = []
                         Jobs = []
+                        JobsEnded = []
                     }
         }
 
@@ -132,6 +136,7 @@ module Hybrid =
                             Restarted = None
                             Approvals = []
                             Jobs = []
+                            JobsEnded = []
                         }
         }
 
@@ -159,5 +164,6 @@ module Hybrid =
                             Restarted = None
                             Approvals = []
                             Jobs = []
+                            JobsEnded = []
                         }
         }

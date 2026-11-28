@@ -2,7 +2,8 @@
 /// prefix or the history rendered before it; every call's request is a prefix of every later one;
 /// rendering is deterministic, also from the log's JSON; the cache key ignores the suffix; breakpoints
 /// stay within the model's limit; excluded content never shows; collapses rewrite only from their start;
-/// every compaction cut applies, and its summary request is what a call sent.
+/// every compaction cut applies, and its summary request is what a call sent; a job's notice shows whole
+/// only when no receipt before its delivery saw the end.
 module Fx.Prompt.Tests.PropertyTests
 
 open Expecto
@@ -31,6 +32,10 @@ type Op =
     | ChangeSection of int
     | Status of int
     | Touch of int
+    /// A background job's end reaches the session (T145: receipts may have seen it end).
+    | Notice of int
+    /// A cell waits for a job: its notice comes while the cell runs, and the cell's receipt saw the end.
+    | Waited of int
 
     override this.ToString() =
         match this with
@@ -48,6 +53,8 @@ type Op =
         | ChangeSection n -> $"change section {n}"
         | Status n -> $"status {n}"
         | Touch n -> $"touch {n}"
+        | Notice n -> $"notice {n}"
+        | Waited n -> $"waited {n}"
 
 let private modulo (n: int) (m: int) = ((n % m) + m) % m
 
@@ -59,6 +66,8 @@ let private shownFile (path: string) (version: int) =
 
 let private filePath (n: int) =
     [| "src/a.fs"; "src/b.fs"; "secret/key.txt"; "docs/c.md" |][modulo n 4]
+
+let private jobOf (n: int) = $"j{modulo n 3}"
 
 let private apply (sim: Sim) (op: Op) : Sim =
     let calls = sim.Transcript.Open
@@ -117,6 +126,8 @@ let private apply (sim: Sim) (op: Op) : Sim =
                     Restarted = None
                     Approvals = []
                     Jobs = []
+                    // Some results saw a job end (T145): its notice, delivered later, is left out.
+                    JobsEnded = if modulo (kind / 5) 2 = 1 then [ jobOf n ] else []
                 })
             sim
     | Boundary when sim.State.Running.IsSome -> sim |> boundary
@@ -157,6 +168,16 @@ let private apply (sim: Sim) (op: Op) : Sim =
                         |> List.map (fun path -> shownFile path (modulo n 3))
                 }
         }
+    | Notice n -> sim |> notify (jobOf n) jobNote
+    | Waited n ->
+        let id =
+            match calls with
+            | [] -> "closed"
+            | first :: _ -> first.Id
+
+        sim
+        |> notify (jobOf n) jobNote
+        |> returnsSeeing id [ Piece.Text "exited with code 0" ] [ jobOf n ]
 
 let private run (cfg: RenderConfig) (ops: Op list) : Sim =
     ops |> List.fold apply (start "s1" cfg |> steer "begin")
@@ -302,6 +323,51 @@ let tests =
                                 })
 
                     Expect.equal other.Cache.Key (request sim).Cache.Key "the suffix does not change it")
+
+            testPropertyWithConfig
+                fsConfig
+                "a job's notice shows whole only when no receipt before its delivery saw the job end (T145)"
+                (fun (ops: Op list) ->
+                    let sim = run (config exclusions breakpointCaching) ops
+
+                    // From the log alone: the jobs receipts saw end so far, and each notice delivered.
+                    let mutable seen = Set.empty
+                    let mutable notices = Map.empty
+                    let mutable whole = 0
+                    let mutable short = 0
+
+                    let delivered (atStart: bool) (ids: int64 list) =
+                        for id in ids do
+                            match Map.tryFind id notices with
+                            | Some job when Set.contains job seen ->
+                                if atStart then
+                                    short <- short + 1
+                            | Some _ -> whole <- whole + 1
+                            | None -> ()
+
+                    for item in items sim do
+                        match item with
+                        | LogItem.Context(_, ContextEvent.Returned receipt) ->
+                            seen <- Set.union seen (Set.ofList receipt.JobsEnded)
+                        | LogItem.Session(_, Event.JobNotified input) ->
+                            match input.Content with
+                            | InputContent.JobFinished(job, _) -> notices <- Map.add input.Id job notices
+                            | _ -> ()
+                        | LogItem.Session(_, Event.TurnStarted(_, ids, _, _)) -> delivered true ids
+                        | LogItem.Session(_, Event.InputsDelivered(_, _, ids)) -> delivered false ids
+                        | _ -> ()
+
+                    let text = requestJson (request sim)
+
+                    let count (part: string) =
+                        (text.Length - text.Replace(part, "").Length) / part.Length
+
+                    Expect.equal (count "Its last lines") whole "whole notices: those no receipt saw end"
+
+                    Expect.equal
+                        (count "after printing 24 bytes.")
+                        (whole + short)
+                        "and the first line of those that start a turn")
 
             testPropertyWithConfig fsConfig "excluded content never shows, and is never seen" (fun (ops: Op list) ->
                 let sim = run (config exclusions breakpointCaching) (PinFile 2 :: Touch 0 :: ops)

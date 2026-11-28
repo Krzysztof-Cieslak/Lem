@@ -26,8 +26,10 @@ type LogItem =
 /// What one entry of the history says.
 [<RequireQualifiedAccess>]
 type EntryContent =
-    /// Inputs delivered to a turn: when it started (step 0) or at a step boundary.
-    | Inputs of turn: int * step: int * inputs: Input list
+    /// Inputs delivered to a turn: when it started (step 0) or at a step boundary. `seen`: the jobs whose
+    /// notice among them repeats an end a receipt before them showed (`Receipt.JobsEnded`, T145), which
+    /// the render leaves out or shortens (`Render.deliveredText`).
+    | Inputs of turn: int * step: int * inputs: Input list * seen: string list
     | Reply of ModelReply
     /// A receipt. `answers`: it answers an open call of the last reply (a tool result); otherwise the
     /// model reads it as text.
@@ -40,7 +42,14 @@ type EntryContent =
 
     override this.ToString() =
         match this with
-        | Inputs(turn, step, inputs) -> $"inputs turn {turn} step {step} ({inputs.Length})"
+        | Inputs(turn, step, inputs, seen) ->
+            let seen =
+                if seen.IsEmpty then
+                    ""
+                else
+                    ", seen ending: " + String.concat ", " seen
+
+            $"inputs turn {turn} step {step} ({inputs.Length}{seen})"
         | Reply reply -> string reply
         | Receipt(receipt, answers) -> string receipt + (if answers then "" else " (as text)")
         | Closed(calls, reason) -> $"closed {calls.Length} calls: {reason}"
@@ -125,6 +134,8 @@ type Transcript =
         Rewrites: Rewrite list
         /// Items that could not apply (e.g. a collapse that splits a call from its result), newest first.
         Issues: string list
+        /// The background jobs whose end a receipt so far showed (`Receipt.JobsEnded`, T145).
+        SeenEnds: Set<string>
     }
 
     override this.ToString() =
@@ -163,6 +174,7 @@ module Transcript =
             Collapses = []
             Rewrites = []
             Issues = []
+            SeenEnds = Set.empty
         }
 
     /// The entries, oldest first.
@@ -196,12 +208,21 @@ module Transcript =
         let keys = ids |> List.map (EventRef.create ref.Stream)
         let inputs = keys |> List.choose (fun key -> t.Pending |> Map.tryFind key)
 
+        // Notices of ends a receipt already showed, decided from the log before the delivery alone, so
+        // what is rendered of the entry never changes (T145).
+        let seen =
+            inputs
+            |> List.choose (fun input ->
+                match input.Content with
+                | InputContent.JobFinished(job, _) when t.SeenEnds.Contains job -> Some job
+                | _ -> None)
+
         if inputs.IsEmpty then
             t
         else
             append
                 ref
-                (EntryContent.Inputs(turn, step, inputs))
+                (EntryContent.Inputs(turn, step, inputs, seen))
                 { t with
                     Pending = keys |> List.fold (fun pending key -> Map.remove key pending) t.Pending
                 }
@@ -318,6 +339,14 @@ module Transcript =
 
             append ref (EntryContent.Reply reply) { t with Open = callsOf reply }
         | ContextEvent.Returned receipt ->
+            let t =
+                if receipt.JobsEnded.IsEmpty then
+                    t
+                else
+                    { t with
+                        SeenEnds = Set.union t.SeenEnds (Set.ofList receipt.JobsEnded)
+                    }
+
             match receipt.Call with
             | Some id when t.Open |> List.exists (fun c -> c.Id = id) ->
                 append

@@ -415,6 +415,7 @@ let tests =
                                 Restarted = None
                                 Approvals = []
                                 Jobs = []
+                                JobsEnded = []
                             }
 
                     let append (n: int) =

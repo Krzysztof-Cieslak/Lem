@@ -113,6 +113,8 @@ export type ContextEvent =
       restarted?: KernelRestart;
       approvals?: Approval[];
       jobs?: StartedJob[];
+      /** The background jobs whose end the action's host calls showed, by id. */
+      jobsEnded?: string[];
     }
   | {
       kind: "pinned";

@@ -167,6 +167,7 @@ let private protocol () : string list =
                                 Restarted = None
                                 Approvals = []
                                 Jobs = []
+                                JobsEnded = []
                             }
                     Meta =
                         {

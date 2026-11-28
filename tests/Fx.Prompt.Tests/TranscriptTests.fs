@@ -33,7 +33,7 @@ let tests =
                 let sim = sim |> send alice (Command.Withdraw withdrawn.Id) |> boundary
 
                 match contents sim with
-                | [ EntryContent.Inputs(1, 0, first); EntryContent.Reply _; EntryContent.Inputs(1, 1, steered) ] ->
+                | [ EntryContent.Inputs(1, 0, first, []); EntryContent.Reply _; EntryContent.Inputs(1, 1, steered, []) ] ->
                     Expect.equal (texts first) [ "first" ] "the turn's input"
                     Expect.equal (texts steered) [ "also this" ] "the steer, at the boundary"
                 | other -> failtest (show other)
@@ -41,7 +41,7 @@ let tests =
                 let sim = sim |> finish "done"
 
                 match contents sim |> List.last with
-                | EntryContent.Inputs(2, 0, queued) -> Expect.equal (texts queued) [ "later" ] "the queued prompt"
+                | EntryContent.Inputs(2, 0, queued, []) -> Expect.equal (texts queued) [ "later" ] "the queued prompt"
                 | other -> failtest (show other)
 
                 Expect.isEmpty sim.Transcript.Pending "nothing pending"
@@ -246,7 +246,7 @@ let tests =
                     Transcript.entries child.Transcript
                     |> List.collect (fun e ->
                         match e.Content with
-                        | EntryContent.Inputs(_, _, inputs) -> texts inputs
+                        | EntryContent.Inputs(_, _, inputs, _) -> texts inputs
                         | EntryContent.Reply r ->
                             r.Parts
                             |> List.choose (fun p ->

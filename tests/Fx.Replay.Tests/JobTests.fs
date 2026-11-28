@@ -47,7 +47,8 @@ let private ops (f: Fixture) : string list =
     (SessionReplay.segments f.Recording "s1" CancellationToken.None).GetAwaiter().GetResult()
     |> List.collect (fun segment -> segment.Entries |> List.map (fun (entry, _) -> entry.Op))
 
-/// A cell starts a job, waits for it and reads its output; its notice reaches the next step.
+/// A cell starts a job, waits for it and reads its output; its notice reaches the next step, where the
+/// render leaves it out (the wait saw the end, T145).
 let private waited (f: Fixture) : Task<string> =
     task {
         let hold = f.Model.Hold 2
@@ -134,7 +135,24 @@ let tests =
                         match e with
                         | StepEvent.JobEnded ended -> ended.How = JobEnd.Exited 0
                         | _ -> false)
-                    "its end, as the wait saw it")
+                    "its end, as the wait saw it"
+
+                // The cell saw the end (T145): its receipt says so from the journaled answer, and the
+                // notice is left out of what the model reads, in replay too.
+                let saw =
+                    f.Store.Events(Fx.CodeAct.ContextLog.stream "s1")
+                    |> List.map (Fx.Store.EventLog.decode Fx.CodeAct.ContextLog.schema)
+                    |> List.pick (fun r ->
+                        match r.Event with
+                        | Fx.Prompt.ContextEvent.Returned receipt -> Some receipt.JobsEnded
+                        | _ -> None)
+
+                Expect.equal saw [ "j1" ] "the first receipt names the end its wait saw"
+
+                for request in f.Model.Requests do
+                    Expect.isFalse
+                        ((Json.serialize (Fx.Models.ChatRequest.codec.Encode request)).Contains "Job j1 finished")
+                        "no notice for the model")
 
             recordsAndReplays
                 "a turn waiting for a job resumes when it ends"
