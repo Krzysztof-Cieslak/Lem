@@ -16,7 +16,7 @@
       },
       {
         "kind": "cacheBreakpoint",
-        "ttl": "short"
+        "ttl": "long"
       }
     ],
     "messages": [
@@ -157,7 +157,7 @@
           },
           {
             "kind": "cacheBreakpoint",
-            "ttl": "short"
+            "ttl": "long"
           }
         ]
       },
@@ -179,7 +179,7 @@
           },
           {
             "kind": "cacheBreakpoint",
-            "ttl": "short"
+            "ttl": "long"
           }
         ]
       },
@@ -192,7 +192,7 @@
           },
           {
             "kind": "cacheBreakpoint",
-            "ttl": "short"
+            "ttl": "long"
           }
         ]
       }
