@@ -980,6 +980,7 @@ let private retyped () : string list =
                         None
                 Approvals = []
                 Jobs = []
+                JobsEnded = []
             }
 
     let transcript =

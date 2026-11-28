@@ -52,6 +52,7 @@ let private returned (step: int) (name: string) (restarted: bool) (pieces: Piece
                     None
             Approvals = []
             Jobs = []
+            JobsEnded = []
         }
 
 /// A cell's receipt whose value is a string.
