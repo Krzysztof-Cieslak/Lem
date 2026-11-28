@@ -260,6 +260,70 @@ let seenRanges =
                     "a file never seen"
             }
 
+            test "an edit carries what was seen to the lines it did not touch, and its own lines count" {
+                let v1 = file "src/a.fs" [ 1, 10; 20, 30 ] ""
+                let seen = SeenRanges.empty |> SeenRanges.add v1
+
+                // Lines 5-6 became three lines, line 25 was removed: later lines move.
+                let edit: FileEdit =
+                    {
+                        Path = "./src/a.fs"
+                        From = v1.Digest
+                        To = "sha256:v2"
+                        Hunks = [ { Line = 5; Removed = 2; Added = 3 }; { Line = 25; Removed = 1; Added = 0 } ]
+                    }
+
+                let after = SeenRanges.carry edit seen
+
+                Expect.equal
+                    (SeenRanges.tryFind "src/a.fs" "sha256:v2" after |> Option.map _.Lines)
+                    (Some [ range 1 11; range 21 30 ])
+                    "moved, without the removed line; the written lines are seen"
+
+                Expect.isTrue (SeenRanges.covers "src/a.fs" v1.Digest (range 1 10) after) "the old version stays"
+
+                let whole = SeenRanges.empty |> SeenRanges.add (file "src/a.fs" [] "")
+
+                let wholeEdit = { edit with From = digestOf "src/a.fs" }
+
+                Expect.isTrue
+                    (SeenRanges.covers "src/a.fs" "sha256:v2" (range 1 999) (SeenRanges.carry wholeEdit whole))
+                    "the whole of a version seen makes the whole of the next one seen"
+
+                let unseenBefore =
+                    SeenRanges.carry { edit with From = "sha256:never" } SeenRanges.empty
+
+                Expect.equal
+                    (SeenRanges.unseen "src/a.fs" "sha256:v2" (range 1 30) unseenBefore)
+                    [ range 1 4; range 8 30 ]
+                    "of a version never seen, only the lines the edit wrote"
+
+                let pieces = [ Piece.File v1; Piece.Edit edit ]
+
+                Expect.equal (SeenRanges.addPieces pieces SeenRanges.empty) after "pieces carry edits in order"
+            }
+
+            test "an edit piece shows nothing and round-trips" {
+                let edit =
+                    Piece.Edit
+                        {
+                            Path = "a.fs"
+                            From = "sha256:1"
+                            To = "sha256:2"
+                            Hunks = [ { Line = 1; Removed = 0; Added = 2 } ]
+                        }
+
+                Expect.equal
+                    (Piece.parts [ Piece.Text "a"; edit; Piece.Text "b" ])
+                    (Piece.parts [ Piece.Text "a"; Piece.Text "b" ])
+                    "no text"
+
+                Expect.equal (Piece.join [ Piece.Text "a"; edit ]) "a" "left out of joins"
+                Expect.equal (Piece.sources edit) [] "quotes nothing"
+                Expect.equal (Piece.codec.Decode(Piece.codec.Encode edit)) (Ok edit) "JSON"
+            }
+
+
             test "union and JSON" {
                 let a = SeenRanges.empty |> SeenRanges.add (file "a.fs" [ 1, 2 ] "")
 

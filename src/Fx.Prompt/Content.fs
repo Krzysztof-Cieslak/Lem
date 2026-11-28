@@ -58,6 +58,34 @@ type Quote =
     override this.ToString() =
         $"quote ({this.Text.Length} chars, {this.Sources.Length} sources)"
 
+/// Lines an edit replaced: `Removed` lines of the version it changed, from `Line` (1-based; with none
+/// removed, the lines are inserted before `Line`), became `Added` lines.
+type Hunk =
+    {
+        Line: int
+        Removed: int
+        Added: int
+    }
+
+    override this.ToString() =
+        $"@{this.Line} -{this.Removed} +{this.Added}"
+
+/// What an edit changed in a file (spec §6.8): the version it changed (`From`), the one it left (`To`)
+/// and the lines it replaced, in `From`'s lines, in order and without overlaps. It shows nothing:
+/// `SeenRanges` carries what was seen of `From` to the lines of `To` the edit did not touch, and counts
+/// the lines the edit wrote as seen (the edit guard, T204b).
+type FileEdit =
+    {
+        /// Relative to the workspace, `/`-separated (`Paths.normalize`).
+        Path: string
+        From: string
+        To: string
+        Hunks: Hunk list
+    }
+
+    override this.ToString() =
+        $"edit {this.Path} ({this.Hunks.Length} hunks)"
+
 /// A piece of context: text, a file's content, a reference or media. Pieces that show a file say so,
 /// so the render can withhold excluded files and record what was seen.
 [<RequireQualifiedAccess>]
@@ -70,6 +98,8 @@ type Piece =
     | Media of MediaPart
     /// Text with the files it may quote (a cell's output after it read them).
     | Quote of Quote
+    /// What an edit changed in a file: it shows nothing, and carries what was seen (`SeenRanges`).
+    | Edit of FileEdit
 
     override this.ToString() =
         match this with
@@ -79,6 +109,7 @@ type Piece =
         | Ref reference -> "ref " + string reference
         | Media media -> "media " + string media
         | Quote quote -> string quote
+        | Edit edit -> string edit
 
 /// A block of context with an id: a section of the prefix (instructions, the interpreter's prompt,
 /// agents, a repo map) or a view in the suffix. `Version` tells views whether what they would show has
@@ -187,6 +218,45 @@ module Quote =
         |> Codec.named "Quote"
 
 [<RequireQualifiedAccess>]
+module FileEdit =
+    let private hunkCodec: Codec<Hunk> =
+        Codec.record {
+            let! line = Codec.field "line" (fun (h: Hunk) -> h.Line) Codec.int
+            and! removed = Codec.field "removed" (fun h -> h.Removed) Codec.int
+            and! added = Codec.field "added" (fun h -> h.Added) Codec.int
+
+            return
+                {
+                    Line = line
+                    Removed = removed
+                    Added = added
+                }
+        }
+        |> Codec.describe "Lines an edit replaced: removed lines of the old version, from line, became added lines."
+        |> Codec.named "Hunk"
+
+    let codec: Codec<FileEdit> =
+        Codec.record {
+            let! path =
+                Codec.field "path" (fun (e: FileEdit) -> e.Path) (Codec.string |> Codec.nonEmpty)
+
+            and! from = Codec.field "from" (fun e -> e.From) Codec.string
+            and! into = Codec.field "to" (fun e -> e.To) Codec.string
+            and! hunks = Codec.defaultField "hunks" (fun e -> e.Hunks) [] (Codec.list hunkCodec)
+
+            return
+                {
+                    Path = path
+                    From = from
+                    To = into
+                    Hunks = hunks
+                }
+        }
+        |> Codec.describe
+            "What an edit changed in a file: the version it changed, the one it left, and the lines it replaced."
+        |> Codec.named "FileEdit"
+
+[<RequireQualifiedAccess>]
 module Piece =
     let codec: Codec<Piece> =
         Codec.union "kind" {
@@ -199,6 +269,7 @@ module Piece =
             and! reference = Codec.case1 "ref" Piece.Ref (Field.required "ref" Reference.codec)
             and! media = Codec.caseOf "media" Piece.Media MediaPart.codec
             and! quote = Codec.caseOf "quote" Piece.Quote Quote.codec
+            and! edit = Codec.caseOf "edit" Piece.Edit FileEdit.codec
 
             return
                 fun value ->
@@ -209,9 +280,10 @@ module Piece =
                     | Piece.Ref r -> reference r
                     | Piece.Media m -> media m
                     | Piece.Quote q -> quote q
+                    | Piece.Edit e -> edit e
         }
         |> Codec.describe
-            "A piece of context: text, a file's content, a withheld file, a reference, media, or text quoting files."
+            "A piece of context: text, a file's content, a withheld file, a reference, media, text quoting files, or what an edit changed (shows nothing)."
         |> Codec.named "Piece"
 
     let text (text: string) : Piece = Piece.Text text
@@ -261,6 +333,7 @@ module Piece =
         match piece with
         | Piece.Text text -> text
         | Piece.Quote quote -> quote.Text
+        | Piece.Edit _ -> ""
         | Piece.File view -> FileView.header view + "\n" + view.Text
         | Piece.Withheld path -> $"[{path}: withheld by content exclusions]"
         | Piece.Ref r ->
@@ -278,6 +351,13 @@ module Piece =
 
             $"[{m.Kind} {m.MediaType}{name}]"
 
+    /// Pieces as one text, joined by line breaks: edits show nothing, so they are left out.
+    let join (pieces: Piece list) : string =
+        pieces
+        |> List.filter (fun piece -> not piece.IsEdit)
+        |> List.map render
+        |> String.concat "\n"
+
     /// The files a piece quotes (provenance for the model-egress hooks, docs/modules/egress.md): a
     /// file's lines (each range, or the whole file), media's and quotes' own sources; nothing for text,
     /// withheld files and references.
@@ -290,6 +370,7 @@ module Piece =
         | Piece.Media media -> media.Sources
         | Piece.Quote quote -> quote.Sources
         | Piece.Text _
+        | Piece.Edit _
         | Piece.Withheld _
         | Piece.Ref _ -> []
 
@@ -312,7 +393,8 @@ module Piece =
 
         for piece in pieces do
             match piece with
-            | Piece.Text "" -> ()
+            | Piece.Text ""
+            | Piece.Edit _ -> ()
             | Piece.Media media ->
                 flush ()
                 result.Add(Part.Media media)
@@ -362,5 +444,4 @@ module Block =
         |> Codec.named "Block"
 
     /// The block as text: its pieces joined by line breaks.
-    let render (block: Block) : string =
-        block.Pieces |> List.map Piece.render |> String.concat "\n"
+    let render (block: Block) : string = Piece.join block.Pieces

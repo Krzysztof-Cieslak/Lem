@@ -27,8 +27,9 @@ type Seen =
 ///   digest; withheld (excluded) files and pieces hidden by a collapsed range add nothing;
 /// - ranges of one version merge (overlapping and adjacent lines join); the whole file covers any
 ///   range;
-/// - versions never mix: lines seen in one digest say nothing about another (an edit makes a new
-///   version; the edit's result shows the lines it anchored, which count as seen).
+/// - versions never mix, except through an edit the session made (`Piece.Edit`): it carries what was
+///   seen of the version it changed to the lines it did not touch, moved to where they are in the version
+///   it left, and the lines it wrote count as seen (the agent wrote them).
 type SeenRanges =
     {
         Files: Map<string, Map<string, Seen>>
@@ -78,13 +79,94 @@ module SeenRanges =
                 Files = seen.Files |> Map.add path (versions |> Map.add view.Digest merged)
             }
 
-    /// Records the files the pieces show.
+    /// Where the lines of a version are in the version an edit left: each line the hunks did not touch,
+    /// moved by the lines added and removed before it; touched lines are gone.
+    let private moveThrough (hunks: Hunk list) (lines: LineRange list) : LineRange list =
+        let hunks = hunks |> List.sortBy _.Line
+
+        [
+            for range in lines do
+                let mutable next = range.First
+                let mutable shift = 0
+
+                for h in hunks do
+                    let removedLast = h.Line + h.Removed - 1
+
+                    // The part of the range before this hunk.
+                    if next <= range.Last && next < h.Line then
+                        let last = min range.Last (h.Line - 1)
+                        yield LineRange.create (next + shift) (last + shift)
+                        next <- last + 1
+
+                    // Lines the hunk removed are gone.
+                    if next <= removedLast then
+                        next <- removedLast + 1
+
+                    shift <- shift + h.Added - h.Removed
+
+                if next <= range.Last then
+                    yield LineRange.create (next + shift) (range.Last + shift)
+        ]
+
+    /// Where the lines an edit wrote are in the version it left.
+    let private written (hunks: Hunk list) : LineRange list =
+        hunks
+        |> List.sortBy _.Line
+        |> List.mapFold
+            (fun shift (h: Hunk) ->
+                let first = h.Line + shift
+
+                (if h.Added > 0 then
+                     [ LineRange.create first (first + h.Added - 1) ]
+                 else
+                     []),
+                shift + h.Added - h.Removed)
+            0
+        |> fst
+        |> List.concat
+
+    /// Records an edit the session made: what was seen of the version it changed, on the lines it did
+    /// not touch, and the lines it wrote count as seen in the version it left. The whole of a version
+    /// seen makes the whole of the next one seen.
+    let carry (edit: FileEdit) (seen: SeenRanges) : SeenRanges =
+        let path = Paths.normalize edit.Path
+
+        let carried =
+            match seen.Files |> Map.tryFind path |> Option.bind (Map.tryFind edit.From) with
+            | Some s when s.Whole -> { Whole = true; Lines = [] }
+            | Some s ->
+                {
+                    Whole = false
+                    Lines = LineRange.normalize (moveThrough edit.Hunks s.Lines @ written edit.Hunks)
+                }
+            | None ->
+                {
+                    Whole = false
+                    Lines = LineRange.normalize (written edit.Hunks)
+                }
+
+        if not carried.Whole && carried.Lines.IsEmpty then
+            seen
+        else
+            let versions = seen.Files |> Map.tryFind path |> Option.defaultValue Map.empty
+
+            let merged =
+                match versions |> Map.tryFind edit.To with
+                | Some before -> combine before carried
+                | None -> carried
+
+            {
+                Files = seen.Files |> Map.add path (versions |> Map.add edit.To merged)
+            }
+
+    /// Records the files the pieces show, and the edits they carry through.
     let addPieces (pieces: Piece list) (seen: SeenRanges) : SeenRanges =
         pieces
         |> List.fold
             (fun seen piece ->
                 match piece with
                 | Piece.File view -> add view seen
+                | Piece.Edit edit -> carry edit seen
                 | _ -> seen)
             seen
 

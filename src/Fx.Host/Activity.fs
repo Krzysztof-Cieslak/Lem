@@ -92,7 +92,7 @@ module Activity =
             for job in receipt.Jobs do
                 "  ▸ job " + job.Id + " started  " + firstLine 160 job.Command
             if receipt.IsError then
-                let text = pieces |> List.map Piece.render |> String.concat "\n"
+                let text = Piece.join pieces
                 "  ✗ " + firstLine 120 text
         ]
 

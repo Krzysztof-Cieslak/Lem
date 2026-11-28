@@ -513,7 +513,7 @@ module Timeline =
                         | Some _, _ :: rest -> rest
                         | _, pieces -> pieces
 
-                    let text = pieces |> List.map Piece.render |> String.concat "\n"
+                    let text = Piece.join pieces
 
                     let at = atOf recorded.Meta
                     let floor = lastEnd
