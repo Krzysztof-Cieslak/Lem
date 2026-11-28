@@ -284,6 +284,14 @@ module CodeActSlots =
             [ PromptStyle.Concise, "concise"; PromptStyle.KernelFirst, "kernel-first" ]
             PromptStyle.KernelFirst
 
+    /// `codeact.hints.retypedChars`: how much retyped receipt text earns a cell the retyped-text hint.
+    let retypedChars: Slot<int> =
+        Slot.create
+            "codeact.hints.retypedChars"
+            "A cell whose code and texts retype at least this many characters of what an earlier receipt in the history showed gets one line at the end of its receipt naming the value that holds them (Out[...]), to use by name instead; 0 turns the hint off."
+            (count 0)
+            200
+
     /// The strategy's slots, for the host's registry.
     let all: SlotInfo list =
         [
@@ -312,6 +320,7 @@ module CodeActSlots =
             Slot.info compactionKeep
             Slot.info summaryTokens
             Slot.info promptStyle
+            Slot.info retypedChars
         ]
 
     /// Every slot a turn reads: the core's, the render's, content exclusions', the strategy's and its
@@ -377,6 +386,8 @@ type CodeActSettings =
         Compaction: CompactionSettings
         /// `codeact.prompt.style`: the instructions' text and the interpreter's prompt pack.
         PromptStyle: PromptStyle
+        /// `codeact.hints.retypedChars`: 0 turns the retyped-text hint off.
+        RetypedChars: int
     }
 
     override this.ToString() =
@@ -419,6 +430,7 @@ module CodeActSettings =
             let! compactionKeep = Variants.get CodeActSlots.compactionKeep
             let! summaryTokens = Variants.get CodeActSlots.summaryTokens
             let! promptStyle = Variants.get CodeActSlots.promptStyle
+            let! retypedChars = Variants.get CodeActSlots.retypedChars
 
             return
                 {
@@ -458,6 +470,7 @@ module CodeActSettings =
                             SummaryTokens = summaryTokens
                         }
                     PromptStyle = promptStyle
+                    RetypedChars = retypedChars
                 }
         }
 
