@@ -111,7 +111,7 @@ let tests =
                                 })
                             "no other placeholders"
 
-                    testCase "assets, requirements and bindings"
+                    testCase "assets, requirements, bindings and prompt packs"
                     <| fun () ->
                         Expect.isNonEmpty
                             (issues
@@ -140,6 +140,22 @@ let tests =
                                     Bindings = fun _ -> invalidOp "broken"
                                 })
                             "bindings that throw"
+
+                        let pack = test.PromptPack PromptStyle.Concise
+
+                        Expect.equal
+                            (issues
+                                { test with
+                                    PromptPack =
+                                        fun style ->
+                                            match style with
+                                            | PromptStyle.Concise -> pack
+                                            | PromptStyle.KernelFirst -> invalidOp "broken"
+                                })
+                            [
+                                "$.promptPack: the prompt pack of style kernel-first failed (InvalidOperationException)"
+                            ]
+                            "a prompt pack that throws for a style"
                 ]
 
             testList

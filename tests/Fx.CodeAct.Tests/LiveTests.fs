@@ -584,8 +584,10 @@ let private backgroundJobs (f: Fixture) : Task<unit> =
         | None -> failtest "no kernel"
         | Some kernel ->
             let examples =
-                Fx.Ext.InterpreterBunTs.BunTs.promptPack.Examples
+                Fx.Sdk.PromptStyle.all
+                |> List.collect (fun style -> (Fx.Ext.InterpreterBunTs.BunTs.promptPack style).Examples)
                 |> List.filter (fun example -> example.Code.Contains(g + ".jobs."))
+                |> List.distinct
 
             Expect.isNonEmpty examples "the prompt shows jobs"
 

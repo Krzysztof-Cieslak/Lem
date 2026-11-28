@@ -1696,7 +1696,14 @@ let tests =
                                             (ContextLog.typed f.Store.Log)
                                             "s1"
                                             "earlier/frame"
-                                            (ContextEvent.Framed(Instructions.sections v1 "Cells are scripts." None [])))
+                                            (ContextEvent.Framed(
+                                                Instructions.sections
+                                                    Fx.Sdk.PromptStyle.Concise
+                                                    v1
+                                                    "Cells are scripts."
+                                                    None
+                                                    []
+                                            )))
 
                                 f.Model.AddAll
                                     [

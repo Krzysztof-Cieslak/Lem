@@ -109,7 +109,7 @@ let private kernel: Interpreter<HandsEnv> =
     {
         Language = "script"
         Prompt =
-            fun surface ->
+            fun _ surface ->
                 "Cells are scripts. Bindings: "
                 + String.concat ", " (surface.Bindings |> List.map (fun b -> b.Path))
         Start =

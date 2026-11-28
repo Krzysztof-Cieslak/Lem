@@ -938,7 +938,10 @@ type CodeAct<'R, 'K
                 do! sessionJobs.Prepare()
 
                 kernel.Begin(core, [ Ensure.summary ])
-                let interpreter = hands.Interpreter.Prompt(kernel.Surface core)
+
+                let interpreter =
+                    hands.Interpreter.Prompt settings.PromptStyle (kernel.Surface core)
+
                 let started = EventRef.create (Session.stream session) start.Seq
                 let state = TurnState settings
 
@@ -1086,7 +1089,7 @@ type CodeAct<'R, 'K
                     let surface = toolSet.Surface
 
                     let sections =
-                        Instructions.sections toolSet interpreter hands.Sandbox hands.Variables
+                        Instructions.sections settings.PromptStyle toolSet interpreter hands.Sandbox hands.Variables
 
                     let! transcript =
                         match Transcript.reconcile sections transcript with

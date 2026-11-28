@@ -345,10 +345,11 @@ let provider =
             for file in files.Files do
                 $"binding file {file.Name}: {file.Content.Length} chars"
 
-            "prompt:"
+            for style in PromptStyle.all do
+                $"prompt ({style}):"
 
-            for line in (PromptPack.render p.PromptPack files).Split '\n' do
-                "  " + line
+                for line in (PromptPack.render (p.PromptPack style) files).Split '\n' do
+                    "  " + line
         ])
 
 let assets =

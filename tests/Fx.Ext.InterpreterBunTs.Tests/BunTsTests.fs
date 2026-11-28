@@ -73,7 +73,35 @@ let tests =
             <| fun () -> Golden.expect $"{Product.kernelGlobal}.d.ts" (BunTs.declarations coreSurface)
 
             testCase "the prompt for the core bridge"
-            <| fun () -> Golden.expect "prompt.md" (PromptPack.render BunTs.promptPack (BunTs.bindings coreSurface))
+            <| fun () ->
+                Golden.expect
+                    "prompt.md"
+                    (PromptPack.render (BunTs.promptPack PromptStyle.Concise) (BunTs.bindings coreSurface))
+
+            testCase "the bridge's calls the prompt names are bindings of the core bridge or a session's jobs"
+            <| fun () ->
+                let paths =
+                    "finish" :: (coreSurface.Bindings |> List.map (fun b -> b.Path)) |> Set.ofList
+
+                let called =
+                    System.Text.RegularExpressions.Regex(
+                        System.Text.RegularExpressions.Regex.Escape(Product.kernelGlobal + ".")
+                        + "([a-z][A-Za-z]*(?:\\.[a-z][A-Za-z]*)?)\\("
+                    )
+
+                for style in PromptStyle.all do
+                    let pack = BunTs.promptPack style
+
+                    let texts =
+                        pack.Instructions :: (pack.Examples |> List.map (fun example -> example.Code))
+
+                    for text in texts do
+                        for m in called.Matches text do
+                            let path = m.Groups[1].Value
+
+                            Expect.isTrue
+                                (paths.Contains path || path.StartsWith("jobs.", StringComparison.Ordinal))
+                                $"{style}: {path} is a binding"
 
             testCase "the binding file is <global>.d.ts, the text the prompt shows"
             <| fun () ->
@@ -84,10 +112,12 @@ let tests =
 
             testCase "nothing in the prompt names the product but the global"
             <| fun () ->
-                let prompt = PromptPack.render BunTs.promptPack (BunTs.bindings coreSurface)
+                for style in PromptStyle.all do
+                    let pack = BunTs.promptPack style
+                    let prompt = PromptPack.render pack (BunTs.bindings coreSurface)
 
-                for example in BunTs.promptPack.Examples do
-                    Expect.stringContains example.Code (Product.kernelGlobal + ".") example.Title
+                    for example in pack.Examples do
+                        Expect.stringContains example.Code (Product.kernelGlobal + ".") example.Title
 
-                Expect.stringContains prompt "// intent:" "intent lines"
+                    Expect.stringContains prompt "// intent:" "intent lines"
         ]

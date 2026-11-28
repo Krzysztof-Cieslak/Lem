@@ -137,18 +137,21 @@ let tests (name: string) (provider: InterpreterProvider) : Test =
 
                 Expect.stringContains files.Declarations "now" "the remaining binding"
 
-            testCase "its prompt has the instructions, the declarations and the examples"
+            testCase "its prompt has the instructions, the declarations and the examples, in every style"
             <| fun () ->
                 let files = provider.Bindings sample
-                let prompt = PromptPack.render provider.PromptPack files
-                Expect.stringContains prompt (provider.PromptPack.Instructions.TrimEnd '\n') "instructions"
-                Expect.stringContains prompt (files.Declarations.TrimEnd '\n') "declarations"
 
-                for example in provider.PromptPack.Examples do
-                    Expect.stringContains prompt example.Code example.Title
+                for style in PromptStyle.all do
+                    let pack = provider.PromptPack style
+                    let prompt = PromptPack.render pack files
+                    Expect.stringContains prompt (pack.Instructions.TrimEnd '\n') $"instructions ({style})"
+                    Expect.stringContains prompt (files.Declarations.TrimEnd '\n') $"declarations ({style})"
 
-                Expect.equal (PromptPack.render provider.PromptPack files) prompt "deterministic"
-                Expect.isFalse (prompt.Contains '\r') "\\n line ends"
+                    for example in pack.Examples do
+                        Expect.stringContains prompt example.Code $"{example.Title} ({style})"
+
+                    Expect.equal (PromptPack.render (provider.PromptPack style) files) prompt $"deterministic ({style})"
+                    Expect.isFalse (prompt.Contains '\r') $"\\n line ends ({style})"
 
             testCase "it is privileged code, contributed in process only"
             <| fun () ->

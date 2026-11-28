@@ -405,16 +405,26 @@ let tests =
                                     | Ok _ -> ()
                                     | Error e -> failtest $"{name}: {e}"
 
-                                // Examples of the session's own bindings (`jobs`, T143) type-check in a
-                                // session's kernel instead (tests/Fx.CodeAct.Tests/LiveTests.fs).
-                                let core =
-                                    BunTs.promptPack.Examples
-                                    |> List.filter (fun example ->
-                                        not (example.Code.Contains(Product.kernelGlobal + ".jobs.")))
+                                for style in PromptStyle.all do
+                                    // Examples of the session's own bindings (`jobs`, T143) type-check in a
+                                    // session's kernel instead (tests/Fx.CodeAct.Tests/LiveTests.fs).
+                                    let core =
+                                        (BunTs.promptPack style).Examples
+                                        |> List.filter (fun example ->
+                                            not (example.Code.Contains(Product.kernelGlobal + ".jobs.")))
 
-                                for example in core do
-                                    let! diagnostics = l.Check example.Code
-                                    Expect.isEmpty (diagnostics |> List.map string) example.Title
+                                    // A session runs them in order, so an example may use what the ones
+                                    // before it declared: each is checked after them, as one source (their
+                                    // names declared once).
+                                    for i, example in List.indexed core do
+                                        let source =
+                                            core
+                                            |> List.take (i + 1)
+                                            |> List.map (fun e -> e.Code)
+                                            |> String.concat "\n"
+
+                                        let! diagnostics = l.Check source
+                                        Expect.isEmpty (diagnostics |> List.map string) $"{style}: {example.Title}"
                             })
                         ()
             }

@@ -236,7 +236,7 @@ let interpreter<'K when 'K :> IShell and 'K :> IClock and 'K :> IScopeWith<'K>>
     {
         Language = "script"
         Prompt =
-            fun surface ->
+            fun _ surface ->
                 "Cells are scripts. Bindings: "
                 + String.concat ", " (surface.Bindings |> List.map (fun b -> b.Path))
         Start =
