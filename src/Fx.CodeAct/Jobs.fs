@@ -1095,7 +1095,7 @@ module JobBindings =
     let groups: (string * string) list =
         [
             "jobs",
-            "Background jobs: commands that run while your cells and turns go on. When one ends on its own you get a message with its exit code and last lines."
+            "Background jobs: commands that run while your cells and turns go on (a command you wait for right away is a shell.run). When one ends before a call of yours saw it end, you get a message with its exit code and last lines."
         ]
 
     let private failure (code: string) (message: string) =
