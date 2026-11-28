@@ -943,8 +943,121 @@ let private jobs () : Task<string list> =
         return List.ofSeq lines
     }
 
+/// The retyped-text hint (T146b): what earlier receipts showed (a cell's value, a file `read` showed,
+/// a kernel restarted since that got the value back), and the hint for cells that retype it, from code
+/// with escapes and from texts, or too little of it. The output is what was shown, what each cell
+/// retyped and its hint.
+let private retyped () : string list =
+    let notes =
+        [
+            for i in 1..8 -> $"Note {i}: the retry loop waits {i * 100} ms before attempt {i + 1} of the upload."
+        ]
+        |> String.concat "\n"
+
+    let plan =
+        [
+            for i in 1..6 -> $"Step {i}: move case {i} into Parse.fs and keep its {i * 3} tests green."
+        ]
+        |> String.concat "\n"
+
+    let receipt (step: int) (name: string) (restarted: bool) (pieces: Piece list) : ContextEvent =
+        ContextEvent.Returned
+            {
+                Turn = 1
+                Step = step
+                Call = Some $"c{step}"
+                Name = name
+                Pieces = pieces
+                IsError = false
+                Restarted =
+                    if restarted then
+                        Some
+                            {
+                                Launch = 2
+                                Reason = "the previous kernel exited with code 1"
+                            }
+                    else
+                        None
+                Approvals = []
+                Jobs = []
+            }
+
+    let transcript =
+        [
+            receipt
+                1
+                "cell"
+                false
+                [
+                    Piece.Text $"Value of Out[\"t1-s1-1\"] (string, {notes.Length} chars):\n{notes}"
+                ]
+            receipt
+                2
+                "read"
+                false
+                [
+                    Piece.File
+                        {
+                            Path = "plan.md"
+                            Digest = "sha256:00"
+                            Lines = []
+                            Text = Receipts.numbered 1 (List.ofArray (plan.Split '\n'))
+                        }
+                ]
+            receipt
+                3
+                "cell"
+                true
+                [
+                    Piece.Text
+                        "[A new kernel started for this cell (the previous kernel exited with code 1): names from earlier cells are gone. The values earlier cells returned are back as Out[\"t1-s1-1\"]; `fx.recall(id)` gives back others that were kept.]"
+                    Piece.Text "(no output)"
+                ]
+        ]
+        |> List.indexed
+        |> List.fold
+            (fun t (i, event) ->
+                Transcript.applyContext (EventRef.create (StreamId.create "context" "s1") (int64 (i + 1))) event t)
+            Transcript.empty
+
+    let shown = Retyped.shown Exclusions.none transcript 1 4
+
+    let cells: CellInput list =
+        [
+            {
+                Code = $"// intent: copy\nlet copy = {Json.quote notes}"
+                Texts = []
+            }
+            {
+                Code = "// intent: write the plan\ncall w = fs.write [\"plan.md\", \"$plan\"]"
+                Texts = [ "plan", plan ]
+            }
+            {
+                Code = $"let a = {Json.quote notes}\nlet b = {Json.quote plan}"
+                Texts = []
+            }
+            {
+                Code = $"let some = {Json.quote (notes.Substring(0, 150))}"
+                Texts = []
+            }
+        ]
+
+    [
+        for text in shown -> string text
+        for input in cells do
+            let found =
+                Retyped.find Retyped.MinRun shown (Retyped.unescape input.Code :: (input.Texts |> List.map snd))
+
+            yield string found
+
+            match Retyped.hint 200 input shown with
+            | [] -> yield "no hint"
+            | pieces -> yield Piece.join pieces
+    ]
+
 let scenarios: Scenario list =
     [
+        Scenario.lines "codeact-retyped-hint" retyped
         Scenario.task "codeact-jobs" jobs
         Scenario.task "codeact-hybrid" hybrid
         Scenario.task "codeact-compaction" compaction

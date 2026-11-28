@@ -1012,7 +1012,21 @@ type CodeAct<'R, 'K
                                         | Some _, note :: rest -> note :: Recovery.rerun resumed.Decided :: rest
                                         | _, pieces -> Recovery.rerun resumed.Decided :: pieces
 
-                                    return { executed with Pieces = pieces }, finished
+                                    // The retyped-text hint (T146b), from what the receipts before the
+                                    // call's step showed.
+                                    let hint =
+                                        match action with
+                                        | ToolAction.Cell input when settings.RetypedChars > 0 ->
+                                            Retyped.shown
+                                                exclusions
+                                                (Transcript.ofItems history.Items)
+                                                start.Turn
+                                                halted.Step
+                                            |> Retyped.afterRestart executed.Restarted executed.Pieces
+                                            |> Retyped.hint settings.RetypedChars input
+                                        | _ -> []
+
+                                    return { executed with Pieces = pieces @ hint }, finished
                                 }
                         | decided ->
                             let pieces, isError = Recovery.receipt settings.ReceiptChars resumed.Card decided
@@ -1269,6 +1283,9 @@ type CodeAct<'R, 'K
                                     eff {
                                         let mutable stop = None
                                         let mutable snapshot = None
+                                        // What the receipts this step's prompt showed hold (T146b), once
+                                        // a cell needs it.
+                                        let mutable shown = None
 
                                         for index, toolCall in List.indexed calls do
                                             let decoded =
@@ -1331,6 +1348,22 @@ type CodeAct<'R, 'K
                                                         action
                                                         (snapshot |> Option.flatten)
 
+                                            // A cell that retyped what an earlier receipt showed ends
+                                            // its receipt with a hint naming where it is (T146b), from
+                                            // the transcript this step rendered alone.
+                                            let hint =
+                                                match decoded with
+                                                | Some(Ok(ToolAction.Cell input)) when settings.RetypedChars > 0 ->
+                                                    let now =
+                                                        shown
+                                                        |> Option.defaultWith (fun () ->
+                                                            Retyped.shown exclusions transcript start.Turn step)
+                                                        |> Retyped.afterRestart executed.Restarted executed.Pieces
+
+                                                    shown <- Some now
+                                                    Retyped.hint settings.RetypedChars input now
+                                                | _ -> []
+
                                             do!
                                                 record
                                                     $"step/{step}/receipt/{index + 1}"
@@ -1341,8 +1374,8 @@ type CodeAct<'R, 'K
                                                             Call = Some toolCall.Id
                                                             Name = toolCall.Name
                                                             // What the edit guard said and what
-                                                            // edits changed (T204b).
-                                                            Pieces = executed.Pieces @ (seenOf session).Take()
+                                                            // edits changed (T204b), then the hint.
+                                                            Pieces = executed.Pieces @ (seenOf session).Take() @ hint
                                                             IsError = executed.IsError
                                                             Restarted = executed.Restarted
                                                             Approvals = executed.Approvals
