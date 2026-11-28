@@ -202,6 +202,24 @@ let tests =
                     "changes on one line are one edit"
             }
 
+            test "the lines the changes matched or wrote, in the text as given (what the edit guard checks)" {
+                let touched (text: string) (changes: TextChange list) =
+                    match TextEdits.apply text changes with
+                    | Ok changed -> changed.Touched
+                    | Error why -> failtest $"{why}"
+
+                let text = "a\nb\nc\nd\ne\n"
+                Expect.equal (touched text [ change "b\nc" "B" ]) [ 2, 3 ] "the lines old spans"
+                Expect.equal (touched text [ change "c\n" "c\nc2\n" ]) [ 3, 3 ] "an insertion after a matched line"
+                Expect.equal (touched text [ change "a" "A"; change "e" "E" ]) [ 1, 1; 5, 5 ] "two regions"
+
+                Expect.equal
+                    (touched "x y\nz\n" [ everywhere "x" "1"; change "y" "2" ])
+                    [ 1, 1 ]
+                    "one line, two changes"
+            }
+
+
             test "the lines of each edit once applied: fresh ranges" {
                 let text = "a\nb\nc\nd\ne\n"
                 let changes = [ change "b\n" "b1\nb2\nb3\n"; change "d\n" "" ]

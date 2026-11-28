@@ -41,6 +41,9 @@ type Changed =
     {
         Edits: TextEdit list
         Replacements: int
+        /// The lines of the text as given that the changes matched or wrote, whole lines (1-based,
+        /// inclusive), in order: what the edit guard checks were seen (spec §6.8).
+        Touched: (int * int) list
     }
 
     override this.ToString() =
@@ -219,7 +222,7 @@ module TextEdits =
 
     /// The line edits between the text the changes started from and the changed one: the whole lines
     /// around each written span (spans on shared lines together), trimmed to the lines that differ.
-    let private edits (original: string) (changed: string) (spans: Span list) : TextEdit list =
+    let private edits (original: string) (changed: string) (spans: Span list) : TextEdit list * (int * int) list =
         let spans = Array.ofList spans
         // Growth of the spans before each one: positions before span i, outside spans, move by it.
         let growth = Array.zeroCreate (spans.Length + 1)
@@ -257,6 +260,19 @@ module TextEdits =
             else
                 lines text
 
+        let touched =
+            [
+                for first, last, start, stop in regions do
+                    let originalStart = start - growth[first]
+                    let originalStop = stop - growth[last + 1]
+                    let line = newlines original 0 originalStart + 1
+
+                    let count =
+                        (lines (original.Substring(originalStart, originalStop - originalStart))).Length
+
+                    line, line + max 1 count - 1
+            ]
+
         [
             for index, (first, last, start, stop) in Seq.indexed regions do
                 let originalStart = start - growth[first]
@@ -270,7 +286,8 @@ module TextEdits =
                     { edit with
                         Line = newlines original 0 originalStart + edit.Line
                     }
-        ]
+        ],
+        touched
 
     /// Applies changes in order, each to the text the ones before it left: a change's `Old` must occur
     /// exactly once (everywhere it occurs with `All`) and differ from its `New`. The result is the line
@@ -301,12 +318,13 @@ module TextEdits =
         | Some failure -> Error failure
         | None ->
             match edits text current spans with
-            | [] -> Error ChangeFailure.Unchanged
-            | edits ->
+            | [], _ -> Error ChangeFailure.Unchanged
+            | edits, touched ->
                 Ok
                     {
                         Edits = edits
                         Replacements = replaced
+                        Touched = touched
                     }
 
     /// Where the lines of each edit are once the edits are applied (1-based, inclusive; `last` is
