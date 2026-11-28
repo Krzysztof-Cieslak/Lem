@@ -268,6 +268,41 @@ type RepoFiles =
 
 /// Where the core bindings act and their bounds. Their values are variants (spec §6.6); the
 /// environment's shell, files and processes are the capabilities the bridge runs with.
+/// What `fs.edit` or `fs.editRange` changed in a file (spec §6.8): the version it read (`From`), the one
+/// it wrote (`To`), and its line edits as `(line, removed, added)` in `From`'s lines, in order.
+type EditMade =
+    {
+        /// As the bindings show it (relative to the workspace when inside it).
+        Path: string
+        From: string
+        To: string
+        Hunks: (int * int * int) list
+    }
+
+    override this.ToString() =
+        $"EditMade({this.Path}, {this.Hunks.Length} hunks)"
+
+/// The edit guard's hooks (spec §6.8, T204b), from the strategy that knows what the model has seen.
+/// `fs.edit` asks `Unseen` which of the lines its changes matched or wrote (in the version it read)
+/// were never shown; with any, it refuses the edit (`unseen`) when `Require` is set, else edits and
+/// gives `Warn` what to tell the model. Every edit made goes to `Changed`. `fs.editRange` checks
+/// nothing: an anchor's lines count as seen.
+type EditGuard =
+    {
+        Require: bool
+        /// The path as the bindings show it, the version's digest, and lines (1-based, inclusive): the
+        /// ones never shown.
+        Unseen: string -> string -> (int * int) list -> (int * int) list
+        Warn: string -> unit
+        Changed: EditMade -> unit
+    }
+
+    override this.ToString() =
+        if this.Require then
+            "EditGuard(require)"
+        else
+            "EditGuard(warn)"
+
 type CoreSettings =
     {
         /// The workspace (absolute, in the environment's syntax): relative paths resolve against it.
@@ -297,6 +332,9 @@ type CoreSettings =
         /// (`CoreBindings.blobFile`), so the model reads it with the tools it uses for files. `None` for
         /// a store without files.
         BlobRoot: string option
+        /// The edit guard (spec §6.8): what `fs.edit` checks was seen, and where the edits go; `None`
+        /// checks nothing (`off`).
+        EditGuard: EditGuard option
     }
 
     override this.ToString() = $"CoreSettings({this.Workspace})"
@@ -315,6 +353,7 @@ module CoreSettings =
             Words = fun _ -> None
             Sandbox = None
             BlobRoot = None
+            EditGuard = None
         }
 
 /// The core bindings (spec §6.5 "env-side"): `shell.run`, `fs.read`, `fs.write`, `fs.list`,
@@ -1969,6 +2008,20 @@ module CoreBindings =
                        } ] ->
                     let shown = display settings full
 
+                    match settings.EditGuard with
+                    | Some guard ->
+                        guard.Changed
+                            {
+                                Path = shown
+                                From = string file.Digest
+                                To = string digest
+                                Hunks =
+                                    edits
+                                    |> List.sortBy _.Line
+                                    |> List.map (fun e -> e.Line, e.Count, e.Lines.Length)
+                            }
+                    | None -> ()
+
                     let ranges =
                         placed
                         |> List.map (fun (first, last) ->
@@ -2021,6 +2074,40 @@ module CoreBindings =
         | ChangeFailure.Same i -> failure "unchanged" $"{which i}`old` and `new` are the same: nothing to change."
         | ChangeFailure.Unchanged -> failure "unchanged" "The changes leave every line as it was: nothing to change."
 
+    /// The edit guard's verdict on lines an edit touches in the version read (spec §6.8): the guard and
+    /// what to tell the model, when some were never shown.
+    let private unseen (settings: CoreSettings) (path: string) (file: Read) (touched: (int * int) list) =
+        match settings.EditGuard with
+        | None -> None
+        | Some guard ->
+            let shown = display settings (resolve settings path)
+
+            match guard.Unseen shown (string file.Digest) touched with
+            | [] -> None
+            | gaps ->
+                let g = Fx.Product.kernelGlobal
+
+                let lines =
+                    gaps
+                    |> List.map (fun (first, last) -> if first = last then string first else $"{first}–{last}")
+                    |> String.concat ", "
+
+                let lines =
+                    match gaps with
+                    | [ (first, last) ] when first = last -> $"Line {lines}"
+                    | _ -> $"Lines {lines}"
+
+                let first, last = fst gaps.Head, snd (List.last gaps)
+                let reads = $"`{g}.fs.read({Json.quote shown}, {{ lines: [{first}, {last}] }})`"
+
+                let message =
+                    if guard.Require then
+                        $"{lines} of {shown} not shown in this version of the file, so it was not edited: read before editing ({reads} reads them), then edit again."
+                    else
+                        $"Edit guard: {lines} of {shown} had not been shown in this version of the file before this edit; check the result ({reads} reads them)."
+
+                Some(guard, message)
+
     /// `fs.edit(path, changes)`: edits by text (spec §6.8). Changes apply in order, each to the text
     /// the ones before it left (line endings as `\n`); the lines that differ become one patch, checked
     /// against the digest read. Errors read as hybrid's `edit` says them.
@@ -2049,14 +2136,19 @@ module CoreBindings =
                         match TextEdits.apply (lf file.Text) changes with
                         | Error why -> return Error(changeFailed path changes.Length why)
                         | Ok changed ->
-                            return!
-                                patchLines
-                                    settings
-                                    path
-                                    file
-                                    changed.Edits
-                                    (TextEdits.placed changed.Edits)
-                                    changed.Replacements
+                            match unseen settings path file changed.Touched with
+                            | Some(guard, message) when guard.Require -> return Error(failure "unseen" message)
+                            | found ->
+                                found |> Option.iter (fun (guard, message) -> guard.Warn message)
+
+                                return!
+                                    patchLines
+                                        settings
+                                        path
+                                        file
+                                        changed.Edits
+                                        (TextEdits.placed changed.Edits)
+                                        changed.Replacements
                 })
 
     /// `fs.editRange(range, text)`: replaces exactly a range's lines, if they still hold what the

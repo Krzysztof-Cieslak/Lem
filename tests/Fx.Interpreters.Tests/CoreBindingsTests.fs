@@ -787,6 +787,105 @@ let tests =
                         call f "fs.editRange" [ Value.Inline range; str "C\n" ] |> editedOf |> ignore
                         Expect.equal (readText f "w.txt") "A\r\nB\r\nB2\r\nC\r\n" "replaced, CRLF"
 
+                    testCase "the edit guard: fs.edit checks the lines it matched were seen, every edit is reported"
+                    <| fun () ->
+                        let made = ResizeArray<EditMade>()
+                        let warned = ResizeArray<string>()
+                        let asked = ResizeArray<string * (int * int) list>()
+                        // Lines 1-3 of any version were seen.
+                        let guard (require: bool) : EditGuard =
+                            {
+                                Require = require
+                                Unseen =
+                                    fun path _ touched ->
+                                        asked.Add((path, touched))
+
+                                        touched
+                                        |> List.choose (fun (first, last) ->
+                                            let first = max first 4
+                                            if first <= last then Some(first, last) else None)
+                                Warn = warned.Add
+                                Changed = made.Add
+                            }
+
+                        let callWith (s: CoreSettings) (f: Fakes) (binding: string) (args: Value list) =
+                            run
+                                f.Env
+                                (HostBinding.dispatch
+                                    (CoreBindings.all s)
+                                    {
+                                        CellId = Some "c1"
+                                        Binding = binding
+                                        Args = args
+                                    })
+
+                        let f = fakes (fun _ -> None)
+                        f.Fs.AddText(inWorkspace "a.txt", lines 6)
+
+                        let warn =
+                            { settings with
+                                EditGuard = Some(guard false)
+                            }
+
+                        let require =
+                            { settings with
+                                EditGuard = Some(guard true)
+                            }
+
+                        // Seen: edited quietly, and reported with its hunks.
+                        callWith require f "fs.edit" [ str "a.txt"; Value.Inline(change "line 2\n" "two\n2b\n") ]
+                        |> editedOf
+                        |> ignore
+
+                        Expect.equal (List.ofSeq asked) [ "a.txt", [ 2, 2 ] ] "the lines old matched"
+                        Expect.isEmpty warned "no warning"
+
+                        match List.ofSeq made with
+                        | [ m ] ->
+                            Expect.equal m.Path "a.txt" "the path"
+                            Expect.equal m.Hunks [ 2, 1, 2 ] "line 2 became two lines"
+                            Expect.notEqual m.From m.To "a new version"
+                        | other -> failtest $"{other}"
+
+                        // Never seen, require: refused, nothing written.
+                        let before = readText f "a.txt"
+
+                        match callWith require f "fs.edit" [ str "a.txt"; Value.Inline(change "line 5" "five") ] with
+                        | Error(HostCallError.Failed("unseen", message, _)) ->
+                            Expect.stringContains message "Line 6 of a.txt not shown in this version" "names the lines"
+                            Expect.stringContains message "fs.read(\"a.txt\", { lines: [6, 6] })" "and how to read them"
+                        | other -> failtest $"{other}"
+
+                        Expect.equal (readText f "a.txt") before "nothing written"
+                        Expect.equal made.Count 1 "nothing reported"
+
+                        // Never seen, warn: edited, with a warning.
+                        callWith warn f "fs.edit" [ str "a.txt"; Value.Inline(change "line 5" "five") ]
+                        |> editedOf
+                        |> ignore
+
+                        Expect.stringContains (readText f "a.txt") "five" "edited"
+
+                        match List.ofSeq warned with
+                        | [ w ] ->
+                            Expect.stringContains w "Edit guard: Line 6 of a.txt had not been shown" "the warning"
+                        | other -> failtest $"{other}"
+
+                        // An anchor's lines count as seen: editRange is never checked, and is reported.
+                        asked.Clear()
+
+                        let range =
+                            callWith require f "fs.read" [ str "a.txt"; inline' """{"lines": [7, 7]}""" ]
+                            |> json
+
+                        callWith require f "fs.editRange" [ Value.Inline range; str "seven" ]
+                        |> editedOf
+                        |> ignore
+
+                        Expect.isEmpty asked "not checked"
+                        Expect.equal (made |> Seq.last |> _.Hunks) [ 7, 1, 1 ] "reported"
+
+
                     testCase "a range whose lines changed is stale, with the lines there now; nothing is written"
                     <| fun () ->
                         let f = fakes (fun _ -> None)
