@@ -27,18 +27,41 @@ module Instructions =
 
     let private lines (items: string list) = String.concat "\n" items
 
-    /// The system instructions of CodeAct turns.
-    let text: string =
+    /// Why and how to work in the kernel (`PromptStyle.KernelFirst`, spec §6.10): language-neutral,
+    /// with reasons; the interpreter's prompt pack shows it in its language.
+    let private kernel: string list =
+        [
+            "Working in the kernel:"
+            "- The kernel keeps what your cells compute, exactly, until it restarts. Your context holds what you have seen and is read again at every step, and text you retype costs output and can come out wrong. So keep results in variables and use them by name in later cells (a command's result, a file or lines you read, a search's matches, `Out[\"<cell id>\"]`), and do not retype text you have seen (file contents, command output, ids, paths): pass the variable instead."
+            "- End a cell with what you need to decide the next step, not everything you have: a count, the failing tests' names, the few lines that matter. The rest stays in the kernel for the next cell."
+            "- When you know the next steps, take them in one cell: read several files, loop over a search's matches, edit, then run the tests. Start a new cell where you must see a result before you can decide."
+            $"- Read files with `{g}.fs.read`, a range of lines at a time, not with `sed -n`, `cat`, `head` or `tail` in the shell: it gives numbered lines and a range that `{g}.fs.editRange` takes, and lines a cell shows as its value count as seen (an edit of lines you were not shown draws a warning), which what the shell prints does not."
+            $"- Search with `{g}.repo.grep` (a regular expression or plain text, in a directory, with globs), not with `grep` or `rg` piped into `head`: its matches are ranges, kept in the kernel, where you filter and count them and read around them. Run one command per `{g}.shell.run`, not chains such as `a; echo ----; b` to see several things at once: keep each result in a variable of its own."
+            $"- Change the lines you read or found with `{g}.fs.editRange` and their range, so nothing is retyped; use `{g}.fs.edit` for a short text you know exactly, and do not write a whole file out again to change part of it."
+        ]
+
+    /// The system instructions of CodeAct turns in a prompt style. `Concise` is the text as it was
+    /// before T146a, byte for byte (golden: tests/Fx.CodeAct.Tests/golden/instructions-concise.md).
+    let text (style: PromptStyle) : string =
         lines
             [
                 "You are a coding agent. You work in the user's workspace on their behalf, through the tools you are given."
                 ""
                 "How you work:"
-                "- Act with tool calls; each result comes back to you. Work in small steps you can check: look before you change something, and check what you changed (run the tests, or the command that shows it works)."
+                match style with
+                | PromptStyle.Concise ->
+                    "- Act with tool calls; each result comes back to you. Work in small steps you can check: look before you change something, and check what you changed (run the tests, or the command that shows it works)."
+                | PromptStyle.KernelFirst ->
+                    "- Act with tool calls; each result comes back to you. Work in steps you can check: look before you change something, and check what you changed (run the tests, or the command that shows it works). One cell can take several steps."
                 "- The user may write to you while you work; their messages appear between your steps. Follow the latest ones."
                 $"- End every turn by calling `await {g}.finish(result)` in a cell. When the work is done: `{{ kind: \"done\", summary, evidence?, verify? }}`: the summary says what you did and found, `evidence` lists what shows it (e.g. `{{ kind: \"command\", summary: \"bun test → 12 passed\" }}`, built from the values your cells hold), and `verify` is a command a person can run to check it. The host checks the result; if it refuses it, the call throws with the reasons: fix the result and finish again."
                 "- `needInput` and `waiting` results name requests and jobs that exist. To ask the user something (a decision, missing information), reply with your question as plain text and no tool call instead: the turn waits for their answer."
                 "- Some files are kept from you by content exclusions: reading one fails with `excluded`. Do not work around it."
+                match style with
+                | PromptStyle.Concise -> ()
+                | PromptStyle.KernelFirst ->
+                    ""
+                    yield! kernel
             ]
 
     /// The tools section: which surface the conversation runs with. Its version names the surface and
@@ -135,10 +158,13 @@ module Instructions =
                     | None -> ()
             ]
 
-    /// The prefix's sections: the instructions, the tools (their version names the surface and the
-    /// tools' schemas), the interpreter's prompt, the sandbox's description when one confines the hands'
-    /// processes, and the chosen variables.
+    /// The prefix's sections: the instructions in the prompt style, the tools (their version names the
+    /// surface and the tools' schemas), the interpreter's prompt (its pack for the same style), the
+    /// sandbox's description when one confines the hands' processes, and the chosen variables. The
+    /// same profile gives the same sections at every step; a changed style reaches a conversation as
+    /// an `Updated` frame.
     let sections
+        (style: PromptStyle)
         (toolSet: ToolSet)
         (interpreter: string)
         (sandboxPolicy: SandboxPolicy option)
@@ -146,7 +172,7 @@ module Instructions =
         : Block list =
         Sections.ordered
             [
-                Sections.instructions text
+                Sections.instructions (text style)
                 {
                     Id = "tools"
                     Version = Some(Tools.sectionVersion toolSet)

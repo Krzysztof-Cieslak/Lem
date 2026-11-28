@@ -18,8 +18,9 @@ type Interpreter<'K> =
     {
         /// The cells' language, as the `cell` tool names it (`TypeScript`).
         Language: string
-        /// The interpreter's prompt for a binding surface: its prompt pack with the declarations.
-        Prompt: BindingSurface -> string
+        /// The interpreter's prompt for a prompt style (`codeact.prompt.style`) and a binding surface:
+        /// its prompt pack for the style, with the declarations.
+        Prompt: PromptStyle -> BindingSurface -> string
         /// Starts a kernel: the host's side of the protocol, the `initialize` setup and the bridge's
         /// surface, and the launch's number in the session (each launch gets fresh owned directories).
         Start: StartKernel<'K> -> Eff<'K, Result<Kernel, string>>
@@ -134,9 +135,9 @@ module KernelJournal =
 /// Interpreters from providers (`fx.interpreter.bun-ts`, …).
 [<RequireQualifiedAccess>]
 module Interpreter =
-    /// An interpreter provider's prompt for a binding surface.
-    let prompt (provider: InterpreterProvider) (surface: BindingSurface) : string =
-        PromptPack.render provider.PromptPack (provider.Bindings surface)
+    /// An interpreter provider's prompt for a prompt style and a binding surface.
+    let prompt (provider: InterpreterProvider) (style: PromptStyle) (surface: BindingSurface) : string =
+        PromptPack.render (provider.PromptPack style) (provider.Bindings surface)
 
     /// An interpreter provider's kernels, prepared and started in the environment (`Interpreter.start`):
     /// `session` gives each launch its own owned directories.

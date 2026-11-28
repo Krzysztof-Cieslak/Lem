@@ -123,113 +123,108 @@ let bindings (surface: BindingSurface) : BindingFiles =
 let private withGlobal (text: string) =
     text.Replace("{global}", Product.kernelGlobal)
 
-/// How the model writes cells (spec §6.9, §6.10, §19.2).
-let promptPack: PromptPack =
+/// Lines of prompt text or code, `{global}` the bridge's global.
+let private text (lines: string list) : string = withGlobal (String.concat "\n" lines)
+
+let private example (title: string) (code: string list) : PromptExample = { Title = title; Code = text code }
+
+let private cells =
+    "You act by writing TypeScript cells. They run one at a time in a persistent kernel (Bun): top-level declarations (`const`, `let`, functions, types) stay defined for later cells, and top-level `await` works."
+
+let private intent =
+    "- Start every cell with one line `// intent: <what the cell is for>`."
+
+let private texts =
+    "- Put file bodies, commit messages, patches, a command's input and any text with backticks or more than a few lines in the `cell` tool's `texts`, never in a template literal: `{\"code\": \"…\", \"texts\": {\"notes\": \"…\"}}` makes `notes` a string constant before the code runs, with nothing to escape. Pass texts on by name."
+
+let private jobs =
+    "- Run long builds, test runs and watches (`gh pr checks --watch`) as background jobs, never with `&`, `nohup` or sleep loops: `{global}.jobs.start(command)` returns at once with the job's id; `{global}.jobs.output(id)` shows its latest output, `{global}.jobs.wait(id, { timeoutMs })` waits within the cell's time, `{global}.jobs.kill(id)` stops it. When a job ends on its own you get a message with its exit code and last lines, between your steps or as a new turn. To wait longer than a cell, end the turn with `{ kind: \"waiting\", jobs: [id], note }`: the turn resumes when they end. Kill the jobs you no longer need before you finish."
+
+let private imports =
+    "- `process`, `Bun` and `require` are not globals: import what you need, e.g. `const path = await import(\"node:path\")`."
+
+let private finishing =
+    "- End the turn with `await {global}.finish(result)`, with a result of the type `finish` declares. The host checks it; if it is rejected, the call throws with the reasons: fix the result and finish again."
+
+let private writeAndCommit =
+    example
+        "Write a file and commit it, their texts in `texts` (here `\"texts\": {\"notes\": \"# Notes…\", \"message\": \"Add the notes…\"}`):"
+        [
+            "// intent: add the release notes and commit them"
+            "await {global}.fs.write(\"docs/notes.md\", notes)"
+            "const commit = await {global}.shell.run(\"git add docs/notes.md && git commit -F -\", { stdin: message })"
+            "commit"
+        ]
+
+let private watchCi =
+    example
+        "Watch CI in a background job, and end the turn waiting for it:"
+        [
+            "// intent: wait for the pull request's checks outside the turn"
+            "const ci = await {global}.jobs.start(\"gh pr checks --watch --fail-fast\", { name: \"CI\" })"
+            "await {global}.finish({ kind: \"waiting\", jobs: [ci.id], note: \"the pull request's checks\" })"
+        ]
+
+/// How the model writes cells (spec §6.9, §6.10, §19.2), as it was before T146a: single steps.
+let private concise: PromptPack =
     {
         Fence = "ts"
         Instructions =
-            withGlobal (
-                String.concat
-                    "\n"
-                    [
-                        "You act by writing TypeScript cells. They run one at a time in a persistent kernel (Bun): top-level declarations (`const`, `let`, functions, types) stay defined for later cells, and top-level `await` works."
-                        ""
-                        "- Start every cell with one line `// intent: <what the cell is for>`."
-                        "- Work through the `{global}` bridge declared below, e.g. `await {global}.shell.run(\"git status\")` or `await {global}.fs.read(\"src/app.ts\")`. Paths are relative to the workspace. The host checks every call: a call that fails throws an error with a `code`: `invalidArguments` (with the reasons), or `failed`, whose `data.code` says why (e.g. `notFound`)."
-                        "- The value of a cell's last expression comes back to you and stays available as `Out[\"<cell id>\"]`: a string as its text, a command's result as its output and exit code, a file or lines you read as numbered lines, an edit as the lines it left, anything else as a preview. End a cell with what you want to see; print with `console.log` only to see several things. Keep large values in variables and pass them on by name; text beyond a limit is cut in the middle."
-                        "- Put file bodies, commit messages, patches, a command's input and any text with backticks or more than a few lines in the `cell` tool's `texts`, never in a template literal: `{\"code\": \"…\", \"texts\": {\"notes\": \"…\"}}` makes `notes` a string constant before the code runs, with nothing to escape. Pass texts on by name."
-                        "- Edit files with `{global}.fs.edit` (text to replace, which must occur exactly once) or `{global}.fs.editRange` (exactly the lines of a range you read, if they did not change since), not by rewriting whole files or splicing text by hand."
-                        "- A plain search (`grep -n`, `rg -n` or `git grep -n` as one command, no pipes) also returns `matches`: the lines it found as one-line ranges, checked against their files, so `{global}.fs.editRange(found.matches[0], text)` replaces the first without copying it. A command that times out is killed and keeps what it printed."
-                        "- Run long builds, test runs and watches (`gh pr checks --watch`) as background jobs, never with `&`, `nohup` or sleep loops: `{global}.jobs.start(command)` returns at once with the job's id; `{global}.jobs.output(id)` shows its latest output, `{global}.jobs.wait(id, { timeoutMs })` waits within the cell's time, `{global}.jobs.kill(id)` stops it. When a job ends on its own you get a message with its exit code and last lines, between your steps or as a new turn. To wait longer than a cell, end the turn with `{ kind: \"waiting\", jobs: [id], note }`: the turn resumes when they end. Kill the jobs you no longer need before you finish."
-                        "- `process`, `Bun` and `require` are not globals: import what you need, e.g. `const path = await import(\"node:path\")`."
-                        "- End the turn with `await {global}.finish(result)`, with a result of the type `finish` declares. The host checks it; if it is rejected, the call throws with the reasons: fix the result and finish again."
-                    ]
-            )
+            text
+                [
+                    cells
+                    ""
+                    intent
+                    "- Work through the `{global}` bridge declared below, e.g. `await {global}.shell.run(\"git status\")` or `await {global}.fs.read(\"src/app.ts\")`. Paths are relative to the workspace. The host checks every call: a call that fails throws an error with a `code`: `invalidArguments` (with the reasons), or `failed`, whose `data.code` says why (e.g. `notFound`)."
+                    "- The value of a cell's last expression comes back to you and stays available as `Out[\"<cell id>\"]`: a string as its text, a command's result as its output and exit code, a file or lines you read as numbered lines, an edit as the lines it left, anything else as a preview. End a cell with what you want to see; print with `console.log` only to see several things. Keep large values in variables and pass them on by name; text beyond a limit is cut in the middle."
+                    texts
+                    "- Edit files with `{global}.fs.edit` (text to replace, which must occur exactly once) or `{global}.fs.editRange` (exactly the lines of a range you read, if they did not change since), not by rewriting whole files or splicing text by hand."
+                    "- A plain search (`grep -n`, `rg -n` or `git grep -n` as one command, no pipes) also returns `matches`: the lines it found as one-line ranges, checked against their files, so `{global}.fs.editRange(found.matches[0], text)` replaces the first without copying it. A command that times out is killed and keeps what it printed."
+                    jobs
+                    imports
+                    finishing
+                ]
         Examples =
             [
-                {
-                    Title = "Look around, keeping what you find in variables:"
-                    Code =
-                        withGlobal (
-                            String.concat
-                                "\n"
-                                [
-                                    "// intent: find the tests that mention retries"
-                                    "const found = await {global}.shell.run(\"git grep -n retry -- tests\")"
-                                    "found"
-                                ]
-                        )
-                }
-                {
-                    Title = "Change text in a file (changes apply in order) and check the change:"
-                    Code =
-                        withGlobal (
-                            String.concat
-                                "\n"
-                                [
-                                    "// intent: rename the helper, retry five times, and run its tests"
-                                    "await {global}.fs.edit(\"src/retry.ts\", [{ old: \"retryOld(\", new: \"retryNew(\", all: true }, { old: \"const attempts = 3\", new: \"const attempts = 5\" }])"
-                                    "const run = await {global}.shell.run(\"bun test test/retry.test.ts\")"
-                                    "run"
-                                ]
-                        )
-                }
-                {
-                    Title =
-                        "Read some lines and replace exactly them (data.code stale if they changed since they were read):"
-                    Code =
-                        withGlobal (
-                            String.concat
-                                "\n"
-                                [
-                                    "// intent: bound the retry loop"
-                                    "const loop = await {global}.fs.read(\"src/retry.ts\", { lines: [40, 52] })"
-                                    "await {global}.fs.editRange(loop, loop.text.replace(\"while (true) {\", \"for (let i = 0; i < max; i++) {\"))"
-                                ]
-                        )
-                }
-                {
-                    Title =
-                        "Write a file and commit it, their texts in `texts` (here `\"texts\": {\"notes\": \"# Notes…\", \"message\": \"Add the notes…\"}`):"
-                    Code =
-                        withGlobal (
-                            String.concat
-                                "\n"
-                                [
-                                    "// intent: add the release notes and commit them"
-                                    "await {global}.fs.write(\"docs/notes.md\", notes)"
-                                    "const commit = await {global}.shell.run(\"git add docs/notes.md && git commit -F -\", { stdin: message })"
-                                    "commit"
-                                ]
-                        )
-                }
-                {
-                    Title = "Watch CI in a background job, and end the turn waiting for it:"
-                    Code =
-                        withGlobal (
-                            String.concat
-                                "\n"
-                                [
-                                    "// intent: wait for the pull request's checks outside the turn"
-                                    "const ci = await {global}.jobs.start(\"gh pr checks --watch --fail-fast\", { name: \"CI\" })"
-                                    "await {global}.finish({ kind: \"waiting\", jobs: [ci.id], note: \"the pull request's checks\" })"
-                                ]
-                        )
-                }
-                {
-                    Title = "Finish the turn:"
-                    Code =
-                        withGlobal (
-                            String.concat
-                                "\n"
-                                [
-                                    "// intent: report what was done"
-                                    "await {global}.finish({ kind: \"done\", summary: \"Renamed retryOld to retryNew and retry five times; its tests pass.\", verify: \"bun test test/retry.test.ts\" })"
-                                ]
-                        )
-                }
+                example
+                    "Look around, keeping what you find in variables:"
+                    [
+                        "// intent: find the tests that mention retries"
+                        "const found = await {global}.shell.run(\"git grep -n retry -- tests\")"
+                        "found"
+                    ]
+                example
+                    "Change text in a file (changes apply in order) and check the change:"
+                    [
+                        "// intent: rename the helper, retry five times, and run its tests"
+                        "await {global}.fs.edit(\"src/retry.ts\", [{ old: \"retryOld(\", new: \"retryNew(\", all: true }, { old: \"const attempts = 3\", new: \"const attempts = 5\" }])"
+                        "const run = await {global}.shell.run(\"bun test test/retry.test.ts\")"
+                        "run"
+                    ]
+                example
+                    "Read some lines and replace exactly them (data.code stale if they changed since they were read):"
+                    [
+                        "// intent: bound the retry loop"
+                        "const loop = await {global}.fs.read(\"src/retry.ts\", { lines: [40, 52] })"
+                        "await {global}.fs.editRange(loop, loop.text.replace(\"while (true) {\", \"for (let i = 0; i < max; i++) {\"))"
+                    ]
+                writeAndCommit
+                watchCi
+                example
+                    "Finish the turn:"
+                    [
+                        "// intent: report what was done"
+                        "await {global}.finish({ kind: \"done\", summary: \"Renamed retryOld to retryNew and retry five times; its tests pass.\", verify: \"bun test test/retry.test.ts\" })"
+                    ]
             ]
     }
+
+/// How the model writes cells in a prompt style (spec §6.9, §6.10, §19.2; `codeact.prompt.style`).
+/// `Concise` is the pack as it was before T146a, byte for byte (golden: prompt.md).
+let promptPack (style: PromptStyle) : PromptPack =
+    match style with
+    | PromptStyle.Concise
+    | PromptStyle.KernelFirst -> concise
 
 /// The interpreter.
 let provider: InterpreterProvider =

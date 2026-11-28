@@ -1228,7 +1228,12 @@ let tests =
 
             test "a conversation keeps the surface and the tools' version its frame recorded" {
                 let sections =
-                    Instructions.sections (Tools.current ActionSurface.Hybrid) "interpreter" None []
+                    Instructions.sections
+                        Fx.Sdk.PromptStyle.KernelFirst
+                        (Tools.current ActionSurface.Hybrid)
+                        "interpreter"
+                        None
+                        []
 
                 Expect.equal
                     (Instructions.recordedTools sections)
@@ -1237,7 +1242,12 @@ let tests =
 
                 Expect.equal
                     (Instructions.recordedTools (
-                        Instructions.sections (Tools.current ActionSurface.CellsOnly) "x" None []
+                        Instructions.sections
+                            Fx.Sdk.PromptStyle.Concise
+                            (Tools.current ActionSurface.CellsOnly)
+                            "x"
+                            None
+                            []
                     ))
                     (Some(Tools.current ActionSurface.CellsOnly))
                     "cells-only"
@@ -1248,7 +1258,7 @@ let tests =
                         Version = 1
                     }
 
-                let framedV1 = Instructions.sections v1 "x" None []
+                let framedV1 = Instructions.sections Fx.Sdk.PromptStyle.Concise v1 "x" None []
 
                 Expect.equal
                     (framedV1 |> List.find (fun s -> s.Id = "tools")).Version
@@ -1276,6 +1286,66 @@ let tests =
                     "the prefix's sections"
             }
 
+            test "the instructions in each prompt style" {
+                // instructions-concise.md is the text as it was before T146a: it must not change.
+                for style in Fx.Sdk.PromptStyle.all do
+                    Golden.expect $"instructions-{style}.md" (Instructions.text style)
+
+                let concise = Instructions.text Fx.Sdk.PromptStyle.Concise
+                let kernelFirst = Instructions.text Fx.Sdk.PromptStyle.KernelFirst
+                Expect.isFalse (concise.Contains "Working in the kernel") "concise: no section"
+                Expect.stringContains kernelFirst "\n\nWorking in the kernel:\n" "kernel-first: the section, last"
+
+                // What it names of the bridge exists in every session's core bridge.
+                let paths =
+                    "finish"
+                    :: (CoreBindings.all<Support.HandsEnv>(CoreSettings.defaults "/work" Fx.Sdk.Os.Linux)
+                        |> List.map (fun b -> b.Decl.Path))
+                    |> Set.ofList
+
+                let named =
+                    System.Text.RegularExpressions.Regex(
+                        System.Text.RegularExpressions.Regex.Escape(Fx.Product.kernelGlobal + ".")
+                        + "([a-z][A-Za-z]*(?:\\.[a-z][A-Za-z]*)?)"
+                    )
+
+                let names =
+                    [ for m in named.Matches kernelFirst -> m.Groups[1].Value ] |> List.distinct
+
+                Expect.containsAll
+                    names
+                    [ "fs.read"; "fs.editRange"; "fs.edit"; "repo.grep"; "shell.run"; "finish" ]
+                    "the bindings it teaches"
+
+                for name in names do
+                    Expect.isTrue (paths.Contains name) $"{name} is a binding"
+            }
+
+            test "the prompt style is part of the frame: the same profile frames the same, another updates it" {
+                let frame (style: Fx.Sdk.PromptStyle) =
+                    Instructions.sections style (Tools.current ActionSurface.CellsOnly) $"interpreter ({style})" None []
+
+                let framed =
+                    Transcript.applyContext
+                        (EventRef.create (StreamId "context/s1") 1L)
+                        (ContextEvent.Framed(frame Fx.Sdk.PromptStyle.KernelFirst))
+                        Transcript.empty
+
+                Expect.isNone
+                    (Transcript.reconcile (frame Fx.Sdk.PromptStyle.KernelFirst) framed)
+                    "the same style: nothing to record"
+
+                match Transcript.reconcile (frame Fx.Sdk.PromptStyle.Concise) framed with
+                | Some(ContextEvent.Updated update) ->
+                    Expect.equal
+                        (update.Changed |> List.map (fun b -> b.Id))
+                        [ "instructions"; "interpreter" ]
+                        "the instructions and the interpreter's prompt"
+
+                    Expect.isEmpty update.Removed "nothing removed"
+                | other -> failtest $"{other}"
+            }
+
             test "a sandbox that confines the hands' processes is described, from its policy" {
                 let policy: Fx.Sdk.SandboxPolicy =
                     {
@@ -1290,7 +1360,12 @@ let tests =
                     }
 
                 let sections =
-                    Instructions.sections (Tools.current ActionSurface.Hybrid) "interpreter" (Some policy) []
+                    Instructions.sections
+                        Fx.Sdk.PromptStyle.KernelFirst
+                        (Tools.current ActionSurface.Hybrid)
+                        "interpreter"
+                        (Some policy)
+                        []
 
                 Expect.equal
                     (sections |> List.map (fun s -> s.Id))
@@ -1367,6 +1442,20 @@ let tests =
                 Expect.equal settings.TextOnly TextOnlyPolicy.Nudge "text only"
                 Expect.equal settings.MaxSteps 100 "steps"
                 Expect.equal settings.Model None "no model until configured"
+                Expect.equal settings.PromptStyle Fx.Sdk.PromptStyle.KernelFirst "kernel-first by default"
+
+                let concise =
+                    (Eff.run
+                        ()
+                        (CodeActSettings.ofVariants (
+                            Fx.Variants.Fakes.FakeVariants.create
+                                CodeActSlots.read
+                                [ "codeact.prompt.style", Json.String "concise" ]
+                        )))
+                        .GetAwaiter()
+                        .GetResult()
+
+                Expect.equal concise.PromptStyle Fx.Sdk.PromptStyle.Concise "concise when selected"
 
                 let ids = CodeActSlots.all |> List.map (fun s -> s.Id.Value)
                 Expect.allEqual (ids |> List.map (fun id -> id.StartsWith "codeact.")) true "namespaced"

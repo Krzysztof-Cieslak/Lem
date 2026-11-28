@@ -275,6 +275,15 @@ module CodeActSlots =
             (count 256)
             8192
 
+    /// `codeact.prompt.style`: `concise` or `kernel-first` (spec §6.10). It selects the instructions'
+    /// text and the interpreter's prompt pack; `concise` is the prompt as it was before T146a.
+    let promptStyle: Slot<PromptStyle> =
+        Slot.enum
+            "codeact.prompt.style"
+            "How much the prompt teaches working in the kernel: concise (how to write cells, with examples of single steps) or kernel-first (also why to keep results in variables and pass them on by name, and to read, search and edit through the bridge rather than the shell, with examples that carry values across cells)."
+            [ PromptStyle.Concise, "concise"; PromptStyle.KernelFirst, "kernel-first" ]
+            PromptStyle.KernelFirst
+
     /// The strategy's slots, for the host's registry.
     let all: SlotInfo list =
         [
@@ -302,6 +311,7 @@ module CodeActSlots =
             Slot.info compactionThreshold
             Slot.info compactionKeep
             Slot.info summaryTokens
+            Slot.info promptStyle
         ]
 
     /// Every slot a turn reads: the core's, the render's, content exclusions', the strategy's and its
@@ -365,6 +375,8 @@ type CodeActSettings =
         RecallRestore: int
         /// `codeact.compaction.*`.
         Compaction: CompactionSettings
+        /// `codeact.prompt.style`: the instructions' text and the interpreter's prompt pack.
+        PromptStyle: PromptStyle
     }
 
     override this.ToString() =
@@ -406,6 +418,7 @@ module CodeActSettings =
             let! compactionThreshold = Variants.get CodeActSlots.compactionThreshold
             let! compactionKeep = Variants.get CodeActSlots.compactionKeep
             let! summaryTokens = Variants.get CodeActSlots.summaryTokens
+            let! promptStyle = Variants.get CodeActSlots.promptStyle
 
             return
                 {
@@ -444,6 +457,7 @@ module CodeActSettings =
                             Keep = compactionKeep
                             SummaryTokens = summaryTokens
                         }
+                    PromptStyle = promptStyle
                 }
         }
 

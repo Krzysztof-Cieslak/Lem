@@ -125,9 +125,24 @@ type PromptExample =
 
     override this.ToString() = this.Title
 
+/// How much the prompt teaches working in the kernel (spec §6.10): the CodeAct strategy's
+/// `codeact.prompt.style`, which its instructions and the interpreter's prompt pack both follow.
+[<RequireQualifiedAccess>]
+type PromptStyle =
+    /// How to write cells and call the bridge, with examples of single steps.
+    | Concise
+    /// Also why and how to keep values in the kernel, and to read, search and edit through the bridge
+    /// rather than the shell, with examples that carry values across cells.
+    | KernelFirst
+
+    override this.ToString() =
+        match this with
+        | Concise -> "concise"
+        | KernelFirst -> "kernel-first"
+
 /// How a model is taught to write cells for an interpreter (spec §6.2 `PromptPack`): instructions
-/// and examples. The bridge's declarations come from `BindingFiles`; `PromptPack.render` puts them
-/// together (the prompt render, T126, places the text).
+/// and examples, one pack per `PromptStyle`. The bridge's declarations come from `BindingFiles`;
+/// `PromptPack.render` puts them together (the prompt render, T126, places the text).
 type PromptPack =
     {
         /// The code fence's language, e.g. `ts`.
@@ -185,7 +200,8 @@ type InterpreterProvider =
         Assets: RuntimeFile list
         /// The binding files for a surface; pure and deterministic.
         Bindings: BindingSurface -> BindingFiles
-        PromptPack: PromptPack
+        /// The prompt pack for a prompt style; pure and deterministic.
+        PromptPack: PromptStyle -> PromptPack
         Check: CheckSpec option
         Caps: InterpreterCaps
     }
@@ -238,6 +254,11 @@ module InterpreterCaps =
         }
         |> Codec.describe "What the kernel can do (spec §6.2 InterpreterCaps)."
         |> Codec.named "InterpreterCaps"
+
+[<RequireQualifiedAccess; CompilationRepresentation(CompilationRepresentationFlags.ModuleSuffix)>]
+module PromptStyle =
+    /// Every style, in the order slots list them.
+    let all: PromptStyle list = [ PromptStyle.Concise; PromptStyle.KernelFirst ]
 
 [<RequireQualifiedAccess; CompilationRepresentation(CompilationRepresentationFlags.ModuleSuffix)>]
 module PromptPack =
@@ -342,8 +363,8 @@ module InterpreterProvider =
         }
 
     /// Everything wrong with an interpreter, each issue with its path: its id, language and runtime,
-    /// its assets' names, its program's templates, its requirements, and `Bindings` failing on an
-    /// empty surface.
+    /// its assets' names, its program's templates, its requirements, `Bindings` failing on an empty
+    /// surface, and `PromptPack` failing for a style.
     let validate (provider: InterpreterProvider) : Issue list =
         [
             if not (idRegex.IsMatch provider.Id) then
@@ -398,6 +419,17 @@ module InterpreterProvider =
                             $"{Json.quote file.Name} is not a file name"
             | Error kind ->
                 Issue.at [ key "bindings" ] $"generating the binding files of an empty surface failed ({kind})"
+
+            for style in PromptStyle.all do
+                let pack =
+                    try
+                        Ok(provider.PromptPack style)
+                    with e ->
+                        Error(e.GetType().Name)
+
+                match pack with
+                | Ok _ -> ()
+                | Error kind -> Issue.at [ key "promptPack" ] $"the prompt pack of style {style} failed ({kind})"
         ]
 
 [<RequireQualifiedAccess>]

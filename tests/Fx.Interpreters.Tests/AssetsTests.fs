@@ -40,11 +40,12 @@ let provider (assets: RuntimeFile list) : InterpreterProvider =
                     Declarations = text
                 }
         PromptPack =
-            {
-                Fence = "ts"
-                Instructions = "Write cells."
-                Examples = []
-            }
+            fun _ ->
+                {
+                    Fence = "ts"
+                    Instructions = "Write cells."
+                    Examples = []
+                }
         Check = Some CheckSpec.Kernel
         Caps =
             {

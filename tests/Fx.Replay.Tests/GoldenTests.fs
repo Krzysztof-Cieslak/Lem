@@ -103,7 +103,7 @@ let tests =
                             Interpreter =
                                 fun _ ->
                                     { ScriptProc.interpreter kernelOptions with
-                                        Prompt = fun _ -> "Cells are scripts, said differently."
+                                        Prompt = fun _ _ -> "Cells are scripts, said differently."
                                     }
                         }
 

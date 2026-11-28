@@ -166,7 +166,7 @@ module Commands =
                             fun info ->
                                 {
                                     Language = info.Language
-                                    Prompt = fun _ -> ""
+                                    Prompt = fun _ _ -> ""
                                     Start =
                                         fun _ ->
                                             EffResult.error

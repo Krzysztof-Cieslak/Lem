@@ -294,7 +294,7 @@ let scriptKernelOver (wrap: Transport -> Transport) (options: KernelOptions) : I
     {
         Language = "script"
         Prompt =
-            fun surface ->
+            fun _ surface ->
                 let names = surface.Bindings |> List.map (fun b -> $"{surface.Global}.{b.Path}")
                 "Cells are scripts. Bindings: " + String.concat ", " names
         Start =
