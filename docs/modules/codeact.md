@@ -317,8 +317,9 @@ finishes again.
 Work that runs while the agent does something else, or longer than a cell (watches such as `gh pr checks
 --watch`, servers, long test suites), runs as background jobs instead of `&`, `nohup` or sleep loops: a
 cell starts one and goes on, and a turn that needs it to end ends `waiting` on it. A build or test run the
-model waits for right away is a `shell.run` with a timeout, not a job and a `jobs.wait` (the prompt says
-so: dogfooding found 19 of 19 jobs of a session waited for in the cell that started them).
+model waits for right away is a `shell.run` with a timeout, not a job and a `jobs.wait` (the kernel-first
+prompt says so; `concise` keeps its old bullet: dogfooding found 19 of 19 jobs of a session waited for in
+the cell that started them).
 
 | Binding | Does |
 |---|---|
