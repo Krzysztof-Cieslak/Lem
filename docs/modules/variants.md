@@ -257,7 +257,7 @@ lives in an extension belong to that extension.
 
 Core modules above `Fx.Variants` define their slots next to the code that reads them and list them for the
 host, which registers them with `Slots.all`: `PromptSlots.all` (`prompt.views`, `prompt.cache.breakpoints`,
-`prompt.cache.prefixTtl`, `prompt.repoMap`; [prompt.md](prompt.md)).
+`prompt.cache.prefixTtl`, `prompt.cache.historyTtl`, `prompt.repoMap`; [prompt.md](prompt.md)).
 
 ## Extensions contribute slots
 
