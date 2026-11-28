@@ -5,19 +5,21 @@ open Fx.Contracts
 open Fx.Effects
 
 /// Tokens a response used so far. Input counts every input token, cached or not; `CacheRead` and
-/// `CacheWrite` are the parts of it read from and written to the cache. Output counts every output
-/// token; `Reasoning` is the part of it spent reasoning.
+/// `CacheWrite` are the parts of it read from and written to the cache, and `CacheWriteLong` the part
+/// of `CacheWrite` written with the long lifetime (`CacheTtl.Long`, priced apart). Output counts every
+/// output token; `Reasoning` is the part of it spent reasoning.
 type Usage =
     {
         Input: int
         Output: int
         CacheRead: int
         CacheWrite: int
+        CacheWriteLong: int
         Reasoning: int
     }
 
     override this.ToString() =
-        $"usage(in {this.Input}, out {this.Output}, cache read {this.CacheRead}, cache write {this.CacheWrite}, reasoning {this.Reasoning})"
+        $"usage(in {this.Input}, out {this.Output}, cache read {this.CacheRead}, cache write {this.CacheWrite} ({this.CacheWriteLong} long), reasoning {this.Reasoning})"
 
 /// Why a response ended normally.
 [<RequireQualifiedAccess>]
@@ -247,6 +249,7 @@ module Usage =
             Output = 0
             CacheRead = 0
             CacheWrite = 0
+            CacheWriteLong = 0
             Reasoning = 0
         }
 
@@ -256,6 +259,14 @@ module Usage =
             and! output = Codec.defaultField "output" (fun u -> u.Output) 0 Codec.int
             and! cacheRead = Codec.defaultField "cacheRead" (fun u -> u.CacheRead) 0 Codec.int
             and! cacheWrite = Codec.defaultField "cacheWrite" (fun u -> u.CacheWrite) 0 Codec.int
+
+            // Written only when there is any, so usages without long writes keep their JSON.
+            and! cacheWriteLong =
+                Codec.optionalField
+                    "cacheWriteLong"
+                    (fun u -> if u.CacheWriteLong = 0 then None else Some u.CacheWriteLong)
+                    Codec.int
+
             and! reasoning = Codec.defaultField "reasoning" (fun u -> u.Reasoning) 0 Codec.int
 
             return
@@ -264,6 +275,7 @@ module Usage =
                     Output = output
                     CacheRead = cacheRead
                     CacheWrite = cacheWrite
+                    CacheWriteLong = cacheWriteLong |> Option.defaultValue 0
                     Reasoning = reasoning
                 }
         }
@@ -276,6 +288,7 @@ module Usage =
         && later.Output >= earlier.Output
         && later.CacheRead >= earlier.CacheRead
         && later.CacheWrite >= earlier.CacheWrite
+        && later.CacheWriteLong >= earlier.CacheWriteLong
         && later.Reasoning >= earlier.Reasoning
 
     /// The sum of two usages (e.g. over the calls of a turn).
@@ -285,6 +298,7 @@ module Usage =
             Output = a.Output + b.Output
             CacheRead = a.CacheRead + b.CacheRead
             CacheWrite = a.CacheWrite + b.CacheWrite
+            CacheWriteLong = a.CacheWriteLong + b.CacheWriteLong
             Reasoning = a.Reasoning + b.Reasoning
         }
 
@@ -292,10 +306,13 @@ module Usage =
     let cost (prices: Cost) (usage: Usage) : decimal =
         let perToken (price: decimal) (tokens: int) = price * decimal tokens / 1_000_000m
         let uncached = max 0 (usage.Input - usage.CacheRead - usage.CacheWrite)
+        let long = min usage.CacheWrite (max 0 usage.CacheWriteLong)
+        let write = prices.CacheWrite |> Option.defaultValue prices.Input
 
         perToken prices.Input uncached
         + perToken (prices.CacheRead |> Option.defaultValue prices.Input) usage.CacheRead
-        + perToken (prices.CacheWrite |> Option.defaultValue prices.Input) usage.CacheWrite
+        + perToken write (usage.CacheWrite - long)
+        + perToken (prices.CacheWriteLong |> Option.defaultValue write) long
         + perToken prices.Output usage.Output
 
 module StopReason =

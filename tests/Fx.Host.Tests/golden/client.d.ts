@@ -981,6 +981,8 @@ export interface Usage {
    * @default 0
    */
   cacheWrite?: number;
+  /** Integer. */
+  cacheWriteLong?: number;
   /**
    * Integer.
    *

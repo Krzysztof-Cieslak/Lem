@@ -140,6 +140,7 @@ let usage (json: Json) : Usage option =
                 Output = output
                 CacheRead = detail "input_tokens_details" "cached_tokens"
                 CacheWrite = detail "input_tokens_details" "cache_write_tokens"
+                CacheWriteLong = 0
                 Reasoning = min output (detail "output_tokens_details" "reasoning_tokens")
             }
     | _ -> None

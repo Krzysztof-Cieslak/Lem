@@ -135,6 +135,7 @@ let tests =
                         Output = 1_000_000
                         CacheRead = 1_000_000
                         CacheWrite = 500_000
+                        CacheWriteLong = 0
                         Reasoning = 0
                     }
 

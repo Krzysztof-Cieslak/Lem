@@ -286,6 +286,7 @@ export interface Cost {
   output: number;
   cacheRead?: number;
   cacheWrite?: number;
+  cacheWriteLong?: number;
 }
 
 export interface DataParams {
@@ -1171,6 +1172,8 @@ export interface Usage {
    * @default 0
    */
   cacheWrite?: number;
+  /** Integer. */
+  cacheWriteLong?: number;
   /**
    * Integer.
    *

@@ -58,13 +58,15 @@ type RawUsage =
     {
         Input: int
         CacheWrite: int
+        /// The part of `CacheWrite` with the 1-hour lifetime (`cache_creation.ephemeral_1h_input_tokens`).
+        CacheWriteLong: int
         CacheRead: int
         Output: int
         Thinking: int
     }
 
     override this.ToString() =
-        $"raw usage (in {this.Input}, cache write {this.CacheWrite}, cache read {this.CacheRead}, out {this.Output}, thinking {this.Thinking})"
+        $"raw usage (in {this.Input}, cache write {this.CacheWrite} ({this.CacheWriteLong} for 1 hour), cache read {this.CacheRead}, out {this.Output}, thinking {this.Thinking})"
 
 /// The decoder's state between events.
 type State =
@@ -89,6 +91,7 @@ let private zero: RawUsage =
     {
         Input = 0
         CacheWrite = 0
+        CacheWriteLong = 0
         CacheRead = 0
         Output = 0
         Thinking = 0
@@ -127,6 +130,10 @@ let private raw (previous: RawUsage) (usage: Json) : RawUsage =
     {
         Input = get "input_tokens" previous.Input
         CacheWrite = get "cache_creation_input_tokens" previous.CacheWrite
+        CacheWriteLong =
+            Json.tryField "cache_creation" usage
+            |> Option.bind (count "ephemeral_1h_input_tokens")
+            |> Option.defaultValue previous.CacheWriteLong
         CacheRead = get "cache_read_input_tokens" previous.CacheRead
         Output = get "output_tokens" previous.Output
         Thinking =
@@ -143,6 +150,7 @@ let usage (previous: Usage) (raw: RawUsage) : Usage =
         Output = max previous.Output raw.Output
         CacheRead = max previous.CacheRead raw.CacheRead
         CacheWrite = max previous.CacheWrite raw.CacheWrite
+        CacheWriteLong = max previous.CacheWriteLong (min raw.CacheWriteLong raw.CacheWrite)
         Reasoning = max previous.Reasoning (min raw.Thinking raw.Output)
     }
 

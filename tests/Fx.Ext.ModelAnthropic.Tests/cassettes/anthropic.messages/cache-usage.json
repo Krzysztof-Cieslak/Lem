@@ -204,6 +204,7 @@
         "output": 15,
         "cacheRead": 2400,
         "cacheWrite": 1800,
+        "cacheWriteLong": 1200,
         "reasoning": 0
       }
     }

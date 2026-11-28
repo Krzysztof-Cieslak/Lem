@@ -107,6 +107,7 @@ let tests =
                         Output = 89
                         CacheRead = 2048
                         CacheWrite = 0
+                        CacheWriteLong = 0
                         Reasoning = 0
                     }
                     "usage: cache reads are input"
@@ -204,7 +205,7 @@ let tests =
                                 """{"type":"message_start","message":{"id":"msg_1","model":"m","content":[]}}"""
                                 yield! text 0 "x"
                                 "message_delta",
-                                """{"type":"message_delta","delta":{},"usage":{"input_tokens":100,"cache_creation_input_tokens":20,"cache_read_input_tokens":30,"output_tokens":40,"output_tokens_details":{"thinking_tokens":25}}}"""
+                                """{"type":"message_delta","delta":{},"usage":{"input_tokens":100,"cache_creation_input_tokens":20,"cache_read_input_tokens":30,"cache_creation":{"ephemeral_5m_input_tokens":5,"ephemeral_1h_input_tokens":15},"output_tokens":40,"output_tokens_details":{"thinking_tokens":25}}}"""
                                 "message_delta",
                                 """{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":90,"output_tokens":45}}"""
                                 "message_stop", """{"type":"message_stop"}"""
@@ -227,6 +228,7 @@ let tests =
                             Output = 40
                             CacheRead = 30
                             CacheWrite = 20
+                            CacheWriteLong = 15
                             Reasoning = 25
                         }
                         {
@@ -234,6 +236,7 @@ let tests =
                             Output = 45
                             CacheRead = 30
                             CacheWrite = 20
+                            CacheWriteLong = 15
                             Reasoning = 25
                         }
                     ]
