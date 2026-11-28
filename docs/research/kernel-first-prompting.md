@@ -132,6 +132,55 @@ cell. Strong and weaker models alike default to it.
   - aggressive wording ("CRITICAL: you MUST …") now makes models over-apply a rule, and plain wording
     is enough.
 
+### 2.4 fx dogfooding after T139–T143: three sessions, 679 cells (Claude Opus 5.5)
+
+The baseline §5 asks for, measured with `bun scripts/cells.ts` on the sessions of November 28: `01M8GNE0`
+ran on a binary with T139–T143, `01M8HA4A` and `01M8HWBR` on one that also had T201a–c (blobs, handles,
+history, pins). The work was the same kind as in §2.1: fx's own tasks, in lane worktrees.
+
+| | Before (§2.1, 8 sessions) | `01M8GNE0` | `01M8HA4A` | `01M8HWBR` |
+|---|---:|---:|---:|---:|
+| Cells | 1,051 | 310 | 277 | 92 |
+| Run, read or both, then print | 57% | 60% | 48% | 63% |
+| Cells printing with `console.log` | 81% | 8% | 21% | 4% |
+| Cells calling an earlier helper | 52% | 0% | 13% | 0% |
+| Cells using earlier data | 19% | 9% | 42% | 10% |
+| Cells retyping receipt text | 8% | 9% | 9% | 7% |
+| Cells editing with `fs.edit`/`editRange` (failed) | 0 | 29% (3) | 23% (0) | 25% (0) |
+| Cells reading lines with `fs.read` | 0% | 13% | 5% | 7% |
+| Cells using `.matches` / `repo.grep` (counts) | 0 / 0 | 13 / 0 | 8 / 0 | 0 / 0 |
+| Shell commands | 452 | 256 | 224 | 83 |
+| … reading files (`sed -n`, `cat`, `head`, `tail` first in a pipeline) | 14% | 21% | 17% | 30% |
+| … searching (`grep`, `rg`, `git grep`) | 37% | 51% | 39% | 48% |
+| … piped or compound | 88% | 91% | 90% | 92% |
+| Jobs started / waited for in the same cell | – | 19 / 19 | 20 / 6 | 4 / 3 |
+
+- **What the fixes removed stays removed:** printing values again, helpers that work around the bridge,
+  big literals, edits in memory. Edits go through `fs.edit` and rarely fail.
+- **What did not move:** half the cells still run one command and print it. Commands are long compound
+  lines (`grep -n … | head -30; sed -n 1150,1185p f; echo ----; …`) that read and search several
+  things at once; their output gives no ranges for `editRange`, no `matches`, and nothing the edit guard
+  (T204b) counts as seen. `fs.edit` then copies its `old` text out of that output, so retyped text stays
+  at 7–9% of cells. `repo.grep` (T202) appeared after these sessions and no prompt mentions it yet.
+- **Paths, not data:** the workspace is the main checkout, the work happens in `.lane/trees/<lane>`, so
+  nearly every cell builds paths from a variable (`W` in 100 to 150 cells per session, `W2`, `W3`) and
+  passes `{ cwd: W }`. Most of `01M8HA4A`'s "earlier data" is such paths read from a command
+  (`W2 = (await …("git worktree list")).stdout…`); the script counts names built only from literals and
+  constants as constants.
+- **Jobs used as a slow `shell.run`:** a build started as a job and waited for in the same cell, its end
+  then repeated as a notice between steps with its last lines (20 notices in `01M8HA4A`).
+- **Cost:** cache reads are 93–96% of input, but the calls that wrote 20,000 tokens or more to the cache
+  cost 34–46% of each session ($18.78 of $41.05 in `01M8GNE0`; the same 46% before T139). All but the
+  ones after a collapse came after more than five minutes without a call: at a turn's start after a
+  person's pause (8 to 115 minutes), or within a turn after a cell waited 5 to 10 minutes for a build.
+  Every breakpoint but the prefix's had the 5-minute lifetime, so each rewrote the whole history (up to
+  500,000 tokens, about $2.40).
+
+What follows from it: the 1-hour lifetime for the history's breakpoints (T144), no notice for a job a
+cell saw end and guidance on what jobs are for (T145), this document's §4.1, §4.2 and §4.4 with
+concrete targets (`fs.read` with `lines`, `repo.grep`, `editRange`: T146a) and §4.3 (T146b), and a
+working directory for cells (T147).
+
 ## 3. Options
 
 | Lever | What changes | Strength | Cost and risk |
