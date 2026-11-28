@@ -140,6 +140,11 @@ let private texts =
 let private jobs =
     "- Run long builds, test runs and watches (`gh pr checks --watch`) as background jobs, never with `&`, `nohup` or sleep loops: `{global}.jobs.start(command)` returns at once with the job's id; `{global}.jobs.output(id)` shows its latest output, `{global}.jobs.wait(id, { timeoutMs })` waits within the cell's time, `{global}.jobs.kill(id)` stops it. When a job ends on its own you get a message with its exit code and last lines, between your steps or as a new turn. To wait longer than a cell, end the turn with `{ kind: \"waiting\", jobs: [id], note }`: the turn resumes when they end. Kill the jobs you no longer need before you finish."
 
+/// Jobs in the kernel-first pack (T145): a build or test waited for right away is a `shell.run`; jobs are
+/// for work that runs while the model does something else, or longer than a cell.
+let private jobsKernelFirst =
+    "- Run a build or test you wait for right away with `{global}.shell.run` and a `timeoutMs`. Background jobs are for work that runs while you do something else, or longer than a cell (watches such as `gh pr checks --watch`, servers), never `&`, `nohup` or sleep loops: `{global}.jobs.start(command)` returns at once with the job's id; `{global}.jobs.output(id)` shows its latest output, `{global}.jobs.wait(id, { timeoutMs })` waits within the cell's time, `{global}.jobs.kill(id)` stops it. A job that ends before a call of yours saw it end sends you a message with its exit code and last lines, between your steps or as a new turn. To wait longer than a cell, end the turn with `{ kind: \"waiting\", jobs: [id], note }`: the turn resumes when they end. Kill the jobs you no longer need before you finish."
+
 let private imports =
     "- `process`, `Bun` and `require` are not globals: import what you need, e.g. `const path = await import(\"node:path\")`."
 
@@ -237,7 +242,7 @@ let private kernelFirst: PromptPack =
                     texts
                     "- What `{global}.fs.read(path, { lines: [first, last] })` returns, each match of `{global}.repo.grep` and each of an edit's `ranges` is a range: `{global}.fs.editRange(range, text)` replaces exactly its lines if they did not change since (else `data.code` is `stale`). `{global}.fs.edit(path, { old, new, all? })` replaces text that occurs exactly once (every occurrence with `all`)."
                     "- `{global}.shell.run(command)` runs one command line and returns its exit code, `stdout` and `stderr`; a command that times out is killed and keeps what it printed. Find the lines you need in its output in TypeScript (`run.stdout.split(\"\\n\").filter(…)`), not with pipes."
-                    jobs
+                    jobsKernelFirst
                     imports
                     finishing
                 ]
