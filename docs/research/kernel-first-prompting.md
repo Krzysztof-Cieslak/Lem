@@ -1,8 +1,9 @@
 # Research: prompting models to work in the kernel
 
-Status: **partly adopted.** §4.1, §4.2 and §4.4 are adopted by T146a (spec §6.10, [codeact.md](../modules/codeact.md)
-"Prompt style", [interpreters.md](../modules/interpreters.md)), with the changes noted there; §4.3 is T146b's.
-The rest is research (November 2026).
+Status: **adopted in part.** §4.1, §4.2 and §4.4 are adopted by T146a (spec §6.10, [codeact.md](../modules/codeact.md)
+"Prompt style", [interpreters.md](../modules/interpreters.md)), §4.3 by T146b (spec §6.6,
+[codeact.md](../modules/codeact.md#the-retyped-text-hint-t146b)), with the changes noted there. The rest is
+research (November 2026).
 Spec: §6.5 (kernels), §6.6 (values and references), §6.9 (action surfaces), §6.10 (example cells),
 §15 (variants and evaluation). Tasks it touches: T139–T143, T203a, T204a (landed), T201 (values &
 references), T217 (eval harness), T218 (default action surface). Builds on
@@ -281,6 +282,20 @@ cells (T140 bound their `texts` the same way).
 
 ### 4.3 Receipt hint: text retyped from an earlier receipt
 
+**Adopted by T146b** (spec §6.6, [codeact.md](../modules/codeact.md#the-retyped-text-hint-t146b)), with
+these choices:
+- **Wording**: `[Hint: this cell retyped about 670 characters that Out["t1-s1-1"] already holds; use that
+  value by name (or the variable that held it) instead of copying its text.]`; text a name no longer reaches
+  (printed output, a direct tool's result, a value of a kernel since restarted) is "an earlier result", and
+  the hint asks to get such text in a cell and keep it in a variable.
+- **Threshold**: retyped characters in total, counting only runs of at least 100 characters (ids, paths and
+  command lines run again do not add up to a hint).
+- **Matching**: hashed windows (Rabin-Karp) of half that length, every quarter window, looked up while the
+  receipts are scanned once, runs extended to where the text stops agreeing: linear, bounded by the cell's
+  first 262,144 characters and the newest 4,194,304 characters of receipts.
+- **Retyping into `texts` counts** (open question 3): copying old text into `texts` still goes through the
+  context.
+
 When a cell's code, or one of its `texts`, contains a verbatim run of at least `N` characters (200 by
 default) that an earlier receipt in the visible history showed, the cell's receipt ends with one line:
 
@@ -338,7 +353,7 @@ the others. It selects whether §4.1's section and bullet are rendered.
    examples. Rewrite the goldens: the prompt pack's `prompt.md`, frame renders, and a deliberate
    re-record of `session-v1.jsonl`. (Done in T146a, with `kernel-first` as the default and the
    examples per style: `prompt.md` stays the `concise` pack, `prompt-kernel-first.md` is new.)
-2. **The retyped-text hint** (§4.3), with its slot. Tests:
+2. **The retyped-text hint** (§4.3), with its slot (done: T146b). Tests:
    - the window matching, as pure unit tests;
    - a turn test where a cell retypes a receipt's text;
    - a hybrid `read` as the source;
