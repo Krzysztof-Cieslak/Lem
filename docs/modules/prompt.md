@@ -313,7 +313,9 @@ reads them: `Fx.Variants` cannot reference this project, so the host registers `
    `ILlm`.
 4. Append `Replied` with the reply's parts and `Shown = rendered.Prompt.Suffix`.
 5. Append a receipt (`Returned`) for every call, bounded when it is made; answer every call before the next
-   call.
+   call. Notes about the action belong in its receipt, decided when it is made from the log and the action
+   alone (CodeAct's retyped-text hint compares a cell with the receipts the step's render showed,
+   [codeact.md](codeact.md#the-retyped-text-hint-t146b)), never added later.
 
 ## Native AOT
 

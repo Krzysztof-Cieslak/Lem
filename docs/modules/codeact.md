@@ -386,7 +386,8 @@ Stable and bounded when made (`codeact.receipt.maxChars`), recorded through `Con
 
 - **Cells**: what the cell printed, the value it ended with or its error (syntax, type, runtime,
   timeout, cancellation), the names it declared, whether its `finish` was accepted, a note when the
-  kernel was new, and a reminder when the `// intent:` line is missing. A cell that stopped early (an
+  kernel was new, a reminder when the `// intent:` line is missing, and a last line when the cell
+  retyped what earlier receipts showed (the retyped-text hint, below). A cell that stopped early (an
   error, a timeout, a cancellation) lists the names it declared but never assigned apart (the kernel's
   `unassigned`): `Declared: tk, tl` and `Not assigned (the cell stopped first): c1`, so the model does
   not read an `undefined` name as a value next time. A timed-out or cancelled cell names each host call
@@ -445,6 +446,46 @@ Stable and bounded when made (`codeact.receipt.maxChars`), recorded through `Con
 - **Refused host calls** (grants, below): `Refused: <why>` for a direct tool; in a cell, the error the
   kernel throws with code `denied` and the same reason, which the cell's receipt shows unless the cell
   catches it.
+
+### The retyped-text hint (T146b)
+
+A cell whose code and `texts` retype text that earlier receipts showed (copying `old` text for `fs.edit`
+out of printed output, pasting a command's output back into a string) ends its receipt with one line
+(`Retyped`, research [kernel-first-prompting.md](../research/kernel-first-prompting.md) §4.3), after the
+edit guard's pieces:
+
+```
+[Hint: this cell retyped about 670 characters that Out["t1-s1-1"] already holds; use that value by name (or the variable that held it) instead of copying its text.]
+```
+
+- **When**: the retyped characters reach `codeact.hints.retypedChars` (200; 0 turns the hint off). Only
+  runs of at least 100 characters count (`Retyped.MinRun`, or the threshold if it is lower): ids, paths
+  and command lines run again are short; copied blocks are long.
+- **Against what**: the receipts the step's prompt showed (`Retyped.shown` over the transcript the step
+  rendered: what a collapse hid does not count, excluded files are withheld first, receipts of the cell's
+  own step are not earlier), as the model read them: a file piece's lines without their numbers, `\r\n`
+  as `\n`. Every cell action gets it, on both surfaces; a cell run again after a crash too (against the
+  receipts before its step).
+- **Naming**: in a cell's receipt, the text from its value's label on (`Value of Out["t1-s2-1"] …`, then
+  the value's file or edit pieces, or a handle's preview) is that value; only a label naming a cell of
+  the receipt's own turn and step counts, so printed text that looks like one names nothing. A value is
+  named while the kernel holds it: a receipt with a new kernel (`Restarted`, or its note) keeps only the
+  values its note says came back, and so does the hint of a cell that itself ran in a new kernel. Text
+  from elsewhere (what a cell printed, a direct tool's result, a value since lost) is "an earlier result".
+  A probe matches the newest receipt whose value holds it by name before any other; the hint lists at most
+  three names, the most retyped first (`and n more`), and adds "an earlier result" when some text came from
+  elsewhere.
+- **Matching** is language-neutral: the code is probed whole, with the escapes most languages share decoded
+  (`\n`, `\t`, `\r`, `\"`, `\'`, `` \` ``, `\\`, `\$`, `\/`), and each text as it is. Probes are windows of
+  half the shortest run (at most 64 characters) every quarter window, hashed (Rabin-Karp) and looked up
+  while each receipt's text is scanned once; probes with the same text share one lookup; matched windows
+  that overlap make runs, whose ends are extended while the text agrees. The work is linear: the cell's
+  first 262,144 characters (`Retyped.MaxProbedChars`, its code first) against the newest 4,194,304 characters
+  of receipts (`Retyped.MaxShownChars`).
+- **Recorded, never re-rendered**: the line is a `Piece.Text` of the receipt, computed from the log and the
+  cell's input alone (no clock, no I/O), so replay gives the same receipt. It never quotes the text (only
+  counts and `Out["…"]` names of cell ids), never blocks or fails the cell, and is not part of the loop
+  guard's fingerprint.
 
 ## Policies (spec §4.5)
 
@@ -842,6 +883,7 @@ recorded and replayable (spec §15): `agent.actionSurface`, `model.role.main`, t
 | `codeact.grants.mode`, `.allowCommands`, `.askCommands`, `.protectedPaths`, `.timeoutMs` | see Grants |
 | `codeact.compaction.mode`, `.threshold`, `.keep`, `.summaryTokens` | `auto`, 80 (percent of the window), 30 (percent), 8192 |
 | `codeact.prompt.style` | `kernel-first` (or `concise`: the prompt before T146a; above, "Prompt style") |
+| `codeact.hints.retypedChars` (the retyped-text hint; 0: off) | 200 |
 
 Defaults are provisional until evals decide (spec §1, principle 7).
 
@@ -889,6 +931,12 @@ Defaults are provisional until evals decide (spec §1, principle 7).
   `history.compact` with a focus, also in the turn's last cell; the window filled during a reply; a failed
   summary; modes `off` and `overflow`; each replays into the requests sent.
 - **Steering**: a steer after every result of a step's reply, a queued prompt in a turn of its own.
+- **The retyped-text hint** (`RetypedTests`): the detector alone (exact counts through escapes and
+  line endings, texts, the threshold, short runs, 0 off, several values named the most retyped first and
+  at most three, printed output, a direct tool's file piece, a file value, values lost or restored with a
+  new kernel, a label of another cell, the cell's own step, excluded files and quotes, bounded work on a
+  million characters); turns where cells retype a value by code and by texts (the receipt's last line, the
+  next request shows it, replayed) and with the slot at 0.
 - **Background jobs** (`JobTests`): a job's output read from offsets without cutting a character, its
   tail by default and its last megabyte kept; a cell that starts a job, waits for it and reads its
   output (both ends journaled, the receipt naming the job, the notice delivered at a step boundary); a
@@ -920,7 +968,8 @@ kernel, an in-memory workspace and a scripted model; the receipts, the context l
 into the requests), `codeact-compaction` (a summary prepared beside a cell and one a cell asked for: the
 summary requests as the calls before them plus the instruction, the collapses, the logs replayed into the
 calls), `codeact-recovery` (two restarts mid-cell, the decision, a rerun, `recall`; the
-card, the journal, the receipts, the session's events), and `codeact-shell-syntax`, `codeact-grant-needs`
+card, the journal, the receipts, the session's events), `codeact-retyped-hint` (what receipts showed and
+the hints for cells retyping it), and `codeact-shell-syntax`, `codeact-grant-needs`
 and `codeact-grant-guard` (the parsers, host calls as grants, the guard over the grants service on the
 fake clock, auto approvals and their decision), on all eight targets.
 
