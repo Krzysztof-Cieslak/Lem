@@ -31,6 +31,71 @@ type ContextAsks() =
 
     override _.ToString() = "context asks"
 
+/// The edit guard of a session (spec §6.8, T204b): what the model has seen of which file versions, as of
+/// the prompt of the step running (`Observe`), and the edits its actions made since, which carry it to
+/// the versions they left. What the guard said and what the edits changed go into the action's receipt
+/// (`Take`): the warnings as text, the edits as `Piece.Edit`, so the next render's `SeenRanges` carries
+/// them too, from the log.
+[<Sealed>]
+type SeenLines() =
+    let gate = obj ()
+    let mutable seen = SeenRanges.empty
+    let pending = ResizeArray<Piece>()
+
+    /// What the prompt a step sent showed.
+    member _.Observe(shown: SeenRanges) = lock gate (fun () -> seen <- shown)
+
+    /// The lines of `touched` never seen in this version of the file.
+    member _.Unseen (path: string) (digest: string) (touched: (int * int) list) : (int * int) list =
+        lock gate (fun () ->
+            touched
+            |> List.collect (fun (first, last) -> SeenRanges.unseen path digest (LineRange.create first last) seen)
+            |> LineRange.normalize
+            |> List.map (fun r -> r.First, r.Last))
+
+    /// What the guard warned of.
+    member _.Warn(message: string) =
+        lock gate (fun () -> pending.Add(Piece.Text message))
+
+    /// An edit made: carried at once (the same action may edit again), and recorded with the receipt.
+    member _.Changed(change: EditMade) =
+        let edit: FileEdit =
+            {
+                Path = Paths.normalize change.Path
+                From = change.From
+                To = change.To
+                Hunks =
+                    change.Hunks
+                    |> List.map (fun (line, removed, added) ->
+                        {
+                            Line = line
+                            Removed = removed
+                            Added = added
+                        })
+            }
+
+        lock gate (fun () ->
+            seen <- SeenRanges.carry edit seen
+            pending.Add(Piece.Edit edit))
+
+    /// What the guard said and the edits made since the last time, in order, which are then forgotten.
+    member _.Take() : Piece list =
+        lock gate (fun () ->
+            let taken = List.ofSeq pending
+            pending.Clear()
+            taken)
+
+    /// The hooks of `fs.edit` and `fs.editRange`: refuse (`require`) or warn.
+    member this.Guard(require: bool) : EditGuard =
+        {
+            Require = require
+            Unseen = this.Unseen
+            Warn = this.Warn
+            Changed = this.Changed
+        }
+
+    override _.ToString() = "seen lines"
+
 /// A pin as `context.pins` lists it.
 type PinInfo =
     {

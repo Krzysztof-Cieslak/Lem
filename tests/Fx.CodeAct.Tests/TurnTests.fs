@@ -281,6 +281,92 @@ let tests =
             }
 
             testTask
+                "the edit guard: an edit of lines never shown is refused (require) or warned of (warn); edits carry what was seen" {
+                let edit (old: string) (replacement: string) =
+                    Say.tool
+                        "edit"
+                        [
+                            "path", Json.String "greeting.txt"
+                            "old", Json.String old
+                            "new", Json.String replacement
+                        ]
+
+                do!
+                    within
+                        "guard-require"
+                        [
+                            "agent.actionSurface", Json.String "hybrid"
+                            "edit.guard", Json.String "require"
+                        ]
+                        (fun f ->
+                            task {
+                                f.Write("greeting.txt", "hello\nbye\n")
+
+                                f.Model.AddAll
+                                    [
+                                        edit "bye" "goodbye"
+                                        Say.tool "read" [ "path", Json.String "greeting.txt" ]
+                                        edit "bye" "goodbye"
+                                        // Line 1 of the new version: seen through the edit.
+                                        edit "hello" "hi"
+                                        Say.finish "Edited"
+                                    ]
+
+                                do! kickoff f "Edit the greeting"
+                                let! _ = ended f "s1" 1
+
+                                Expect.equal (f.Read "greeting.txt") "hi\ngoodbye\n" "edited once read"
+
+                                match receipts f "s1" with
+                                | refused :: _ :: first :: second :: _ ->
+                                    Expect.isTrue refused.IsError "refused"
+
+                                    Expect.stringContains
+                                        (text refused)
+                                        "Line 2 of greeting.txt not shown in this version"
+                                        "why"
+
+                                    Expect.isFalse first.IsError "seen"
+                                    Expect.isFalse second.IsError "carried through the edit"
+
+                                    Expect.isTrue
+                                        (first.Pieces |> List.exists (fun p -> p.IsEdit))
+                                        "the receipt carries the edit"
+                                | other -> failtest $"{other}"
+                            })
+                        ()
+
+                do!
+                    within
+                        "guard-warn"
+                        [
+                            "agent.actionSurface", Json.String "hybrid"
+                            "edit.guard", Json.String "warn"
+                        ]
+                        (fun f ->
+                            task {
+                                f.Write("greeting.txt", "hello\nbye\n")
+                                f.Model.AddAll [ edit "bye" "goodbye"; Say.finish "Edited" ]
+                                do! kickoff f "Edit the greeting"
+                                let! _ = ended f "s1" 1
+
+                                Expect.equal (f.Read "greeting.txt") "hello\ngoodbye\n" "edited"
+
+                                match receipts f "s1" with
+                                | warned :: _ ->
+                                    Expect.isFalse warned.IsError "not an error"
+
+                                    Expect.stringContains
+                                        (text warned)
+                                        "Edit guard: Line 2 of greeting.txt had not been shown"
+                                        "the warning"
+                                | other -> failtest $"{other}"
+                            })
+                        ()
+            }
+
+
+            testTask
                 "a search's matches are ranges a cell edits; bash and cells say how; a command cut at its timeout keeps its output" {
                 if OperatingSystem.IsWindows() then
                     skiptest "grep: Windows has no grep (the bindings' tests cover searches and timeouts there)"

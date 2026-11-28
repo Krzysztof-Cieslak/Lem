@@ -328,6 +328,8 @@ type CodeActSettings =
     {
         /// `agent.actionSurface`; a conversation keeps the surface its frame recorded.
         Surface: ActionSurface
+        /// `edit.guard`: whether `fs.edit` checks the lines it changes were seen (spec §6.8).
+        EditGuard: Fx.Variants.EditGuard
         /// `model.role.main`.
         Model: string option
         Prompt: PromptSettings
@@ -374,6 +376,7 @@ module CodeActSettings =
     let read<'R when 'R :> IVariants> : Eff<'R, CodeActSettings> =
         eff {
             let! surface = Variants.get Slots.actionSurface
+            let! editGuard = Variants.get Slots.editGuard
             let! model = Variants.get (Slots.modelRole "main")
             let! prompt = PromptSettings.read
             let! exclusions = ContentExclusions.read
@@ -407,6 +410,7 @@ module CodeActSettings =
             return
                 {
                     Surface = surface
+                    EditGuard = editGuard
                     Model = model
                     Prompt = prompt
                     Exclusions = exclusions
