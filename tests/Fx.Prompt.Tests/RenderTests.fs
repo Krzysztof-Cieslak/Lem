@@ -69,7 +69,7 @@ let tests =
                     ]
                     "sections"
 
-                Expect.equal (List.last request.System) (Part.CacheBreakpoint CacheTtl.Short) "the prefix's breakpoint"
+                Expect.equal (List.last request.System) (Part.CacheBreakpoint CacheTtl.Long) "the prefix's breakpoint"
             }
 
             test "tool calls get their results; receipts show files and count as seen" {
@@ -156,6 +156,7 @@ let tests =
                                 {
                                     Breakpoints = Breakpoints.Prefix
                                     PrefixTtl = CacheTtl.Long
+                                    HistoryTtl = CacheTtl.Short
                                 }
                         }
                         template
@@ -176,6 +177,72 @@ let tests =
                         (render sim)
 
                 Expect.equal (breakpoints off) 0 "none"
+            }
+
+            test "lifetimes: long by default where the model offers it, never long after short (T144)" {
+                let sim =
+                    oneTurn cfg
+                    |> steer "more"
+                    |> call [ toolCall "c2" "x" ]
+                    |> returns "c2" [ Piece.Text "ok" ]
+
+                let rendered = render sim
+
+                let ttls (request: ChatRequest) : CacheTtl list =
+                    (request.System @ (request.Messages |> List.collect _.Parts))
+                    |> List.choose (fun p ->
+                        match p with
+                        | Part.CacheBreakpoint ttl -> Some ttl
+                        | _ -> None)
+
+                let requestWith (prefix: CacheTtl) (history: CacheTtl) (caching: CachingCaps) (tools: CacheTtl option) =
+                    Render.request
+                        { sim.Config with
+                            Caching = caching
+                            Cache =
+                                { sim.Config.Cache with
+                                    PrefixTtl = prefix
+                                    HistoryTtl = history
+                                }
+                        }
+                        { template with
+                            Cache = { template.Cache with Tools = tools }
+                        }
+                        rendered
+
+                let long, short = CacheTtl.Long, CacheTtl.Short
+
+                let noLong =
+                    { breakpointCaching with
+                        LongTtl = false
+                    }
+
+                Expect.equal (ttls (request sim)) [ long; long; long; long ] "the defaults: every breakpoint long"
+
+                Expect.equal
+                    (ttls (requestWith long short breakpointCaching None))
+                    [ long; short; short; short ]
+                    "a short history"
+
+                Expect.equal
+                    (ttls (requestWith long long noLong None))
+                    [ short; short; short; short ]
+                    "a model without long lifetimes"
+
+                Expect.equal
+                    (ttls (requestWith short long breakpointCaching None))
+                    [ short; short; short; short ]
+                    "the history is never longer than the prefix before it"
+
+                Expect.equal
+                    (ttls (requestWith long long breakpointCaching (Some short)))
+                    [ short; short; short ]
+                    "nor longer than the tools' breakpoint"
+
+                Expect.equal
+                    (ttls (requestWith long long breakpointCaching (Some long)))
+                    [ long; long; long ]
+                    "after a long tools' breakpoint"
             }
 
             test "the previous request's end is where this request has a breakpoint" {

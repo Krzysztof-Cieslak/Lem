@@ -28,13 +28,16 @@ type Breakpoints =
 type CachePolicy =
     {
         Breakpoints: Breakpoints
-        /// The lifetime of the prefix's breakpoint (later ones are short: a long lifetime may not follow a
-        /// short one).
+        /// The lifetime of the prefix's breakpoint.
         PrefixTtl: CacheTtl
+        /// The lifetime of the history's breakpoints (the end of the request and earlier ends): long
+        /// keeps the cache across pauses (a person between turns, a build waited on). Never longer than
+        /// a breakpoint before them: a long lifetime may not follow a short one.
+        HistoryTtl: CacheTtl
     }
 
     override this.ToString() =
-        $"cache({this.Breakpoints}, prefix {this.PrefixTtl})"
+        $"cache({this.Breakpoints}, prefix {this.PrefixTtl}, history {this.HistoryTtl})"
 
 /// What a render needs besides the transcript and what is live.
 type RenderConfig =
@@ -435,7 +438,11 @@ module Render =
             else
                 0
 
-        let prefixTtl = if caps.LongTtl then cfg.Cache.PrefixTtl else CacheTtl.Short
+        // Lifetimes may only shorten along the request (tools, system, messages): a long one may not
+        // follow a short one.
+        let longAllowed = caps.LongTtl && template.Cache.Tools <> Some CacheTtl.Short
+
+        let prefixTtl = if longAllowed then cfg.Cache.PrefixTtl else CacheTtl.Short
 
         let finalMark =
             match List.tryLast messages with
@@ -460,14 +467,21 @@ module Render =
             |> List.distinct
             |> List.truncate (max 0 budget)
 
+        let prefixMarked = candidates |> List.contains None
+
         let system =
-            if candidates |> List.contains None then
+            if prefixMarked then
                 system @ [ Part.CacheBreakpoint prefixTtl ]
             else
                 system
 
-        let marks =
-            candidates |> List.choose (Option.map (fun mark -> mark, CacheTtl.Short))
+        let historyTtl =
+            if longAllowed && not (prefixMarked && prefixTtl = CacheTtl.Short) then
+                cfg.Cache.HistoryTtl
+            else
+                CacheTtl.Short
+
+        let marks = candidates |> List.choose (Option.map (fun mark -> mark, historyTtl))
 
         let key =
             if caps.Key && policy <> Breakpoints.Off then

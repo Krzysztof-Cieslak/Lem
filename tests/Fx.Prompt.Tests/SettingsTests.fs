@@ -42,6 +42,9 @@ let tests =
                 Expect.equal (read []) PromptSettings.defaults "defaults"
                 Expect.equal PromptSettings.defaults.Views [ "pins"; "status" ] "views"
                 Expect.equal PromptSettings.defaults.Cache.Breakpoints Breakpoints.Rolling "rolling"
+                // T144: a pause of more than five minutes must not write the whole history again.
+                Expect.equal PromptSettings.defaults.Cache.PrefixTtl CacheTtl.Long "a long prefix"
+                Expect.equal PromptSettings.defaults.Cache.HistoryTtl CacheTtl.Long "a long history"
             }
 
             test "selections" {
@@ -50,13 +53,15 @@ let tests =
                         [
                             "prompt.views", Json.Array [ Json.String "time"; Json.String "pins" ]
                             "prompt.cache.breakpoints", Json.String "prefix"
-                            "prompt.cache.prefixTtl", Json.String "long"
+                            "prompt.cache.prefixTtl", Json.String "short"
+                            "prompt.cache.historyTtl", Json.String "short"
                             "prompt.repoMap", Json.Bool true
                         ]
 
                 Expect.equal settings.Views [ "time"; "pins" ] "views"
                 Expect.equal settings.Cache.Breakpoints Breakpoints.Prefix "breakpoints"
-                Expect.equal settings.Cache.PrefixTtl CacheTtl.Long "ttl"
+                Expect.equal settings.Cache.PrefixTtl CacheTtl.Short "the prefix's lifetime"
+                Expect.equal settings.Cache.HistoryTtl CacheTtl.Short "the history's lifetime"
                 Expect.isTrue settings.RepoMap "repo map"
 
                 let cfg =

@@ -43,7 +43,15 @@ module PromptSlots =
             "prompt.cache.prefixTtl"
             "How long the cached prefix should live where the model offers a choice: short (minutes) or long (about an hour)."
             [ CacheTtl.Short, "short"; CacheTtl.Long, "long" ]
-            CacheTtl.Short
+            CacheTtl.Long
+
+    /// `prompt.cache.historyTtl`: `short` or `long` (T144).
+    let historyTtl: Slot<CacheTtl> =
+        Slot.enum
+            "prompt.cache.historyTtl"
+            "How long the cached history should live where the model offers a choice: short (minutes) or long (about an hour, so pauses between calls do not write it again; never longer than the prefix's)."
+            [ CacheTtl.Short, "short"; CacheTtl.Long, "long" ]
+            CacheTtl.Long
 
     /// `prompt.repoMap`: whether the prefix has a repo map (spec §6.7).
     let repoMap: Slot<bool> =
@@ -56,6 +64,7 @@ module PromptSlots =
             Slot.info views
             Slot.info breakpoints
             Slot.info prefixTtl
+            Slot.info historyTtl
             Slot.info repoMap
         ]
 
@@ -83,6 +92,7 @@ module PromptSettings =
                 {
                     Breakpoints = PromptSlots.breakpoints.Default
                     PrefixTtl = PromptSlots.prefixTtl.Default
+                    HistoryTtl = PromptSlots.historyTtl.Default
                 }
             RepoMap = PromptSlots.repoMap.Default
             Limits = Slots.previewLimits.Default
@@ -94,6 +104,7 @@ module PromptSettings =
             let! views = Variants.get PromptSlots.views
             let! breakpoints = Variants.get PromptSlots.breakpoints
             let! prefixTtl = Variants.get PromptSlots.prefixTtl
+            let! historyTtl = Variants.get PromptSlots.historyTtl
             let! repoMap = Variants.get PromptSlots.repoMap
             let! limits = Variants.get Slots.previewLimits
 
@@ -104,6 +115,7 @@ module PromptSettings =
                         {
                             Breakpoints = breakpoints
                             PrefixTtl = prefixTtl
+                            HistoryTtl = historyTtl
                         }
                     RepoMap = repoMap
                     Limits = limits
