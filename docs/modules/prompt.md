@@ -78,7 +78,7 @@ The history is the fold of two kinds of facts, in log order, each at its positio
 | `Framed sections` | the prefix the conversation runs with, recorded before the first call; a later one starts a new frame |
 | `Updated {changed, removed}` | sections of the frame that changed since, stated in the history where they changed |
 | `Replied {turn, step, shown, parts, used?}` | a model's reply, as the provider returned it (provider state included), with the suffix (`shown`) its prompt ended with, and what the call used (`used`: the model, its tokens, its context window, its cost in US dollars at the catalog's prices then; for people, the render never reads it; absent in replies recorded before it was kept) |
-| `Returned {turn, step, call?, name, pieces, isError, restarted?, approvals?}` | a **stable receipt**: a tool call's or cell's result as the model will see it from now on; `restarted` (`{launch, reason}`) when the cell ran in a new kernel (T135): for people, the render never reads it (the receipt's first piece says it to the model); `approvals` (`[{action, resource, by: auto \| person}]`, at most 16) how its host calls ran that no grant in force allowed (T134): for people and audits, never rendered, written only when not empty; both absent in receipts recorded before they were kept |
+| `Returned {turn, step, call?, name, pieces, isError, restarted?, approvals?, jobs?, jobsEnded?}` | a **stable receipt**: a tool call's or cell's result as the model will see it from now on; `restarted` (`{launch, reason}`) when the cell ran in a new kernel (T135): for people, the render never reads it (the receipt's first piece says it to the model); `approvals` (`[{action, resource, by: auto \| person}]`, at most 16) how its host calls ran that no grant in force allowed (T134): for people and audits, never rendered; `jobs` (`[{id, name, command}]`, at most 16) the background jobs it started (T143): for people, never rendered; `jobsEnded` (job ids, at most 16) the background jobs whose end its host calls showed (T145): the render reads it only to leave out later notices of those ends (below); each written only when not empty, and absent in receipts recorded before it was kept |
 | `Pinned {name, pin}`, `Unpinned name` | `fx.context.pin` (a value as it was) and `pinFile` (a live view of a file's lines) |
 | `Collapsed {from, to, summary}` | compaction (T206): the entries from `from` to `to` show as the summary; the originals stay in the log |
 
@@ -95,8 +95,11 @@ is what version 1 wrote, for every kind of event; it is written once and never r
 
 `Transcript.apply` is a pure, total fold. An item only appends entries; it never changes earlier ones.
 
-- **Entries**: `Inputs(turn, step, inputs)`, `Reply`, `Receipt(receipt, answers)`, `Closed(calls, reason)`,
-  `Ended(turn, end)`, `Update`. Each has the position of the event that made it and an index.
+- **Entries**: `Inputs(turn, step, inputs, seen)`, `Reply`, `Receipt(receipt, answers)`, `Closed(calls,
+  reason)`, `Ended(turn, end)`, `Update`. Each has the position of the event that made it and an index.
+- **Ends already seen** (T145): `SeenEnds` is the jobs a receipt so far named in `jobsEnded`. When inputs
+  are delivered, `seen` is the jobs whose notice among them (`JobFinished`) is in it: decided from the log
+  before the delivery alone, so a later receipt never changes an entry made before it.
 - **Calls are always answered.** The last reply's tool calls stay open until receipts answer them. Whatever
   comes first instead (the turn ends, is interrupted or fails, a new turn starts, the model replies again)
   first appends `Closed`: an error result for each open call saying why (`No result: the turn was
@@ -137,7 +140,7 @@ the same prompt, byte for byte, also from the log read back from its JSON.
 
 | Entry | Renders as |
 |---|---|
-| `Inputs` | user text, one part per input: the prompt; `Request d1 was answered: …`; `Job j1 finished: …` |
+| `Inputs` | user text, one part per input (`Render.deliveredText`): the prompt; `Request d1 was answered: …`; `Job j1 finished: …`. A job's notice in `seen` (a receipt before its delivery showed the end, T145) is left out between steps; at a turn's start it is cut to its first line (how the job ended), so a turn that starts with only such a notice still has news. Inputs that render as nothing add no part |
 | `Reply` | the shown suffix as user parts, then the reply's parts as the assistant's, verbatim (cache breakpoints dropped) |
 | `Receipt` answering a call | a user `toolResult` with the receipt's pieces |
 | `Receipt` read as text | user text (with a header if it names a closed call) |

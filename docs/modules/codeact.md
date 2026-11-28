@@ -312,11 +312,13 @@ A result is decoded by `Fx.Sessions.Codecs.turnResult`, then checked (`Ensure.al
 A refused `finish` throws in the cell with the issues (`finishRejected`); the model fixes the result and
 finishes again.
 
-### Background jobs (spec §5, §6.5; T143)
+### Background jobs (spec §5, §6.5; T143, T145)
 
-Long builds, test runs and watches (`gh pr checks --watch`) run as background jobs instead of `&`,
-`nohup` or sleep loops: a cell starts one and goes on, and a turn that needs it to end ends `waiting` on
-it.
+Work that runs while the agent does something else, or longer than a cell (watches such as `gh pr checks
+--watch`, servers, long test suites), runs as background jobs instead of `&`, `nohup` or sleep loops: a
+cell starts one and goes on, and a turn that needs it to end ends `waiting` on it. A build or test run the
+model waits for right away is a `shell.run` with a timeout, not a job and a `jobs.wait` (the prompt says
+so: dogfooding found 19 of 19 jobs of a session waited for in the cell that started them).
 
 | Binding | Does |
 |---|---|
@@ -339,6 +341,17 @@ it.
   its next step boundary, like a steer; a turn that ended `waiting` resumes once every job it named ended
   (the notice is the next turn's input); a job that ends while the session is idle and waits for nothing
   starts a turn with its notice, like any input, so the prompt says to kill jobs no longer needed.
+- **An end the cell saw is not told twice** (T145). A `jobs.wait`, `status`, `list` or `kill` answer that
+  says a job ended (exited, killed, failed) is noted on the running action (`RunningAction.SawEnd`, from
+  the answer alone, which a recording journals), and its receipt names the job (`Receipt.JobsEnded`:
+  ids in the order the jobs started, the newest `Receipt.MaxJobs`, never in the order concurrent answers
+  came). The session still records the notice and people see it (the TUI, `fx run`), but the render
+  leaves it out of the prompt when a receipt before its delivery named the job (prompt.md, "The
+  render"): between steps it is omitted; at a turn's start, where it may be the turn's only input (a cell
+  waited for the job and finished the turn before the notice came, so the notice starts the next turn),
+  it shows as its first line, `` Job j1 finished: `make` exited with code 0 after printing 2048 bytes. ``,
+  so a turn never starts with nothing new. The session machine and `LiveJobs` do not change: the decision is
+  the render's, from the log before the delivery, so earlier prompts never change and replay agrees.
 - **The strategy's side** (`SessionJobs`, one per session): ids are numbered on from the step journal,
   read once per host process at a session's first turn (`Prepare`). The strategy learns of an end only
   from data a recording journals: what a cell's `jobs.*` call answered (`Observe`), a job's notice among
@@ -359,7 +372,8 @@ it.
   `output` and `wait` only read: the step journal does not journal them as host calls (`kill` and `start`
   are).
 - **Receipts** name the jobs an action started (`Receipt.Jobs`, for people, never rendered: the TUI's
-  `▸ job j1 started  CI: gh pr checks --watch`, `fx run`'s `  ▸ job j1 started  …`).
+  `▸ job j1 started  CI: gh pr checks --watch`, `fx run`'s `  ▸ job j1 started  …`), and the jobs whose
+  end its calls saw (`Receipt.JobsEnded`, read by the render only to leave out their notices, above).
 
 ### Chosen variables in the prompt (T138)
 
