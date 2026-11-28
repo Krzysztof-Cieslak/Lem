@@ -72,11 +72,16 @@ let tests =
             testCase "the core bridge's declarations"
             <| fun () -> Golden.expect $"{Product.kernelGlobal}.d.ts" (BunTs.declarations coreSurface)
 
-            testCase "the prompt for the core bridge"
+            // prompt.md is the concise pack as it was before T146a: it must not change with this style.
+            testCase "the prompt for the core bridge, in each style"
             <| fun () ->
-                Golden.expect
-                    "prompt.md"
-                    (PromptPack.render (BunTs.promptPack PromptStyle.Concise) (BunTs.bindings coreSurface))
+                for style in PromptStyle.all do
+                    let name =
+                        match style with
+                        | PromptStyle.Concise -> "prompt.md"
+                        | PromptStyle.KernelFirst -> $"prompt-{style}.md"
+
+                    Golden.expect name (PromptPack.render (BunTs.promptPack style) (BunTs.bindings coreSurface))
 
             testCase "the bridge's calls the prompt names are bindings of the core bridge or a session's jobs"
             <| fun () ->
@@ -102,6 +107,25 @@ let tests =
                             Expect.isTrue
                                 (paths.Contains path || path.StartsWith("jobs.", StringComparison.Ordinal))
                                 $"{style}: {path} is a binding"
+
+            testCase "kernel-first reads, searches and edits through the bridge, never through the shell"
+            <| fun () ->
+                let pack = BunTs.promptPack PromptStyle.KernelFirst
+                let g = Product.kernelGlobal
+
+                let code =
+                    pack.Examples |> List.map (fun example -> example.Code) |> String.concat "\n"
+
+                for call in [ ".repo.grep("; ".fs.read("; ".fs.editRange(" ] do
+                    Expect.stringContains code (g + call) $"an example calls {call}"
+
+                for shell in [ "git grep"; "sed -n"; "cat "; "head "; "tail "; "| " ] do
+                    Expect.isFalse (code.Contains shell) $"no example runs {shell}"
+
+                Expect.notEqual
+                    (BunTs.promptPack PromptStyle.KernelFirst)
+                    (BunTs.promptPack PromptStyle.Concise)
+                    "a pack of its own"
 
             testCase "the binding file is <global>.d.ts, the text the prompt shows"
             <| fun () ->

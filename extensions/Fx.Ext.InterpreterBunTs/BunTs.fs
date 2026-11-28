@@ -219,12 +219,82 @@ let private concise: PromptPack =
             ]
     }
 
+/// How the model writes cells working in the kernel (spec §6.10, T146a): the core's instructions
+/// say why (`codeact.prompt.style`); this says how in TypeScript, and its examples read, search and
+/// edit through the bridge and use what earlier cells kept by name. A session runs them in order,
+/// so later examples use names earlier ones declared (each name declared once).
+let private kernelFirst: PromptPack =
+    {
+        Fence = "ts"
+        Instructions =
+            text
+                [
+                    cells
+                    ""
+                    intent
+                    "- Work through the `{global}` bridge declared below, e.g. `await {global}.fs.read(\"src/app.ts\", { lines: [1, 80] })`, `await {global}.repo.grep(\"retry\", { path: \"src\", glob: [\"*.ts\"] })` or `await {global}.shell.run(\"bun test\")`. Paths are relative to the workspace. The host checks every call: a call that fails throws an error with a `code`: `invalidArguments` (with the reasons), or `failed`, whose `data.code` says why (e.g. `notFound`)."
+                    "- The value of a cell's last expression comes back to you and stays available as `Out[\"<cell id>\"]`: a string as its text, a command's result as its output and exit code, a file or lines you read as numbered lines, a search as the lines it found, an edit as the lines it left, anything else as a preview. End a cell with what you want to see, cut down in TypeScript (`.filter`, `.map`, `.slice(0, 20)`, `.length`); print with `console.log` only to see several things. Text beyond a limit is cut in the middle."
+                    texts
+                    "- What `{global}.fs.read(path, { lines: [first, last] })` returns, each match of `{global}.repo.grep` and each of an edit's `ranges` is a range: `{global}.fs.editRange(range, text)` replaces exactly its lines if they did not change since (else `data.code` is `stale`). `{global}.fs.edit(path, { old, new, all? })` replaces text that occurs exactly once (every occurrence with `all`)."
+                    "- `{global}.shell.run(command)` runs one command line and returns its exit code, `stdout` and `stderr`; a command that times out is killed and keeps what it printed. Find the lines you need in its output in TypeScript (`run.stdout.split(\"\\n\").filter(…)`), not with pipes."
+                    jobs
+                    imports
+                    finishing
+                ]
+        Examples =
+            [
+                example
+                    "Search, keeping the matches in a variable:"
+                    [
+                        "// intent: find the retry loops"
+                        "const loops = await {global}.repo.grep(\"while (true) {\", { path: \"src\", glob: [\"*.ts\"], literal: true })"
+                        "loops"
+                    ]
+                example
+                    "In the next cell, use them by name: read a match with the lines after it, and replace exactly those lines (data.code stale if they changed since they were read):"
+                    [
+                        "// intent: bound the first loop"
+                        "const at = loops.matches[0]"
+                        "const loop = await {global}.fs.read(at.path, { lines: [at.start, at.start + 12] })"
+                        "await {global}.fs.editRange(loop, loop.text.replace(\"while (true) {\", \"for (let i = 0; i < max; i++) {\"))"
+                    ]
+                example
+                    "Take the steps you know in one cell, and end it with what decides the next one:"
+                    [
+                        "// intent: rename retryOld at every call, then run the tests"
+                        "const calls = await {global}.repo.grep(\"retryOld(\", { path: \"src\", literal: true })"
+                        "for (const m of calls.matches) await {global}.fs.editRange(m, m.text.replace(\"retryOld(\", \"retryNew(\"))"
+                        "const tests = await {global}.shell.run(\"bun test\")"
+                        "tests.exitCode === 0 ? `${calls.matches.length} calls renamed; the tests pass` : (tests.stdout + tests.stderr).split(\"\\n\").filter((line) => line.includes(\"fail\")).slice(0, 20)"
+                    ]
+                example
+                    "Read several files in one cell, and show only what matters:"
+                    [
+                        "// intent: see which configs set a timeout"
+                        "const timeouts: { path: string; timeoutMs: number }[] = []"
+                        "for (const path of (await {global}.repo.files({ path: \"config\", glob: [\"*.json\"] })).files) {"
+                        "  const config = JSON.parse((await {global}.fs.read(path)).text)"
+                        "  if (config.timeoutMs !== undefined) timeouts.push({ path, timeoutMs: config.timeoutMs })"
+                        "}"
+                        "timeouts"
+                    ]
+                writeAndCommit
+                watchCi
+                example
+                    "Finish the turn, its summary built from what the cells kept:"
+                    [
+                        "// intent: report what was done"
+                        "await {global}.finish({ kind: \"done\", summary: `Bounded the retry loop and renamed retryOld to retryNew at ${calls.matches.length} calls; the tests pass.`, verify: \"bun test\" })"
+                    ]
+            ]
+    }
+
 /// How the model writes cells in a prompt style (spec §6.9, §6.10, §19.2; `codeact.prompt.style`).
 /// `Concise` is the pack as it was before T146a, byte for byte (golden: prompt.md).
 let promptPack (style: PromptStyle) : PromptPack =
     match style with
-    | PromptStyle.Concise
-    | PromptStyle.KernelFirst -> concise
+    | PromptStyle.Concise -> concise
+    | PromptStyle.KernelFirst -> kernelFirst
 
 /// The interpreter.
 let provider: InterpreterProvider =
