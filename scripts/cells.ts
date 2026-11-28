@@ -1,6 +1,7 @@
 // The cells of CodeAct sessions, read from a host's event store and classified: what kinds of cells a
-// model writes, how often a cell uses data or helpers an earlier cell kept, and how much text cells
-// retype from earlier receipts (docs/research/kernel-first-prompting.md).
+// model writes, how often a cell uses data or helpers an earlier cell kept, how much text cells retype
+// from earlier receipts, how they use the shell and the bridge, and what the session's model calls
+// cost, with the calls that wrote the cache again (docs/research/kernel-first-prompting.md).
 //
 //   bun scripts/cells.ts                     lists the sessions in the data directory
 //   bun scripts/cells.ts <session>…          reports on sessions (ids, or prefixes that name one)
@@ -231,6 +232,49 @@ export function definitions(code: string): { name: string; start: number; end: n
 
 const IDENTIFIER = /(?<![\w$.])[A-Za-z_$][\w$]*/g;
 
+/** Whether an initializer (scanned code) is built only from literals, numbers and the given constants: `"…"`, `W + "/src"`, `` `${W}/src` ``. */
+export function constantInit(init: string, constants: Set<string>): boolean {
+  if (init.trim() === "") return false;
+  const tokens = init
+    .replace(/""|`|\$\{|[}()+]/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  return tokens.every((t) => /^-?\d[\d_.]*$/.test(t) || constants.has(t));
+}
+
+/** The commands a cell's code passes to `shell.run` as a literal (a template's expressions stay as written). */
+export function shellCommands(source: string, global: string): string[] {
+  const g = global.replace(/[$]/g, "\\$");
+  const call = new RegExp(`(?<![\\w$.])${g}\\s*\\.\\s*shell\\s*\\.\\s*run\\s*\\(\\s*(["'\`])((?:\\\\[\\s\\S]|(?!\\1)[\\s\\S])*)\\1`, "g");
+  return [...source.matchAll(call)].map((m) => decode(m[2]!));
+}
+
+/** The pipelines of a command line (split at `;`, `&&`, `||` and new lines, outside quotes), each as its commands. */
+function pipelines(command: string): string[][] {
+  return command
+    .replace(/'[^']*'|"(?:\\[\s\S]|[^"\\])*"/g, "''")
+    .split(/;|&&|\|\||\n/)
+    .map((p) =>
+      p
+        .split("|")
+        .map((c) => c.trim().replace(/^\(+\s*/, ""))
+        .filter(Boolean),
+    )
+    .filter((p) => p.length > 0);
+}
+
+/** What a command line does, by its pipelines' first commands: reads files, searches; and whether it is piped or compound. */
+export function shellUse(command: string): { readsFiles: boolean; searches: boolean; compound: boolean } {
+  const lines = pipelines(command);
+  const first = lines.map((p) => p[0]!);
+  return {
+    readsFiles: first.some((c) => /^(?:sed\s+-n|cat|head|tail|nl)\b/.test(c)),
+    searches: first.some((c) => /^(?:git\s+grep|grep|rg|egrep)\b/.test(c)),
+    compound: lines.length > 1 || lines.some((p) => p.length > 1),
+  };
+}
+
 // ---- Classifying a session's cells --------------------------------------------------------------
 
 /** A context event (prompt.md): only the members this script reads. */
@@ -257,6 +301,54 @@ export const KINDS = [
 
 export type Kind = (typeof KINDS)[number];
 
+/** How cells use the shell and the bridge, counted (labels as `render` prints them). */
+export const COUNTS = {
+  consoleLog: "cells printing with console.log",
+  shellCommands: "shell commands",
+  shellReads: "  reading files (sed -n, cat, head, tail)",
+  shellSearches: "  searching (grep, rg, git grep)",
+  shellCompound: "  piped or compound",
+  readLines: "cells reading lines with fs.read",
+  matches: "cells using .matches",
+  repoGrep: "cells using repo.grep",
+  edits: "cells editing with fs.edit or editRange",
+  editFailures: "  whose edit failed",
+  guardWarnings: "edit-guard warnings",
+  jobsStarted: "cells starting jobs",
+  jobsWaited: "  and waiting for them",
+} as const;
+
+export type Count = keyof typeof COUNTS;
+
+/** A call that wrote at least `REWRITE_MIN` tokens to the cache: most of its prompt, after the cache expired. */
+export type Rewrite = {
+  turn: number;
+  step: number;
+  /** Whether it was a turn's first call (after a person's pause) or one within a turn (after a cell's wait). */
+  atTurnStart: boolean;
+  /** Seconds since the call before it ended (the replies' commits), when the log has the times. */
+  gap: number | null;
+  /** History was collapsed (compaction) since the call before it: the cache could not have held it. */
+  afterCollapse: boolean;
+  tokens: number;
+  cost: number;
+};
+
+/** What a session's model calls used and cost (fx's own price, `used.cost`). */
+export type Spend = {
+  calls: number;
+  cost: number;
+  /** Input tokens, cache reads and writes included. */
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  output: number;
+  rewrites: Rewrite[];
+};
+
+/** A call that writes this many tokens to the cache wrote most of its prompt again. */
+export const REWRITE_MIN = 20_000;
+
 export type Report = {
   /** The models that replied. */
   models: string[];
@@ -273,9 +365,15 @@ export type Report = {
   retypedCells: number;
   /** About how many characters they retyped (the probes' span). */
   retypedChars: number;
+  /** How cells use the shell and the bridge. */
+  counts: Record<Count, number>;
+  spend: Spend;
   /** Each cell: where it is, its kind, the characters it retyped, and its `// intent:` line. */
   list: { turn: number; step: number; kind: Kind; retyped: number; intent: string }[];
 };
+
+const noCounts = () => Object.fromEntries(Object.keys(COUNTS).map((k) => [k, 0])) as Record<Count, number>;
+const noSpend = (): Spend => ({ calls: 0, cost: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0, rewrites: [] });
 
 /** A literal or text counts as retyped from this many characters on. */
 export const RETYPED_MIN = 200;
@@ -317,8 +415,12 @@ export function analyse(events: ContextEvent[], global: string): Report {
   for (const e of events) if (e.kind === "returned") receipts.set(e.call, e);
 
   const kinds = Object.fromEntries(KINDS.map((k) => [k, 0])) as Record<Kind, number>;
-  const report: Report = { models: [], cells: 0, tools: {}, kinds, earlierData: 0, earlierHelpers: 0, retypedCells: 0, retypedChars: 0, list: [] };
+  const report: Report = { models: [], cells: 0, tools: {}, kinds, earlierData: 0, earlierHelpers: 0, retypedCells: 0, retypedChars: 0, counts: noCounts(), spend: noSpend(), list: [] };
+  const counts = report.counts;
+  const spend = report.spend;
   const models = new Set<string>();
+  let lastCall: number | null = null;
+  let collapsed = false;
   // What the kernel holds: names earlier cells declared, which of them are functions (and what they
   // call), and which hold a literal (a path, a number): using one is not using data a cell found.
   let declared = new Set<string>();
@@ -327,8 +429,30 @@ export function analyse(events: ContextEvent[], global: string): Report {
   let seen = "";
 
   for (const reply of events) {
+    if (reply.kind === "collapsed") collapsed = true;
     if (reply.kind !== "replied") continue;
     if (reply.used?.model) models.add(reply.used.model);
+    const tokens = reply.used?.tokens ?? {};
+    const cost = Number(reply.used?.cost ?? 0);
+    spend.calls++;
+    spend.cost += cost;
+    spend.input += tokens.input ?? 0;
+    spend.cacheRead += tokens.cacheRead ?? 0;
+    spend.cacheWrite += tokens.cacheWrite ?? 0;
+    spend.output += tokens.output ?? 0;
+    const at: number | null = typeof reply.committed === "number" ? reply.committed : null;
+    if ((tokens.cacheWrite ?? 0) >= REWRITE_MIN)
+      spend.rewrites.push({
+        turn: reply.turn,
+        step: reply.step,
+        atTurnStart: reply.step === 1,
+        gap: at !== null && lastCall !== null ? Math.round((at - lastCall) / 1e6) : null,
+        afterCollapse: collapsed,
+        tokens: tokens.cacheWrite,
+        cost,
+      });
+    if (at !== null) lastCall = at;
+    collapsed = false;
     for (const part of reply.parts ?? []) {
       if (part.kind !== "toolCall") continue;
       const receipt = receipts.get(part.id);
@@ -384,6 +508,28 @@ export function analyse(events: ContextEvent[], global: string): Report {
       const replaces = /\.(?:replace|replaceAll|splice)\s*\(/.test(rest);
       const looksBack = usesData || calls.has("recall");
 
+      const binding = (name: string) => new RegExp(`(?<![\\w$.])${global.replace(/[$]/g, "\\$")}\\s*\\.\\s*${name.replace(".", "\\s*\\.\\s*")}\\s*\\(`);
+      if (/(?<![\w$.])console\s*\.\s*(?:log|info|warn|error|dir|table)\s*\(/.test(code)) counts.consoleLog++;
+      for (const command of shellCommands(source, global)) {
+        const use = shellUse(command);
+        counts.shellCommands++;
+        if (use.readsFiles) counts.shellReads++;
+        if (use.searches) counts.shellSearches++;
+        if (use.compound) counts.shellCompound++;
+      }
+      if (new RegExp(binding("fs.read").source + "[^;\\n]*\\blines\\s*:").test(code)) counts.readLines++;
+      if (/\.\s*matches\b/.test(code)) counts.matches++;
+      if (binding("repo.grep").test(code)) counts.repoGrep++;
+      if (calls.has("edit")) {
+        counts.edits++;
+        if (/Error \[code failed\]: (?:missing|ambiguous|unchanged|stale|unseen|outOfRange):/.test(shown)) counts.editFailures++;
+      }
+      counts.guardWarnings += (shown.match(/^Edit guard: /gm) ?? []).length;
+      if (binding("jobs.start").test(code)) {
+        counts.jobsStarted++;
+        if (binding("jobs.wait").test(code)) counts.jobsWaited++;
+      }
+
       const kind: Kind = calls.has("finish")
         ? "finish"
         : calls.has("jobs")
@@ -424,7 +570,7 @@ export function analyse(events: ContextEvent[], global: string): Report {
       report.list.push({ turn: reply.turn, step: reply.step, kind, retyped: retypedHere, intent });
 
       for (const d of defined) helpers.set(d.name, known.get(d.name)!);
-      for (const m of code.matchAll(/(?<![\w$.])(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=;\n]+)?=\s*(?:""|-?\d[\d_.]*)\s*(?:;|\n|$)/g)) constants.add(m[1]!);
+      for (const m of code.matchAll(/(?<![\w$.])(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=;\n]+)?=([^;\n]*)/g)) if (constantInit(m[2]!, constants)) constants.add(m[1]!);
       const line = /^Declared: (.*)$/m.exec(shown);
       for (const name of line ? line[1]!.split(",").map((s) => s.trim()) : []) if (name) declared.add(name);
       for (const d of defined) declared.add(d.name);
@@ -438,7 +584,7 @@ export function analyse(events: ContextEvent[], global: string): Report {
 /** Adds reports up. */
 export function total(reports: Report[]): Report {
   const kinds = Object.fromEntries(KINDS.map((k) => [k, 0])) as Record<Kind, number>;
-  const sum: Report = { models: [], cells: 0, tools: {}, kinds, earlierData: 0, earlierHelpers: 0, retypedCells: 0, retypedChars: 0, list: [] };
+  const sum: Report = { models: [], cells: 0, tools: {}, kinds, earlierData: 0, earlierHelpers: 0, retypedCells: 0, retypedChars: 0, counts: noCounts(), spend: noSpend(), list: [] };
   for (const r of reports) {
     sum.models = [...new Set([...sum.models, ...r.models])].sort();
     sum.cells += r.cells;
@@ -448,6 +594,14 @@ export function total(reports: Report[]): Report {
     sum.earlierHelpers += r.earlierHelpers;
     sum.retypedCells += r.retypedCells;
     sum.retypedChars += r.retypedChars;
+    for (const k of Object.keys(COUNTS) as Count[]) sum.counts[k] += r.counts[k];
+    sum.spend.calls += r.spend.calls;
+    sum.spend.cost += r.spend.cost;
+    sum.spend.input += r.spend.input;
+    sum.spend.cacheRead += r.spend.cacheRead;
+    sum.spend.cacheWrite += r.spend.cacheWrite;
+    sum.spend.output += r.spend.output;
+    sum.spend.rewrites.push(...r.spend.rewrites);
   }
   return sum;
 }
@@ -462,6 +616,25 @@ export function render(title: string, r: Report): string {
   lines.push(`  ${"uses earlier data".padEnd(32)}${String(r.earlierData).padStart(6)}${share(r.earlierData)}`);
   lines.push(`  ${"calls earlier helpers".padEnd(32)}${String(r.earlierHelpers).padStart(6)}${share(r.earlierHelpers)}`);
   lines.push(`  ${"retypes receipt text".padEnd(32)}${String(r.retypedCells).padStart(6)}${share(r.retypedCells)}  (${r.retypedChars.toLocaleString("en-US")} characters)`);
+  const c = r.counts;
+  const of = (n: number, whole: number) => (whole === 0 ? "" : `${Math.round((100 * n) / whole)}%`.padStart(5));
+  const parent: Partial<Record<Count, Count>> = { shellReads: "shellCommands", shellSearches: "shellCommands", shellCompound: "shellCommands", editFailures: "edits", jobsWaited: "jobsStarted" };
+  for (const k of Object.keys(COUNTS) as Count[]) {
+    const whole = parent[k] ? c[parent[k]!] : k === "shellCommands" || k === "guardWarnings" ? 0 : r.cells;
+    lines.push(`  ${COUNTS[k].padEnd(42)}${String(c[k]).padStart(6)}${of(c[k], whole)}`);
+  }
+  const s = r.spend;
+  if (s.calls > 0) {
+    const dollars = (d: number) => `$${d.toFixed(2)}`;
+    const k = (t: number) => `${Math.round(t / 1000)}k`;
+    const rewriteCost = s.rewrites.reduce((sum, w) => sum + w.cost, 0);
+    lines.push(`  model calls ${s.calls}, ${dollars(s.cost)}; cache reads ${of(s.cacheRead, s.input).trim() || "-"} of input, ${k(s.cacheWrite)} tokens written`);
+    lines.push(`  calls writing ${k(REWRITE_MIN)}+ tokens to the cache: ${s.rewrites.length}, ${dollars(rewriteCost)}${s.cost > 0 ? ` (${Math.round((100 * rewriteCost) / s.cost)}% of the cost)` : ""}`);
+    for (const w of s.rewrites) {
+      const after = w.gap === null ? "" : w.gap >= 120 ? ` after ${Math.round(w.gap / 60)} min` : ` after ${w.gap} s`;
+      lines.push(`    turn ${w.turn} step ${w.step} (${w.atTurnStart ? "turn start" : "mid-turn"}${w.afterCollapse ? ", after a collapse" : ""})${after}: ${k(w.tokens)}, ${dollars(w.cost)}`);
+    }
+  }
   return lines.join("\n");
 }
 
@@ -499,12 +672,16 @@ export function sessions(db: Database): { id: string; started: string; events: n
   }));
 }
 
-/** A session's context events, in order. */
+/** A session's context events, in order, each with when it was committed (`committed`, microseconds since 1970). */
 export function contextOf(db: Database, session: string): ContextEvent[] {
   const rows = db
-    .query(`SELECT e.data AS data FROM events e JOIN streams s ON s.id = e.stream WHERE s.name = ? ORDER BY e.seq`)
-    .all(`context/${session}`) as { data: string }[];
-  return rows.map((r) => JSON.parse(r.data));
+    .query(
+      `SELECT e.data AS data, c.at AS at FROM events e JOIN streams s ON s.id = e.stream
+       LEFT JOIN commits c ON c.stream = e.stream AND e.seq >= c.first_seq AND e.seq < c.first_seq + c.count
+       WHERE s.name = ? ORDER BY e.seq`,
+    )
+    .all(`context/${session}`) as { data: string; at: number | null }[];
+  return rows.map((r) => ({ ...JSON.parse(r.data), ...(r.at === null ? {} : { committed: r.at }) }));
 }
 
 // ---- The command line ---------------------------------------------------------------------------
