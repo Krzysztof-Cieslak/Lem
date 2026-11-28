@@ -27,13 +27,13 @@ Earliest wave in which each task can start (longest dependency chain). Tasks in 
 - **Wave 4:** T108 Extension system, T111 envd core, T116 Kernel protocol, T125 Session machine
 - **Wave 5:** T109 Public SDKs, T110 Component installer, T112 Env provider + local, T113 Sandbox drivers, T118 Canonical model, T121 Auth + credential stores, T122 Identity + tokens, T123 Grants log, T301 Ledger core, T504 Relay + Dialback
 - **Wave 6:** T109b Extension host capabilities, T113b envd paths beneath roots, T114 fx.runtime.bun, T119 anthropic.messages, T120 openai.responses, T124 Egress hooks, T126 Prompt render, T137 Sandbox opt-in, T207 openai.chat, T208 Catalog + probes + roles, T211 Install methods, T216 Benchmark env provider, T302 Ledger git store, T401 Decision adapters, T501 SSH provider, T505 Device pairing, T506 GitHub OAuth + OIDC, T509 Cloud model routes, T511 AppContainer sandbox
-- **Wave 7:** T115 fx.exthost.bun, T117 bun-ts kernel, T209 Sign in with ChatGPT, T210 Copilot provider, T402 Judgments, T502 Docker provider, T503 Materialize/export, T512 Sandbox: copy-on-write home, T601 Egress redaction, T602 fsi interpreter, T603 python + monty, T607 LSP components
+- **Wave 7:** T115 fx.exthost.bun, T117 bun-ts kernel, T144 Prompt cache across pauses, T209 Sign in with ChatGPT, T210 Copilot provider, T402 Judgments, T502 Docker provider, T503 Materialize/export, T512 Sandbox: copy-on-write home, T601 Egress redaction, T602 fsi interpreter, T603 python + monty, T607 LSP components
 - **Wave 8:** T115b Bun extension host in the host, T127 CodeAct strategy, T201a Values: blobs and output overflow, T510 First cloud env (E2B)
 - **Wave 9:** T127b CodeAct grants, T128 Crash recovery, T131 Record + replay, T135 CodeAct: a kernel that stays, T201b Values: handles and history, T203a Readable results, T205 Activity, diffs, undo, T206 Steering + compaction, T604 Memory, T605 MCP bridge
 - **Wave 10:** T129a Host composition + headless run, T138 Environments: chosen variables, T139 Cells: large arguments, T141 Cells: outcomes that say why, T143 Background jobs, T201c Values: context pins, T203b Smart previews, T204a Anchored edits, T212 Run kernel, T213 Agents, T217 Eval harness
-- **Wave 11:** T129b Client protocol + `fx serve`, T140 Cells: text without escaping, T142 Shell results with structure, T202 Repo search, T214 Goals, T218 SWE-bench + TB2, T219 Capability tests, T220 Public dashboard, T304 Workflow IR + executor, T608 Agent teams
-- **Wave 12:** T130 Minimal TUI, T132a Headless approvals, T204b Edit guard, T305 Markdown workflows, T306 Wait gates, T403 TS workflow worker, T404 Triggers, T405 Safe outputs, T507 Multi-client + inbox, T606 ACP adapter
-- **Wave 13:** T132 Milestone: fx builds fx, T133a TUI: ask once, T133d TUI: colours and themes, T134 Approval modes, T215 Runs panel (timeline), T303 Decisions panel, T406 Templates, T508 Web client
+- **Wave 11:** T129b Client protocol + `fx serve`, T140 Cells: text without escaping, T142 Shell results with structure, T145 Jobs: notices for ends nobody saw, T202 Repo search, T214 Goals, T218 SWE-bench + TB2, T219 Capability tests, T220 Public dashboard, T304 Workflow IR + executor, T608 Agent teams
+- **Wave 12:** T130 Minimal TUI, T132a Headless approvals, T146b Retyped-text hint, T204b Edit guard, T305 Markdown workflows, T306 Wait gates, T403 TS workflow worker, T404 Triggers, T405 Safe outputs, T507 Multi-client + inbox, T606 ACP adapter
+- **Wave 13:** T132 Milestone: fx builds fx, T133a TUI: ask once, T133d TUI: colours and themes, T134 Approval modes, T146a Kernel-first prompting, T147 A cell's working directory, T215 Runs panel (timeline), T303 Decisions panel, T406 Templates, T508 Web client
 - **Wave 14:** T133c TUI: Markdown, T134b Yolo approvals, T307 Runs panel (graph), T609 Desktop
 - **Wave 15:** T133b TUI: transcript layout
 - **Wave 16:** T133e TUI: usage and sidebar, T133f TUI: commands, T133h TUI: scrolling, T133i TUI: full width, T133j TUI: expand one item
@@ -119,6 +119,11 @@ flowchart LR
     T141["T141 Cells: outcomes that say why"]
     T142["T142 Shell results with structure"]
     T143["T143 Background jobs"]
+    T144["T144 Prompt cache across pauses"]
+    T145["T145 Jobs: notices for ends nobody saw"]
+    T146a["T146a Kernel-first prompting"]
+    T146b["T146b Retyped-text hint"]
+    T147["T147 A cell's working directory"]
   end
   subgraph P2["Phase 2 — Agent quality, UX, models, agents, goals, evals"]
     T201a["T201a Values: blobs and output overflow"]
@@ -317,6 +322,17 @@ flowchart LR
   T127b --> T143
   T131 --> T143
   T203a --> T143
+  T119 --> T144
+  T126 --> T144
+  T143 --> T145
+  T140 --> T146a
+  T141 --> T146a
+  T143 --> T146a
+  T202 --> T146a
+  T204b --> T146a
+  T140 --> T146b
+  T203a --> T146b
+  T204b --> T147
   T117 --> T201a
   T126 --> T201a
   T201a --> T201b
@@ -518,6 +534,11 @@ flowchart LR
 | T141 | Cells: outcomes that say why | T127b, T135 | §6.4, §6.5, §13 | done | Dogfooding (T132): cells were stopped at the 600 s timeout while a host call waited for a person's approval, and the receipt said only "timed out"; a failed cell leaves names declared but unassigned. Kernels count only a cell's own time (the clock stops while its host calls are in flight), and the host gives a cell's `shell.run` calls at most the cell's timeout between them, timed after the grants guard, so a person's wait never counts (a planned `cell/hold` notification was dropped: replay answers the guard from one journal entry without running it, so the notification would be missing there); a timed-out or cancelled cell names the calls it stopped while they waited for approval, whose requests are withdrawn with that reason; receipts list the names a stopped cell never assigned (`unassigned`, optional in protocol 1). Kernel conformance on both kernels; CodeAct tests. Plan: [docs/plans/t139-cells-and-bridge.md](docs/plans/t139-cells-and-bridge.md). |
 | T142 | Shell results with structure | T204a | §6.5, §6.7 | done | A command that times out keeps the output it printed (today `shell.run` returns none) and is killed with its children; a plain search (`grep -n`, `rg -n` or `git grep -n`, one command, no pipes, nothing cut) also returns `matches`, ranges that `fs.editRange` takes, attached only when every line checks against its file; the receipt says how to edit one. Hybrid's `bash` gets the same. Plan: [docs/plans/t139-cells-and-bridge.md](docs/plans/t139-cells-and-bridge.md). |
 | T143 | Background jobs | T127b, T131, T203a | §5, §6.5 | done | Dogfooding (T132): sessions polled test runs and CI with `setsid nohup` and sleep loops. `fx.jobs` (`start`, `list`, `status`, `output`, `wait`, `kill`): commands in the environment's shell, sandboxed and granted as `shell.run` is, in a table per session on the host; a job's end reaches the session as `JobFinished` (a running turn sees it between steps, a turn that ended `waiting` on it resumes); `waiting` results name jobs that exist; jobs are journaled and replay; after a host restart, jobs that were running are reported lost. Plan: [docs/plans/t139-cells-and-bridge.md](docs/plans/t139-cells-and-bridge.md). |
+| T144 | Prompt cache across pauses | T119, T126 | §5, §10.3 | todo | Dogfooding (the sessions of November 28, `scripts/cells.ts`): 34–46% of a session's cost was calls that rewrote the whole cached history (up to 500k tokens, about $2.40 each) after more than five minutes without a call: a person between turns, a build waited on in a cell. Every breakpoint had the 5-minute lifetime (only the prefix could be long, and `prompt.cache.prefixTtl` defaulted to `short`). The history's breakpoints get the 1-hour lifetime where the model offers it (`prompt.cache.historyTtl`, `long` by default; the prefix's default becomes `long` too): a 1-hour write costs more per token, but a step writes only what it added. Render and adapter tests; `scripts/cells.ts` reports cost and rewrites. |
+| T145 | Jobs: notices for ends nobody saw | T143 | §5, §6.5 | todo | Dogfooding: models start a build as a job and wait for it in the same cell (19 of 19 jobs in one session), and every job's end then also arrives as a notice between steps, repeating its last lines. A job's end is not delivered as a notice when a cell already saw it end (`jobs.wait` or `jobs.status` answered that it ended), decided from journaled data so replay agrees; the prompt says what jobs are for (work that runs while you do something else, or longer than a cell) and that a build you wait on now is a `shell.run`. CodeAct and replay tests. |
+| T146a | Kernel-first prompting | T140, T141, T143, T202, T204b | §6.9, §6.10, §15 | todo | [docs/research/kernel-first-prompting.md](docs/research/kernel-first-prompting.md) §4.1, §4.2, §4.4, sharpened by the sessions after T139–T143 (§2.4): a "working in the kernel" section in the instructions, with its reasons, behind `codeact.prompt.style` (`concise` or `kernel-first`): keep results in variables and pass them on by name, end a cell with what you need to decide, take known steps in one cell; read with `fx.fs.read(path, {lines})` (ranges that `editRange` takes, counted as seen by the edit guard) and search with `fx.repo.grep` (matches), not `sed`/`cat`/`grep` pipelines; edit lines you read with `editRange`. Prompt-pack examples that carry values across cells. Compared on dogfooding sessions with `scripts/cells.ts`. |
+| T146b | Retyped-text hint | T140, T203a | §5, §6.6 | todo | [docs/research/kernel-first-prompting.md](docs/research/kernel-first-prompting.md) §4.3: a cell whose code or `texts` retype at least `codeact.hints.retypedChars` (200) characters that an earlier receipt showed gets one line naming that receipt (`Out["…"]`) and asking to use the value by name instead; pure, recorded with the receipt, never quoting text, never blocking; 0 turns it off. Turn and replay tests. |
+| T147 | A cell's working directory | T204b | §6.5, §13 | todo | Dogfooding: work happens in lane worktrees under the workspace, so nearly every call carries a path prefix (`${W}/src/…`, `{ cwd: W }`; 100 and more cells per session). A directory that relative paths and commands resolve against, set from a cell and reset with a new kernel, rewritten into each call before the grants guard and the sandbox guard so both check the real path. Plan first: how ranges and shown paths relate to it. |
 
 ### Phase 2 — Agent quality, UX, models, agents, goals, evals
 
