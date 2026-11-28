@@ -53,6 +53,10 @@ of the prefix or a view in the suffix.
   printed after it read them through the bridge (T127). Its sources are its part's provenance; the render
   withholds it (as its first excluded source) when one of them is excluded, and it never counts in
   `SeenRanges`, since which lines it shows is unknown. Adding the case kept version 1 of the JSON.
+- `Edit` (`FileEdit {path, from, to, hunks: [{line, removed, added}]}`) is what an edit the session made changed
+  in a file (T204b): it shows nothing (`Piece.parts`, `Piece.join` and `Block.render` leave it out), quotes nothing,
+  and carries what was seen to the version the edit left (`SeenRanges.carry`). The strategy appends it to the
+  receipt of the action that edited. Adding the case kept version 1 of the JSON.
 - Receipt helpers bound content when it is recorded: `Piece.output maxChars text` keeps the head and the tail
   with how much was left out (never splitting a surrogate pair), `Piece.preview name preview` and
   `Piece.value limits name codec value` show a value's preview (`values.previewLimits`). Large values travel by
@@ -224,8 +228,11 @@ a pure projection of what a rendered prompt shows. The edit guard (T204b) reads 
   normalized path and digest. Withheld files and what a collapse hides add nothing: after a collapse the model
   has to read again before it edits.
 - Ranges of one version merge (overlapping and adjacent lines join); the whole file covers every range.
-- Versions never mix: lines seen in one digest say nothing about another. An edit makes a new version; its
-  result shows the lines it anchored, which count as seen.
+- Versions never mix, except through the session's own edits: lines seen in one digest say nothing about
+  another, but a `Piece.Edit` (what an edit changed, recorded with its action's receipt, T204b) carries what was
+  seen of the version it changed to the lines it did not touch, moved to where they are in the version it left,
+  and counts the lines it wrote as seen; the whole of one version seen makes the whole of the next seen
+  (`SeenRanges.carry`). An edit's result also shows the lines it anchored, which count as seen.
 - Queries: `covers path digest range`, `unseen path digest range` (the gaps), `tryFind`, `versions`; `union`;
   `SeenRanges.codec` for the prompt and seen-range viewer (spec §15).
 
@@ -322,7 +329,6 @@ kept JSON of version 1's context events.
 | What | Task |
 |---|---|
 | Type-aware previews and outlines in receipts | T203a, T203b |
-| The edit guard over `SeenRanges` | T204b |
 | The repo map's content | T202 |
 | The agent list from the agents registry | T213 |
 | Copilot organization exclusions (a provider's own egress hooks) | T210 |
