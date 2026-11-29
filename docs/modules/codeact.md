@@ -324,6 +324,41 @@ host stops (T135).
   dropped): replay answers the guard from one journal entry (`Hands.Guard`) without running it, so the
   notification would be missing there and the kernel's input would diverge.
 
+### The working directory (spec §6.5; T147)
+
+A session's kernel has a working directory (`SessionKernel.WorkingDir`): a directory inside the
+workspace, relative to it (`.`: the workspace itself). Cells set it with `fx.cd(path?)` (the `cd`
+binding: `path` relative to the current one; a directory inside the workspace, else
+`outsideWorkspace`, `notADirectory` or `notFound`; no path: the workspace again) and read it with
+`fx.cwd()`. It lasts across cells and turns while the kernel lives; each launch starts in the
+workspace, and the first receipt of a new kernel says which directory it dropped
+(`ShownIn.afterRestart`).
+
+- **One rewrite, before both guards** (`WorkingDir.rewrite`, pure): `SessionKernel.Call` turns the
+  path arguments of the core bindings (`fs.*`'s path, `fs.editRange`'s range, `fs.patch`'s patches,
+  `repo.grep`/`repo.files`'s `options.path`, `shell.run`/`jobs.start`'s `options.cwd`,
+  `context.pinFile`'s path, `cd`'s path) into the workspace's, and fills in the working directory
+  where they default to the workspace (commands run in it, searches walk it, `fs.list` lists it).
+  The grants guard, the sandbox guard, the binding, the step journal and replay all see the
+  rewritten call, so they check and record the real path. With the workspace as the working
+  directory, calls are unchanged.
+- **Results relative to it** (`WorkingDir.present`): the paths a core binding's result shows (`path`
+  members at any depth, `repo.files`'s `files`, a failure's data such as a stale range) are relative
+  to the working directory (`../x` for a workspace path outside it; absolute outside the
+  workspace), so a path or a range a binding gave goes back as it is. After a `cd`, earlier relative
+  paths are relative to the old directory, as in a shell: a range kept from before resolves in the
+  new one, where at worst its file is missing or its lines differ (`stale`), never another file
+  edited.
+- **The host keeps the workspace's paths.** `Reads` (provenance) come from the rewritten result; a
+  cell's `Returned` keeps the digest of what the cell got and the directory of its call, and file
+  pieces of the receipt (and of direct tools') are keyed on the workspace's path (`ShownIn.keys`,
+  `ShownIn.apply`), so content exclusions, seen ranges (the edit guard) and blocks see the real file;
+  `FileView.Shown` holds the path as the model named it, which the header shows.
+- **The model is told**: a cell's receipt starts with `[cwd: <dir>]` while the directory is not the
+  workspace; the declarations say paths are relative to the working directory, and the kernel-first
+  prompt says how `cd` sets it. Direct tools (`read`, `edit`, `bash`) follow it too; only cells set
+  it, so a conversation that never uses cells never has one.
+
 ### `Ensure` (spec §4.3, §4.5)
 
 A result is decoded by `Fx.Sessions.Codecs.turnResult`, then checked (`Ensure.all`):
