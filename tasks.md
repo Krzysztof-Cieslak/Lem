@@ -128,11 +128,11 @@ flowchart LR
     T147["T147 A cell's working directory"]
     T149["T149 Bindings: where the model points"]
     T150["T150 Refusals end the turn"]
+    T151["T151 File bindings without a sandbox"]
     T152["T152 Edit guard: text the model typed"]
     T153["T153 Cells: slips caught before they run"]
     T154["T154 Retyped-text hint: not for an edit's old text"]
     T155["T155 A turn's time budget"]
-    T151["T151 File bindings without a sandbox"]
   end
   subgraph P2["Phase 2 — Agent quality, UX, models, agents, goals, evals"]
     T201a["T201a Values: blobs and output overflow"]
@@ -352,6 +352,8 @@ flowchart LR
   T202 --> T149
   T148 --> T149
   T127 --> T150
+  T127b --> T151
+  T137 --> T151
   T204b --> T152
   T117 --> T153
   T140 --> T153
@@ -359,8 +361,6 @@ flowchart LR
   T127 --> T155
   T141 --> T155
   T143 --> T155
-  T127b --> T151
-  T137 --> T151
   T117 --> T201a
   T126 --> T201a
   T201a --> T201b
@@ -477,7 +477,7 @@ flowchart LR
   classDef done fill:#c8e6c9,stroke:#2e7d32
   classDef inprogress fill:#fff3c4,stroke:#f9a825
   classDef blocked fill:#ffcdd2,stroke:#c62828
-  class T001,T002,T003,T004,T005,T006,T007,T008,T009,T101,T101b,T102,T103,T104,T105,T106,T107,T108,T109,T109b,T110,T111,T112,T113,T113b,T114,T115,T115b,T116,T117,T118,T119,T120,T121,T122,T123,T124,T125,T126,T127,T127b,T128,T129a,T129b,T130,T131,T132a,T133a,T133d,T133c,T133b,T133e,T133f,T133g,T133h,T133i,T133j,T134,T134b,T135,T137,T138,T139,T140,T141,T142,T143,T144,T145,T146a,T146b,T146c,T148,T149,T150,T152,T153,T154,T155,T151,T201a,T201b,T201c,T202,T203a,T203b,T204a,T204b,T206 done
+  class T001,T002,T003,T004,T005,T006,T007,T008,T009,T101,T101b,T102,T103,T104,T105,T106,T107,T108,T109,T109b,T110,T111,T112,T113,T113b,T114,T115,T115b,T116,T117,T118,T119,T120,T121,T122,T123,T124,T125,T126,T127,T127b,T128,T129a,T129b,T130,T131,T132a,T133a,T133d,T133c,T133b,T133e,T133f,T133g,T133h,T133i,T133j,T134,T134b,T135,T137,T138,T139,T140,T141,T142,T143,T144,T145,T146a,T146b,T146c,T148,T149,T150,T151,T152,T153,T154,T155,T201a,T201b,T201c,T202,T203a,T203b,T204a,T204b,T206 done
   class T132,T216a inprogress
 ```
 
@@ -572,11 +572,11 @@ flowchart LR
 | T147 | A cell's working directory | T204b | §6.5, §13 | todo | Dogfooding: work happens in lane worktrees under the workspace, so nearly every call carries a path prefix (`${W}/src/…`, `{ cwd: W }`; 100 and more cells per session). A directory that relative paths and commands resolve against, set from a cell and reset with a new kernel, rewritten into each call before the grants guard and the sandbox guard so both check the real path. Plan first: how ranges and shown paths relate to it. |
 | T149 | Bindings: where the model points | T202, T148 | §6.5, §6.7 | done | Harbor runs (November 29: 526 sessions of SWE-bench Verified and Terminal-Bench 2.0): `fx.repo.grep` with `path` naming a file failed `notADirectory` in 360 cells of 280 sessions (9% of SWE-bench cells, each one a wasted model call); `options.context` above 20 was refused (asked 22–40, 16 cells); `fx.fs.read` refused a 1.6 MB data file the model meant to process in the kernel, as T148's prompt advises. `repo.grep` with a file's `path` searches that file (refused as `fs.read` would refuse it: outside the workspace, excluded); `context` up to 50; `fs.read`, and the files `repo.grep` searches, up to a larger bound that host calls and kernel values carry. Bindings tests; replay. |
 | T150 | Refusals end the turn | T127 | §5, §10.3 | done | Harbor runs (November 29): 28 of 180 Terminal-Bench 2.0 trials (all attempts of six tasks on cryptanalysis, XSS filters and DNA) ended "the model gave 3 empty replies in a row": the reply was Anthropic's `stop: refusal` with no output, on the first call, and the same request was sent three times. A reply that stops with `refusal` or `contentFilter` is never retried as an empty reply: it is asked for again at most `codeact.policy.refusalRetries` times (2; of 65 repeats in the archive 3 were answered, and a repeat costs little), then the turn ends failed at once, its reason saying the model refused (with what it said, if anything), which `fx run --json` and clients show. CodeAct tests; replay. |
+| T151 | File bindings without a sandbox | T127b, T137 | §7.1, §9.1, §13 | done | Harbor runs (November 29): with the sandbox off (the default), `fx.fs.write` to `/tmp` or `/etc` was refused as "the sandbox does not let this session change …", while a command wrote the same file freely; 56 of 526 sessions hit it and went around it through the shell, losing what the bindings give (edits, ranges, the edit guard). Where no driver confines, the bindings' writes outside the policy's writable roots are the grants guard's to decide, as a command's are (a person is asked; auto approvals still ask outside the workspace; yolo runs them); reads of the credential locations and the data directory, and writes to protected paths, stay refused; a refusal never names a sandbox that does not confine. Sandbox, CodeAct and replay tests. |
 | T152 | Edit guard: text the model typed | T204b | §6.8 | done | Harbor runs (November 29): the edit guard (T204b) warned 485 times in 222 of 346 SWE-bench Verified sessions, mostly about lines the model had typed exactly as an `fx.fs.edit` change's `old` text (after seeing them as a string such as `t.text`, or in search results), so the warning said nothing new and taught the model to ignore it. The lines a change's `old` text covers whole count as seen when the change has no `all` (the exact match proves the model had them); lines it matches only in part, and `all` replacements, are checked as before. Guard tests; measured on the archive. |
 | T153 | Cells: slips caught before they run | T117, T140 | §6.5, §6.9 | done | Harbor runs (November 29): a line starting with `[`, `(` or a template literal continues the line before it (JavaScript inserts no semicolon there), so `const r = await fx.shell.run(…)` followed by a line `[r.exitCode, …]` ran the command and then failed with `TypeError: undefined is not an object`, its result lost (27 SWE-bench Verified cells); the model sent the cell tool's `texts` as a JSON string holding the object, was refused, and sent the whole file again each time (5 Terminal-Bench cells, one a 30 KB program). The bun-ts kernel refuses such a cell before anything runs, naming the line and the `;` that ends the statement before it (never for text in strings, templates, comments or regular expressions); `texts` given as a string that holds a JSON object of strings is read as that object. Kernel and CodeAct tests. |
 | T154 | Retyped-text hint: not for an edit's old text | T146b | §5, §6.6 | done | Harbor runs (November 29): 84 of the 125 retyped-text hints (T146b) were on the `old` texts of `fx.fs.edit` changes, which an edit by text must retype: "use that value by name" cannot be followed there, so the hint only cost tokens. The retyped measure leaves out the `old` texts of `fx.fs.edit` changes (in a cell's code and its `texts`); everything else is as T146b decided. Hint tests; replay. |
 | T155 | A turn's time budget | T127, T141, T143 | §5, §6.5 | done | Harbor runs (November 29): 12 of 180 Terminal-Bench 2.0 trials ran out of the task's time: the model did not know the limit and let cells run up to the 600 s cell timeout (one killed a dataset download mid-way, all five attempts of two tasks timed out). A turn can have a time budget (a CodeAct slot read once per turn; `fx run --time-limit <duration>` sets it): the model is told it when the turn starts and how much is left as it runs out, a cell's timeout (and its commands') is capped at what is left, and a turn whose time is up ends saying so. All times from the turn's journaled clock, so replay agrees. The Harbor agent passes the task's agent timeout. Plan: [docs/plans/t155-time-budget.md](docs/plans/t155-time-budget.md). CodeAct, host and replay tests. |
-| T151 | File bindings without a sandbox | T127b, T137 | §7.1, §9.1, §13 | done | Harbor runs (November 29): with the sandbox off (the default), `fx.fs.write` to `/tmp` or `/etc` was refused as "the sandbox does not let this session change …", while a command wrote the same file freely; 56 of 526 sessions hit it and went around it through the shell, losing what the bindings give (edits, ranges, the edit guard). Where no driver confines, the bindings' writes outside the policy's writable roots are the grants guard's to decide, as a command's are (a person is asked; auto approvals still ask outside the workspace; yolo runs them); reads of the credential locations and the data directory, and writes to protected paths, stay refused; a refusal never names a sandbox that does not confine. Sandbox, CodeAct and replay tests. |
 
 ### Phase 2 — Agent quality, UX, models, agents, goals, evals
 
