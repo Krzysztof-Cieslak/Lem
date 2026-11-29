@@ -177,6 +177,40 @@ let tests =
                 | other -> failtest $"{other}"
             }
 
+            test "run takes a time limit: the turn's time budget in seconds" {
+                for given, seconds in
+                    [
+                        "1200", 1200
+                        "90s", 90
+                        "20m", 1200
+                        "2h", 7200
+                        "1h30m", 5400
+                        "1h5m30s", 3930
+                        "0m45s", 45
+                    ] do
+                    match Cli.parse [ "run"; "-p"; "x"; "--time-limit"; given ] with
+                    | Cli.Run args -> Expect.equal args.Selections [ "codeact.budget.seconds", Json.int seconds ] given
+                    | other -> failtest $"{given}: {other}"
+
+                for given in
+                    [
+                        "0"
+                        "0s"
+                        "-5"
+                        "20min"
+                        "m"
+                        "20x"
+                        "5s1m"
+                        "1m1m"
+                        "1.5h"
+                        "20 m"
+                        "9999999999"
+                    ] do
+                    let o = printed [ "run"; "-p"; "x"; "--time-limit"; given ]
+                    Expect.equal o.ExitCode 2 given
+                    Expect.stringContains o.Stderr "--time-limit takes a duration" given
+            }
+
             test "run refuses what it cannot use" {
                 for args in
                     [
