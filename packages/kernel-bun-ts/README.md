@@ -14,7 +14,7 @@ measured.
 ```sh
 bun install --frozen-lockfile
 bun check --no-script   # type-check (with the generated protocol types)
-bun test                # unit tests of previews, values, output, the checker and the globals
+bun test                # unit tests of previews, values, output, the checker, the globals and slips
 ```
 
 **The sources are what ships.** The binary carries `src/*.ts` (all but `protocol.d.ts`) as
@@ -29,6 +29,7 @@ a Bun from `PATH`. Keep the files flat, without dependencies (only `node:*` and 
 | `src/protocol.d.ts` | The protocol's messages, **generated** from the F# codecs (`Fx.Kernel.KernelDeclarations`). Do not edit: change the codecs and run the tests with `UPDATE_GOLDEN=1` |
 | `src/rpc.ts` | JSON-RPC as the host speaks it: the `initialize` handshake, `$/cancelRequest` both ways, error codes, frames on lines of their own |
 | `src/kernel.ts` | Cells, the host bridge global, values, cancellation, `cell/check` |
+| `src/slips.ts` | Lines the parser joins to the line before (a line starting with `[`, `(` or a template after one without `;`): cells with them are refused before they run |
 | `src/checker.ts` | Type-checking cells with `bun check --no-script` against the bridge's declarations and earlier cells |
 | `src/globals.ts` | The cells' globals and their declarations, from one table |
 | `src/values.ts` | `Value` decode and encode (references held in WeakMaps, so cells cannot forge them), bounded previews |
