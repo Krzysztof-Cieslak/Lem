@@ -284,9 +284,10 @@ type EditMade =
 
 /// The edit guard's hooks (spec §6.8, T204b), from the strategy that knows what the model has seen.
 /// `fs.edit` asks `Unseen` which of the lines its changes matched or wrote (in the version it read)
-/// were never shown; with any, it refuses the edit (`unseen`) when `Require` is set, else edits and
-/// gives `Warn` what to tell the model. Every edit made goes to `Changed`. `fs.editRange` checks
-/// nothing: an anchor's lines count as seen.
+/// were never shown, but for those a change's `old` text covers whole (`Changed.Typed`: the model
+/// typed them exactly, T152); with any, it refuses the edit (`unseen`) when `Require` is set, else
+/// edits and gives `Warn` what to tell the model. Every edit made goes to `Changed`. `fs.editRange`
+/// checks nothing: an anchor's lines count as seen.
 type EditGuard =
     {
         Require: bool
@@ -2203,6 +2204,7 @@ module CoreBindings =
     let private unseen (settings: CoreSettings) (path: string) (file: Read) (touched: (int * int) list) =
         match settings.EditGuard with
         | None -> None
+        | Some _ when List.isEmpty touched -> None
         | Some guard ->
             let shown = display settings (resolve settings path)
 
@@ -2260,7 +2262,7 @@ module CoreBindings =
                         match TextEdits.apply (lf file.Text) changes with
                         | Error why -> return Error(changeFailed path changes.Length why)
                         | Ok changed ->
-                            match unseen settings path file changed.Touched with
+                            match unseen settings path file (TextEdits.except changed.Typed changed.Touched) with
                             | Some(guard, message) when guard.Require -> return Error(failure "unseen" message)
                             | found ->
                                 found |> Option.iter (fun (guard, message) -> guard.Warn message)

@@ -219,6 +219,67 @@ let tests =
                     "one line, two changes"
             }
 
+            test "the lines a change's old text covers whole, which the model typed exactly (T152)" {
+                let typed (text: string) (changes: TextChange list) =
+                    match TextEdits.apply text changes with
+                    | Ok changed -> changed.Typed
+                    | Error why -> failtest $"{why}"
+
+                let text = "a\nb\nc\nd\ne\n"
+                Expect.equal (typed text [ change "b\nc" "B" ]) [ 2, 3 ] "every line old spans, from start to end"
+                Expect.equal (typed text [ change "c\n" "c\nc2\n" ]) [ 3, 3 ] "with its line ending"
+
+                let code = "def f(x):\n    return x\n"
+                Expect.isEmpty (typed code [ change "return x" "return 2 * x" ]) "a line without its indentation"
+
+                Expect.equal
+                    (typed code [ change "def f(x):\n    return" "def f(y):\n    return" ])
+                    [ 1, 1 ]
+                    "ends mid-line"
+
+                Expect.equal
+                    (typed code [ change "(x):\n    return x" "(y):\n    return y" ])
+                    [ 2, 2 ]
+                    "starts mid-line"
+
+                Expect.equal
+                    (typed code [ change "    return x" "    pass" ])
+                    [ 2, 2 ]
+                    "the last line, without its ending"
+
+                let blank = "a\n\nb\n"
+                Expect.equal (typed blank [ change "a\n" "A\n" ]) [ 1, 1 ] "not the empty line after it"
+                Expect.equal (typed blank [ change "a\n\n" "A\n\n" ]) [ 1, 2 ] "an empty line with its line ending"
+                Expect.equal (typed blank [ change "\nb" "\nB" ]) [ 2, 3 ] "an empty line's ending starts it"
+
+                Expect.isEmpty (typed text [ everywhere "b\n" "B\n" ]) "not a replacement of every occurrence"
+
+                Expect.equal
+                    (typed text [ change "e" "E"; change "a\n" "A\n" ])
+                    [ 1, 1; 5, 5 ]
+                    "each change's lines, in order"
+
+                Expect.equal
+                    (typed text [ change "a" "a1\na2"; change "c" "C" ])
+                    [ 1, 1; 3, 3 ]
+                    "a change after text an earlier one wrote: the lines of the text as given"
+
+                Expect.equal
+                    (typed text [ change "a" "x"; change "x\nb" "y" ])
+                    [ 1, 1 ]
+                    "not what a change matched in text an earlier one wrote"
+
+                Expect.equal (typed "x\ny\n" [ change "x\n" "y\n"; change "y\ny" "z" ]) [ 1, 1 ] "nor across it"
+
+                Expect.equal
+                    (TextEdits.except [ 2, 3; 7, 7 ] [ 1, 4; 6, 8 ])
+                    [ 1, 1; 4, 4; 6, 6; 8, 8 ]
+                    "what is left of ranges"
+
+                Expect.isEmpty (TextEdits.except [ 1, 9 ] [ 2, 3 ]) "nothing left"
+                Expect.equal (TextEdits.except [] [ 2, 3 ]) [ 2, 3 ] "all of it"
+            }
+
 
             test "the lines of each edit once applied: fresh ranges" {
                 let text = "a\nb\nc\nd\ne\n"
@@ -285,6 +346,18 @@ let tests =
                     | Error why -> failtest $"{why}: {Fx.Contracts.Json.quote text}"
                     | Ok changed ->
                         checkedCases <- checkedCases + 1
+
+                        Expect.isEmpty
+                            (TextEdits.except changed.Touched changed.Typed)
+                            $"lines typed whole are lines the changes touched: {Fx.Contracts.Json.quote text}"
+
+                        for first, last in changed.Typed do
+                            for line in first..last do
+                                let typedLine = (TextEdits.slice text line line).TrimEnd '\n'
+
+                                Expect.isTrue
+                                    (changes |> List.exists (fun c -> not c.All && c.Old.Contains typedLine))
+                                    $"line {line} is in an old text: {Fx.Contracts.Json.quote text}"
 
                         match TextPatch.applyText text changed.Edits with
                         | Error reason -> failtest $"{reason}: {Fx.Contracts.Json.quote text}"
