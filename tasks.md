@@ -33,7 +33,7 @@ Earliest wave in which each task can start (longest dependency chain). Tasks in 
 - **Wave 10:** T129a Host composition + headless run, T138 Environments: chosen variables, T139 Cells: large arguments, T141 Cells: outcomes that say why, T143 Background jobs, T201c Values: context pins, T203b Smart previews, T204a Anchored edits, T212 Run kernel, T213 Agents, T217 Eval harness
 - **Wave 11:** T129b Client protocol + `fx serve`, T140 Cells: text without escaping, T142 Shell results with structure, T145 Jobs: notices for ends nobody saw, T202 Repo search, T214 Goals, T216a Harbor baseline, T218 SWE-bench + TB2, T219 Capability tests, T220 Public dashboard, T304 Workflow IR + executor, T608 Agent teams
 - **Wave 12:** T130 Minimal TUI, T132a Headless approvals, T146b Retyped-text hint, T153 Cells: slips caught before they run, T204b Edit guard, T305 Markdown workflows, T306 Wait gates, T403 TS workflow worker, T404 Triggers, T405 Safe outputs, T507 Multi-client + inbox, T606 ACP adapter
-- **Wave 13:** T132 Milestone: fx builds fx, T133a TUI: ask once, T133d TUI: colours and themes, T134 Approval modes, T146a Kernel-first prompting, T147 A cell's working directory, T215 Runs panel (timeline), T303 Decisions panel, T406 Templates, T508 Web client
+- **Wave 13:** T132 Milestone: fx builds fx, T133a TUI: ask once, T133d TUI: colours and themes, T134 Approval modes, T146a Kernel-first prompting, T147 A cell's working directory, T154 Retyped-text hint: not for an edit's old text, T215 Runs panel (timeline), T303 Decisions panel, T406 Templates, T508 Web client
 - **Wave 14:** T133c TUI: Markdown, T134b Yolo approvals, T146c Prompting: values by name, T307 Runs panel (graph), T609 Desktop
 - **Wave 15:** T133b TUI: transcript layout, T148 Command output whole in the kernel
 - **Wave 16:** T133e TUI: usage and sidebar, T133f TUI: commands, T133h TUI: scrolling, T133i TUI: full width, T133j TUI: expand one item, T149 Bindings: where the model points
@@ -128,6 +128,7 @@ flowchart LR
     T147["T147 A cell's working directory"]
     T149["T149 Bindings: where the model points"]
     T153["T153 Cells: slips caught before they run"]
+    T154["T154 Retyped-text hint: not for an edit's old text"]
   end
   subgraph P2["Phase 2 — Agent quality, UX, models, agents, goals, evals"]
     T201a["T201a Values: blobs and output overflow"]
@@ -348,6 +349,7 @@ flowchart LR
   T148 --> T149
   T117 --> T153
   T140 --> T153
+  T146b --> T154
   T117 --> T201a
   T126 --> T201a
   T201a --> T201b
@@ -465,7 +467,7 @@ flowchart LR
   classDef inprogress fill:#fff3c4,stroke:#f9a825
   classDef blocked fill:#ffcdd2,stroke:#c62828
   class T001,T002,T003,T004,T005,T006,T007,T008,T009,T101,T101b,T102,T103,T104,T105,T106,T107,T108,T109,T109b,T110,T111,T112,T113,T113b,T114,T115,T115b,T116,T117,T118,T119,T120,T121,T122,T123,T124,T125,T126,T127,T127b,T128,T129a,T129b,T130,T131,T132a,T133a,T133d,T133c,T133b,T133e,T133f,T133g,T133h,T133i,T133j,T134,T134b,T135,T137,T138,T139,T140,T141,T142,T143,T144,T145,T146a,T146b,T146c,T148,T149,T153,T201a,T201b,T201c,T202,T203a,T203b,T204a,T204b,T206 done
-  class T132,T216a inprogress
+  class T132,T154,T216a inprogress
 ```
 
 <!-- /tasks:generated -->
@@ -559,6 +561,7 @@ flowchart LR
 | T147 | A cell's working directory | T204b | §6.5, §13 | todo | Dogfooding: work happens in lane worktrees under the workspace, so nearly every call carries a path prefix (`${W}/src/…`, `{ cwd: W }`; 100 and more cells per session). A directory that relative paths and commands resolve against, set from a cell and reset with a new kernel, rewritten into each call before the grants guard and the sandbox guard so both check the real path. Plan first: how ranges and shown paths relate to it. |
 | T149 | Bindings: where the model points | T202, T148 | §6.5, §6.7 | done | Harbor runs (November 29: 526 sessions of SWE-bench Verified and Terminal-Bench 2.0): `fx.repo.grep` with `path` naming a file failed `notADirectory` in 360 cells of 280 sessions (9% of SWE-bench cells, each one a wasted model call); `options.context` above 20 was refused (asked 22–40, 16 cells); `fx.fs.read` refused a 1.6 MB data file the model meant to process in the kernel, as T148's prompt advises. `repo.grep` with a file's `path` searches that file (refused as `fs.read` would refuse it: outside the workspace, excluded); `context` up to 50; `fs.read`, and the files `repo.grep` searches, up to a larger bound that host calls and kernel values carry. Bindings tests; replay. |
 | T153 | Cells: slips caught before they run | T117, T140 | §6.5, §6.9 | done | Harbor runs (November 29): a line starting with `[`, `(` or a template literal continues the line before it (JavaScript inserts no semicolon there), so `const r = await fx.shell.run(…)` followed by a line `[r.exitCode, …]` ran the command and then failed with `TypeError: undefined is not an object`, its result lost (27 SWE-bench Verified cells); the model sent the cell tool's `texts` as a JSON string holding the object, was refused, and sent the whole file again each time (5 Terminal-Bench cells, one a 30 KB program). The bun-ts kernel refuses such a cell before anything runs, naming the line and the `;` that ends the statement before it (never for text in strings, templates, comments or regular expressions); `texts` given as a string that holds a JSON object of strings is read as that object. Kernel and CodeAct tests. |
+| T154 | Retyped-text hint: not for an edit's old text | T146b | §5, §6.6 | in-progress | Harbor runs (November 29): 84 of the 125 retyped-text hints (T146b) were on the `old` texts of `fx.fs.edit` changes, which an edit by text must retype: "use that value by name" cannot be followed there, so the hint only cost tokens. The retyped measure leaves out the `old` texts of `fx.fs.edit` changes (in a cell's code and its `texts`); everything else is as T146b decided. Hint tests; replay. |
 
 ### Phase 2 — Agent quality, UX, models, agents, goals, evals
 
