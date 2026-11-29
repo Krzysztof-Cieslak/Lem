@@ -1474,10 +1474,87 @@ let tests =
             }
 
             // Harbor (November 29): Anthropic's `refusal` with no output was asked for again as an empty
-            // reply, three times, and the turn failed as "empty replies".
-            testTask "a refused or filtered reply ends the turn at once, saying so; it is never asked for again" {
+            // reply, three times, and the turn failed as "empty replies"; of 65 such repeats, 3 were
+            // answered.
+            testTask "a refused or filtered reply is asked for again, unrecorded; an answer goes on" {
+                do!
+                    within
+                        "refused-retried"
+                        []
+                        (fun f ->
+                            task {
+                                f.Model.AddAll
+                                    [
+                                        Reply.Parts([ Part.text "I can't help with that." ], StopReason.Refusal)
+                                        Reply.Parts([], StopReason.ContentFilter)
+                                        Say.finish "Done"
+                                    ]
+
+                                do! kickoff f "Do it"
+                                let! ending = ended f "s1" 1
+                                Expect.equal (completed ending) (TurnResult.Done("Done", [], None)) "goes on"
+
+                                match f.Model.Requests with
+                                | [ a; b; c ] ->
+                                    let canonical r =
+                                        Json.serializeCanonical (ChatRequest.codec.Encode r)
+
+                                    Expect.equal (canonical b) (canonical a) "the same request again"
+                                    Expect.equal (canonical c) (canonical a) "and again"
+                                | other -> failtest $"{other.Length} requests"
+
+                                match replies f "s1" with
+                                | [ reply ] ->
+                                    Expect.isTrue
+                                        (reply.Parts
+                                         |> List.forall (fun p ->
+                                             match p with
+                                             | Part.Text t -> not (t.Text.Contains "can't help")
+                                             | _ -> true))
+                                        "only the answer recorded"
+
+                                    Expect.equal (receipts f "s1").Length 1 "the answer's call alone answered"
+                                | other -> failtest $"{other.Length} replies"
+                            })
+                        ()
+            }
+
+            testTask "a reply refused every time: 1 + retries calls, then the turn fails on the last" {
+                let refusing (name: string) (retries: int option) (calls: int) =
+                    let selections =
+                        retries
+                        |> Option.map (fun n -> [ "codeact.policy.refusalRetries", Json.int n ])
+                        |> Option.defaultValue []
+
+                    within name selections (fun f ->
+                        task {
+                            f.Model.AddAll
+                                [
+                                    for n in 1..calls do
+                                        Reply.Parts([ Part.text $"No {n}." ], StopReason.Refusal)
+                                    Say.finish "Done"
+                                ]
+
+                            do! kickoff f "Do it"
+                            let! ending = ended f "s1" 1
+                            Expect.equal (failedWith ending) $"the model refused to answer: No {calls}." "the last"
+                            Expect.equal f.Model.Requests.Length calls "1 + retries calls"
+
+                            match replies f "s1" with
+                            | [ reply ] ->
+                                Expect.equal reply.Parts [ Part.text $"No {calls}." ] "the last refusal recorded"
+                                Expect.isSome reply.Used "with its usage"
+                            | other -> failtest $"{other.Length} replies"
+                        })
+
+                do! refusing "refusing" None 3 ()
+                do! refusing "refusing-1" (Some 1) 2 ()
+                do! refusing "refusing-0" (Some 0) 1 ()
+            }
+
+            testTask "with no retries, a refused or filtered reply ends the turn at once, saying so" {
                 let refused (name: string) (reply: Reply) (reason: string) =
-                    within name [] (fun f ->
+                    within name [ "codeact.policy.refusalRetries", Json.int 0 ] (fun f ->
                         task {
                             f.Model.AddAll [ reply; Say.finish "Done" ]
                             do! kickoff f "Do it"
@@ -1485,14 +1562,7 @@ let tests =
                             Expect.equal (failedWith ending) reason "failed with why"
                             Expect.equal f.Model.Requests.Length 1 "one call"
 
-                            let replies =
-                                contextEvents f "s1"
-                                |> List.choose (fun r ->
-                                    match r.Event with
-                                    | ContextEvent.Replied reply -> Some reply
-                                    | _ -> None)
-
-                            match replies with
+                            match replies f "s1" with
                             | [ reply ] -> Expect.isSome reply.Used "recorded, with its usage"
                             | other -> failtest $"{other.Length} replies"
                         })
@@ -1528,7 +1598,7 @@ let tests =
                         ()
             }
 
-            testTask "a refused reply's calls, which may be cut, never run; each is answered" {
+            testTask "a refused reply's calls, which may be cut, never run; the last one's are each answered" {
                 do!
                     within
                         "refused-call"
@@ -1554,11 +1624,11 @@ let tests =
                                         StopReason.Refusal
                                     )
 
-                                f.Model.AddAll [ cut; Say.finish "Done" ]
+                                f.Model.AddAll [ cut; cut; cut; Say.finish "Done" ]
                                 do! kickoff f "Do it"
                                 let! ending = ended f "s1" 1
                                 Expect.equal (failedWith ending) "the model refused to answer" "failed"
-                                Expect.equal f.Model.Requests.Length 1 "one call"
+                                Expect.equal f.Model.Requests.Length 3 "1 + 2 retries"
                                 Expect.isFalse (IO.File.Exists(f.File "made.txt")) "nothing ran"
                                 Expect.isEmpty (journal f "s1") "nothing started"
 

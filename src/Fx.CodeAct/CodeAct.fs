@@ -358,7 +358,7 @@ type CodeAct<'R, 'K
         |> String.concat "\n\n"
 
     /// A reply the model refused or the provider filtered: asking again usually gets the same answer, so
-    /// it is never retried as an empty reply, and its calls may be cut.
+    /// it is asked for again only `RefusalRetries` times, never as an empty reply, and its calls may be cut.
     let isRefused (response: ChatResponse) =
         match response.Stop with
         | StopReason.Refusal
@@ -390,20 +390,24 @@ type CodeAct<'R, 'K
             let factor = Math.Pow(2.0, float (max 0 (attempt - 1)))
             TimeSpan.FromMilliseconds(min 60000.0 (settings.RetryDelay.TotalMilliseconds * factor))
 
-    /// Calls the model: retryable errors and empty replies are tried again (with backoff), a refused
-    /// reply never is (the caller ends on it); context overflow and other errors end the call with a
-    /// reason.
+    /// Calls the model: retryable errors, empty replies and refused ones are tried again (with backoff,
+    /// each up to its retries); the last refused reply is the caller's to end on; context overflow and
+    /// other errors end the call with a reason.
     let call (settings: CodeActSettings) (request: ChatRequest) : Eff<'R, Called> =
         eff {
             let mutable result = None
             let mutable failures = 0
             let mutable empties = 0
+            let mutable refusals = 0
 
             while result.IsNone do
                 let! stream = Llm.stream request
                 let! state = ChatStream.fold stream
 
                 match ChatAggregate.result state with
+                | Ok response when isRefused response && refusals < settings.RefusalRetries ->
+                    refusals <- refusals + 1
+                    do! Clock.sleep (delay settings refusals None)
                 | Ok response when isEmpty response && not (isRefused response) ->
                     empties <- empties + 1
 
@@ -471,7 +475,7 @@ type CodeAct<'R, 'K
                     (Instructions.summarize focus)
 
             match! call settings request with
-            // A refused summary may be cut: none is better.
+            // A summary still refused after its retries may be cut: none is better.
             | Called.Reply response when isRefused response -> return Error(refusedReason response)
             | Called.Reply response ->
                 let text =
@@ -1381,7 +1385,8 @@ type CodeAct<'R, 'K
 
                                 let calls = callsOf response.Parts
                                 let cut = response.Stop = StopReason.MaxTokens
-                                // A refused reply ends the turn at once; its calls, which may be cut, do not run.
+                                // A reply still refused after its retries ends the turn at once; its calls, which
+                                // may be cut, do not run.
                                 let refused = isRefused response
 
                                 if refused then

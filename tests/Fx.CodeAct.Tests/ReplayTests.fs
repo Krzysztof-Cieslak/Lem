@@ -42,19 +42,23 @@ let private script (f: Fixture) : Task<unit> =
 
 let private hybrid = [ "agent.actionSurface", Json.String "hybrid" ]
 
-/// Turns that end on refused replies (T150): one without output, one with a call cut by the refusal;
-/// then a turn that finishes.
+/// Turns that end on replies refused every time they were asked for (T150): one without output, one
+/// with a call cut by the refusal; then a turn whose refused reply is answered when asked for again.
 let private refusals (f: Fixture) : Task<unit> =
     task {
+        let cut =
+            Reply.Parts(
+                [
+                    Say.call "cell" (Json.Object [ "code", Json.String "// intent: look\nprint" ])
+                ],
+                StopReason.Refusal
+            )
+
         f.Model.AddAll
             [
-                Reply.Parts([], StopReason.Refusal)
-                Reply.Parts(
-                    [
-                        Say.call "cell" (Json.Object [ "code", Json.String "// intent: look\nprint" ])
-                    ],
-                    StopReason.Refusal
-                )
+                yield! List.replicate 3 (Reply.Parts([], StopReason.Refusal))
+                yield! List.replicate 3 cut
+                Reply.Parts([ Part.text "No." ], StopReason.Refusal)
                 Say.finish "Hello"
             ]
 
@@ -152,6 +156,7 @@ let tests =
                         (fun f ->
                             task {
                                 do! refusals f
+                                Expect.equal f.Model.Requests.Length 8 "each refused reply asked for again"
                                 let! requests, _ = expectRenders f "s1"
 
                                 match requests with

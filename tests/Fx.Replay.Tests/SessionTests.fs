@@ -412,18 +412,24 @@ let retried (f: Fixture) : Task<string> =
         return "s1"
     }
 
-/// A turn that ends on a refused reply (T150), its cut call answered and never run; then a turn that
-/// finishes.
+/// A turn that ends on a reply refused every time it was asked for (T150), its cut call answered and
+/// never run; then a turn whose refused reply is answered when asked for again.
 let refused (f: Fixture) : Task<string> =
     task {
+        let cut =
+            Reply.Parts(
+                [
+                    Say.call "cell" (Json.Object [ "code", Json.String "// intent: look\nprint" ])
+                ],
+                StopReason.Refusal
+            )
+
         f.Model.AddAll
             [
-                Reply.Parts(
-                    [
-                        Say.call "cell" (Json.Object [ "code", Json.String "// intent: look\nprint" ])
-                    ],
-                    StopReason.Refusal
-                )
+                cut
+                cut
+                cut
+                Reply.Parts([ Part.text "No." ], StopReason.ContentFilter)
                 Say.finish "Done"
             ]
 
@@ -741,7 +747,7 @@ let tests =
                     | other -> failtest $"{other.Length} requests")
 
             recordsAndReplays
-                "a refused reply ends its turn; the next turn goes on"
+                "a refused reply is asked for again, then ends its turn; the next turn's is answered"
                 (fun () -> create [])
                 refused
                 (fun _ report -> Expect.equal report.Turns 2 "two turns")

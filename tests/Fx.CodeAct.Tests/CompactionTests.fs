@@ -425,7 +425,19 @@ let tests =
                         ()
             }
 
-            testTask "a refused summary is no summary: never asked for again, nothing collapsed" {
+            testTask "a refused summary is asked for again; refused every time, it is no summary" {
+                let overflow =
+                    Say.failed (
+                        ChatError.ContextOverflow
+                            {
+                                Tokens = Some 25000
+                                Limit = Some window
+                                Message = "too long"
+                            }
+                    )
+
+                let refusal = Reply.Parts([ Part.text "Summary: the agent" ], StopReason.Refusal)
+
                 do!
                     compacting
                         "summary-refused"
@@ -436,15 +448,10 @@ let tests =
                                     [
                                         Say.cell "// intent: one\nprint one"
                                         Say.cell "// intent: two\nprint two"
-                                        Say.failed (
-                                            ChatError.ContextOverflow
-                                                {
-                                                    Tokens = Some 25000
-                                                    Limit = Some window
-                                                    Message = "too long"
-                                                }
-                                        )
-                                        Reply.Parts([ Part.text "Summary: the agent" ], StopReason.Refusal)
+                                        overflow
+                                        refusal
+                                        refusal
+                                        refusal
                                         Say.text summaryText
                                     ]
 
@@ -456,9 +463,45 @@ let tests =
                                     "could not be compacted: the model refused to answer: Summary: the agent"
                                     "fails, saying why"
 
-                                Expect.equal f.Model.Requests.Length 4 "the summary asked for once"
-                                Expect.isTrue (isSummary f.Model.Requests[3]) "the refused summary"
+                                let requests = f.Model.Requests
+                                Expect.equal requests.Length 6 "the summary asked for 1 + 2 times"
+
+                                for n in 3..5 do
+                                    Expect.isTrue (isSummary requests[n]) "the refused summary"
+
                                 Expect.isEmpty (collapses f) "nothing collapsed"
+                            })
+                        ()
+
+                do!
+                    compacting
+                        "summary-refused-once"
+                        []
+                        (fun f ->
+                            task {
+                                f.Model.AddAll
+                                    [
+                                        Say.cell "// intent: one\nprint one"
+                                        Say.cell "// intent: two\nprint two"
+                                        overflow
+                                        refusal
+                                        Say.text summaryText
+                                        Say.finish "Done"
+                                    ]
+
+                                do! kickoff f "Count the sheep"
+                                let! ending = ended f "s1" 1
+                                Expect.equal (completed ending) (done' "Done") "done"
+
+                                let requests = f.Model.Requests
+                                Expect.equal requests.Length 6 "the overflow, the summary twice, the call again"
+                                Expect.equal requests[4] requests[3] "the same summary request again"
+                                Expect.isNonEmpty (collapses f) "collapsed"
+
+                                Expect.stringContains
+                                    (requestText requests[5])
+                                    summaryText
+                                    "sent again with the summary"
                             })
                         ()
             }
