@@ -878,11 +878,23 @@ let tests =
                                 let lines = List.init 3000 (fun i -> $"line {i:D4} abcdefghij")
                                 f.Write("long.txt", (lines |> String.concat "\n") + "\n")
 
+                                // The file as one object: PowerShell's host asks the console for its width
+                                // for each object it writes (each line of a plain Get-Content), and under the
+                                // CPU load of CI each of those round trips can take tens of milliseconds.
+                                let command =
+                                    if OperatingSystem.IsWindows() then
+                                        "Get-Content -Raw long.txt"
+                                    else
+                                        "cat long.txt"
+
                                 f.Model.AddAll
                                     [
-                                        Say.tool "bash" [ "command", Json.String "cat long.txt" ]
-                                        Say.cell
-                                            "// intent: the same, as a value\ncall r = shell.run [\"cat long.txt\"]\nr"
+                                        Say.tool "bash" [ "command", Json.String command ]
+                                        Say.cell (
+                                            "// intent: the same, as a value\ncall r = shell.run ["
+                                            + q command
+                                            + "]\nr"
+                                        )
                                         Say.finish "long"
                                     ]
 
