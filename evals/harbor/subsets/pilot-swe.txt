@@ -1,0 +1,10 @@
+swe-bench/astropy__astropy-14182
+swe-bench/astropy__astropy-14995
+swe-bench/django__django-10554
+swe-bench/django__django-10914
+swe-bench/django__django-11149
+swe-bench/django__django-13516
+swe-bench/psf__requests-1142
+swe-bench/pydata__xarray-6744
+swe-bench/sympy__sympy-13878
+swe-bench/sympy__sympy-14976

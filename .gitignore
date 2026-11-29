@@ -17,3 +17,7 @@ TestResults/
 
 # Bun / Node
 node_modules/
+
+# Harbor eval runs (evals/harbor/run.sh)
+evals/harbor/jobs/
+__pycache__/
