@@ -146,8 +146,11 @@ environment, `EnvClient`'s proxies.
   (the digest is the whole file's) and check content exclusions before reading, as `fs.read` does.
 - **The edit guard** (spec §6.8, T204b): `CoreSettings.EditGuard` holds the strategy's hooks (`None`: off).
   `fs.edit` asks `Unseen` which of the lines its changes matched or wrote (`Changed.Touched`, in the version
-  read) were never shown: with `Require`, any is an `unseen` failure and nothing is written; otherwise the
-  edit is made and `Warn` gets what to tell the model. Both name the lines and the ranged read that shows
+  read) were never shown, but for the lines a change's `old` text covers whole (`Changed.Typed`, T152):
+  every character of the line, and an empty line's line ending, for a change without `all` whose match
+  lies in text no change before it wrote; the model typed those exactly, so they count as seen (nothing
+  left: nothing is asked). With `Require`, any line left unseen is an `unseen` failure and nothing is
+  written; otherwise the edit is made and `Warn` gets what to tell the model. Both name the lines and the ranged read that shows
   them. `fs.editRange` checks nothing (an anchor's lines count as seen). Every edit either makes goes to
   `Changed` as an `EditMade` (path, the digests before and after, the line edits as `(line, removed,
   added)`).
