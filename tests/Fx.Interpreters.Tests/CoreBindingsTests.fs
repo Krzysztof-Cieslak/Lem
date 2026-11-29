@@ -1708,6 +1708,65 @@ let tests =
                         | Error(HostCallError.InvalidArguments _) -> ()
                         | other -> failtest $"51: {other}"
 
+                    testCase "files up to ReadBytes are read whole and searched; larger ones are not"
+                    <| fun () ->
+                        let f = repo ()
+                        // A data file as large as the one a Terminal-Bench task gave (1.6 MB of G-code).
+                        let line (i: int) =
+                            $"G1 X{i % 200}.{i % 10} Y{i % 150}.5 E{i}.25\n"
+
+                        let builder = StringBuilder()
+                        let mutable count = 0
+
+                        while builder.Length < 2_000_000 do
+                            count <- count + 1
+                            builder.Append(line count) |> ignore
+
+                        builder.Append "M486 S1 ; the end\n" |> ignore
+                        let data = builder.ToString()
+                        f.Fs.AddDirectory(inWorkspace "data")
+                        f.Fs.AddText(inWorkspace "data/print.gcode", data)
+
+                        let read = call f "fs.read" [ str "data/print.gcode" ] |> json
+                        Expect.equal (field "text" read |> text) data "whole"
+                        Expect.equal (field "size" read) (Json.int data.Length) "its size"
+
+                        let ranged =
+                            call f "fs.read" [ str "data/print.gcode"; inline' """{"lines":[2,3]}""" ]
+                            |> json
+
+                        Expect.equal (field "text" ranged |> text) (line 2 + line 3) "a ranged read"
+
+                        let last = "data/print.gcode", count + 1, 1
+                        Expect.equal (places (grep f [ str "^M486" ])) [ last ] "found in a search of the workspace"
+
+                        Expect.equal
+                            (places (grep f [ str "^M486"; inline' """{"path":"data/print.gcode"}""" ]))
+                            [ last ]
+                            "and when named"
+
+                        let tooLarge = data + String.replicate (settings.ReadBytes - data.Length + 1) "x"
+                        f.Fs.AddText(inWorkspace "data/print.gcode", tooLarge)
+
+                        match call f "fs.read" [ str "data/print.gcode" ] with
+                        | Error(HostCallError.Failed("tooLarge", message, _)) ->
+                            Expect.stringContains message "read parts of it with a command" "what to do instead"
+                        | other -> failtest $"{other}"
+
+                        Expect.equal
+                            (failedCode (call f "fs.read" [ str "data/print.gcode"; inline' """{"lines":[1,2]}""" ]))
+                            "tooLarge"
+                            "a ranged read of it too"
+
+                        Expect.isEmpty (grep f [ str "^M486" ]).Files "skipped by a search of the workspace"
+
+                        match
+                            callWith settings f "repo.grep" [ str "^M486"; inline' """{"path":"data/print.gcode"}""" ]
+                        with
+                        | Error(HostCallError.Failed("tooLarge", message, _)) ->
+                            Expect.stringContains message "search it with a command" "what to do instead"
+                        | other -> failtest $"named: {other}"
+
                     testCase "matches stop when their lines and context fill ReadBytes"
                     <| fun () ->
                         let f = repo ()
