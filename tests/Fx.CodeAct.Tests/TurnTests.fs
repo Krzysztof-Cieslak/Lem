@@ -215,6 +215,73 @@ let tests =
                         ()
             }
 
+            testTask
+                "a data file over 1 MiB is read whole into the kernel and searched by name; receipts show its head and tail" {
+                do!
+                    within
+                        "big-file"
+                        []
+                        (fun f ->
+                            task {
+                                // Nearly 2 MB, as a Terminal-Bench task gave (1.6 MB of G-code), T149.
+                                let data =
+                                    String.Join(
+                                        "",
+                                        [ for i in 1..70_000 -> $"G1 X{i % 200}.5 Y{i % 150}.5 E{i}.25\n" ]
+                                    )
+                                    + "M486 S1 ; the end\n"
+
+                                f.Write("print.gcode", data)
+
+                                f.Model.AddAll
+                                    [
+                                        Say.cell "// intent: read the data\ncall d = fs.read [\"print.gcode\"]\nd"
+                                        Say.cell
+                                            "// intent: find the object marker\ncall g = repo.grep [\"^M486\", {\"path\": \"print.gcode\"}]\ng"
+                                        Say.cell
+                                            "// intent: finish\nfinish {\"kind\":\"done\",\"summary\":\"Read it\"}"
+                                    ]
+
+                                do! kickoff f "Parse the G-code"
+                                let! ending = ended f "s1" 1
+
+                                match completed ending with
+                                | TurnResult.Done(summary, _, _) -> Expect.equal summary "Read it" "finished"
+                                | other -> failtest $"{other}"
+
+                                let read, grep =
+                                    match receipts f "s1" with
+                                    | read :: grep :: _ -> read, grep
+                                    | other -> failtest $"{other}"
+
+                                Expect.isFalse read.IsError "read whole"
+
+                                let files =
+                                    read.Pieces
+                                    |> List.filter (fun p ->
+                                        match p with
+                                        | Piece.File _ -> true
+                                        | _ -> false)
+
+                                match files with
+                                | [ Piece.File head; Piece.File tail ] ->
+                                    Expect.equal head.Path "print.gcode" "the file"
+                                    Expect.equal head.Lines.Head.First 1 "its head"
+                                    Expect.equal tail.Lines.Head.Last 70_001 "its tail"
+
+                                    Expect.isLessThanOrEqual
+                                        (head.Text.Length + tail.Text.Length)
+                                        CodeActSlots.readChars.Default
+                                        "within codeact.read.maxChars"
+                                | other -> failtest $"{other}"
+
+                                Expect.stringContains (text read) "not shown" "the lines left out"
+                                Expect.isFalse grep.IsError "searched"
+                                Expect.stringContains (text grep) "print.gcode:70001: M486 S1 ; the end" "the match"
+                            })
+                        ()
+            }
+
             testTask "hybrid: read, edit and bash act through the same bindings, and a cell finishes" {
                 do!
                     within
