@@ -254,7 +254,8 @@ host stops (T135).
   terminal interpreters start every process on one thread that lives as long as the host or envd
   (`ProcessStarter` in `Fx.Effects.Live` and `Fx.Pty`; [envd.md](envd.md)).
 - The bridge is `CoreBindings.all` with the turn's settings (`CoreSettings.Exclusions` from the session's
-  variants, `codeact.output.maxChars`; `Words`, how `shell.run` tells a plain search, from
+  variants, `codeact.output.maxChars` (what the model is shown) and `codeact.output.keepChars` (what a
+  command's result keeps of each stream for cells, a million characters by default, T148); `Words`, how `shell.run` tells a plain search, from
   `ShellSyntax.words` in the hands' shell dialect; `Sandbox`, the hands' confining policy, which a
   search's matches are checked under), behind the running turn's `Hands.Guard` (`SessionKernel.Guard`,
   set before each action: hands are per turn, a kernel outlives the turn that started it); `finish`
@@ -412,7 +413,8 @@ Stable and bounded when made (`codeact.receipt.maxChars`), recorded through `Con
   - what one of the cell's host calls returned, matched by the digest of its canonical JSON (the
     kernel tells the host nothing more, so this works for any kernel): `shell.run`'s `RunResult` as
     `bash` shows it (command, exit code or `timed out (killed)`, output, which a command cut at its
-    timeout keeps up to where it was killed), and for a plain search with `matches` (T142,
+    timeout keeps up to where it was killed; cut at `codeact.output.maxChars` while the result keeps far
+    more, all of it stored and named in the marker, T148), and for a plain search with `matches` (T142,
     interpreters.md) a last line on editing one: ``[2 matches, each a line checked against its file:
     `fx.fs.editRange(Out["t1-s2-1"].matches[0], text)` replaces the first one's line.]``;
     `fs.read`'s `FileText` as `read` shows it (numbered lines in a `Piece.File` from the line it
@@ -883,9 +885,10 @@ recorded and replayable (spec §15): `agent.actionSurface`, `model.role.main`, t
 | `codeact.maxOutputTokens` | none (the model's) |
 | `codeact.cell.timeoutMs`, `codeact.cell.typeCheck` | 600000, false |
 | `codeact.output.maxChars`, `codeact.receipt.maxChars`, `codeact.read.maxLines`, `codeact.read.maxChars` | 16000, 20000, 2000, 16000 |
+| `codeact.output.keepChars` (what a command's result keeps of each stream for cells; at most 1,000,000, never fewer than `codeact.output.maxChars`; T148) | 1000000 |
 | `codeact.finish.evidence` | `optional` |
 | `codeact.journal.snapshots` | true |
-| `codeact.recall.maxBytes`, `codeact.recall.restore` | 1048576, 20 |
+| `codeact.recall.maxBytes`, `codeact.recall.restore` | 4194304 (a long command result still shows as one, T148), 20 |
 | `codeact.grants.mode`, `.allowCommands`, `.askCommands`, `.protectedPaths`, `.timeoutMs` | see Grants |
 | `codeact.compaction.mode`, `.threshold`, `.keep`, `.summaryTokens` | `auto`, 80 (percent of the window), 30 (percent), 8192 |
 | `codeact.prompt.style` | `kernel-first` (or `concise`: the prompt before T146a; above, "Prompt style") |

@@ -319,6 +319,7 @@ and InterpreterCaps =
 ### 6.6 Values and references
 
 - Values live in kernel variables; the model sees bounded, type-aware previews and passes variables by name. Bounded output everywhere; overflow → blob with a grep-able path; prefill cell binds task inputs.
+- **What is kept and what is shown** (T148): a binding's result is what cells process, so it keeps far more than the model is shown: a file read whole (up to 1 MiB), each stream of a command up to `codeact.output.keepChars` (a million characters); receipts show `codeact.output.maxChars` (16,000) and say where all of it is. Bounding the result by what is shown made cells that filtered a long log see only its head and tail.
 - **Overflow** (T201a): what a binding or a receipt cuts (a command's stream, a cell's printed output, a string or command result in a receipt) is stored whole in the environment's blob store, and the cut text's marker names where: the blob's file (envd's store keeps blobs as files, `<state>/blobs/sha256/ab/cd…`), which the model greps or reads by lines without a grant (writes there stay writes outside the workspace), or the blob's hash, which `fx.blobs.read(hash, {from, maxChars})` reads. Results carry it as `Overflow {hash, bytes, path?}` (`stdoutOverflow`, `stderrOverflow`). It is stored from the text the hands already redacted.
 - Wire type:
 
