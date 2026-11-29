@@ -2,7 +2,9 @@
 // the kernel protocol (docs/modules/kernel-protocol.md): TypeScript cells on the pinned Bun. Cells are transpiled with `Bun.Transpiler({ loader: "tsx", replMode: true })` and
 // evaluated in one persistent `node:vm` context: replMode hoists top-level declarations to `var`s on
 // the context (they persist across cells) and wraps the cell in an async IIFE returning `{ value }`
-// (top-level await works). See docs/spikes/bun-kernel.md for the semantics.
+// (top-level await works). See docs/spikes/bun-kernel.md for the semantics. A cell with a line the
+// parser joins to the line before it (one that starts with `[`, `(` or a template) is refused as a
+// syntax error before anything runs (slips.ts).
 //
 // Each cell runs in its own `Bun.ModuleGraph` when Bun has it: the timers, sockets and processes it
 // starts belong to the cell, errors from its background work are attributed to it, and interrupting
@@ -42,6 +44,7 @@ import type {
   ValueRef,
 } from "./protocol.d.ts";
 import { Cancelled, RpcError, type RpcPeer } from "./rpc.ts";
+import { continuationSlips, slipsMessage } from "./slips.ts";
 import * as values from "./values.ts";
 
 /** The kernel protocol versions this kernel speaks. */
@@ -381,14 +384,20 @@ export class Kernel {
   // ---- Cells -------------------------------------------------------------------------------------
 
   private transpile(code: string): { js: string } | { error: CellOutcome } {
+    let js: string;
     try {
-      return { js: this.transpiler.transformSync(code) };
+      js = this.transpiler.transformSync(code);
     } catch (e) {
       const first = (e as { errors?: unknown[] }).errors?.[0] ?? e;
       const pos = (first as { position?: { line?: number; column?: number; lineText?: string } }).position;
       const message = isErrorLike(first) ? String(first.message) : String(first);
       return { error: { kind: "syntaxError", message, line: pos?.line, column: pos?.column, lineText: pos?.lineText } };
     }
+    // A line the parser joins to the one before it is refused like a syntax error: nothing runs.
+    const slips = continuationSlips(code, (c) => this.transpiler.transformSync(c), js);
+    const first = slips[0];
+    if (first) return { error: { kind: "syntaxError", message: slipsMessage(slips), line: first.line, column: first.column, lineText: first.lineText } };
+    return { js };
   }
 
   private runtimeError(error: unknown): CellOutcome {
