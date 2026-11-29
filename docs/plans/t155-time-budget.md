@@ -78,3 +78,12 @@ agrees.
 The tests above pass on Linux, macOS and Windows; spec §4.5, §5 and §6.5, codeact.md, host.md and
 AGENTS.md say what stays true; the Harbor agent passes the limit (or the report says what to change,
 if T216a has not landed).
+
+## Outcome
+
+Built as planned in the lane. A cell's cap is read after the kernel is acquired (a first launch may
+install Bun), so the time it took does not count against the cell. The `codeact-time-budget` scenario
+covers the pure parts in the JIT-vs-native diff. The Harbor agent lives in `evals/harbor` (T216a),
+which had not landed on main when this lane finished: its `fx run` gets `--time-limit <seconds>`, the
+task's agent timeout less a margin of `max(120, timeout / 10)` seconds (a model call that began before
+the limit and a cell's own time can overrun it), in the orchestrator's T216a change.
