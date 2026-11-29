@@ -780,7 +780,7 @@ module JobBindingCodecs =
                     "cwd"
                     (fun o -> o.Cwd)
                     (Codec.string
-                     |> Codec.describe "Relative to the workspace; the workspace by default.")
+                     |> Codec.describe "Relative to the working directory; the working directory by default.")
 
             and! stdin =
                 Codec.optionalField

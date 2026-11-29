@@ -72,8 +72,16 @@ let tests =
             test "rewrite: every path argument of the core bindings" {
                 let path = Json.String
 
-                Expect.equal (rewritten "fs.read" [ path "a.fs"; Json.Object [] ]) [ path ".lane/trees/t1/a.fs"; Json.Object [] ] "fs.read"
-                Expect.equal (rewritten "fs.write" [ path "a.fs"; path "text" ]) [ path ".lane/trees/t1/a.fs"; path "text" ] "only the path"
+                Expect.equal
+                    (rewritten "fs.read" [ path "a.fs"; Json.Object [] ])
+                    [ path ".lane/trees/t1/a.fs"; Json.Object [] ]
+                    "fs.read"
+
+                Expect.equal
+                    (rewritten "fs.write" [ path "a.fs"; path "text" ])
+                    [ path ".lane/trees/t1/a.fs"; path "text" ]
+                    "only the path"
+
                 Expect.equal (rewritten "fs.edit" [ path "a.fs" ]) [ path ".lane/trees/t1/a.fs" ] "fs.edit"
                 Expect.equal (rewritten "fs.stat" [ path "/etc" ]) [ path "/etc" ] "absolute"
                 Expect.equal (rewritten "fs.list" []) [ path lane ] "fs.list defaults to the directory"
@@ -81,12 +89,17 @@ let tests =
 
                 Expect.equal
                     (rewritten "fs.editRange" [ Json.Object [ "path", path "a.fs"; "start", Json.int 1 ]; path "x" ])
-                    [ Json.Object [ "path", path ".lane/trees/t1/a.fs"; "start", Json.int 1 ]; path "x" ]
+                    [
+                        Json.Object [ "path", path ".lane/trees/t1/a.fs"; "start", Json.int 1 ]
+                        path "x"
+                    ]
                     "a range's path"
 
                 Expect.equal
                     (rewritten "fs.patch" [ Json.Array [ Json.Object [ "op", path "delete"; "path", path "a.fs" ] ] ])
-                    [ Json.Array [ Json.Object [ "op", path "delete"; "path", path ".lane/trees/t1/a.fs" ] ] ]
+                    [
+                        Json.Array [ Json.Object [ "op", path "delete"; "path", path ".lane/trees/t1/a.fs" ] ]
+                    ]
                     "each patch's path"
 
                 Expect.equal
@@ -96,7 +109,10 @@ let tests =
 
                 Expect.equal
                     (rewritten "repo.grep" [ path "x"; Json.Object [ "path", path "src"; "max", Json.int 3 ] ])
-                    [ path "x"; Json.Object [ "path", path ".lane/trees/t1/src"; "max", Json.int 3 ] ]
+                    [
+                        path "x"
+                        Json.Object [ "path", path ".lane/trees/t1/src"; "max", Json.int 3 ]
+                    ]
                     "grep's path"
 
                 Expect.equal
@@ -139,12 +155,19 @@ let tests =
                     | CallNeeds.Refused reason -> [ "refused: " + reason ]
 
                 Expect.equal
-                    (needs (WorkingDir.rewrite Os.Linux lane (call "fs.write" [ Json.String "../../../.git/hooks/x"; Json.String "" ])))
+                    (needs (
+                        WorkingDir.rewrite
+                            Os.Linux
+                            lane
+                            (call "fs.write" [ Json.String "../../../.git/hooks/x"; Json.String "" ])
+                    ))
                     [ "fs.write .git/hooks/x" ]
                     "a protected path reached from a lane still asks"
 
                 Expect.equal
-                    (needs (WorkingDir.rewrite Os.Linux lane (call "fs.write" [ Json.String "src/a.fs"; Json.String "" ])))
+                    (needs (
+                        WorkingDir.rewrite Os.Linux lane (call "fs.write" [ Json.String "src/a.fs"; Json.String "" ])
+                    ))
                     []
                     "a lane's file is in the workspace"
             }
@@ -156,7 +179,8 @@ let tests =
                             "matches",
                             Json.Array
                                 [
-                                    Json.Object [ "path", Json.String ".lane/trees/t1/src/a.fs"; "text", Json.String "path" ]
+                                    Json.Object
+                                        [ "path", Json.String ".lane/trees/t1/src/a.fs"; "text", Json.String "path" ]
                                 ]
                             "files", Json.Array [ Json.Object [ "path", Json.String "README.md" ] ]
                             "stdoutOverflow", Json.Object [ "path", Json.String "/state/blobs/ab" ]
@@ -169,7 +193,8 @@ let tests =
                             Json.Object
                                 [
                                     "matches",
-                                    Json.Array [ Json.Object [ "path", Json.String "src/a.fs"; "text", Json.String "path" ] ]
+                                    Json.Array
+                                        [ Json.Object [ "path", Json.String "src/a.fs"; "text", Json.String "path" ] ]
                                     "files", Json.Array [ Json.Object [ "path", Json.String "../../../README.md" ] ]
                                     "stdoutOverflow", Json.Object [ "path", Json.String "/state/blobs/ab" ]
                                 ]
@@ -188,7 +213,11 @@ let tests =
 
                 let stale =
                     Error(
-                        HostCallError.Failed("stale", "changed", Some(Json.Object [ "path", Json.String ".lane/trees/t1/a" ]))
+                        HostCallError.Failed(
+                            "stale",
+                            "changed",
+                            Some(Json.Object [ "path", Json.String ".lane/trees/t1/a" ])
+                        )
                     )
 
                 Expect.equal

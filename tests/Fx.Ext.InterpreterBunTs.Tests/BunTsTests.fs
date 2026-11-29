@@ -105,7 +105,10 @@ let tests =
                             let path = m.Groups[1].Value
 
                             Expect.isTrue
-                                (paths.Contains path || path.StartsWith("jobs.", StringComparison.Ordinal))
+                                (paths.Contains path
+                                 || path.StartsWith("jobs.", StringComparison.Ordinal)
+                                 || path = "cd"
+                                 || path = "cwd")
                                 $"{style}: {path} is a binding"
 
             testCase "kernel-first reads, searches and edits through the bridge, never through the shell"

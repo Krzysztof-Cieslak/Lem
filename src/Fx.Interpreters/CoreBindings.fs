@@ -384,7 +384,7 @@ module CoreBindings =
                         "cwd"
                         (fun (o: RunOptions) -> o.Cwd)
                         (Codec.string
-                         |> Codec.describe "Relative to the workspace; the workspace by default.")
+                         |> Codec.describe "Relative to the working directory; the working directory by default.")
 
                 and! timeout =
                     Codec.optionalField
@@ -789,7 +789,7 @@ module CoreBindings =
                     Codec.field
                         "path"
                         (fun (e: FileEntry) -> e.Path)
-                        (Codec.string |> Codec.describe "Relative to the workspace, with /.")
+                        (Codec.string |> Codec.describe "Relative to the working directory, with /.")
 
                 and! name = Codec.field "name" (fun e -> e.Name) Codec.string
                 and! kind = Codec.field "kind" (fun e -> e.Kind) entryKind
@@ -911,12 +911,13 @@ module CoreBindings =
 
         let private searchPath =
             Codec.string
-            |> Codec.describe "The directory searched, relative to the workspace; the workspace by default."
+            |> Codec.describe
+                "The directory searched, relative to the working directory; the working directory by default."
 
         let private grepPath =
             Codec.string
             |> Codec.describe
-                "The directory searched, or one file (searched even if .gitignore ignores it or it is hidden), relative to the workspace; the workspace by default."
+                "The directory searched, or one file (searched even if .gitignore ignores it or it is hidden), relative to the working directory; the working directory by default."
 
         let private hidden =
             Codec.bool
@@ -1109,7 +1110,8 @@ module CoreBindings =
                     Codec.field
                         "files"
                         (fun (r: RepoFiles) -> r.Files)
-                        (Codec.list Codec.string |> Codec.describe "Relative to the workspace, with /.")
+                        (Codec.list Codec.string
+                         |> Codec.describe "Relative to the working directory, with /.")
 
                 and! truncated =
                     Codec.field
@@ -1546,7 +1548,7 @@ module CoreBindings =
         : HostBinding<'R> =
         HostBinding.create2
             "shell.run"
-            "Runs a command line in the workspace with its shell (sh; PowerShell 7 on Windows) and waits for it. Its result keeps far more of the output than you are shown: process it in the cell. A plain search (grep -n, rg -n or git grep -n) also returns its lines as matches, ranges fs.editRange takes."
+            "Runs a command line in the working directory with its shell (sh; PowerShell 7 on Windows) and waits for it. Its result keeps far more of the output than you are shown: process it in the cell. A plain search (grep -n, rg -n or git grep -n) also returns its lines as matches, ranges fs.editRange takes."
             (Arg.required "command" "The command line." Codec.string, Arg.optional "options" "" Codecs.runOptions)
             Codecs.runResult
             (fun (command, options) ->
@@ -1615,7 +1617,8 @@ module CoreBindings =
         HostBinding.create2
             "fs.read"
             "Reads a text file (UTF-8): whole, or with options.lines only those lines (start to end), which fs.editRange can then replace. Fails (data.code excluded) for files content exclusions keep from models."
-            (Arg.required "path" "Relative to the workspace." Codec.string, Arg.optional "options" "" Codecs.readOptions)
+            (Arg.required "path" "Relative to the working directory." Codec.string,
+             Arg.optional "options" "" Codecs.readOptions)
             Codecs.fileText
             (fun (path, options) ->
                 eff {
@@ -1656,7 +1659,7 @@ module CoreBindings =
         HostBinding.create2
             "fs.write"
             "Creates or replaces a text file (UTF-8), and the directories it needs."
-            (Arg.required "path" "Relative to the workspace." Codec.string, Arg.required "text" "" Codec.string)
+            (Arg.required "path" "Relative to the working directory." Codec.string, Arg.required "text" "" Codec.string)
             Codecs.written
             (fun (path, text) ->
                 eff {
@@ -1695,8 +1698,8 @@ module CoreBindings =
     let fsList<'R when 'R :> IFsRead and 'R :> IScope> (settings: CoreSettings) : HostBinding<'R> =
         HostBinding.create1
             "fs.list"
-            "Lists a directory (the workspace by default), sorted by name."
-            (Arg.withDefault "path" "Relative to the workspace." "." Codec.string)
+            "Lists a directory (the working directory by default), sorted by name."
+            (Arg.withDefault "path" "Relative to the working directory." "." Codec.string)
             (Codec.list Codecs.fileEntry)
             (fun path ->
                 Fs.list (resolve settings path)
@@ -1708,7 +1711,7 @@ module CoreBindings =
         HostBinding.create1
             "fs.stat"
             "Describes a file or directory; fails (data.code notFound) if there is none."
-            (Arg.required "path" "Relative to the workspace." Codec.string)
+            (Arg.required "path" "Relative to the working directory." Codec.string)
             Codecs.fileEntry
             (fun path ->
                 Fs.stat (resolve settings path)
@@ -1870,7 +1873,7 @@ module CoreBindings =
     let repoGrep<'R when 'R :> IFsOps and 'R :> IScope> (settings: CoreSettings) : HostBinding<'R> =
         HostBinding.create2
             "repo.grep"
-            "Searches the workspace's files (or the one file options.path names) for lines matching a regular expression (ripgrep's syntax: no backreferences or lookaround), skipping what .gitignore ignores, hidden files, binary files and excluded ones. Matches are one-line ranges fs.editRange takes; files counts every file's matching lines, also past max."
+            "Searches the files of the working directory (or the one file options.path names) for lines matching a regular expression (ripgrep's syntax: no backreferences or lookaround), skipping what .gitignore ignores, hidden files, binary files and excluded ones. Matches are one-line ranges fs.editRange takes; files counts every file's matching lines, also past max."
             (Arg.required
                 "pattern"
                 "A regular expression, or text with options.literal."
@@ -1987,7 +1990,7 @@ module CoreBindings =
     let repoFiles<'R when 'R :> IFsOps and 'R :> IScope> (settings: CoreSettings) : HostBinding<'R> =
         HostBinding.create1
             "repo.files"
-            "Lists the workspace's files (recursively, in name order, directories after the files beside them), skipping what .gitignore ignores, hidden files and excluded ones."
+            "Lists the files of the working directory (recursively, in name order, directories after the files beside them), skipping what .gitignore ignores, hidden files and excluded ones."
             (Arg.optional "options" "" Codecs.filesOptions)
             Codecs.repoFiles
             (fun options ->
@@ -2241,7 +2244,7 @@ module CoreBindings =
         HostBinding.create2
             "fs.edit"
             "Replaces text in a file: each change's old text must occur exactly once (else data.code missing or ambiguous) unless all is set. Changes apply in order, each to the text the ones before it left, and are written together, only if the file did not change meanwhile. Returns the lines each change left as fresh ranges."
-            (Arg.required "path" "Relative to the workspace." Codec.string,
+            (Arg.required "path" "Relative to the working directory." Codec.string,
              Arg.required "changes" "One change, or a list applied in order." Codecs.textChanges)
             Codecs.edited
             (fun (path, changes) ->

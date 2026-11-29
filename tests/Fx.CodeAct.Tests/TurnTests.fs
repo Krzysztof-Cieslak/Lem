@@ -1823,7 +1823,8 @@ let tests =
                         ()
             }
 
-            testTask "a cell's working directory: paths and commands resolve against it, results show paths relative to it" {
+            testTask
+                "a cell's working directory: paths and commands resolve against it, results show paths relative to it" {
                 do!
                     within
                         "working-directory"
@@ -1842,7 +1843,8 @@ let tests =
                                         Say.cell "// intent: work in the lane\ncall d = cd [\"lane\"]\nd"
                                         Say.cell "// intent: read\ncall r = fs.read [\"a.txt\"]\nr"
                                         Say.cell "// intent: run\ncall run = shell.run [\"cat a.txt\"]\nrun"
-                                        Say.cell "// intent: write above\ncall w = fs.write [\"../b.txt\", \"b\\n\"]\nw"
+                                        Say.cell
+                                            "// intent: write above\ncall w = fs.write [\"../b.txt\", \"b\\n\"]\nw"
                                         Say.cell "// intent: the secret\ncall s = fs.read [\".env\"]\ns"
                                         Say.tool "read" [ "path", Json.String "a.txt" ]
                                         Say.cell "// intent: back\ncall d = cd []\nd"
@@ -1857,7 +1859,12 @@ let tests =
                                 Expect.stringContains (text rs[0]) "[cwd: lane]" "cd says where"
 
                                 // The file piece keys on the workspace's path and shows the model's.
-                                match rs[1].Pieces |> List.choose (function Piece.File v -> Some v | _ -> None) with
+                                match
+                                    rs[1].Pieces
+                                    |> List.choose (function
+                                        | Piece.File v -> Some v
+                                        | _ -> None)
+                                with
                                 | [ view ] ->
                                     Expect.equal view.Path "lane/a.txt" "the real file"
                                     Expect.equal view.Shown (Some "a.txt") "as the model names it"
@@ -1870,7 +1877,12 @@ let tests =
                                 Expect.isTrue rs[4].IsError "an excluded file stays refused"
                                 Expect.isFalse ((text rs[4]).Contains "hunter2") "nothing of it"
 
-                                match rs[5].Pieces |> List.choose (function Piece.File v -> Some v | _ -> None) with
+                                match
+                                    rs[5].Pieces
+                                    |> List.choose (function
+                                        | Piece.File v -> Some v
+                                        | _ -> None)
+                                with
                                 | view :: _ ->
                                     Expect.equal view.Path "lane/a.txt" "the direct tool reads in the lane too"
                                     Expect.equal view.Shown (Some "a.txt") "shown as named"

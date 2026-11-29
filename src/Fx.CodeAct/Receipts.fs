@@ -163,7 +163,9 @@ module ShownIn =
             None
         else
             let g = Fx.Product.kernelGlobal
-            Some $"[The working directory is the workspace again (it was {dir}, which the previous kernel kept): `{g}.cd({Json.quote dir})` goes back.]"
+
+            Some
+                $"[The working directory is the workspace again (it was {dir}, which the previous kernel kept): `{g}.cd({Json.quote dir})` goes back.]"
 
     /// The receipt's line naming the working directory, when it is not the workspace.
     let note (dir: string) : string option =
