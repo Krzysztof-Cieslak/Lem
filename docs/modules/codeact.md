@@ -64,8 +64,10 @@ let! host = SessionHost.create sessions snapshots codeact.Runner
   overrides (`KernelPlan.Sandbox`, e.g. a reviewer's read-only workspace), and `SandboxGuard` checks
   every host call of the file bindings against the same policy before the plan's guard
   ([sandbox.md](sandbox.md)). The sandbox is opt-in (T137: the host's `sandbox.driver` is `none` by
-  default): without one, processes run with the user's rights and only the bindings keep to the
-  policy. `Hands.Sandbox` is the policy when a driver confines them (`None` otherwise): the prompt
+  default): without one, processes run with the user's rights, and the bindings keep only to the
+  policy's denied and read-only paths; their other writes outside the workspace ask, as a command's
+  do (T151, sandbox.md "Agents: overrides and the bindings"). `Hands.Sandbox` is the policy when a
+  driver confines them (`None` otherwise): the prompt
   describes it, and approval modes (T134) can read whether commands are confined.
 - The session host must know the kinds `agent.question` and `decision.outcomeUnknown` (`Questions.kinds`),
   and the host's registry the slots a turn reads (`CodeActSlots.read`: the core's, the render's, content
@@ -793,6 +795,12 @@ Resources are canonical (`Resource.validate`): commands are their words joined b
 (`ShellSyntax.resource`), paths in the workspace are workspace-relative, others absolute, all
 `/`-separated with `..` resolved (with the OS's case rules, as content exclusions compare them). A path
 grants cannot name (a UNC share) refuses the call. Symbolic links are not followed.
+
+In an environment the file bindings' calls pass `SandboxGuard` first ([sandbox.md](sandbox.md)). Where
+no driver confines (the default), it refuses only what the policy's own roots forbid (reads of
+credentials and the data directory, writes to protected paths), so a binding's write outside the
+workspace (`/tmp`, `/etc`) reaches this guard as a command's does (T151): asked, asked under auto
+approvals too, run unasked under yolo approvals.
 
 **Commands** are split by `ShellSyntax.parse` with the environment's shell (sh; PowerShell 7 on
 Windows): lists (`;`, `&&`, `||`, `&`, newlines), pipelines, subshells and groups are flattened, and

@@ -67,8 +67,9 @@ commands, writes outside the workspace, the network and installs (T127b; with au
 T134, commands written plainly in the workspace run unasked, with those rights), and content
 exclusions at egress. "Credentials live only on the host" (spec §18) then means that the model
 never receives them through the product (configuration refers to secrets, egress hooks run on every
-request), not that an agent's processes cannot read files. The file bindings keep to the
-environment's policy as a guardrail (`SandboxGuard`, below), but a command does not.
+request), not that an agent's processes cannot read files. The file bindings keep to the policy's
+denied and read-only paths as a guardrail (`SandboxGuard`, below), but a command does not; their
+other writes outside the workspace ask, as a command's do (T151).
 
 **Sandbox on** (`auto`, `bubblewrap`, `seatbelt`): processes run confined to the environment's policy
 (next section): the workspace writable except git's config and hooks and the project's directory;
@@ -225,20 +226,32 @@ The privileged variant `sandbox.driver` (default `none`, T137) and the spec's `s
 
 1. **Processes and kernels** start under the tightened policy (`EnvHandle.attenuate`).
 2. **The bindings' file operations** run in envd, outside the sandbox: `SandboxGuard.check` runs before
-   every host call (before the grants guard) and refuses what the policy refuses a process (`fs.read`,
-   `fs.list`, `fs.stat` need read access; `fs.write`, `fs.patch`, `fs.edit` and `fs.editRange` (the
-   range's file) write access), as
-   `HostCallError.Denied`. The check reads paths as written, and a sandboxed process can make a link
-   to a denied path wherever it may write: so the session's file operations resolve paths beneath the
-   policy's writable roots (`SandboxGuard.roots`, `EnvClient.beneath`), where envd follows no symbolic
-   link (T113b, envd.md "Paths beneath roots": `openat2` `RESOLVE_BENEATH`, `O_NOFOLLOW_ANY`, held
-   directory handles on Windows). A path through a link there fails (`InvalidPath`, "through a
-   symbolic link"; read it with the shell, which runs in the sandbox), however late the link appears:
-   swapping a directory for one between the check and envd's operation gets nowhere.
+   every host call (before the grants guard; `SandboxGuard.guard`) and refuses what the policy refuses
+   a process (`fs.read`, `fs.list`, `fs.stat` need read access; `fs.write`, `fs.patch`, `fs.edit` and
+   `fs.editRange` (the range's file) write access), as `HostCallError.Denied` ("the sandbox does not
+   let this session change … (read-only)"). The check reads paths as written, and a sandboxed process
+   can make a link to a denied path wherever it may write: so the session's file operations resolve
+   paths beneath the policy's writable roots (`SandboxGuard.roots`, `EnvClient.beneath`), where envd
+   follows no symbolic link (T113b, envd.md "Paths beneath roots": `openat2` `RESOLVE_BENEATH`,
+   `O_NOFOLLOW_ANY`, held directory handles on Windows). A path through a link there fails
+   (`InvalidPath`, "through a symbolic link"; read it with the shell, which runs in the sandbox),
+   however late the link appears: swapping a directory for one between the check and envd's operation
+   gets nowhere.
 
-Where no driver confines (the default, and Windows) only the second applies: the bindings keep to the
-policy (no reading the credential locations or the data directory, no writing outside the workspace's
-writable roots), but commands are not confined.
+Where no driver confines (the default, and Windows) only the second applies, and only to the policy's
+own roots (T151): commands are not confined, so a binding's write outside every root of the policy
+(`/tmp`, `/etc`, the home) is the grants guard's to decide, as a command's write is (`fs.write`
+outside the workspace: a person is asked; auto approvals still ask; yolo approvals run it, reported
+`yolo`). The bindings still read nothing the policy denies (the credential locations, the product's
+data directory) and write nothing under its denied or read-only roots (protected paths, the
+components' install root, a reviewer's read-only workspace), and such a refusal names the session's
+policy, never a sandbox: "this session's policy does not let it read …/.ssh/id_ed25519 (none)". On
+Windows and macOS a root holds the paths that differ from it only in case, so a credential location
+in another case is not taken for a path outside every root. A path outside every writable root
+resolves as usual in envd (links followed), as a command's would. Why: in the Harbor runs (November
+29), with the sandbox off, `fx.fs.write("/tmp/t.py", …)` was refused as "the sandbox does not let
+this session change /tmp/t.py (read-only)" while `shell.run` wrote the same file; 56 of 526 sessions
+hit it and went around it through the shell, losing the bindings' edits, ranges and edit guard.
 
 **Auto approvals** (spec §13.3, codeact.md "Approval modes"): the CodeAct guard runs commands written
 plainly in the workspace unasked, sandbox or not; the sandbox does not gate them, it makes them
@@ -248,7 +261,7 @@ page's policy (writes, credentials); with `none` they run with the user's rights
 (and needs a driver to). The grant that turns them on names the driver (`approvals.auto`, `none` when
 nothing confines), so a policy can forbid them only unsandboxed. **Yolo approvals** (`approvals.yolo`,
 the mode `yolo`) run everything unasked the same way: a confining driver holds them to this page's
-policy; with `none` nothing but deny grants and policy does.
+policy; with `none` nothing but deny grants, policy and the bindings' guardrail (above) does.
 
 ## The drivers
 
