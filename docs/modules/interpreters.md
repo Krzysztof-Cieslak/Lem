@@ -11,7 +11,8 @@ sources in [`packages/kernel-bun-ts`](../../packages/kernel-bun-ts).
 Tests: `tests/Fx.Interpreters.Tests` (over fakes, and the provider conformance suite),
 `tests/Fx.Ext.InterpreterBunTs.Tests` (the package, golden declarations and prompt, end to end on the
 pinned Bun), the kernel conformance suite in `tests/Fx.Kernel.Tests` (the bun-ts kernel launched as
-the product launches it), `bun test` in `packages/kernel-bun-ts`, and the `interpreters-*` scenarios of
+the product launches it), `bun test` in `packages/kernel-bun-ts` (with the slips of the Harbor runs'
+cells, `test/slips-archive.json`), and the `interpreters-*` scenarios of
 the JIT-vs-native diff.
 
 An **interpreter** is a language for the model's cells plus the kernel that runs them (spec §6.2). The
@@ -299,6 +300,24 @@ protocol (T116) and finished here:
   top-level `await` works; each cell runs in its own `Bun.ModuleGraph` (timers, sockets and processes
   it starts belong to it); the completion value is kept as `Out[cellId]` and previewed within the
   limits; output is captured per cell, streamed and bounded; runtime errors map back to cell lines.
+- **Slips** (`slips.ts`, T153): a line that starts with `[`, `(` or a template literal continues the
+  expression before it (JavaScript inserts no semicolon there), so `const r = await fx.shell.run(…)`
+  followed by a line `[r.exitCode, r.stdout]` starts the command and then fails with `TypeError:
+  undefined is not an object` (replMode hoists `r` as a `var`), its result lost: 35 of the 5,365 cells of
+  the Harbor runs of November 29 had such a line, and every one ran wrong. The kernel refuses such a cell
+  as a `syntaxError` before anything runs (`line 5 starts with "[", which JavaScript reads as continuing
+  line 4 (no semicolon is inserted before "["); end line 4 with ";"`, at the line's first token, with the
+  line's text; further slips of the cell are named after it), and `cell/check` reports it as a `syntax`
+  diagnostic. A small lexer finds candidates: lines whose first token is one of those, after a token that
+  may end an expression (not after `;`, an operator, `{`, `,`, a keyword such as `return` or `else`, or
+  the `)` of an `if`, `for`, `while`, `with`, `switch` or `catch` condition); strings, templates (with
+  their substitutions), comments and regular expressions are skipped. Bun's own parse then decides, at
+  most 16 candidates per cell: an empty comment put before the line's first token must leave the
+  transpiled program unchanged (the token is code, not text the lexer misread) and a `;` there must
+  change it (without it the lines were joined). So types (`let n: number`, `as const`, a type alias),
+  blocks, arrow functions' block bodies and restricted productions (`return`, postfix `++`) are never
+  refused, nor is a join inside brackets, where a `;` cannot go (a missing `,`). It runs on every cell,
+  whether the host asks for a type check or not; no cell of the archive besides the 35 is refused.
 - **Globals** (`globals.ts`): one table gives the context's globals and their declarations
   (`kernel-globals.d.ts`): timers, `fetch`, URL, encoders, `crypto`, `performance`, … and `Out`; not
   `process`, `Bun` or `require` (cells import them). A unit test keeps the two in step.

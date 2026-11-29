@@ -140,7 +140,9 @@ time out sooner; nothing is misread). The result:
 
 - `outcome` (`CellOutcome`): `completed {value?}` (the value of the last expression, if the cell has
   one; the kernel keeps it as `Out[cellId]`), `syntaxError {message, line?, column?, lineText?}` (nothing
-  ran), `typeError {diagnostics}`, `runtimeError {name, message, code?, location?, stack}` (frames in
+  ran: the cell does not parse, or the kernel refuses code its language would read against the writer's
+  evident intent, as bun-ts refuses a line JavaScript joins to the one before: interpreters.md),
+  `typeError {diagnostics}`, `runtimeError {name, message, code?, location?, stack}` (frames in
   cells only, `cell <id>:line:column`), `timedOut {afterMs}`, `cancelled`.
 - `output`: what the cell printed, bounded: at most `outputChars` characters of it, the head and the
   tail, plus one marker line of at most 64 characters where the middle was left out; `totalChars`

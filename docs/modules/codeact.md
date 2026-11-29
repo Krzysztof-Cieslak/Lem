@@ -159,6 +159,12 @@ Keys derive from the turn's start event and the step: `<session>#<seq>/step/<n>/
   - Names are identifiers (`[A-Za-z_][A-Za-z0-9_]*`, at most 64 characters), never the bridge's global or
     `Out`, at most 32 of them (`Tools.checkName`, `Tools.MaxTexts`): other names do not decode, and the
     receipt names each (`$.texts["1x"]: "1x" is not a name …`); nothing starts.
+  - `texts` sent as a JSON string that holds the object of strings, perhaps followed by one `}`, decodes
+    as that object (T153): in the Harbor runs a model sent `"texts": "{\"py\": \"…\"}}"` (the arguments'
+    own closing brace inside the string), was refused, and sent the whole 6 KB file again, five times.
+    Its names are checked as an object's are; any other string is refused as before (`$.texts: expected
+    object, got string`). Only decoding is lenient: the schema and the descriptions are unchanged (no new
+    version of the tools), so it holds for every version and in replay alike.
   - Before `cell/run`, in the action `runAction` journaled, each text is bound with `value/decode` as an
     inline string (`CellTexts.bind`), up to `values.argumentMaxBytes` of JSON each, as a host call's
     argument. A name the kernel refuses (`invalidName`: a reserved word of its language, one of its own
@@ -171,6 +177,12 @@ Keys derive from the turn's start event and the step: `<session>#<seq>/step/<n>/
   - Bound names persist like a cell's declarations (until a later cell or text rebinds them). The bun-ts
     kernel declares them to its checker (`declare let posix: string`), so `codeact.cell.typeCheck`
     accepts cells that use them.
+
+- **Slips refused before a cell runs** (T153): the bun-ts kernel refuses a cell with a line that starts
+  with `[`, `(` or a template literal which JavaScript joins to the line before it (no semicolon is
+  inserted there), as a `syntaxError` that names both lines and the `;` that ends the first; nothing runs
+  (interpreters.md, "The kernel"). The receipt is a syntax error's (`SyntaxError (line 5, column 1): …`,
+  then the line, then "Nothing ran."). It runs whether `codeact.cell.typeCheck` is on or not.
 
 - **Finishing is the bridge's `finish`, called from a cell** (`await fx.finish(result)`), on both
   surfaces. A separate finish tool would make the model retype its evidence; from a cell the result is
@@ -900,10 +912,10 @@ Defaults are provisional until evals decide (spec §1, principle 7).
 
 `tests/Fx.CodeAct.Tests`:
 
-- **Units**: tools from codecs and their decoding (texts' names checked), every version of the tools
-  rendered as it was (golden: `tools-v1.json` kept, the current version's rewritten with
-  `UPDATE_GOLDEN=1`), the loop guard, line edits (line endings kept), `read` receipts, the merged
-  history's order, the checks of a result, questions, the recorded surface and tools' version, quotes'
+- **Units**: tools from codecs and their decoding (texts' names checked; texts in a string read as
+  their object, other strings refused), every version of the tools rendered as it was (golden:
+  `tools-v1.json` kept, the current version's rewritten with `UPDATE_GOLDEN=1`), the loop guard, line
+  edits (line endings kept), `read` receipts, the merged history's order, the checks of a result, questions, the recorded surface and tools' version, quotes'
   provenance, the slots; the instructions in each prompt style (golden: `instructions-concise.md`, the
   text before T146a, must not change; `instructions-kernel-first.md`), the bindings they name, and a
   changed style reaching the frame as an update of the instructions and the interpreter's prompt.
@@ -917,11 +929,12 @@ Defaults are provisional until evals decide (spec §1, principle 7).
   guard, each text-only policy and a question answered into the next turn, length cuts, empty replies,
   retries, overflow, fatal errors, the step budget, content exclusions for cells and direct tools, an
   unknown tool, calls after `finish`; texts (a 50 KB F# file with double backticks and fences written
-  byte for byte, names refused by the codec and by the kernel before anything runs, a conversation framed
-  with version 1 of the tools keeping them); a cell's commands sharing its timeout (one cut at what is
-  left, the next refused), and a cell stopped while its call waits for approval (the receipt names the
-  call and what the cell never assigned); a grant answered after longer than the cell's timeout (the
-  cell completes) is in the grants turns.
+  byte for byte, names refused by the codec and by the kernel before anything runs, texts sent as a string
+  that holds their object bound and replayed, a conversation framed with version 1 of the tools keeping
+  them); a cell's commands sharing its timeout (one cut at what is left, the next refused), and a cell
+  stopped while its call waits for approval (the receipt names the call and what the cell never
+  assigned); a grant answered after longer than the cell's timeout (the cell completes) is in the grants
+  turns.
 - **Grants**: the parsers (both dialects case by case; seeded random lines: plain lists split exactly,
   substitutions at any depth flattened in order, and any line split or opaque, never a crash), host
   calls as grants (`PermissionTests`), the guard over the real grants service (listed, asked and
