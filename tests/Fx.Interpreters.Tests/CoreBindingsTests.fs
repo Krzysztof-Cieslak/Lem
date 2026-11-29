@@ -1548,6 +1548,188 @@ let tests =
 
                         Expect.equal (failedCode (call f "repo.grep" [ str "(a)\\1" ])) "invalidQuery" "a backreference"
 
+                    testCase "a path naming a file searches that file, as a directory search finds it"
+                    <| fun () ->
+                        let f = repo ()
+                        // As a SWE-bench run asked (it failed notADirectory in 360 cells, T149).
+                        f.Fs.AddDirectory(inWorkspace "requests")
+
+                        f.Fs.AddText(
+                            inWorkspace "requests/models.py",
+                            "class Request(object):\n    def __init__(self, data=None):\n        data = [] if data is None else data\n        self.data = data\n"
+                        )
+
+                        let options (text: string) = inline' text
+
+                        let named =
+                            grep
+                                f
+                                [
+                                    str "data = \\[\\] if|data=None|self.data"
+                                    options """{"path":"requests/models.py"}"""
+                                ]
+
+                        Expect.equal
+                            (places named)
+                            [
+                                "requests/models.py", 2, 24
+                                "requests/models.py", 3, 9
+                                "requests/models.py", 4, 9
+                            ]
+                            "its lines, as ranges of the file"
+
+                        Expect.equal (counts named) [ "requests/models.py", 3 ] "counted"
+
+                        for pattern, extra in
+                            [
+                                "retry", ""
+                                "retry\\(", ""
+                                "retry", """, "context": 1"""
+                                "retry", """, "max": 1"""
+                                "RETRY", """, "ignoreCase": true"""
+                                "while (", """, "literal": true"""
+                            ] do
+                            for file in [ "retry.ts"; "loop.ts" ] do
+                                Expect.equal
+                                    (grep f [ str pattern; options $$"""{"path":"src/{{file}}"{{extra}}}""" ])
+                                    (grep f [ str pattern; options $$"""{"path":"src","glob":["{{file}}"]{{extra}}}""" ])
+                                    $"{pattern}{extra} in {file}: as in a search of its directory"
+
+                        let absolute =
+                            grep
+                                f
+                                [
+                                    str "retry"
+                                    Value.Inline(Json.Object [ "path", Json.String(inWorkspace "src/retry.ts") ])
+                                ]
+
+                        Expect.equal (places absolute) [ "src/retry.ts", 2, 1; "src/retry.ts", 4, 1 ] "an absolute path"
+
+                    testCase "a named file is searched even if ignored, hidden or outside the globs"
+                    <| fun () ->
+                        let f = repo ()
+                        let options (text: string) = inline' text
+
+                        Expect.equal
+                            (places (grep f [ str "retry"; options """{"path":"src/gen/out.ts"}""" ]))
+                            [ "src/gen/out.ts", 1, 1 ]
+                            "ignored by .gitignore"
+
+                        Expect.equal
+                            (places (grep f [ str "retry"; options """{"path":".github/ci.yml"}""" ]))
+                            [ ".github/ci.yml", 1, 1 ]
+                            "hidden"
+
+                        Expect.equal
+                            (places (grep f [ str "retry"; options """{"path":"src/retry.ts","glob":["*.py"]}""" ]))
+                            [ "src/retry.ts", 2, 1; "src/retry.ts", 4, 1 ]
+                            "outside the globs"
+
+                        f.Fs.AddFile(
+                            inWorkspace "src/bin.dat",
+                            Array.append (Encoding.UTF8.GetBytes "retry\n") [| 0uy |]
+                        )
+
+                        Expect.equal
+                            (places (grep f [ str "retry"; options """{"path":"src/bin.dat"}""" ]))
+                            [ "src/bin.dat", 1, 1 ]
+                            "a zero byte: fs.read reads it"
+
+                        let none = grep f [ str "nowhere"; options """{"path":"src/retry.ts"}""" ]
+                        Expect.isEmpty none.Matches "no matches"
+                        Expect.isEmpty none.Files "nothing counted"
+                        Expect.isFalse none.Truncated "nothing left out"
+
+                    testCase "a named file is refused as fs.read refuses it"
+                    <| fun () ->
+                        let f = repo ()
+                        let options (text: string) = inline' text
+
+                        let excluding =
+                            { settings with
+                                Exclusions = exclusions
+                            }
+
+                        let refused (s: CoreSettings) (path: string) =
+                            callWith s f "repo.grep" [ str "retry"; options $$"""{"path":"{{path}}"}""" ]
+
+                        Expect.equal (failedCode (refused excluding "notes.md")) "excluded" "an excluded file"
+
+                        Expect.equal
+                            (failedCode (refused excluding "secrets/k.txt"))
+                            "excluded"
+                            "in an excluded directory"
+
+                        Expect.equal (failedCode (refused settings "src/missing.ts")) "notFound" "missing"
+                        Expect.equal (failedCode (refused settings "src/retry.ts/x")) "notFound" "through a file"
+
+                        let workspaceName = IO.Path.GetFileName(workspace.TrimEnd([| '/'; '\\' |]))
+
+                        Expect.equal
+                            (failedCode (refused settings ("../" + workspaceName + "2/a.ts")))
+                            "outside"
+                            "outside the workspace"
+
+                        f.Fs.AddFile(inWorkspace "src/latin1.txt", [| 0x72uy; 0xE9uy; 0x0Auy |])
+                        Expect.equal (failedCode (refused settings "src/latin1.txt")) "notText" "not UTF-8"
+
+                        let policy: SandboxPolicy =
+                            {
+                                Workspace = workspace
+                                WorkspaceAccess = WorkspaceAccess.ReadWrite
+                                Writable = []
+                                Readable = []
+                                Protected = []
+                                Denied = [ inWorkspace ".env" ]
+                                Temp = None
+                                Network = NetworkAccess.Allowed
+                            }
+
+                        match refused { settings with Sandbox = Some policy } ".env" with
+                        | Error(HostCallError.Denied _) -> ()
+                        | other -> failtest $"denied by the sandbox: {other}"
+
+                    testCase "context up to 50 lines"
+                    <| fun () ->
+                        let f = repo ()
+                        let lines = String.Join("", [ for i in 1..120 -> $"line {i}\n" ])
+                        f.Fs.AddText(inWorkspace "src/long.txt", lines)
+
+                        let around =
+                            grep f [ str "^line 60$"; inline' """{"path":"src/long.txt","context":50}""" ]
+
+                        Expect.equal
+                            (around.Matches
+                             |> List.map (fun m -> m.Context |> Option.map (fun r -> r.Start, r.End)))
+                            [ Some(10, 110) ]
+                            "50 lines on each side"
+
+                        match callWith settings f "repo.grep" [ str "x"; inline' """{"context":51}""" ] with
+                        | Error(HostCallError.InvalidArguments _) -> ()
+                        | other -> failtest $"51: {other}"
+
+                    testCase "matches stop when their lines and context fill ReadBytes"
+                    <| fun () ->
+                        let f = repo ()
+                        // The first match and its context hold 21 characters, the second 28: 49 fit in 50.
+                        let small = { settings with ReadBytes = 50 }
+                        f.Fs.AddText(inWorkspace "src/m.txt", "match1\nmatch2\nmatch3\nmatch4\n")
+
+                        for options in
+                            [
+                                """{"path":"src","glob":["m.txt"],"context":1}"""
+                                """{"path":"src/m.txt","context":1}"""
+                            ] do
+                            let result = grepWith small f [ str "match"; inline' options ]
+
+                            Expect.equal
+                                (places result)
+                                [ "src/m.txt", 1, 1; "src/m.txt", 2, 1 ]
+                                $"{options}: what fits"
+
+                            Expect.isTrue result.Truncated $"{options}: more matched"
+                            Expect.equal (counts result) [ "src/m.txt", 4 ] $"{options}: all counted"
+
                     testCase "repo.files lists the workspace's files ripgrep's way"
                     <| fun () ->
                         let f = repo ()

@@ -64,7 +64,7 @@ declare namespace fx {
     /** Lists the workspace's files (recursively, in name order, directories after the files beside them), skipping what .gitignore ignores, hidden files and excluded ones. */
     files(options?: FilesOptions): Promise<RepoFiles>;
     /**
-     * Searches the workspace's files for lines matching a regular expression (ripgrep's syntax: no backreferences or lookaround), skipping what .gitignore ignores, hidden files, binary files and excluded ones. Matches are one-line ranges fs.editRange takes; files counts every file's matching lines, also past max.
+     * Searches the workspace's files (or the one file options.path names) for lines matching a regular expression (ripgrep's syntax: no backreferences or lookaround), skipping what .gitignore ignores, hidden files, binary files and excluded ones. Matches are one-line ranges fs.editRange takes; files counts every file's matching lines, also past max.
      *
      * @param pattern A regular expression, or text with options.literal. Non-empty.
      */
@@ -310,7 +310,7 @@ declare namespace fx {
 
   /** How to search. */
   interface GrepOptions {
-    /** The directory searched, relative to the workspace; the workspace by default. */
+    /** The directory searched, or one file (searched even if .gitignore ignores it or it is hidden), relative to the workspace; the workspace by default. */
     path?: string;
     /**
      * Globs a file's path must match (any of them), as ripgrep's -g: *.fs, src/**, {a,b}; one starting with ! excludes.
@@ -328,7 +328,7 @@ declare namespace fx {
     literal?: boolean;
     /**
      * Lines before and after each match, given as the match's context range.
-     * Integer, from 0 to 20.
+     * Integer, from 0 to 50.
      *
      * @default 0
      */
