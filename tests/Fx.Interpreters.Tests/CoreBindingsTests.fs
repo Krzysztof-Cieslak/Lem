@@ -33,7 +33,7 @@ let private searchSettings =
 let private inline' (text: string) = Value.Inline(parse text)
 let private str (text: string) = Value.Inline(Json.String text)
 
-let private call (f: Fakes) (binding: string) (args: Value list) =
+let private callWith (settings: CoreSettings) (f: Fakes) (binding: string) (args: Value list) =
     run
         f.Env
         (HostBinding.dispatch
@@ -43,6 +43,15 @@ let private call (f: Fakes) (binding: string) (args: Value list) =
                 Binding = binding
                 Args = args
             })
+
+let private call (f: Fakes) (binding: string) (args: Value list) = callWith settings f binding args
+
+/// A result that keeps no more than is shown: the bound past which output is cut and stored (T148
+/// keeps a million characters by default).
+let private keepingShown =
+    { settings with
+        KeepChars = settings.OutputChars
+    }
 
 let private json (result: Result<Value, HostCallError>) : Json =
     match result with
@@ -160,12 +169,47 @@ let tests =
                             Expect.equal command.Spec.Env (Inherit []) "the environment's variables"
                         | calls -> failtest $"{calls}"
 
+                    testCase "the result keeps far more output than is shown (T148)"
+                    <| fun () ->
+                        let printed = String.replicate 20000 "x" + "needle" + String.replicate 20000 "y"
+                        let f = fakes (fun _ -> Some(Ok(ScriptedShell.output 0 printed "")))
+
+                        let result = call f "shell.run" [ str "yes" ] |> json
+                        Expect.equal (text (field "stdout" result)) printed "all of it, for the cell"
+                        Expect.equal (field "truncated" result) (Json.Bool false) "not cut"
+
+                        Expect.isFalse
+                            (match result with
+                             | Json.Object members -> members |> List.exists (fun (n, _) -> n = "stdoutOverflow")
+                             | _ -> true)
+                            "nothing stored"
+
+                        // Past the kept bound, the head and the tail, the rest stored.
+                        let small =
+                            { settings with
+                                OutputChars = 500
+                                KeepChars = 1000
+                            }
+
+                        let cut = callWith small f "shell.run" [ str "yes" ] |> json
+                        Expect.equal (field "truncated" cut) (Json.Bool true) "cut past the kept bound"
+                        Expect.isLessThan (text (field "stdout" cut)).Length 1200 "the head and the tail"
+
+                        // Never less than is shown.
+                        let tiny = { settings with KeepChars = 10 }
+                        let shown = callWith tiny f "shell.run" [ str "yes" ] |> json
+
+                        Expect.isGreaterThan
+                            (text (field "stdout" shown)).Length
+                            settings.OutputChars
+                            "what is shown, at least"
+
                     testCase "long output is bounded"
                     <| fun () ->
                         let f =
                             fakes (fun _ -> Some(Ok(ScriptedShell.output 0 (String.replicate 40000 "x") "")))
 
-                        let result = call f "shell.run" [ str "yes" ] |> json
+                        let result = callWith keepingShown f "shell.run" [ str "yes" ] |> json
                         Expect.equal (field "truncated" result) (Json.Bool true) "truncated"
 
                         Expect.isLessThan
@@ -183,7 +227,10 @@ let tests =
                             run
                                 f.Env
                                 (HostBinding.dispatch
-                                    (CoreBindings.all { settings with BlobRoot = Some root })
+                                    (CoreBindings.all
+                                        { keepingShown with
+                                            BlobRoot = Some root
+                                        })
                                     {
                                         CellId = Some "c1"
                                         Binding = "shell.run"
@@ -226,7 +273,7 @@ let tests =
                     <| fun () ->
                         let printed = String.replicate 3000 "0123456789" + "😀end"
                         let f = fakes (fun _ -> Some(Ok(ScriptedShell.output 0 printed "")))
-                        let ran = call f "shell.run" [ str "yes" ] |> json
+                        let ran = callWith keepingShown f "shell.run" [ str "yes" ] |> json
                         let hash = field "hash" (field "stdoutOverflow" ran)
 
                         let first =
@@ -272,7 +319,7 @@ let tests =
                         let f =
                             fakes (fun _ -> Some(Ok(ScriptedShell.output 0 (String.replicate 40000 "x") "")))
 
-                        let result = call f "shell.run" [ str "yes" ] |> json
+                        let result = callWith keepingShown f "shell.run" [ str "yes" ] |> json
                         let overflow = field "stdoutOverflow" result
 
                         Expect.stringContains
@@ -1217,7 +1264,7 @@ let tests =
 
                         Expect.isEmpty
                             (matches (searchWith cut (searching found) "grep -rn retry src"))
-                            "output that was cut"
+                            "output longer than what is shown (the result keeps it whole: T148)"
 
                     testCase "excluded files and files the sandbox denies give none"
                     <| fun () ->

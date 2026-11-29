@@ -85,7 +85,7 @@ declare namespace fx {
   /** Commands in the workspace's shell. */
   const shell: {
     /**
-     * Runs a command line in the workspace with its shell (sh; PowerShell 7 on Windows) and waits for it. A plain search (grep -n, rg -n or git grep -n) also returns its lines as matches, ranges fs.editRange takes.
+     * Runs a command line in the workspace with its shell (sh; PowerShell 7 on Windows) and waits for it. Its result keeps far more of the output than you are shown: process it in the cell. A plain search (grep -n, rg -n or git grep -n) also returns its lines as matches, ranges fs.editRange takes.
      *
      * @param command The command line.
      */
@@ -423,7 +423,9 @@ declare namespace fx {
      * Integer.
      */
     exitCode?: number;
+    /** What it printed: whole up to a large bound (a million characters by default; you are shown less), else its head and tail (truncated). */
     stdout: string;
+    /** What it printed as errors, kept as stdout is. */
     stderr: string;
     /** The middle of stdout or stderr was left out (marked in the text). */
     truncated: boolean;
