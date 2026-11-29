@@ -459,7 +459,7 @@ let tests =
                 let fileJson = CoreBindings.Codecs.fileText.Encode file
 
                 let returned =
-                    [ Returned.ofResult "shell.run" ranJson; Returned.ofResult "fs.read" fileJson ]
+                    [ Returned.ofResult "shell.run" "." ranJson; Returned.ofResult "fs.read" "." fileJson ]
 
                 Expect.equal
                     (CellValue.ofValue info (Some(Json.String "hi")) [])
@@ -470,7 +470,7 @@ let tests =
                 Expect.equal (CellValue.ofValue info (Some fileJson) returned) (CellValue.File file) "a file read"
 
                 Expect.equal
-                    (CellValue.ofValue info (Some ranJson) [ Returned.ofResult "fs.read" fileJson ])
+                    (CellValue.ofValue info (Some ranJson) [ Returned.ofResult "fs.read" "." fileJson ])
                     (CellValue.Preview info)
                     "the same shape, not a result of this cell: the preview"
 
@@ -1016,7 +1016,7 @@ let tests =
                      | _ -> failtest "no value")
 
                 Expect.equal
-                    (CellValue.ofValue info (Some rangeJson) [ Returned.ofResult "fs.read" rangeJson ])
+                    (CellValue.ofValue info (Some rangeJson) [ Returned.ofResult "fs.read" "." rangeJson ])
                     (CellValue.File range)
                     "a ranged read is a file read"
 
@@ -1100,7 +1100,7 @@ let tests =
                 let editedJson = CoreBindings.Codecs.edited.Encode edited
 
                 Expect.equal
-                    (CellValue.ofValue info (Some editedJson) [ Returned.ofResult "fs.edit" editedJson ])
+                    (CellValue.ofValue info (Some editedJson) [ Returned.ofResult "fs.edit" "." editedJson ])
                     (CellValue.Edited edited)
                     "an edit's result"
 

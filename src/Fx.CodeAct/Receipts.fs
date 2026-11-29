@@ -36,6 +36,8 @@ type Returned =
     {
         Binding: string
         Digest: string
+        /// The working directory the result's paths are relative to (T147; `.`: the workspace).
+        Dir: string
     }
 
     override this.ToString() =
@@ -47,11 +49,17 @@ module Returned =
     let digest (json: Json) : string =
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Json.serializeCanonical json)))
 
-    let ofResult (binding: string) (json: Json) : Returned =
+    let ofResult (binding: string) (dir: string) (json: Json) : Returned =
         {
             Binding = binding
             Digest = digest json
+            Dir = dir
         }
+
+    /// The host call result a value is, if it is one of them.
+    let find (json: Json) (returned: Returned list) : Returned option =
+        let digest = digest json
+        returned |> List.tryFind (fun r -> r.Digest = digest)
 
 /// How a cell's receipt shows the value the cell ended with (spec §6.6, T203a).
 [<RequireQualifiedAccess>]
@@ -114,6 +122,55 @@ module CellValue =
             | Some r when r.Binding = "repo.files" -> decoded CoreBindings.Codecs.repoFiles CellValue.Files
             | _ -> CellValue.Preview info
         | None -> CellValue.Preview info
+
+/// File pieces of results shown relative to a working directory (T147).
+[<RequireQualifiedAccess>]
+module ShownIn =
+    /// The paths a result shows relative to `dir` (normalized as file pieces key them), each with the
+    /// workspace's path it names.
+    let keys (os: Fx.Sdk.Os) (dir: string) (json: Json) : Map<string, string> =
+        if dir = WorkingDir.Workspace then
+            Map.empty
+        else
+            WorkingDir.paths json
+            |> List.map (fun shown -> Paths.normalize shown, Paths.normalize (WorkingDir.restore os dir shown))
+            |> Map.ofList
+
+    /// Pieces whose file paths a result showed relative to a working directory (`keys`), keyed by the
+    /// workspace's path instead, so content exclusions, seen ranges and blocks see the real file; the
+    /// header still shows the path as the model names it.
+    let apply (keys: Map<string, string>) (pieces: Piece list) : Piece list =
+        if keys.IsEmpty then
+            pieces
+        else
+            pieces
+            |> List.map (fun piece ->
+                match piece with
+                | Piece.File view ->
+                    match keys |> Map.tryFind view.Path with
+                    | Some path when path <> view.Path ->
+                        Piece.File
+                            { view with
+                                Path = path
+                                Shown = Some view.Path
+                            }
+                    | _ -> piece
+                | other -> other)
+
+    /// The receipt's line when a new kernel dropped a working directory: it is the workspace again.
+    let afterRestart (restarted: bool) (dir: string) : string option =
+        if not restarted || dir = WorkingDir.Workspace then
+            None
+        else
+            let g = Fx.Product.kernelGlobal
+            Some $"[The working directory is the workspace again (it was {dir}, which the previous kernel kept): `{g}.cd({Json.quote dir})` goes back.]"
+
+    /// The receipt's line naming the working directory, when it is not the workspace.
+    let note (dir: string) : string option =
+        if dir = WorkingDir.Workspace then
+            None
+        else
+            Some $"[cwd: {dir}]"
 
 /// How kernels ended, in words for the model and for people (T135).
 [<RequireQualifiedAccess>]
@@ -464,6 +521,7 @@ module Receipts =
                             Digest = string file.Digest
                             Lines = kept |> List.map (fun (n, _) -> LineRange.create n n)
                             Text = text
+                            Shown = None
                         }
                 ]
 
@@ -480,6 +538,7 @@ module Receipts =
                 Digest = string file.Digest
                 Lines = if whole then [] else [ LineRange.create first last ]
                 Text = numbered first (shown |> List.map (shownLine maxChars))
+                Shown = None
             }
 
     /// The lines of a file read (from where the read starts), all of them if they fit the bounds, else
@@ -581,6 +640,7 @@ module Receipts =
                     Digest = string edited.Digest
                     Lines = [ LineRange.create first (first + lines.Length - 1) ]
                     Text = numbered first lines
+                    Shown = None
                 }
 
         let shown =

@@ -1823,6 +1823,68 @@ let tests =
                         ()
             }
 
+            testTask "a cell's working directory: paths and commands resolve against it, results show paths relative to it" {
+                do!
+                    within
+                        "working-directory"
+                        [
+                            "agent.actionSurface", Json.String "hybrid"
+                            "egress.exclusions.host", Json.Array [ Json.String "*.env" ]
+                        ]
+                        (fun f ->
+                            task {
+                                f.Write("lane/a.txt", "in the lane\n")
+                                f.Write("lane/.env", "SECRET=hunter2\n")
+                                f.Write("a.txt", "at the top\n")
+
+                                f.Model.AddAll
+                                    [
+                                        Say.cell "// intent: work in the lane\ncall d = cd [\"lane\"]\nd"
+                                        Say.cell "// intent: read\ncall r = fs.read [\"a.txt\"]\nr"
+                                        Say.cell "// intent: run\ncall run = shell.run [\"cat a.txt\"]\nrun"
+                                        Say.cell "// intent: write above\ncall w = fs.write [\"../b.txt\", \"b\\n\"]\nw"
+                                        Say.cell "// intent: the secret\ncall s = fs.read [\".env\"]\ns"
+                                        Say.tool "read" [ "path", Json.String "a.txt" ]
+                                        Say.cell "// intent: back\ncall d = cd []\nd"
+                                        Say.cell "// intent: read again\ncall r = fs.read [\"a.txt\"]\nr"
+                                        Say.finish "Done"
+                                    ]
+
+                                do! kickoff f "Work in the lane"
+                                let! _ = ended f "s1" 1
+                                let rs = receipts f "s1"
+
+                                Expect.stringContains (text rs[0]) "[cwd: lane]" "cd says where"
+
+                                // The file piece keys on the workspace's path and shows the model's.
+                                match rs[1].Pieces |> List.choose (function Piece.File v -> Some v | _ -> None) with
+                                | [ view ] ->
+                                    Expect.equal view.Path "lane/a.txt" "the real file"
+                                    Expect.equal view.Shown (Some "a.txt") "as the model names it"
+                                    Expect.stringContains (text rs[1]) "in the lane" "its content"
+                                | other -> failtest $"{other}"
+
+                                Expect.stringContains (text rs[2]) "in the lane" "the command ran in the lane"
+                                Expect.equal (f.Read "b.txt") "b\n" "../ from the lane is the workspace"
+
+                                Expect.isTrue rs[4].IsError "an excluded file stays refused"
+                                Expect.isFalse ((text rs[4]).Contains "hunter2") "nothing of it"
+
+                                match rs[5].Pieces |> List.choose (function Piece.File v -> Some v | _ -> None) with
+                                | view :: _ ->
+                                    Expect.equal view.Path "lane/a.txt" "the direct tool reads in the lane too"
+                                    Expect.equal view.Shown (Some "a.txt") "shown as named"
+                                | [] -> failtest $"no file piece: {text rs[5]}"
+
+                                Expect.isFalse ((text rs[6]).Contains "[cwd:") "back in the workspace"
+                                Expect.stringContains (text rs[7]) "at the top" "relative to the workspace again"
+
+                                for request in f.Model.Requests do
+                                    Expect.isFalse ((requestText request).Contains "hunter2") "never sent"
+                            })
+                        ()
+            }
+
             testTask "a tool the surface does not have is refused with the tools it has" {
                 do!
                     within

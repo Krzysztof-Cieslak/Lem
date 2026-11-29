@@ -69,6 +69,7 @@ let private view (path: string) (first: int) (last: int) (text: string) : FileVi
         Digest = digest path
         Lines = [ LineRange.create first last ]
         Text = text
+        Shown = None
     }
 
 /// The log a strategy would write: session events through the machine, context events through the

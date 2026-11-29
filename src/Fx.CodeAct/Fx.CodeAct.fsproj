@@ -14,6 +14,7 @@
   <ItemGroup>
     <Compile Include="ShellSyntax.fs" />
     <Compile Include="Permissions.fs" />
+    <Compile Include="WorkingDir.fs" />
     <Compile Include="Settings.fs" />
     <Compile Include="ContextLog.fs" />
     <Compile Include="Tools.fs" />
@@ -25,7 +26,6 @@
     <Compile Include="Instructions.fs" />
     <Compile Include="Receipts.fs" />
     <Compile Include="Retyped.fs" />
-    <Compile Include="WorkingDir.fs" />
     <Compile Include="Jobs.fs" />
     <Compile Include="Kernels.fs" />
     <Compile Include="Recall.fs" />

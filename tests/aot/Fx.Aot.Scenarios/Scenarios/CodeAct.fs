@@ -1003,6 +1003,7 @@ let private retyped () : string list =
                             Digest = "sha256:00"
                             Lines = []
                             Text = Receipts.numbered 1 (List.ofArray (plan.Split '\n'))
+                            Shown = None
                         }
                 ]
             receipt

@@ -670,7 +670,23 @@ type CodeAct<'R, 'K
             let! token = Eff.cancellation
             let env = withToken hands.Env token
             kernel.Guard <- hands.Guard
-            let call = kernel.Call(Permissions.attribute cellId hands.Guard)
+            let guarded = kernel.Call(Permissions.attribute cellId hands.Guard)
+            // The paths the direct tools' results showed relative to the working directory (T147).
+            let shown = ref Map.empty
+
+            let call (c: HostCall) =
+                eff {
+                    let here = kernel.WorkingDir
+                    let! result = guarded c
+
+                    match result with
+                    | Ok(Value.Inline json)
+                    | Error(HostCallError.Failed(_, _, Some json)) ->
+                        shown.Value <- Map.fold (fun acc k v -> Map.add k v acc) shown.Value (ShownIn.keys hands.Os here json)
+                    | _ -> ()
+
+                    return result
+                }
 
             match action with
             | ToolAction.Read input ->
@@ -685,10 +701,10 @@ type CodeAct<'R, 'K
                             }
                             input)
 
-                return executed, None
+                return { executed with Pieces = ShownIn.apply shown.Value executed.Pieces }, None
             | ToolAction.Edit input ->
                 let! executed = Eff.provide env (Hybrid.edit call settings.ReadLines input)
-                return executed, None
+                return { executed with Pieces = ShownIn.apply shown.Value executed.Pieces }, None
             | ToolAction.Bash input ->
                 // What the receipt cuts of a command's output is stored whole, its marker naming where
                 // (T148: the result keeps far more than the receipt shows).
@@ -764,7 +780,7 @@ type CodeAct<'R, 'K
 
                     match record.Result with
                     | Ok result ->
-                        let! value =
+                        let! value, keys =
                             match result.Outcome with
                             | CellOutcome.Completed(Some info) when record.Ended.IsNone ->
                                 eff {
@@ -785,10 +801,21 @@ type CodeAct<'R, 'K
                                     match kept with
                                     | StepEvent.ValueKept {
                                                               Value = KeptJson.Handle(_, typeRef, preview)
-                                                          } -> return Some(CellValue.Handle(typeRef, preview))
-                                    | _ -> return Some(CellValue.ofValue info json record.Returned)
+                                                          } -> return Some(CellValue.Handle(typeRef, preview)), Map.empty
+                                    | _ ->
+                                        // A result the cell ended with shows paths relative to the
+                                        // working directory of its call (T147).
+                                        let keys =
+                                            match json with
+                                            | Some json ->
+                                                match Returned.find json record.Returned with
+                                                | Some r -> ShownIn.keys hands.Os r.Dir json
+                                                | None -> Map.empty
+                                            | None -> Map.empty
+
+                                        return Some(CellValue.ofValue info json record.Returned), keys
                                 }
-                            | _ -> Eff.ret None
+                            | _ -> Eff.ret (None, Map.empty)
 
                         let cellLimits: CellLimits =
                             {
@@ -847,7 +874,13 @@ type CodeAct<'R, 'K
                         return
                             {
                                 Pieces =
-                                    Receipts.cell cellLimits note intent record.Reads record.Waiting value stored result
+                                    (ShownIn.afterRestart (Receipts.restart note).IsSome kernel.DroppedWorkingDir
+                                     |> Option.map Piece.Text
+                                     |> Option.toList)
+                                    @ (ShownIn.note kernel.WorkingDir |> Option.map Piece.Text |> Option.toList)
+                                    @ ShownIn.apply
+                                        keys
+                                        (Receipts.cell cellLimits note intent record.Reads record.Waiting value stored result)
                                     @ TimeBudget.stopped settings.CellTimeoutMs timeoutMs result.Outcome
                                 IsError = Receipts.isError result.Outcome
                                 Restarted = Receipts.restart note

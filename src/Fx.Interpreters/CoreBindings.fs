@@ -1273,7 +1273,7 @@ module CoreBindings =
 
     // ---- Failures -------------------------------------------------------------------------------
 
-    let private fsFailed (error: FsError) =
+    let fsFailed (error: FsError) =
         HostBinding.failed EnvCodecs.fsError error
 
     let private failure (code: string) (message: string) =

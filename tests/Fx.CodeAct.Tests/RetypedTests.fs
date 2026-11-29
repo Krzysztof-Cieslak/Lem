@@ -254,6 +254,7 @@ let units =
                                             Digest = "sha256:00"
                                             Lines = []
                                             Text = numbered
+                                            Shown = None
                                         }
                                 ]
                         ]
@@ -277,6 +278,7 @@ let units =
                                             Digest = "sha256:00"
                                             Lines = []
                                             Text = numbered
+                                            Shown = None
                                         }
                                 ]
                         ]
@@ -382,6 +384,7 @@ let units =
                                             Digest = "sha256:00"
                                             Lines = []
                                             Text = notes
+                                            Shown = None
                                         }
                                 ]
                             returned
