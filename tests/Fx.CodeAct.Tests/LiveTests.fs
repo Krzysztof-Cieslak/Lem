@@ -347,6 +347,33 @@ let private largeArguments (f: Fixture) : Task<unit> =
             Expect.isLessThanOrEqual s.Args.Length (StepJournal.ArgsChars + 1) $"{s.Binding}'s arguments, bounded"
     }
 
+/// A TypeScript cell reads a data file of nearly 2 MB whole and parses it in the kernel, as a
+/// Terminal-Bench task needed (1.6 MB of G-code), and searches it by name (T149): its text reaches the
+/// kernel as one host call's answer.
+let private largeFile (f: Fixture) : Task<unit> =
+    task {
+        let data =
+            String.Join("", [ for i in 1..70_000 -> $"G1 X{i % 200}.5 Y{i % 150}.5 E{i}.25\n" ])
+            + "M486 S1 ; the end\n"
+
+        f.Write("print.gcode", data)
+
+        f.Model.AddAll
+            [
+                Say.cell
+                    $"// intent: parse the moves\nconst lines = (await {g}.fs.read(\"print.gcode\")).text.split(\"\\n\")\nconst found = await {g}.repo.grep(\"^M486\", {{ path: \"print.gcode\" }})\nconst moves = lines.filter((l) => l.startsWith(\"G1 \")).length\nmoves + \" moves; marker at \" + found.matches[0].start"
+                Say.cell $"// intent: finish\nawait {g}.finish({{ kind: \"done\", summary: \"parsed\" }})"
+            ]
+
+        do! start f "s1"
+        do! prompt f "s1" "p1" "Parse the G-code"
+        let! ending = (ended f "s1" 1).WaitAsync(TimeSpan.FromSeconds 180.0)
+        Expect.equal (completed ending) (TurnResult.Done("parsed", [], None)) $"finished: {seen f}"
+        let first = receipts f "s1" |> List.head
+        Expect.isFalse first.IsError $"the cell ran: {seen f}"
+        Expect.stringContains (text first) "70000 moves; marker at 70001" "the whole file, in the kernel"
+    }
+
 /// A TypeScript cell writes a 50 KB F# file with double backticks and Markdown fences from its texts,
 /// byte for byte, and passes a commit message on stdin: no escaping in the code (T140). Cells are
 /// type-checked, so texts are declared to the checker; a name TypeScript cannot bind is refused.
@@ -638,6 +665,10 @@ let tests =
 
             testTask "a cell passes a large file and a large input in one host call each" {
                 do! live "live-large" [] largeArguments ()
+            }
+
+            testTask "a cell reads a data file of nearly 2 MB whole, parses it and searches it by name" {
+                do! live "live-large-file" [] largeFile ()
             }
 
             testTask "a TypeScript cell writes a file with backticks from its texts, byte for byte" {
