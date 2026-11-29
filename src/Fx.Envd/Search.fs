@@ -119,6 +119,54 @@ module Search =
             | :? ArgumentException as e -> Error $"invalid pattern: {e.Message}"
             | :? NotSupportedException as e -> Error $"unsupported pattern: {e.Message}"
 
+    /// A query's pattern over one text, as `run` searches each file it walks (`path` names it in the
+    /// result): its matching lines, at most `MaxResults` (then `Truncated`), and how many lines match.
+    /// Globs, ignore rules, hidden names and the size limit are the walk's, so they do not apply.
+    let text (query: SearchQuery) (path: string) (content: string) : Result<SearchResult, SearchError> =
+        if query.MaxResults < 1 then
+            Error(InvalidQuery "MaxResults must be at least 1")
+        else
+            match compileRegex query with
+            | Error reason -> Error(InvalidQuery reason)
+            | Ok None ->
+                Ok
+                    {
+                        Files = [ path ]
+                        Matches = []
+                        Truncated = false
+                        Counts = []
+                        CountsComplete = true
+                    }
+            | Ok(Some regex) ->
+                // One more than there is room for: whether the limit cut matches.
+                let found = matchLines regex path content (query.MaxResults + 1)
+                let truncated = found.Length > query.MaxResults
+
+                let taken =
+                    if truncated then
+                        List.take query.MaxResults found
+                    else
+                        found
+
+                let count =
+                    if query.CountAll then
+                        countLines regex content
+                    else
+                        taken.Length
+
+                Ok
+                    {
+                        Files = if taken.IsEmpty then [] else [ path ]
+                        Matches = taken
+                        Truncated = truncated
+                        Counts =
+                            if count > 0 then
+                                [ { Path = path; Matches = count } ]
+                            else
+                                []
+                        CountsComplete = not (truncated && not query.CountAll)
+                    }
+
     /// A path below a directory, in the directory's syntax.
     let private below (directory: string) (segments: string list) : string =
         segments
