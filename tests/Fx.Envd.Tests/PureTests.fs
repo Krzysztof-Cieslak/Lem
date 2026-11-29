@@ -119,6 +119,59 @@ let ignores =
         ]
 
 [<Tests>]
+let searchText =
+    let searched (query: SearchQuery) (text: string) =
+        match Search.text query "src/a.ts" text with
+        | Ok result -> result
+        | Error e -> failtest (string e)
+
+    testList
+        "Search.text"
+        [
+            test "a text's lines, as a walk searches each file" {
+                let query =
+                    { SearchQuery.lines "/w" "retry" with
+                        MaxResults = 2
+                        CountAll = true
+                    }
+
+                let result = searched query "retry(1)\r\nx\n  retry(2)\nretry(3)"
+
+                Expect.equal
+                    (result.Matches |> List.map (fun m -> m.Path, m.Line, m.Column, m.Text))
+                    [ "src/a.ts", 1, 1, "retry(1)"; "src/a.ts", 3, 3, "  retry(2)" ]
+                    "the first two, without their line endings"
+
+                Expect.isTrue result.Truncated "a third matched"
+
+                Expect.equal
+                    result.Counts
+                    [ ({ Path = "src/a.ts"; Matches = 3 }: SearchCount) ]
+                    "every matching line counted"
+
+                Expect.equal result.Files [ "src/a.ts" ] "the file"
+                Expect.isTrue result.CountsComplete "counted to the end"
+
+                let uncounted = searched { query with CountAll = false } "retry\nretry\nretry\n"
+                Expect.equal uncounted.Counts [ ({ Path = "src/a.ts"; Matches = 2 }: SearchCount) ] "only what it holds"
+                Expect.isFalse uncounted.CountsComplete "not every file's lines"
+            }
+
+            test "no match, ignoring case, and a bad pattern" {
+                let query = SearchQuery.lines "/w" "RETRY"
+                let none = searched query "retry\n"
+                Expect.isEmpty none.Matches "no matches"
+                Expect.isEmpty none.Files "no file"
+                Expect.isEmpty none.Counts "nothing counted"
+                Expect.equal (searched { query with IgnoreCase = true } "retry\n").Matches.Length 1 "ignoring case"
+
+                match Search.text (SearchQuery.lines "/w" "(a)\\1") "a" "aa" with
+                | Error(InvalidQuery _) -> ()
+                | other -> failtest $"a backreference: {other}"
+            }
+        ]
+
+[<Tests>]
 let textPatch =
     testList
         "TextPatch"
