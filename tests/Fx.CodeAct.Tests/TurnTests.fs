@@ -1473,6 +1473,109 @@ let tests =
                         ()
             }
 
+            // Harbor (November 29): Anthropic's `refusal` with no output was asked for again as an empty
+            // reply, three times, and the turn failed as "empty replies".
+            testTask "a refused or filtered reply ends the turn at once, saying so; it is never asked for again" {
+                let refused (name: string) (reply: Reply) (reason: string) =
+                    within name [] (fun f ->
+                        task {
+                            f.Model.AddAll [ reply; Say.finish "Done" ]
+                            do! kickoff f "Do it"
+                            let! ending = ended f "s1" 1
+                            Expect.equal (failedWith ending) reason "failed with why"
+                            Expect.equal f.Model.Requests.Length 1 "one call"
+
+                            let replies =
+                                contextEvents f "s1"
+                                |> List.choose (fun r ->
+                                    match r.Event with
+                                    | ContextEvent.Replied reply -> Some reply
+                                    | _ -> None)
+
+                            match replies with
+                            | [ reply ] -> Expect.isSome reply.Used "recorded, with its usage"
+                            | other -> failtest $"{other.Length} replies"
+                        })
+
+                do! refused "refused" (Reply.Parts([], StopReason.Refusal)) "the model refused to answer" ()
+
+                do!
+                    refused
+                        "refused-text"
+                        (Reply.Parts([ Part.text "I can't help with that." ], StopReason.Refusal))
+                        "the model refused to answer: I can't help with that."
+                        ()
+
+                do!
+                    refused
+                        "refused-part"
+                        (Reply.Parts([ Part.Refusal "No." ], StopReason.Refusal))
+                        "the model refused to answer: No."
+                        ()
+
+                do!
+                    refused
+                        "filtered"
+                        (Reply.Parts([], StopReason.ContentFilter))
+                        "the provider's content filter stopped the model's reply"
+                        ()
+
+                do!
+                    refused
+                        "filtered-text"
+                        (Reply.Parts([ Part.text "Here is how" ], StopReason.ContentFilter))
+                        "the provider's content filter stopped the model's reply: Here is how"
+                        ()
+            }
+
+            testTask "a refused reply's calls, which may be cut, never run; each is answered" {
+                do!
+                    within
+                        "refused-call"
+                        []
+                        (fun f ->
+                            task {
+                                // As Harbor's: the call's code cut by the refusal.
+                                let cut =
+                                    Reply.Parts(
+                                        [
+                                            Say.call
+                                                "cell"
+                                                (Json.Object
+                                                    [
+                                                        "code",
+                                                        Json.String
+                                                            "// intent: look\ncall w = fs.write [\"made.txt\", \"x\"]\nw"
+                                                    ])
+                                            Say.call
+                                                "cell"
+                                                (Json.Object [ "code", Json.String "// intent: more\nprint" ])
+                                        ],
+                                        StopReason.Refusal
+                                    )
+
+                                f.Model.AddAll [ cut; Say.finish "Done" ]
+                                do! kickoff f "Do it"
+                                let! ending = ended f "s1" 1
+                                Expect.equal (failedWith ending) "the model refused to answer" "failed"
+                                Expect.equal f.Model.Requests.Length 1 "one call"
+                                Expect.isFalse (IO.File.Exists(f.File "made.txt")) "nothing ran"
+                                Expect.isEmpty (journal f "s1") "nothing started"
+
+                                match receipts f "s1" with
+                                | [ a; b ] ->
+                                    for receipt in [ a; b ] do
+                                        Expect.isTrue receipt.IsError "an error"
+
+                                        Expect.stringContains
+                                            (text receipt)
+                                            "Not run: the reply was refused or filtered"
+                                            "answered, not run"
+                                | other -> failtest $"{other.Length} receipts"
+                            })
+                        ()
+            }
+
             testTask "model errors: retryable ones are retried, an overflow with nothing to compact fails, others fail" {
                 do!
                     within

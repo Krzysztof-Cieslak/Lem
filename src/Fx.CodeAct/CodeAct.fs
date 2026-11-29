@@ -357,6 +357,25 @@ type CodeAct<'R, 'K
             | _ -> None)
         |> String.concat "\n\n"
 
+    /// A reply the model refused or the provider filtered: asking again usually gets the same answer, so
+    /// it is never retried as an empty reply, and its calls may be cut.
+    let isRefused (response: ChatResponse) =
+        match response.Stop with
+        | StopReason.Refusal
+        | StopReason.ContentFilter -> true
+        | _ -> false
+
+    /// Why a refused reply ends the turn, with what the model said, if anything.
+    let refusedReason (response: ChatResponse) =
+        let what =
+            match response.Stop with
+            | StopReason.ContentFilter -> "the provider's content filter stopped the model's reply"
+            | _ -> "the model refused to answer"
+
+        match textOf response.Parts with
+        | "" -> what
+        | text -> $"{what}: {text}"
+
     let callsOf (parts: Part list) =
         parts
         |> List.choose (fun part ->
@@ -371,8 +390,9 @@ type CodeAct<'R, 'K
             let factor = Math.Pow(2.0, float (max 0 (attempt - 1)))
             TimeSpan.FromMilliseconds(min 60000.0 (settings.RetryDelay.TotalMilliseconds * factor))
 
-    /// Calls the model: retryable errors and empty replies are tried again (with backoff), context
-    /// overflow and other errors end the call with a reason.
+    /// Calls the model: retryable errors and empty replies are tried again (with backoff), a refused
+    /// reply never is (the caller ends on it); context overflow and other errors end the call with a
+    /// reason.
     let call (settings: CodeActSettings) (request: ChatRequest) : Eff<'R, Called> =
         eff {
             let mutable result = None
@@ -384,7 +404,7 @@ type CodeAct<'R, 'K
                 let! state = ChatStream.fold stream
 
                 match ChatAggregate.result state with
-                | Ok response when isEmpty response ->
+                | Ok response when isEmpty response && not (isRefused response) ->
                     empties <- empties + 1
 
                     if empties > settings.EmptyRetries then
@@ -451,6 +471,8 @@ type CodeAct<'R, 'K
                     (Instructions.summarize focus)
 
             match! call settings request with
+            // A refused summary may be cut: none is better.
+            | Called.Reply response when isRefused response -> return Error(refusedReason response)
             | Called.Reply response ->
                 let text =
                     response.Parts
@@ -1359,6 +1381,11 @@ type CodeAct<'R, 'K
 
                                 let calls = callsOf response.Parts
                                 let cut = response.Stop = StopReason.MaxTokens
+                                // A refused reply ends the turn at once; its calls, which may be cut, do not run.
+                                let refused = isRefused response
+
+                                if refused then
+                                    state.Outcome <- Some(Error(refusedReason response))
 
                                 // Every call of the reply, in order, each answered by its receipt; the loop
                                 // guard's verdict.
@@ -1389,7 +1416,8 @@ type CodeAct<'R, 'K
                                                 | None ->
                                                     Eff.ret (
                                                         {
-                                                            Pieces = Receipts.skipped
+                                                            Pieces =
+                                                                if refused then Receipts.refused else Receipts.skipped
                                                             IsError = true
                                                             Restarted = None
                                                             Approvals = []
@@ -1500,7 +1528,7 @@ type CodeAct<'R, 'K
                                 // run; the next call records it first.
                                 let background =
                                     match settings.Compaction.Mode, window with
-                                    | CompactionMode.Auto, Some w when not state.AutoFailed ->
+                                    | CompactionMode.Auto, Some w when not state.AutoFailed && not refused ->
                                         let used =
                                             if response.Usage.Input > 0 then
                                                 int64 response.Usage.Input + int64 response.Usage.Output
@@ -1571,11 +1599,6 @@ type CodeAct<'R, 'K
                                                         "the context window filled up during the model's reply, and compaction is off"
                                                 )
                                         | StopReason.ContextWindow -> state.Force <- true
-                                        | StopReason.Refusal
-                                        | StopReason.ContentFilter when calls.IsEmpty ->
-                                            let text = textOf response.Parts
-
-                                            state.Outcome <- Some(Error $"the model refused ({response.Stop}): {text}")
                                         | StopReason.Pause when calls.IsEmpty -> ()
                                         | _ when calls.IsEmpty && not cut ->
                                             let text = textOf response.Parts

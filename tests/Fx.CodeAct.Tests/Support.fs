@@ -795,8 +795,9 @@ let isSummary (request: ChatRequest) : bool =
     | _ -> false
 
 /// Replay: the session's recorded logs render, through the pure render alone, to exactly the requests
-/// the model was sent (with the suffix each reply recorded it saw); summary requests aside.
-let expectReplays (f: Fixture) (session: string) : Task<unit> =
+/// the model was sent (with the suffix each reply recorded it saw); summary requests aside. Gives the
+/// requests, and whether the history was collapsed.
+let expectRenders (f: Fixture) (session: string) : Task<ChatRequest list * bool> =
     task {
         let requests = f.Model.Requests |> List.filter (not << isSummary)
 
@@ -850,8 +851,15 @@ let expectReplays (f: Fixture) (session: string) : Task<unit> =
                 | LogItem.Context(_, ContextEvent.Collapsed _) -> true
                 | _ -> false)
 
-        // Append-only: every request is the one before it plus what happened since (a collapse is the
-        // documented rewrite).
+        return requests, collapsed
+    }
+
+/// `expectRenders`, and append-only: every request is the one before it plus what happened since (a
+/// collapse is the documented rewrite).
+let expectReplays (f: Fixture) (session: string) : Task<unit> =
+    task {
+        let! requests, collapsed = expectRenders f session
+
         if not collapsed then
             for a, b in List.pairwise requests do
                 Expect.equal (b.Messages |> List.truncate a.Messages.Length) a.Messages "append-only"

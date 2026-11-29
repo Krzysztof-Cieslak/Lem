@@ -42,6 +42,38 @@ let private script (f: Fixture) : Task<unit> =
 
 let private hybrid = [ "agent.actionSurface", Json.String "hybrid" ]
 
+/// Turns that end on refused replies (T150): one without output, one with a call cut by the refusal;
+/// then a turn that finishes.
+let private refusals (f: Fixture) : Task<unit> =
+    task {
+        f.Model.AddAll
+            [
+                Reply.Parts([], StopReason.Refusal)
+                Reply.Parts(
+                    [
+                        Say.call "cell" (Json.Object [ "code", Json.String "// intent: look\nprint" ])
+                    ],
+                    StopReason.Refusal
+                )
+                Say.finish "Hello"
+            ]
+
+        do! start f "s1"
+
+        for n, text in [ 1, "Crack the hash"; 2, "List the files"; 3, "Say hello" ] do
+            do! prompt f "s1" $"p{n}" text
+            let! _ = ended f "s1" n
+            ()
+    }
+
+let private parts (request: ChatRequest) : (Role * Part) list =
+    request.Messages
+    |> List.collect (fun m -> m.Parts |> List.map (fun p -> m.Role, p))
+    |> List.filter (fun (_, p) ->
+        match p with
+        | Part.CacheBreakpoint _ -> false
+        | _ -> true)
+
 [<Tests>]
 let tests =
     testList
@@ -108,6 +140,42 @@ let tests =
                                         (canonical (Render.request cfg template rendered))
                                         (canonical sent)
                                         $"request {reply.Step} replays"
+                            })
+                        ()
+            }
+
+            testTask "turns that ended on refused replies render to the requests that were sent" {
+                do!
+                    within
+                        "replay-refusals"
+                        []
+                        (fun f ->
+                            task {
+                                do! refusals f
+                                let! requests, _ = expectRenders f "s1"
+
+                                match requests with
+                                | [ first; second; third ] ->
+                                    // The refused reply had nothing to show: the next turn's prompt goes on
+                                    // in the same message, the earlier request's parts first.
+                                    Expect.equal
+                                        (parts second |> List.truncate (parts first).Length)
+                                        (parts first)
+                                        "the parts carry on"
+
+                                    Expect.equal
+                                        (third.Messages |> List.truncate second.Messages.Length)
+                                        second.Messages
+                                        "append-only"
+
+                                    let shown = requestText third
+                                    Expect.stringContains shown "[Turn 1 failed: the model refused to answer]" "turn 1"
+
+                                    Expect.stringContains
+                                        shown
+                                        "Not run: the reply was refused"
+                                        "the cut call answered"
+                                | other -> failtest $"{other.Length} requests"
                             })
                         ()
             }
