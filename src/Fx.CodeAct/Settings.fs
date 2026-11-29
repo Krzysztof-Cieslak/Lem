@@ -109,6 +109,14 @@ module CodeActSlots =
             (count 0)
             2
 
+    /// `codeact.policy.refusalRetries`: how often a refused or filtered reply is asked for again (T150).
+    let refusalRetries: Slot<int> =
+        Slot.create
+            "codeact.policy.refusalRetries"
+            "How often a reply the model refused or the provider's content filter stopped is asked for again (the same request) before the turn fails on it."
+            (count 0)
+            2
+
     /// `codeact.policy.modelRetries`: how often a retryable model error is retried.
     let modelRetries: Slot<int> =
         Slot.create
@@ -315,6 +323,7 @@ module CodeActSlots =
             Slot.info lengthCut
             Slot.info lengthRetries
             Slot.info emptyRetries
+            Slot.info refusalRetries
             Slot.info modelRetries
             Slot.info retryDelayMs
             Slot.info loopRepeats
@@ -375,6 +384,8 @@ type CodeActSettings =
         LengthCut: LengthPolicy
         LengthRetries: int
         EmptyRetries: int
+        /// `codeact.policy.refusalRetries`.
+        RefusalRetries: int
         ModelRetries: int
         RetryDelay: TimeSpan
         LoopRepeats: int
@@ -429,6 +440,7 @@ module CodeActSettings =
             let! lengthCut = Variants.get CodeActSlots.lengthCut
             let! lengthRetries = Variants.get CodeActSlots.lengthRetries
             let! emptyRetries = Variants.get CodeActSlots.emptyRetries
+            let! refusalRetries = Variants.get CodeActSlots.refusalRetries
             let! modelRetries = Variants.get CodeActSlots.modelRetries
             let! retryDelay = Variants.get CodeActSlots.retryDelayMs
             let! loopRepeats = Variants.get CodeActSlots.loopRepeats
@@ -467,6 +479,7 @@ module CodeActSettings =
                     LengthCut = lengthCut
                     LengthRetries = lengthRetries
                     EmptyRetries = emptyRetries
+                    RefusalRetries = refusalRetries
                     ModelRetries = modelRetries
                     RetryDelay = TimeSpan.FromMilliseconds(float retryDelay)
                     LoopRepeats = loopRepeats

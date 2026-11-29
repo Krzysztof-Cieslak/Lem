@@ -695,6 +695,14 @@ let receipts (f: Fixture) (session: string) : Receipt list =
         | ContextEvent.Returned receipt -> Some receipt
         | _ -> None)
 
+/// The model's replies recorded, in order.
+let replies (f: Fixture) (session: string) : ModelReply list =
+    contextEvents f session
+    |> List.choose (fun r ->
+        match r.Event with
+        | ContextEvent.Replied reply -> Some reply
+        | _ -> None)
+
 /// A receipt's text, as the model reads it.
 let text (receipt: Receipt) : string =
     receipt.Pieces |> List.map Piece.render |> String.concat "\n"
@@ -795,11 +803,21 @@ let isSummary (request: ChatRequest) : bool =
     | _ -> false
 
 /// Replay: the session's recorded logs render, through the pure render alone, to exactly the requests
-/// the model was sent (with the suffix each reply recorded it saw); summary requests aside. Gives the
-/// requests, and whether the history was collapsed.
+/// the model was sent (with the suffix each reply recorded it saw); summary requests aside, and a request
+/// asked for again (after an empty or a refused reply, unrecorded) once. Gives the requests, and whether
+/// the history was collapsed.
 let expectRenders (f: Fixture) (session: string) : Task<ChatRequest list * bool> =
     task {
-        let requests = f.Model.Requests |> List.filter (not << isSummary)
+        let requests =
+            f.Model.Requests
+            |> List.filter (not << isSummary)
+            |> List.fold
+                (fun kept request ->
+                    match kept with
+                    | last :: _ when canonicalRequest last = canonicalRequest request -> kept
+                    | _ -> request :: kept)
+                []
+            |> List.rev
 
         let! history =
             run f (ContextLog.load (SessionLog.typed f.Store.Log) (ContextLog.typed f.Store.Log) session)
