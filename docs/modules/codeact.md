@@ -217,7 +217,12 @@ dogfooding sessions after T139–T143 still read files through the shell in most
   cell can take several steps" instead of "small steps", and adds a language-neutral **"Working in the
   kernel"** section with its reasons (`golden/instructions-kernel-first.md`): the kernel keeps values
   exactly while the context is re-read every step and retyped text costs output and goes wrong, so keep
-  results in variables and pass them on by name; end a cell with what decides the next step; take known
+  results in variables and pass them on by name; values pass by reference (T146c: a result given straight
+  to the next call, a command's output to `fs.write`, a file's text to a command's `stdin`, a search's
+  matches to `fs.editRange`, never goes through the context; handles such as a `HistoryRange` are passed
+  back as they are; what the model is shown of a value is cut at a limit while the variable keeps all
+  of it, and a command's output cut in its result is kept whole where its overflow says); end a cell with
+  what decides the next step; take known
   steps in one cell; read with `fx.fs.read` and a range of lines (numbered lines, a range `fs.editRange`
   takes, lines shown count as seen) rather than `sed -n`/`cat`/`head`/`tail`; search with
   `fx.repo.grep` (matches as ranges, filtered in the kernel) rather than `grep | head`, one command per
