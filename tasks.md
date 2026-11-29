@@ -36,7 +36,7 @@ Earliest wave in which each task can start (longest dependency chain). Tasks in 
 - **Wave 13:** T132 Milestone: fx builds fx, T133a TUI: ask once, T133d TUI: colours and themes, T134 Approval modes, T146a Kernel-first prompting, T147 A cell's working directory, T215 Runs panel (timeline), T303 Decisions panel, T406 Templates, T508 Web client
 - **Wave 14:** T133c TUI: Markdown, T134b Yolo approvals, T146c Prompting: values by name, T307 Runs panel (graph), T609 Desktop
 - **Wave 15:** T133b TUI: transcript layout, T148 Command output whole in the kernel
-- **Wave 16:** T133e TUI: usage and sidebar, T133f TUI: commands, T133h TUI: scrolling, T133i TUI: full width, T133j TUI: expand one item
+- **Wave 16:** T133e TUI: usage and sidebar, T133f TUI: commands, T133h TUI: scrolling, T133i TUI: full width, T133j TUI: expand one item, T149 Bindings: where the model points
 - **Wave 17:** T133g TUI: start screen
 
 **Critical path to dogfooding (T132):** T001 → T003 → T004 → T107 → T108 → T110 → T114 → T117 → T127 → T128 → T129a → T129b → T130 → T132
@@ -126,6 +126,7 @@ flowchart LR
     T146c["T146c Prompting: values by name"]
     T148["T148 Command output whole in the kernel"]
     T147["T147 A cell's working directory"]
+    T149["T149 Bindings: where the model points"]
   end
   subgraph P2["Phase 2 — Agent quality, UX, models, agents, goals, evals"]
     T201a["T201a Values: blobs and output overflow"]
@@ -341,6 +342,8 @@ flowchart LR
   T201a --> T148
   T146c --> T148
   T204b --> T147
+  T202 --> T149
+  T148 --> T149
   T117 --> T201a
   T126 --> T201a
   T201a --> T201b
@@ -457,7 +460,7 @@ flowchart LR
   classDef inprogress fill:#fff3c4,stroke:#f9a825
   classDef blocked fill:#ffcdd2,stroke:#c62828
   class T001,T002,T003,T004,T005,T006,T007,T008,T009,T101,T101b,T102,T103,T104,T105,T106,T107,T108,T109,T109b,T110,T111,T112,T113,T113b,T114,T115,T115b,T116,T117,T118,T119,T120,T121,T122,T123,T124,T125,T126,T127,T127b,T128,T129a,T129b,T130,T131,T132a,T133a,T133d,T133c,T133b,T133e,T133f,T133g,T133h,T133i,T133j,T134,T134b,T135,T137,T138,T139,T140,T141,T142,T143,T144,T145,T146a,T146b,T146c,T148,T201a,T201b,T201c,T202,T203a,T203b,T204a,T204b,T206 done
-  class T132 inprogress
+  class T132,T149 inprogress
 ```
 
 <!-- /tasks:generated -->
@@ -549,6 +552,7 @@ flowchart LR
 | T146c | Prompting: values by name | T146a, T201a, T201b | §6.6, §6.10 | done | The kernel-first prompt (T146a) said to keep results in variables and use them by name, but not how values move: a variable given straight to the next call (a file's text as a command's `stdin`, a search's matches to `fx.fs.editRange`, what cells hold to `fx.finish`) never goes through the model's context, while what the model is shown is cut at a limit (a file read stays whole in its variable; a command's output beyond its own limit is cut in its result too, and names where all of it is: T201a). Worded as NOOA's prompt does, as moves, never "by reference": the kernel and the host copy values (only handles and blob hashes are references), so `fs.write(path, run.stdout)` would write a cut file. Dogfooding: `blobs`, `history` and `context` were used 0–7 times a session. A bullet in the kernel-first instructions, the pack's line on cut text, and an example that passes a file's text to a command; `concise` unchanged. Compared on dogfooding sessions with `scripts/cells.ts`. |
 | T148 | Command output whole in the kernel | T142, T201a, T146c | §6.5, §6.6 | done | `shell.run` cut each output stream to `codeact.output.maxChars` (16,000 characters, head and tail) in its result, the same bound as what the model is shown, so processing output in the kernel (T146a: "find the lines you need in TypeScript, not with pipes") silently saw only the head and tail of a long test log, and `fx.fs.write(path, run.stdout)` wrote a cut file. A command's result keeps each stream up to `codeact.output.keepChars` (1,000,000 characters by default; beyond, cut with its overflow as before); what the model is shown stays `codeact.output.maxChars`, a cell's and `bash`'s receipt naming where all of it is; `matches` only for output within the shown bound; `codeact.recall.maxBytes` 4 MiB, so a long result still shows as one. The kernel-first prompt says the variable keeps it. Bindings, receipts and replay tests. |
 | T147 | A cell's working directory | T204b | §6.5, §13 | todo | Dogfooding: work happens in lane worktrees under the workspace, so nearly every call carries a path prefix (`${W}/src/…`, `{ cwd: W }`; 100 and more cells per session). A directory that relative paths and commands resolve against, set from a cell and reset with a new kernel, rewritten into each call before the grants guard and the sandbox guard so both check the real path. Plan first: how ranges and shown paths relate to it. |
+| T149 | Bindings: where the model points | T202, T148 | §6.5, §6.7 | in-progress | Harbor runs (November 29: 526 sessions of SWE-bench Verified and Terminal-Bench 2.0): `fx.repo.grep` with `path` naming a file failed `notADirectory` in 360 cells of 280 sessions (9% of SWE-bench cells, each one a wasted model call); `options.context` above 20 was refused (asked 22–40, 16 cells); `fx.fs.read` refused a 1.6 MB data file the model meant to process in the kernel, as T148's prompt advises. `repo.grep` with a file's `path` searches that file (refused as `fs.read` would refuse it: outside the workspace, excluded); `context` up to 50; `fs.read`, and the files `repo.grep` searches, up to a larger bound that host calls and kernel values carry. Bindings tests; replay. |
 
 ### Phase 2 — Agent quality, UX, models, agents, goals, evals
 
