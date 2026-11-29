@@ -28,6 +28,7 @@
     <!-- T127b: the grants guard (command parsers, host calls as grants, the guard, turns that ask). -->
     <Compile Include="ShellSyntaxTests.fs" />
     <Compile Include="PermissionTests.fs" />
+    <Compile Include="WorkingDirTests.fs" />
     <Compile Include="GrantTests.fs" />
   </ItemGroup>
 

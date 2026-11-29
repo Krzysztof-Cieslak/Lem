@@ -25,6 +25,7 @@
     <Compile Include="Instructions.fs" />
     <Compile Include="Receipts.fs" />
     <Compile Include="Retyped.fs" />
+    <Compile Include="WorkingDir.fs" />
     <Compile Include="Jobs.fs" />
     <Compile Include="Kernels.fs" />
     <Compile Include="Recall.fs" />
