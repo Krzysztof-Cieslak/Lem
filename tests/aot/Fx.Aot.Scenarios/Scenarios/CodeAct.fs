@@ -1073,9 +1073,98 @@ let private retyped () : string list =
             | pieces -> yield Piece.join pieces
     ]
 
+/// A turn's time budget (T155): where turns' time counts from in a session's log (a turn resumed after
+/// waiting on jobs goes on with its work's time), cells' and commands' caps, durations, the step's notes
+/// and a cut cell's receipt line.
+let private timeBudget () : string list =
+    let stream = Session.stream "s1"
+
+    let input (id: int64) (content: InputContent) : Input =
+        {
+            Id = id
+            By = Attribution.system "test"
+            At = id
+            Content = content
+        }
+
+    let items =
+        [
+            Event.PromptSteered(input 1L (InputContent.Text "go"))
+            Event.TurnStarted(1, [ 1L ], "p", 1_000L)
+            Event.TurnEnded(1, TurnEnd.Completed(TurnResult.Waiting([ "j1" ], "CI runs")), 2_000L)
+            Event.JobNotified(input 4L (InputContent.JobFinished("j1", "exited 0")))
+            Event.TurnStarted(2, [ 4L ], "p", 9_000L)
+            Event.TurnEnded(2, TurnEnd.Completed(TurnResult.Done("done", [], None)), 10_000L)
+            Event.PromptSteered(input 7L (InputContent.Text "more"))
+            Event.TurnStarted(3, [ 7L ], "p", 20_000L)
+        ]
+        |> List.mapi (fun i event -> LogItem.Session(EventRef.create stream (int64 i + 1L), event))
+
+    let since (turn: int) =
+        match TimeBudget.since "s1" turn items with
+        | Some instant -> string instant.UnixMicroseconds
+        | None -> "none"
+
+    let seconds (value: float) = TimeSpan.FromSeconds value
+
+    let note (budget: float) (left: float) (first: bool) =
+        (Instructions.timeLeft (seconds budget) (seconds left) first).Pieces
+        |> List.map Piece.render
+        |> String.concat ""
+
+    let ms (value: int option) =
+        match value with
+        | Some value -> string value
+        | None -> "none"
+
+    let lefts = [ "-30", -30.0; "2", 2.0; "299.0001", 299.0001; "1000", 1000.0 ]
+
+    let durations =
+        [
+            "0", 0.0
+            "45", 45.0
+            "59.6", 59.6
+            "270", 270.0
+            "599.5", 599.5
+            "1199.99", 1199.99
+            "3570", 3570.0
+            "3900", 3900.0
+        ]
+
+    List.concat
+        [
+            [ for turn in 1..4 -> $"since turn {turn}: {since turn}" ]
+            [
+                for label, left in lefts ->
+                    $"cell timeout with {label} s left: {TimeBudget.cellTimeoutMs 600_000 (Some(seconds left))}"
+            ]
+            [
+                $"cell timeout without a budget: {TimeBudget.cellTimeoutMs 600_000 None}"
+                $"bash timeout with a minute left: {ms (TimeBudget.commandTimeoutMs None (Some(seconds 60.0)))}"
+                $"bash timeout of a second: {ms (TimeBudget.commandTimeoutMs (Some 1000) (Some(seconds 60.0)))}"
+                $"bash timeout without a budget: {ms (TimeBudget.commandTimeoutMs None None)}"
+            ]
+            [
+                for label, value in durations -> $"{label} s reads {TimeBudget.describe (seconds value)}"
+            ]
+            [
+                $"short at 2 min of 20: {TimeBudget.isShort (seconds 1200.0) (seconds 120.0)}"
+                $"short at 6 min of 2 h: {TimeBudget.isShort (seconds 7200.0) (seconds 360.0)}"
+                note 1200.0 1200.0 true
+                note 1200.0 720.0 false
+                note 1200.0 90.0 false
+            ]
+            TimeBudget.stopped 600_000 270_000 (CellOutcome.TimedOut 270_000)
+            |> List.map Piece.render
+            [
+                $"not cut: {(TimeBudget.stopped 600_000 600_000 (CellOutcome.TimedOut 600_000)).Length} pieces"
+            ]
+        ]
+
 let scenarios: Scenario list =
     [
         Scenario.lines "codeact-retyped-hint" retyped
+        Scenario.lines "codeact-time-budget" timeBudget
         Scenario.task "codeact-jobs" jobs
         Scenario.task "codeact-hybrid" hybrid
         Scenario.task "codeact-compaction" compaction
