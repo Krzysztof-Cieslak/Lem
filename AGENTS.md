@@ -374,6 +374,7 @@ The bans on `%A`, printf format specifiers, runtime reflection and I/O outside `
 **Cross-platform**
 - Build paths with `Path` APIs; never hardcode `/` or `\`. Handle CRLF, case-insensitive filesystems and Windows path-length limits.
 - The default shell on Windows is PowerShell 7 (`pwsh`); never assume bash there. PTYs use ConPTY on Windows.
+  - PowerShell's host asks its console (conhost, another process) for the console's width for every object it writes to the output, even when the output is a pipe. Under CPU load each round trip can take tens of milliseconds: in CI, a plain `Get-Content` of a 3,000-line file (3,000 objects) took longer than a minute, whatever read the pipe. A test that needs long output from pwsh writes it as one object (`Get-Content -Raw`, `[Console]::Out.Write`).
 - The sandbox is opt-in everywhere, and Windows v1 has **no confining driver** (only `fx.sandbox.none`; `auto` falls back to it with a persistent warning). Never write code that assumes a sandbox is present.
 
 ## TypeScript rules
