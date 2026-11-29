@@ -206,7 +206,10 @@ Keys derive from the turn's start event and the step: `<session>#<seq>/step/<n>/
   bindings their hooks (`CoreSettings.EditGuard`). An edit carries it at once, so the same action may edit
   again; what the guard warned of (text) and each edit (`Piece.Edit`) are appended to the action's receipt
   (`Take`), so the next render's `SeenRanges` carries the edits from the log, through replays, restarts and
-  compaction alike. Cells and hybrid's `edit` are guarded the same way.
+  compaction alike. Cells and hybrid's `edit` are guarded the same way. Lines a change's `old` text covers
+  whole count as seen without a read (T152, interpreters.md): in the Harbor runs most warnings were about
+  lines the model had typed exactly as `old` (after seeing them as `t.text` or in a search), which said
+  nothing new; what stays checked is lines matched in part and `all` replacements.
 - **A conversation keeps the surface and the tools its frame recorded** (the `tools` section's version):
   tools come before the system prompt in providers' prefix checks, so changing them mid-conversation would
   break Anthropic's check on preserved thinking. A new surface applies to new sessions.
