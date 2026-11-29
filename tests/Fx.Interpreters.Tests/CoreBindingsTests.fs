@@ -879,8 +879,9 @@ let tests =
                                 EditGuard = Some(guard true)
                             }
 
-                        // Seen: edited quietly, and reported with its hunks.
-                        callWith require f "fs.edit" [ str "a.txt"; Value.Inline(change "line 2\n" "two\n2b\n") ]
+                        // Seen: edited quietly, and reported with its hunks. (Each old text here starts
+                        // mid-line: lines an old text covers whole count as seen, below.)
+                        callWith require f "fs.edit" [ str "a.txt"; Value.Inline(change " 2\n" " two\n2b\n") ]
                         |> editedOf
                         |> ignore
 
@@ -897,7 +898,7 @@ let tests =
                         // Never seen, require: refused, nothing written.
                         let before = readText f "a.txt"
 
-                        match callWith require f "fs.edit" [ str "a.txt"; Value.Inline(change "line 5" "five") ] with
+                        match callWith require f "fs.edit" [ str "a.txt"; Value.Inline(change " 5" " five") ] with
                         | Error(HostCallError.Failed("unseen", message, _)) ->
                             Expect.stringContains message "Line 6 of a.txt not shown in this version" "names the lines"
                             Expect.stringContains message "fs.read(\"a.txt\", { lines: [6, 6] })" "and how to read them"
@@ -907,7 +908,7 @@ let tests =
                         Expect.equal made.Count 1 "nothing reported"
 
                         // Never seen, warn: edited, with a warning.
-                        callWith warn f "fs.edit" [ str "a.txt"; Value.Inline(change "line 5" "five") ]
+                        callWith warn f "fs.edit" [ str "a.txt"; Value.Inline(change " 5" " five") ]
                         |> editedOf
                         |> ignore
 
@@ -931,6 +932,84 @@ let tests =
 
                         Expect.isEmpty asked "not checked"
                         Expect.equal (made |> Seq.last |> _.Hunks) [ 7, 1, 1 ] "reported"
+
+                    testCase "the edit guard: lines a change's old text covers whole count as seen (T152)"
+                    <| fun () ->
+                        let asked = ResizeArray<(int * int) list>()
+                        let made = ResizeArray<EditMade>()
+
+                        // No line was ever shown.
+                        let require =
+                            { settings with
+                                EditGuard =
+                                    Some
+                                        {
+                                            Require = true
+                                            Unseen =
+                                                fun _ _ touched ->
+                                                    asked.Add touched
+                                                    touched
+                                            Warn = ignore
+                                            Changed = made.Add
+                                        }
+                            }
+
+                        let f = fakes (fun _ -> None)
+                        // Harbor's runs: the model typed lines it had as a string or a search's match.
+                        f.Fs.AddText(inWorkspace "m.py", "def f(x):\n    return x\n\n\ndef g(x):\n    return -x\n")
+
+                        f.Fs.AddText(inWorkspace "n.txt", "a\nb\na\n")
+
+                        let callEditOf (path: string) (changes: Json) =
+                            run
+                                f.Env
+                                (HostBinding.dispatch
+                                    (CoreBindings.all require)
+                                    {
+                                        CellId = Some "c1"
+                                        Binding = "fs.edit"
+                                        Args = [ str path; Value.Inline changes ]
+                                    })
+
+                        let callEdit = callEditOf "m.py"
+
+                        // Whole lines, typed exactly: nothing to check, edited.
+                        callEdit (change "def f(x):\n    return x\n" "def f(x):\n    return 2 * x\n")
+                        |> editedOf
+                        |> ignore
+
+                        Expect.isEmpty asked "nothing asked"
+                        Expect.equal made.Count 1 "edited"
+
+                        // Matched in part: the line without its indentation is checked.
+                        match callEdit (change "return -x" "return x") with
+                        | Error(HostCallError.Failed("unseen", message, _)) ->
+                            Expect.stringContains message "Line 6 of m.py not shown" "the line matched in part"
+                        | other -> failtest $"{other}"
+
+                        // Whole lines, but a first line matched from its middle: that one is checked.
+                        asked.Clear()
+
+                        match callEdit (change "(x):\n    return -x\n" "(y):\n    return -y\n") with
+                        | Error(HostCallError.Failed("unseen", message, _)) ->
+                            Expect.equal (List.ofSeq asked) [ [ 5, 5 ] ] "only the line typed in part"
+                            Expect.stringContains message "Line 5 of m.py not shown" "names it"
+                        | other -> failtest $"{other}"
+
+                        // Every occurrence: checked as before, whole lines or not.
+                        asked.Clear()
+
+                        match
+                            callEditOf
+                                "n.txt"
+                                (Json.Object
+                                    [ "old", Json.String "a\n"; "new", Json.String "A\n"; "all", Json.Bool true ])
+                        with
+                        | Error(HostCallError.Failed("unseen", _, _)) ->
+                            Expect.equal (List.ofSeq asked) [ [ 1, 1; 3, 3 ] ] "all: checked"
+                        | other -> failtest $"{other}"
+
+                        Expect.equal made.Count 1 "nothing else written"
 
 
                     testCase "a range whose lines changed is stale, with the lines there now; nothing is written"

@@ -44,6 +44,11 @@ type Changed =
         /// The lines of the text as given that the changes matched or wrote, whole lines (1-based,
         /// inclusive), in order: what the edit guard checks were seen (spec §6.8).
         Touched: (int * int) list
+        /// The lines of the text as given that a change's `Old` covers whole (every character, and an
+        /// empty line's line ending), for changes without `All` and matched in text no change before
+        /// them wrote (1-based, inclusive, in order, merged): the model typed them exactly, so the edit
+        /// guard counts them as seen (T152).
+        Typed: (int * int) list
     }
 
     override this.ToString() =
@@ -201,6 +206,77 @@ module TextEdits =
 
         sb.ToString(), List.ofSeq moved
 
+    /// The lines of `text` that `[start, stop)` covers whole: all their characters and, for an empty
+    /// line, its line ending (1-based, as ranges in order).
+    let private coveredWhole (text: string) (start: int) (stop: int) : (int * int) list =
+        let found = ResizeArray<int * int>()
+        let mutable line = 1
+        let mutable lineStart = 0
+
+        while lineStart < text.Length && lineStart < stop do
+            let lineEnd =
+                match text.IndexOf('\n', lineStart) with
+                | -1 -> text.Length
+                | i -> i
+
+            if start <= lineStart && lineEnd <= stop && (lineEnd > lineStart || stop > lineEnd) then
+                match
+                    (if found.Count > 0 then
+                         Some found[found.Count - 1]
+                     else
+                         None)
+                with
+                | Some(first, last) when last = line - 1 -> found[found.Count - 1] <- (first, line)
+                | _ -> found.Add((line, line))
+
+            lineStart <- lineEnd + 1
+            line <- line + 1
+
+        List.ofSeq found
+
+    /// The lines of the text the changes started from that `Old` covers whole where it occurs once at
+    /// `at` in the text as it is now: none where it overlaps what a change before it wrote.
+    let private typedAt (original: string) (spans: Span list) (at: int) (length: int) : (int * int) list =
+        if spans |> List.exists (fun s -> s.Start < at + length && at < s.End) then
+            []
+        else
+            let growth = spans |> List.filter (fun s -> s.End <= at) |> List.sumBy _.Growth
+            let start = at - growth
+            coveredWhole original start (start + length)
+
+    /// Ranges merged: sorted, overlapping or adjacent ones joined.
+    let private merge (ranges: (int * int) list) : (int * int) list =
+        ranges
+        |> List.sort
+        |> List.fold
+            (fun merged (first, last) ->
+                match merged with
+                | (f, l) :: rest when first <= l + 1 -> (f, max l last) :: rest
+                | _ -> (first, last) :: merged)
+            []
+        |> List.rev
+
+    /// The lines of `ranges` outside `without` (both 1-based, inclusive), in order.
+    let except (without: (int * int) list) (ranges: (int * int) list) : (int * int) list =
+        let without = merge without
+
+        ranges
+        |> List.collect (fun (first, last) ->
+            let mutable from = first
+            let pieces = ResizeArray<int * int>()
+
+            for f, l in without do
+                if l >= from && f <= last then
+                    if f > from then
+                        pieces.Add((from, f - 1))
+
+                    from <- max from (l + 1)
+
+            if from <= last then
+                pieces.Add((from, last))
+
+            List.ofSeq pieces)
+
     let private atLineStart (text: string) (at: int) = at = 0 || text[at - 1] = '\n'
 
     let private lineStart (text: string) (at: int) =
@@ -296,6 +372,7 @@ module TextEdits =
         let mutable current = text
         let mutable spans: Span list = []
         let mutable replaced = 0
+        let mutable typed = []
         let mutable failure = None
 
         for index, change in List.indexed changes do
@@ -309,6 +386,9 @@ module TextEdits =
                 elif change.Old = change.New then
                     failure <- Some(ChangeFailure.Same index)
                 else
+                    if not change.All then
+                        typed <- typed @ typedAt text spans found.Head change.Old.Length
+
                     let next, moved = replace current spans found change.Old.Length change.New
                     current <- next
                     spans <- moved
@@ -325,6 +405,7 @@ module TextEdits =
                         Edits = edits
                         Replacements = replaced
                         Touched = touched
+                        Typed = merge typed
                     }
 
     /// Where the lines of each edit are once the edits are applied (1-based, inclusive; `last` is

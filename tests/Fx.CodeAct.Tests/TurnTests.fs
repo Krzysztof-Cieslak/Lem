@@ -367,7 +367,8 @@ let tests =
                         ]
                         (fun f ->
                             task {
-                                f.Write("greeting.txt", "hello\nbye\n")
+                                // "bye" is part of line 2: a line old covers whole counts as seen (T152).
+                                f.Write("greeting.txt", "hello\nbye now\n")
 
                                 f.Model.AddAll
                                     [
@@ -382,7 +383,7 @@ let tests =
                                 do! kickoff f "Edit the greeting"
                                 let! _ = ended f "s1" 1
 
-                                Expect.equal (f.Read "greeting.txt") "hi\ngoodbye\n" "edited once read"
+                                Expect.equal (f.Read "greeting.txt") "hi\ngoodbye now\n" "edited once read"
 
                                 match receipts f "s1" with
                                 | refused :: _ :: first :: second :: _ ->
@@ -412,12 +413,12 @@ let tests =
                         ]
                         (fun f ->
                             task {
-                                f.Write("greeting.txt", "hello\nbye\n")
+                                f.Write("greeting.txt", "hello\nbye now\n")
                                 f.Model.AddAll [ edit "bye" "goodbye"; Say.finish "Edited" ]
                                 do! kickoff f "Edit the greeting"
                                 let! _ = ended f "s1" 1
 
-                                Expect.equal (f.Read "greeting.txt") "hello\ngoodbye\n" "edited"
+                                Expect.equal (f.Read "greeting.txt") "hello\ngoodbye now\n" "edited"
 
                                 match receipts f "s1" with
                                 | warned :: _ ->
@@ -427,6 +428,32 @@ let tests =
                                         (text warned)
                                         "Edit guard: Line 2 of greeting.txt had not been shown"
                                         "the warning"
+                                | other -> failtest $"{other}"
+                            })
+                        ()
+
+                // The model typed line 2 whole as old text (T152): it had it, so even require edits.
+                do!
+                    within
+                        "guard-typed"
+                        [
+                            "agent.actionSurface", Json.String "hybrid"
+                            "edit.guard", Json.String "require"
+                        ]
+                        (fun f ->
+                            task {
+                                f.Write("greeting.txt", "hello\nbye\n")
+                                f.Model.AddAll [ edit "bye\n" "goodbye\n"; Say.finish "Edited" ]
+                                do! kickoff f "Edit the greeting"
+                                let! _ = ended f "s1" 1
+
+                                Expect.equal (f.Read "greeting.txt") "hello\ngoodbye\n" "edited"
+
+                                match receipts f "s1" with
+                                | edited :: _ ->
+                                    Expect.isFalse edited.IsError (text edited)
+                                    Expect.isFalse ((text edited).Contains "not shown") "nothing to say"
+                                    Expect.isTrue (edited.Pieces |> List.exists (fun p -> p.IsEdit)) "the edit"
                                 | other -> failtest $"{other}"
                             })
                         ()
