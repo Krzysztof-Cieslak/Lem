@@ -1801,6 +1801,76 @@ let tests =
                         ()
             }
 
+            testTask "texts sent as a string that holds their object are read as it; other strings are refused" {
+                do!
+                    within
+                        "texts-string"
+                        []
+                        (fun f ->
+                            task {
+                                let write (file: string) =
+                                    $"// intent: write\ncall w = fs.write [\"{file}\", \"$body\"]\nnote"
+
+                                let body = "module ``A``\n\nlet x = \"`fix`\"\n"
+
+                                let held =
+                                    Json.serialize (
+                                        Json.Object [ "body", Json.String body; "note", Json.String "wrote it" ]
+                                    )
+
+                                // As the Harbor runs' calls were: the object, then the arguments' own `}`,
+                                // inside the string.
+                                let withBrace = held + "}"
+
+                                f.Model.AddAll
+                                    [
+                                        Say.tool
+                                            "cell"
+                                            [ "code", Json.String(write "a.fs"); "texts", Json.String held ]
+                                        Say.tool
+                                            "cell"
+                                            [ "code", Json.String(write "b.fs"); "texts", Json.String withBrace ]
+                                        Say.tool
+                                            "cell"
+                                            [ "code", Json.String(write "c.fs"); "texts", Json.String "body" ]
+                                        Say.tool
+                                            "cell"
+                                            [
+                                                "code", Json.String(write "d.fs")
+                                                "texts", Json.String """{"body":1,"note":"n"}"""
+                                            ]
+                                        Say.tool
+                                            "cell"
+                                            [
+                                                "code", Json.String(write "e.fs")
+                                                "texts", Json.String(withBrace + "}")
+                                            ]
+                                        Say.finish "Wrote both"
+                                    ]
+
+                                do! kickoff f "Write"
+                                let! ending = ended f "s1" 1
+                                completed ending |> ignore
+                                Expect.equal (f.Read "a.fs") body "the text, from the string"
+                                Expect.equal (f.Read "b.fs") body "the text, from the string with the arguments' brace"
+                                let rs = receipts f "s1"
+
+                                for r in rs |> List.take 2 do
+                                    Expect.isFalse r.IsError $"ran: {text r}"
+                                    Expect.stringContains (text r) "wrote it" "both names bound"
+
+                                for r in rs |> List.skip 2 |> List.take 3 do
+                                    Expect.isTrue r.IsError $"refused: {text r}"
+                                    Expect.stringContains (text r) "$.texts: expected object, got string" "as before"
+
+                                for file in [ "c.fs"; "d.fs"; "e.fs" ] do
+                                    Expect.isFalse (IO.File.Exists(f.File file)) $"{file}: nothing ran"
+
+                                do! expectReplays f "s1"
+                            })
+                        ()
+            }
+
             testTask "a conversation framed with version 1 of the tools keeps them; texts still decode" {
                 do!
                     within
