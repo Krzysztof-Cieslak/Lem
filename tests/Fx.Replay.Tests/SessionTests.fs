@@ -84,6 +84,36 @@ let withTexts (f: Fixture) : Task<string> =
         return "s1"
     }
 
+/// Text no receipt shows by chance, longer than the retyped-text hint's threshold.
+let private longNotes =
+    [
+        for i in 1..6 -> $"Note {i}: the retry loop in src/Retry.fs waits {i * 100} ms before attempt {i + 1}."
+    ]
+    |> String.concat "\n"
+
+/// Cells that retype what an earlier receipt showed (T146b): an edit's old text, which is not counted
+/// (T154), and a copy beside an edit, which is.
+let retyping (f: Fixture) : Task<string> =
+    task {
+        f.Fs.AddText(file "notes.md", longNotes + "\n")
+        let old = Json.quote longNotes
+
+        f.Model.AddAll
+            [
+                Say.cell $"// intent: look at the notes\nvalue {old}"
+                Say.cell
+                    $"// intent: shorten them\ncall e = fs.edit [\"notes.md\", {{\"old\": {old}, \"new\": \"Notes.\"}}]\ne"
+                Say.cell $"// intent: keep a copy\nlet copy = {old}\nprint copied"
+                Say.finish "Shortened the notes"
+            ]
+
+        do! start f "s1"
+        do! prompt f "s1" "p1" "Shorten the notes"
+        let! ending = ended f "s1" 1
+        completed ending
+        return "s1"
+    }
+
 /// A hybrid turn: direct tools read, edit and run a command; a cell reads back and one finishes.
 let hybridTurn (f: Fixture) : Task<string> =
     task {
@@ -604,6 +634,28 @@ let tests =
             recordsAndReplays "a question answered into the next turn" (fun () -> create []) questioned ignore2
 
             recordsAndReplays "model errors retried after a delay" (fun () -> create []) retried ignore2
+
+            recordsAndReplays
+                "retyped-text hints: none for an edit's old text, one for a copy"
+                (fun () -> create [])
+                retyping
+                (fun f _ ->
+                    let hinted =
+                        f.Store.Events(ContextLog.stream "s1")
+                        |> List.map (Fx.Store.EventLog.decode ContextLog.schema)
+                        |> List.choose (fun (r: Fx.Machines.Host.Recorded<ContextEvent>) ->
+                            match r.Event with
+                            | ContextEvent.Returned receipt ->
+                                Some(
+                                    receipt.Pieces
+                                    |> List.exists (fun p ->
+                                        match p with
+                                        | Piece.Text t -> t.StartsWith "[Hint: this cell retyped"
+                                        | _ -> false)
+                                )
+                            | _ -> None)
+
+                    Expect.equal hinted [ false; false; true; false ] "only the copy")
 
             recordsAndReplays
                 "a cell's commands share its timeout: one cut at it, the next refused"
