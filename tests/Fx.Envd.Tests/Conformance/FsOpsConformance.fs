@@ -344,11 +344,12 @@ let tests (name: string) (create: unit -> Fixture) : Test =
                         [ "src"; "build" ]
                         [ "src"; "gen" ]
                         [ ".github" ]
+                        [ "lanes"; "w" ]
                     ] do
                     ok (wait (f.Fs.CreateDirectory (at dir) none))
 
                 write f (at [ ".gitignore" ]) "# deps\nnode_modules/\n*.log\n!keep.log\n/build\nspaced.txt   \n"
-                write f (at [ ".git"; "info"; "exclude" ]) "secret.txt\n"
+                write f (at [ ".git"; "info"; "exclude" ]) "secret.txt\nlanes/\n"
                 write f (at [ "src"; ".gitignore" ]) "gen/\n"
                 write f (at [ "a.fs" ]) "needle\nneedle\n"
                 write f (at [ "app.log" ]) "needle\n"
@@ -363,6 +364,12 @@ let tests (name: string) (create: unit -> Fixture) : Test =
                 write f (at [ "src"; "gen"; "g.fs" ]) "needle\n"
                 write f (at [ "src"; "x.log" ]) "needle\n"
                 write f (at [ "src"; "c.fs" ]) "needle needle\nnone\nneedle\n"
+                // A worktree (its .git a file) under a directory the base excludes.
+                write f (at [ "lanes"; "w"; ".git" ]) "gitdir: ../../.git/worktrees/w\n"
+                write f (at [ "lanes"; "w"; ".gitignore" ]) "*.log\n"
+                write f (at [ "lanes"; "w"; "a.fs" ]) "needle\n"
+                write f (at [ "lanes"; "w"; "b.log" ]) "needle\n"
+                write f (at [ "lanes"; "w"; "secret.txt" ]) "needle\n"
 
                 let search query = ok (wait (f.Ops.Search query none))
 
@@ -396,6 +403,11 @@ let tests (name: string) (create: unit -> Fixture) : Test =
                     (search (ripgrep (at [ "src" ]))).Files
                     [ "c.fs"; "build/b.fs" ]
                     "below the base, the base's ignore files still apply"
+
+                Expect.equal
+                    (search (ripgrep (at [ "lanes"; "w" ]))).Files
+                    [ "a.fs"; "secret.txt" ]
+                    "in a nested repository, its own rules apply, not the base's"
 
                 Expect.equal
                     (search (SearchQuery.files (at [ "src" ]))).Files

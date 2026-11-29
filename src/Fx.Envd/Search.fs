@@ -188,6 +188,37 @@ module Search =
                 query.Root, ""
         | None -> query.Root, ""
 
+    /// The query with its ignore base moved to the deepest repository between the base and the root
+    /// (a directory holding `.git`, a directory or a worktree's file): git applies no outer repository's
+    /// rules (`.gitignore`, `.git/info/exclude`) inside a nested one, so a lane's worktree under a
+    /// directory the workspace ignores is searched by its own rules (T147).
+    let private repositoryBase
+        (read: FsRead)
+        (query: SearchQuery)
+        (cancellation: CancellationToken)
+        : Task<SearchQuery> =
+        task {
+            let baseDir, rootOffset = offset query
+
+            if not query.Ignores || rootOffset = "" then
+                return query
+            else
+                let segments = List.ofArray (rootOffset.Split '/')
+                let mutable found = None
+                let mutable depth = segments.Length
+
+                while found.IsNone && depth > 0 do
+                    let dir = below baseDir (List.take depth segments)
+
+                    match! read.Stat (below dir [ ".git" ]) cancellation with
+                    | Ok _ -> found <- Some dir
+                    | Error _ -> depth <- depth - 1
+
+                match found with
+                | Some dir -> return { query with IgnoresFrom = Some dir }
+                | None -> return query
+        }
+
     /// The ignore rules in force at the root: `.git/info/exclude` and the `.gitignore` of every directory
     /// from the base down to the root's parent (the root's own is read as the walk lists it).
     let private initialRules
@@ -254,6 +285,7 @@ module Search =
                     let mutable countsComplete = true
                     let mutable stopped = false
                     let mutable failure = None
+                    let! query = repositoryBase read query cancellation
                     let _, rootOffset = offset query
 
                     let! rootRules =
