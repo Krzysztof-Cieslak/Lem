@@ -314,6 +314,57 @@ let tests =
                     stop host
             }
 
+            testTask "fx run with a time limit: the model is told, a cell is cut short, and the run ends asking (T155)" {
+                do! network.Force()
+                let p = place "time-limit"
+                let model = Model()
+                model.Add "// intent: wait\nawait new Promise((resolve) => setTimeout(resolve, 60000))"
+                let person = Person always
+
+                // What `fx run --time-limit 10s` selects.
+                let host =
+                    start (
+                        options
+                            p
+                            model
+                            [
+                                "model.role.main", Json.String modelId
+                                CodeActSlots.timeBudget.Id.Value, Json.int 10
+                            ]
+                    )
+
+                let outcome =
+                    try
+                        run
+                            host
+                            person
+                            {
+                                Prompt = "Wait a minute"
+                                Session = None
+                                Title = None
+                            }
+                    finally
+                        stop host
+
+                Expect.equal outcome.Ending (TurnEnd.Completed(TurnResult.NeedInput [ "q-1-2" ])) "time up: a question"
+                Expect.equal (Headless.exitCode outcome) 3 "needs input"
+
+                Expect.equal
+                    outcome.Questions
+                    [
+                        "The turn used its time budget (10 s). Reply to let the agent go on, or say what to do instead."
+                    ]
+                    "says why"
+
+                match model.Requests with
+                | [ request ] ->
+                    Expect.stringContains
+                        (Fx.Effects.HttpRequest.bodyText request)
+                        "[Time: this turn has a time budget of 10 s"
+                        "told"
+                | other -> failtest $"{other.Length} model calls"
+            }
+
             testTask
                 "a turn running when the host stops is abandoned at the next start, and the session takes prompts again" {
                 do! network.Force()

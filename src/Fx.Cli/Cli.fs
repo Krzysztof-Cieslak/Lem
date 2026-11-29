@@ -105,7 +105,7 @@ let usage =
     + $"  {bin} attach [--session <id> | --continue]\n"
     + $"      The TUI of the host `{bin} serve` runs.\n"
     + $"  {bin} run -p <prompt> [--json] [--model <provider/model>] [--surface cells-only|hybrid]\n"
-    + $"      [--variant <slot>=<value>]... [--session <id>] [--title <text>]\n"
+    + $"      [--variant <slot>=<value>]... [--time-limit <duration>] [--session <id>] [--title <text>]\n"
     + "      Runs one prompt in the current directory, headless, and prints how its turn ended.\n"
     + $"  {bin} trust [<dir>] | --remove [<dir>] | --list\n"
     + "      Trusts a project: its config, extensions and setup may run.\n"
@@ -125,7 +125,8 @@ let private envdUsage =
     $"Usage: {bin} envd --stdio [--workspace <dir>] [--state <dir>] [--shell pwsh|powershell|sh] [--retain <bytes>]\n"
 
 let private runUsage =
-    $"Usage: {bin} run -p <prompt> [--json] [--model <provider/model>] [--surface cells-only|hybrid] [--variant <slot>=<value>]... [--session <id>] [--title <text>]\n"
+    $"Usage: {bin} run -p <prompt> [--json] [--model <provider/model>] [--surface cells-only|hybrid] [--variant <slot>=<value>]... [--time-limit <duration>] [--session <id>] [--title <text>]\n"
+    + $"  --time-limit: how long the turn may take ({Fx.CodeAct.CodeActSlots.timeBudget.Id.Value}), e.g. 20m, 1h30m, 90s or 1200 (seconds)\n"
 
 let private authUsage =
     "Usage:\n"
@@ -184,6 +185,43 @@ let private selection (flag: string) (value: string) : Result<string * Json, str
         | "hybrid" -> Ok(Slots.actionSurface.Id.Value, Json.String value)
         | other -> Error $"--surface is cells-only or hybrid, not {other}"
     | _ -> Selections.parseArgument value |> Result.mapError (fun e -> $"--variant: {e}")
+
+/// `--time-limit`'s duration in whole seconds: `1200`, `90s`, `20m`, `1h30m`, `1h5m30s` (units in that
+/// order, each at most once); `None` for anything else, or nothing.
+let private durationSeconds (text: string) : int option =
+    let number (digits: string) =
+        if
+            digits.Length >= 1
+            && digits.Length <= 9
+            && digits |> Seq.forall Char.IsAsciiDigit
+        then
+            Some(
+                int64 (Int32.Parse(digits, Globalization.NumberStyles.None, Globalization.CultureInfo.InvariantCulture))
+            )
+        else
+            None
+
+    let rec units (rest: string) (allowed: (char * int64) list) (total: int64) : int64 option =
+        if rest = "" then
+            Some total
+        else
+            let n = rest |> Seq.takeWhile Char.IsAsciiDigit |> Seq.length
+
+            if n = 0 || n = rest.Length then
+                None
+            else
+                match allowed |> List.skipWhile (fun (unit, _) -> unit <> rest[n]), number (rest.Substring(0, n)) with
+                | (_, factor) :: later, Some value -> units (rest.Substring(n + 1)) later (total + value * factor)
+                | _ -> None
+
+    let total =
+        match number text with
+        | Some seconds -> Some seconds
+        | None -> units text [ 'h', 3600L; 'm', 60L; 's', 1L ] 0L
+
+    match total with
+    | Some seconds when seconds > 0L && seconds <= int64 Int32.MaxValue -> Some(int seconds)
+    | _ -> None
 
 /// The TUI's arguments (`fx [options]`), and with `attach` those of `fx attach`.
 let private parseTui (attach: bool) (args: string list) : Command =
@@ -249,6 +287,19 @@ let private parseRun (args: string list) : Command =
                     prompt
                     rest
             | Error e -> failure $"--variant: {e}" runUsage
+        | "--time-limit" :: limit :: rest ->
+            match durationSeconds limit with
+            | Some seconds ->
+                loop
+                    { run with
+                        Selections =
+                            run.Selections
+                            @ [ Fx.CodeAct.CodeActSlots.timeBudget.Id.Value, Json.int seconds ]
+                    }
+                    prompt
+                    rest
+            | None ->
+                failure $"--time-limit takes a duration such as 20m, 1h30m, 90s or 1200 (seconds); got {limit}" runUsage
         | other :: _ -> failure $"unknown run argument: {other}" runUsage
 
     loop
