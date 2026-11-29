@@ -195,7 +195,7 @@ type TurnResult =
 ```
 
 - A turn ends **only** with a valid `TurnResult`; inside goals, `Done` is a *proposal* verified by the harness (§8).
-- Explicit policies for text-only, length-cut and empty replies; loop guard fingerprints repeated actions. When the strategy itself stops a turn (a reply in plain text taken as a question, the loop guard, a budget of steps, tokens or time), it ends `NeedInput` on a question request it opened, whose answer is the next turn's input; failures that no retry fixes (a context overflow that compaction cannot relieve, a refused request, a reply the model refused or the provider filtered: never asked for again, its calls never run, T150) fail the turn with a reason that says so (`docs/modules/codeact.md`).
+- Explicit policies for text-only, length-cut and empty replies; loop guard fingerprints repeated actions. When the strategy itself stops a turn (a reply in plain text taken as a question, the loop guard, a budget of steps, tokens or time), it ends `NeedInput` on a question request it opened, whose answer is the next turn's input; failures that no retry fixes (a context overflow that compaction cannot relieve, a refused request, a reply the model refused or the provider filtered still after `codeact.policy.refusalRetries` unrecorded repeats of the request: its calls never run, T150) fail the turn with a reason that says so (`docs/modules/codeact.md`).
 
 ---
 
@@ -726,7 +726,7 @@ type ProviderDef =
 
 Typed parts + opaque `ProviderState` replayed byte-exact; recorded model-switch rules; capability-driven requests; cache mapping; typed errors (rate limit, mid-stream quota, overflow → compaction, refusal, transport); small tool surface; **every request passes the model-egress hooks**.
 
-- A reply the model refused or the provider filtered is a stop reason (`refusal`, `contentFilter`) with whatever the reply held when it stopped (its calls may be cut), not an error: sent again, the same request is usually refused again, so callers never retry it as an empty reply (CodeAct ends the turn, §5).
+- A reply the model refused or the provider filtered is a stop reason (`refusal`, `contentFilter`) with whatever the reply held when it stopped (its calls may be cut), not an error: sent again, the same request is usually refused again (Harbor: 62 of 65 repeats), so callers never retry it as an empty reply but at most a few times on a count of their own, since a repeat costs little (CodeAct: `codeact.policy.refusalRetries`, 2, then the turn ends, §5).
 - Streams are pulled (`ChatStream = { Next; Close }`, like a process's output) rather than `IAsyncEnumerable`: nothing runs in the background, each pull is recordable, and nothing needs reflection under Native AOT.
 - Wires get requests only as `WireRequest`, which only `ModelAccess` (the host's `ILlm`) makes, after fitting, replay rules and the model-egress hooks; a wire's HTTP reaches only its provider's endpoints and adds the credentials itself. Wire adapters pass a wire-conformance suite over recorded HTTP exchanges (cassettes). Module spec: `docs/modules/models.md`.
 

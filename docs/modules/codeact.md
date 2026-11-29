@@ -532,7 +532,7 @@ edit guard's pieces:
 | The request does not fit (`contextOverflow`) | `codeact.compaction.mode` | compacted (the provider's limit, else the catalog's window) and sent again, once a step; with nothing to summarize, or mode `off`, the turn fails |
 | The window filled while replying (`contextWindow`) | `codeact.compaction.mode` | the reply's calls run, and the next call compacts first (it fails the turn if it cannot); mode `off` fails the turn |
 | Another model error (auth, quota, refusal, egress blocked, …) | — | the turn fails with the error |
-| A reply that stops with `refusal` or `contentFilter` (T150) | — | never asked for again, even empty: the reply is recorded and the turn fails at once, `the model refused to answer` (or `the provider's content filter stopped the model's reply`) and `: <its text>` when it wrote any; its calls, which the stop may have cut, do not run (each is answered `Not run`); no summary is prepared beside them |
+| A reply that stops with `refusal` or `contentFilter` (T150), empty or not | `codeact.policy.refusalRetries` (2) | asked for again, unrecorded (the same request, after the retries' doubling delay), on a count of its own (never as an empty reply); still refused after the retries, the last reply is recorded and the turn fails at once, `the model refused to answer` (or `the provider's content filter stopped the model's reply`) and `: <its text>` when it wrote any; its calls, which the stop may have cut, do not run (each is answered `Not run`); no summary is prepared beside them |
 | `pause` | — | the conversation is sent again |
 | The same action with the same result, repeatedly | `codeact.loopGuard.repeats` (3; 0 off) | one fewer: a note warns the model; at the limit: a question (`loop`) |
 | Steps or tokens used up | `codeact.budget.steps` (100), `codeact.budget.tokens` (none) | a question (`budget`); three steps before the limit a note says so |
@@ -541,13 +541,16 @@ edit guard's pieces:
 **Refusals** (T150). A refusal is the provider's answer to the conversation as it stands: sent again, the
 same request is usually refused again (Anthropic's guidance: change the conversation first, or ask
 another model). In the Harbor runs of November 29, 28 of 180 Terminal-Bench 2.0 trials ended "the model
-gave 3 empty replies in a row" on refusals; of 65 repeats of a refused request, 62 were refused again
-(the 3 answered ones came in 3 trials, 2 of which passed). So a refused reply ends the turn at once,
-with a reason that says so: what `fx run --json` gives as `ending.reason` and clients show on the result
-card; the next prompt (rephrased, or in a new session) starts over. A refusal can also cut a reply
-mid-call (Harbor: a cell's code cut inside a string), which is why its calls never run. After a host
-restart between the reply and its receipts, recovery cannot tell a refused reply (the stop is not
-recorded) and answers its calls `notRun` as for any halted step.
+gave 3 empty replies in a row" on refusals: of 65 repeats of a refused request, 62 were refused again,
+and the 3 answered (in 3 trials) gave 2 passes. A repeat costs little (the same prompt, mostly cached
+input, and a refusal writes next to nothing), so a refused reply is asked for again a bounded number of
+times (`codeact.policy.refusalRetries`, 2), never as an empty reply and without recording the refused
+ones. Still refused, it ends the turn at once, with a reason that says so: what `fx run --json` gives as
+`ending.reason` and clients show on the result card; the next prompt (rephrased, or in a new session)
+starts over. A refusal can also cut a reply mid-call (Harbor: a cell's code cut inside a string), which
+is why its calls never run. A refused summary is asked for again the same way; still refused, it is no
+summary. After a host restart between the reply and its receipts, recovery cannot tell a refused reply
+(the stop is not recorded) and answers its calls `notRun` as for any halted step.
 
 **Questions.** The strategy ends a turn `NeedInput [id]` on a request of kind `agent.question`
 (`{question, reason}`, answered with text; reply as input, open across turns), opened through
@@ -618,9 +621,9 @@ is never touched.
   this one), with its breakpoints, then the instruction (`Instructions.summarize`: what to keep, ids for
   `fx.recall`, and the cell's focus): same model, tools, tool choice and reasoning, so the provider's cache
   hits; only the output limit is the summary's. It goes through the turn's `ILlm` (`ModelAccess`: the
-  egress hooks, recorded and replayed like every call). Only the reply's text counts; the model's retry and
-  empty-reply policies apply, and a refused summary (which may be cut) is no summary: the compaction fails
-  with the refusal's reason.
+  egress hooks, recorded and replayed like every call). Only the reply's text counts; the model's retry,
+  empty-reply and refusal policies apply, and a summary still refused after its retries (which may be cut)
+  is no summary: the compaction fails with the refusal's reason.
 - **Background preparation**: when a reply's prompt reached the threshold, the summary is asked for beside
   the step's actions (`Eff.both`, each in its flow); the next call records it first if it still applies.
   Nothing else waits on it until then. A summary that fails changes nothing: the threshold starts no other
@@ -956,7 +959,7 @@ recorded and replayable (spec §15): `agent.actionSurface`, `model.role.main`, t
 
 | Slot | Default |
 |---|---|
-| `codeact.policy.textOnly`, `.lengthCut`, `.lengthRetries`, `.emptyRetries`, `.modelRetries`, `.retryDelayMs` | `nudge`, `continue`, 2, 2, 4, 1000 |
+| `codeact.policy.textOnly`, `.lengthCut`, `.lengthRetries`, `.emptyRetries`, `.refusalRetries`, `.modelRetries`, `.retryDelayMs` | `nudge`, `continue`, 2, 2, 2, 4, 1000 |
 | `codeact.loopGuard.repeats` | 3 |
 | `codeact.budget.steps`, `codeact.budget.tokens`, `codeact.budget.seconds` (T155; `fx run --time-limit`) | 100, none, none |
 | `codeact.maxOutputTokens` | none (the model's) |
@@ -992,8 +995,10 @@ Defaults are provisional until evals decide (spec §1, principle 7).
   kernel's names, a busy cell killed and the kernel restarted, a kernel that exits during a cell and one
   that died between turns (each end journaled before the next launch, the receipts saying why), the loop
   guard, each text-only policy and a question answered into the next turn, length cuts, empty replies,
-  refused and filtered replies (one call, the reason, cut calls answered and never run), retries, overflow, fatal errors, the step budget, content exclusions for cells and direct tools, an
-  unknown tool, calls after `finish`; texts (a 50 KB F# file with double backticks and fences written
+  refused and filtered replies (asked for again unrecorded and then answered; refused every time: 1 +
+  `refusalRetries` calls, the reason, the last one's cut calls answered and never run), retries, overflow,
+  fatal errors, the step budget, content exclusions for cells and direct tools, an unknown tool, calls
+  after `finish`; texts (a 50 KB F# file with double backticks and fences written
   byte for byte, names refused by the codec and by the kernel before anything runs, texts sent as a string
   that holds their object bound and replayed, a conversation framed with version 1 of the tools keeping
   them); a cell's commands sharing its timeout (one cut at what is left, the next refused), and a cell
