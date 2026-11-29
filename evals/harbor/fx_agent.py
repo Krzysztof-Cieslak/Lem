@@ -4,7 +4,9 @@ Harbor (https://harborframework.com) runs each task in its own container, gives 
 task's instruction, then runs the task's verifier. This agent uploads a published Linux build of fx
 into the container and runs one turn headless there (`fx run -p ... --json`, spec section 19.5,
 docs/modules/host.md), on the local environment in the task's working directory. The container is
-the sandbox, so fx's own stays off (its default) and approvals are yolo: nobody is at a terminal.
+the sandbox, so fx's own stays off (its default) and approvals are yolo: nobody is at a terminal. The
+run gets `--time-limit` (T155): the task's agent timeout less a margin, so the model knows the limit and
+the turn ends on its own before Harbor kills it.
 
 Harbor also has a built-in agent named `fx`: that is Vercel's fx, a different product with the same
 name. This one is loaded by import path, and its version (`0.0.0+<commit>`) tells the two apart in
@@ -28,10 +30,12 @@ Tokens and cost come from the event store: each model reply's `used` (fx's own p
 """
 
 import json
+import math
 import os
 import re
 import shlex
 import sqlite3
+import tomllib
 from pathlib import Path
 from typing import Any, override
 
@@ -79,6 +83,14 @@ class FxOptions(InstalledAgentOptions):
     variants: str | None = Field(
         default=None,
         description="Extra `slot=value` selections, comma-separated (default: none, the current defaults).",
+    )
+    time_limit: int | None = Field(
+        default=None,
+        description=(
+            "Seconds for `fx run --time-limit` (default: the task's agent timeout from its task.toml, less "
+            "max(120, a tenth); 0: none). Set it when Harbor's timeout differs from the task's "
+            "(--agent-timeout, a timeout multiplier)."
+        ),
     )
 
 
@@ -132,6 +144,14 @@ class Fx(BaseInstalledAgent):
             selections += [s.strip() for s in self.options.variants.split(",") if s.strip()]
         return " ".join(f"--variant {shlex.quote(s)}" for s in selections)
 
+    def _time_limit(self, environment: BaseEnvironment) -> int | None:
+        if self.options.time_limit is not None:
+            return self.options.time_limit if self.options.time_limit > 0 else None
+        environment_dir = getattr(environment, "environment_dir", None)
+        if environment_dir is None:
+            return None
+        return task_time_limit(Path(environment_dir).parent / "task.toml")
+
     @override
     async def install(self, environment: BaseEnvironment) -> None:
         # fx speaks HTTPS itself (the model's API, Bun's download): images installed with
@@ -168,11 +188,13 @@ class Fx(BaseInstalledAgent):
             env["ANTHROPIC_API_KEY"] = access.api_key
         model = shlex.quote(self._fx_model())
         variants = self._variant_flags()
+        limit = self._time_limit(environment)
+        time_limit = f" --time-limit {limit}" if limit else ""
         await self.exec_as_agent(
             environment,
             command=(
                 f"{_REMOTE_BINARY} variants explain > {_LOGS}/fx-profile.txt 2>&1 || true; "
-                f'{_REMOTE_BINARY} run -p "$FX_EVAL_INSTRUCTION" --json --model {model} {variants} '
+                f'{_REMOTE_BINARY} run -p "$FX_EVAL_INSTRUCTION" --json --model {model} {variants}{time_limit} '
                 f"> {_LOGS}/fx.json 2> {_LOGS}/fx.log; "
                 f"echo $? > {_LOGS}/fx-exit-code; true"
             ),
@@ -209,6 +231,22 @@ def build_version() -> str:
     inputs = ["src", "extensions", "native", "packages", "Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props", "global.json", "nuget.config"]
     dirty = "+dirty" if git("status", "--porcelain", "--untracked-files=no", "--", *inputs) else ""
     return f"0.0.0+{sha}{dirty}" if sha else "0.0.0"
+
+
+def task_time_limit(task_toml: Path) -> int | None:
+    """The seconds `fx run` may take (`--time-limit`, T155): the task's agent timeout (`[agent]
+    timeout_sec` in its task.toml) less a margin of max(120, a tenth of it), so fx ends on its own
+    before Harbor kills it (the model call that began before the limit, and a cell's own time, can
+    run past it). `None` when the task does not say, or no time is left after the margin."""
+    try:
+        with task_toml.open("rb") as file:
+            timeout = float(tomllib.load(file)["agent"]["timeout_sec"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if not math.isfinite(timeout):
+        return None
+    limit = int(timeout - max(120.0, timeout / 10))
+    return limit if limit > 0 else None
 
 
 def read_outcome(path: Path) -> dict[str, Any] | None:

@@ -26,7 +26,9 @@ A whole suite at a time needs the disk for one task's images at a time: `evals/h
 `FX_EVAL_RUN=<bench>-<subset>-<start>` (printed when it starts) runs the batches not yet done.
 
 Anything after the subset goes to `harbor run` (`-n` concurrency, `-k` attempts, `--ak
-variants=agent.actionSurface=hybrid` for a variant). `FX_EVAL_MODEL` picks the model (default
+variants=agent.actionSurface=hybrid` for a variant, `--ak time_limit=<seconds>` for fx's time limit
+when Harbor's agent timeout is not the task's; by default `fx run --time-limit` gets the task's
+`[agent] timeout_sec` less max(120, a tenth), T155). `FX_EVAL_MODEL` picks the model (default
 `anthropic/claude-opus-5-5`), `FX_EVAL_BINARY` another build, `FX_EVAL_JOBS` where jobs go (default
 `evals/harbor/jobs/`, git-ignored). `harbor view evals/harbor/jobs` browses the results.
 
