@@ -193,7 +193,7 @@ working directory for cells (T147).
 | C. Examples that show the habit | Prompt pack | Strong | Examples must type-check and stay current |
 | D. The `cell` tool's description | Tools schema | Medium | A new tools version (`Tools.Version` 3). Defer unless B and C fall short |
 | E. Receipt hints | Receipts | Strong at the moment it happens | False positives; the check must stay pure and replay-safe |
-| F. References by default | Bridge shape | Strongest | T201's scope (blobs, handles); complementary, not this proposal. The prompt names them since T146c: values pass by reference between calls, handles go back as they are, what is shown is cut while the variable keeps it whole |
+| F. References by default | Bridge shape | Strongest | T201's scope (blobs, handles); complementary, not this proposal. Since T146c the prompt says to pass values on by name (the kernel and the host copy them; only handles and blob hashes are references), as NOOA's does, and where a cut command output is |
 
 ## 4. Recommendation
 
