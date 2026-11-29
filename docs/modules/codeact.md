@@ -419,8 +419,8 @@ Stable and bounded when made (`codeact.receipt.maxChars`), recorded through `Con
     `fx.fs.editRange(Out["t1-s2-1"].matches[0], text)` replaces the first one's line.]``;
     `fs.read`'s `FileText` as `read` shows it (numbered lines in a `Piece.File` from the line it
     starts at, so a ranged read counts exactly its lines as seen, and exclusions withhold them;
-    within `codeact.read.maxLines` and `codeact.read.maxChars`: a read that does not fit shows its
-    head and its tail, half the bounds each, the lines left out and the `fx.fs.read(path, { lines })`
+    within `codeact.read.maxLines` and `codeact.read.maxChars`: a read that does not fit (a file read
+    whole may hold 2 MiB, T149) shows its head and its tail, half the bounds each, the lines left out and the `fx.fs.read(path, { lines })`
     that reads them, and for a whole Markdown file its headings (T203b, below),
     `fs.edit`'s and `fs.editRange`'s `Edited` as `edit` shows it (what changed, then each fresh range's
     lines as a `Piece.File`, up to `codeact.read.maxLines` lines in all), `fs.write` and `fs.patch` as
