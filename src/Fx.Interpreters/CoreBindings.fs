@@ -319,7 +319,8 @@ type CoreSettings =
         /// cells process: far more than the model is shown (T148). Beyond it, all of the stream goes to
         /// the environment's blob store and the result names where (`Overflow`).
         KeepChars: int
-        /// The largest file `fs.read` returns.
+        /// The largest file `fs.read` returns and `repo.grep` searches, and the characters of lines and
+        /// context one `repo.grep` result carries.
         ReadBytes: int
         /// Files `fs.read` refuses (`excluded`): content exclusions (spec §6.5, §18), matched on the
         /// path relative to the workspace, with the case rules of the environment's filesystem.
@@ -909,13 +910,23 @@ module CoreBindings =
             Codec.string
             |> Codec.describe "The directory searched, relative to the workspace; the workspace by default."
 
+        let private grepPath =
+            Codec.string
+            |> Codec.describe
+                "The directory searched, or one file (searched even if .gitignore ignores it or it is hidden), relative to the workspace; the workspace by default."
+
         let private hidden =
             Codec.bool
             |> Codec.describe "Also search hidden files and directories (names starting with .); .git never."
 
+        /// The most lines of context `repo.grep` gives on each side of a match (models asked for up
+        /// to 40, T149).
+        [<Literal>]
+        let MaxContext = 50
+
         let grepOptions: Codec<GrepOptions> =
             Codec.record {
-                let! path = Codec.optionalField "path" (fun (o: GrepOptions) -> o.Path) searchPath
+                let! path = Codec.optionalField "path" (fun (o: GrepOptions) -> o.Path) grepPath
                 and! glob = Codec.defaultField "glob" (fun o -> o.Glob) [] globs
 
                 and! ignoreCase =
@@ -935,7 +946,7 @@ module CoreBindings =
                         (fun o -> o.Context)
                         0
                         (Codec.int
-                         |> Codec.between 0 20
+                         |> Codec.between 0 MaxContext
                          |> Codec.describe "Lines before and after each match, given as the match's context range.")
 
                 and! max =
@@ -1311,6 +1322,8 @@ module CoreBindings =
             Text: string
             Size: int64
             Digest: BlobHash
+            /// The file starts with a byte order mark (not in `Text`).
+            Bom: bool
         }
 
     /// Reads a text file whole (up to `ReadBytes`) for a binding: `excluded` for a file content
@@ -1339,12 +1352,15 @@ module CoreBindings =
                 | Ok chunk when not (Unicode.Utf8.IsValid(ReadOnlySpan chunk.Content)) ->
                     return Error(failure "notText" $"{path} is not UTF-8 text")
                 | Ok chunk ->
+                    let text = utf8.GetString chunk.Content
+
                     return
                         Ok
                             {
-                                Text = withoutBom (utf8.GetString chunk.Content)
+                                Text = withoutBom text
                                 Size = chunk.FileSize
                                 Digest = BlobHash.ofBytes chunk.Content
+                                Bom = text.StartsWith '\uFEFF'
                             }
         }
 
@@ -1698,8 +1714,8 @@ module CoreBindings =
 
     // ---- repo.grep and repo.files ---------------------------------------------------------------
 
-    /// The directory a search walks: inside the workspace (relative to it, "" for the workspace), or
-    /// why not.
+    /// The directory a search walks, or the file `repo.grep` searches: inside the workspace (absolute,
+    /// and relative to it: "" for the workspace), or why not.
     let private searchRoot (settings: CoreSettings) (path: string) : Result<string * string, HostCallError> =
         let full = resolve settings path
 
@@ -1754,25 +1770,61 @@ module CoreBindings =
         | InvalidQuery reason -> failure "invalidQuery" reason
         | SearchFsError e -> fsFailed e
 
-    /// The lines `first` to `last` of a file as a range.
-    let private rangeOf (relative: string) (file: Read) (lines: int) (first: int) (last: int) : FileRange =
+    /// The lines `first` to `last` (within the file) of a file as a range; `starts` holds where each
+    /// of its lines starts.
+    let private rangeOf
+        (relative: string)
+        (file: Read)
+        (lines: int)
+        (starts: int array)
+        (first: int)
+        (last: int)
+        : FileRange =
+        let start = starts[first - 1]
+
+        let stop =
+            if last < starts.Length then
+                starts[last]
+            else
+                file.Text.Length
+
         {
             Path = relative
             Start = first
             End = last
-            Text = TextEdits.slice file.Text first last
+            Text = file.Text.Substring(start, stop - start)
             Digest = file.Digest
             Lines = lines
         }
 
-    /// The matches of one file as ranges, each checked against the file as `fs.read` reads it now: a
-    /// line that changed since the search is left out.
-    let private grepMatches (relative: string) (file: Read) (context: int) (found: SearchMatch list) : GrepMatch list =
+    /// Where each line of a text starts.
+    let private lineStarts (text: string) : int array =
+        let starts = ResizeArray<int> [ 0 ]
+
+        for i in 0 .. text.Length - 2 do
+            if text[i] = '\n' then
+                starts.Add(i + 1)
+
+        starts.ToArray()
+
+    /// The matches of one file as ranges, each checked against the file as `fs.read` reads it now (a
+    /// line that changed since the search is left out), while their lines and context fit in `room`
+    /// characters: the matches, the characters they hold, and whether one did not fit.
+    let private grepMatches
+        (relative: string)
+        (file: Read)
+        (context: int)
+        (room: int64)
+        (found: SearchMatch list)
+        : GrepMatch list * int64 * bool =
         let fileLines = Array.ofList (TextEdits.lines file.Text)
         let lines = lineCount file.Text
+        let starts = lineStarts file.Text
+        let kept = ResizeArray<GrepMatch>()
+        let mutable used = 0L
+        let mutable full = false
 
-        found
-        |> List.choose (fun m ->
+        for m in found do
             let searched = if m.Line = 1 then withoutBom m.Text else m.Text
 
             let same =
@@ -1781,32 +1833,41 @@ module CoreBindings =
                     || (searched.Length >= 500
                         && fileLines[m.Line - 1].StartsWith(searched, StringComparison.Ordinal)))
 
-            if not same then
-                None
-            else
-                Some
-                    {
-                        Range = rangeOf relative file lines m.Line m.Line
-                        Column = m.Column
-                        Context =
-                            if context = 0 then
-                                None
-                            else
-                                Some(
-                                    rangeOf
-                                        relative
-                                        file
-                                        lines
-                                        (max 1 (m.Line - context))
-                                        (min lines (m.Line + context))
-                                )
-                    })
+            if same && not full then
+                let range = rangeOf relative file lines starts m.Line m.Line
 
-    /// `repo.grep(pattern, options?)`: lines that match in the workspace's files, as ranges.
+                let around =
+                    if context = 0 then
+                        None
+                    else
+                        Some(
+                            rangeOf relative file lines starts (max 1 (m.Line - context)) (min lines (m.Line + context))
+                        )
+
+                let chars =
+                    int64 range.Text.Length
+                    + (around |> Option.map (fun r -> int64 r.Text.Length) |> Option.defaultValue 0L)
+
+                if used + chars > room then
+                    full <- true
+                else
+                    used <- used + chars
+
+                    kept.Add
+                        {
+                            Range = range
+                            Column = m.Column
+                            Context = around
+                        }
+
+        List.ofSeq kept, used, full
+
+    /// `repo.grep(pattern, options?)`: lines that match in the workspace's files, as ranges. A
+    /// `path` that names a file searches that file as `fs.read` reads it (T149).
     let repoGrep<'R when 'R :> IFsOps and 'R :> IScope> (settings: CoreSettings) : HostBinding<'R> =
         HostBinding.create2
             "repo.grep"
-            "Searches the workspace's files for lines matching a regular expression (ripgrep's syntax: no backreferences or lookaround), skipping what .gitignore ignores, hidden files, binary files and excluded ones. Matches are one-line ranges fs.editRange takes; files counts every file's matching lines, also past max."
+            "Searches the workspace's files (or the one file options.path names) for lines matching a regular expression (ripgrep's syntax: no backreferences or lookaround), skipping what .gitignore ignores, hidden files, binary files and excluded ones. Matches are one-line ranges fs.editRange takes; files counts every file's matching lines, also past max."
             (Arg.required
                 "pattern"
                 "A regular expression, or text with options.literal."
@@ -1828,7 +1889,10 @@ module CoreBindings =
                                 Hidden = false
                             }
 
-                    match searchRoot settings (o.Path |> Option.defaultValue ".") with
+                    let path = o.Path |> Option.defaultValue "."
+                    let room = int64 settings.ReadBytes
+
+                    match searchRoot settings path with
                     | Error e -> return Error e
                     | Ok(full, root) ->
                         let query =
@@ -1846,6 +1910,34 @@ module CoreBindings =
                             }
 
                         match! FsOps.search query with
+                        | Error(SearchFsError(NotADirectory _)) when root <> "" ->
+                            // A file: searched as fs.read reads it, as ripgrep searches a file it is
+                            // given (ignored, hidden or outside the globs); a path through a file fails
+                            // as fs.read fails.
+                            if not (readable settings root) then
+                                return Error(HostCallError.Denied $"the sandbox does not let this session read {path}")
+                            else
+                                match! readText settings path "search it with a command" with
+                                | Error e -> return Error e
+                                | Ok file ->
+                                    let text = if file.Bom then "\uFEFF" + file.Text else file.Text
+
+                                    match Search.text query root text with
+                                    | Error e -> return Error(searchFailed e)
+                                    | Ok found ->
+                                        let matches, _, cut = grepMatches root file o.Context room found.Matches
+
+                                        return
+                                            Ok
+                                                {
+                                                    Pattern = pattern
+                                                    Matches = matches
+                                                    Files =
+                                                        found.Counts
+                                                        |> List.map (fun c -> { Path = c.Path; Matches = c.Matches })
+                                                    Truncated = found.Truncated || cut
+                                                    FilesTruncated = false
+                                                }
                         | Error e -> return Error(searchFailed e)
                         | Ok found ->
                             let byFile =
@@ -1855,11 +1947,18 @@ module CoreBindings =
                                 |> List.filter (fun (relative, _) -> shown settings relative)
 
                             let matches = ResizeArray<GrepMatch>()
+                            let mutable left = room
+                            let mutable cut = false
 
                             for relative, ms in byFile do
-                                match! readText settings relative "" with
-                                | Ok file -> matches.AddRange(grepMatches relative file o.Context ms)
-                                | Error _ -> () // changed, removed or grown since the search: left out
+                                if not cut then
+                                    match! readText settings relative "" with
+                                    | Ok file ->
+                                        let kept, used, over = grepMatches relative file o.Context left ms
+                                        matches.AddRange kept
+                                        left <- left - used
+                                        cut <- over
+                                    | Error _ -> () // changed, removed or grown since the search: left out
 
                             let files =
                                 found.Counts
@@ -1876,7 +1975,7 @@ module CoreBindings =
                                         Pattern = pattern
                                         Matches = List.ofSeq matches
                                         Files = files
-                                        Truncated = found.Truncated
+                                        Truncated = found.Truncated || cut
                                         FilesTruncated = not found.CountsComplete
                                     }
                 })
