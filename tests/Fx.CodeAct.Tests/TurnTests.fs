@@ -799,6 +799,68 @@ let tests =
                         ()
             }
 
+            testTask "a command's long output: whole in its result, cut in receipts that say where all of it is (T148)" {
+                do!
+                    within
+                        "long-output"
+                        [ "agent.actionSurface", Json.String "hybrid" ]
+                        (fun f ->
+                            task {
+                                // About 63,000 characters: more than a receipt shows (20,000) and than the
+                                // old bound of a command's result (16,000), far less than it keeps now.
+                                let lines = List.init 3000 (fun i -> $"line {i:D4} abcdefghij")
+                                f.Write("long.txt", (lines |> String.concat "\n") + "\n")
+
+                                f.Model.AddAll
+                                    [
+                                        Say.tool "bash" [ "command", Json.String "cat long.txt" ]
+                                        Say.cell
+                                            "// intent: the same, as a value\ncall r = shell.run [\"cat long.txt\"]\nr"
+                                        Say.finish "long"
+                                    ]
+
+                                do! kickoff f "Long output"
+                                let! _ = ended f "s1" 1
+
+                                let whereAll (shown: string) =
+                                    let found =
+                                        System.Text.RegularExpressions.Regex.Match(
+                                            shown,
+                                            "characters omitted; all of it: blob (sha256:[0-9a-f]{64})"
+                                        )
+
+                                    Expect.isTrue
+                                        found.Success
+                                        $"the marker names a blob: {shown.Substring(0, min 300 shown.Length)}"
+
+                                    match Fx.Store.BlobHash.tryParse found.Groups[1].Value with
+                                    | Some hash ->
+                                        match
+                                            (HandsEnv.Stored.Blobs.Get hash System.Threading.CancellationToken.None)
+                                                .Result
+                                        with
+                                        | Ok bytes -> System.Text.Encoding.UTF8.GetString bytes
+                                        | Error e -> failtest (string e)
+                                    | None -> failtest "not a hash"
+
+                                match receipts f "s1" with
+                                | bash :: cell :: _ ->
+                                    let shown = text bash
+                                    Expect.stringContains shown "line 0000" "the head"
+                                    Expect.stringContains shown "line 2999" "the tail"
+                                    Expect.isFalse (shown.Contains "line 1500") "not the middle"
+                                    Expect.isFalse (shown.Contains "stdout was cut") "the result itself was not cut"
+                                    Expect.stringContains (whereAll shown) "line 1500" "all of it is stored"
+
+                                    let value = text cell
+                                    Expect.stringContains value "(RunResult):" "shown as a command's result"
+                                    Expect.isFalse (value.Contains "line 1500") "not the middle"
+                                    Expect.stringContains (whereAll value) "line 1500" "all of it is stored"
+                                | other -> failtest $"{other}"
+                            })
+                        ()
+            }
+
             testTask "what a cell printed beyond the limit is stored whole, and its marker says where (T201a)" {
                 do!
                     within

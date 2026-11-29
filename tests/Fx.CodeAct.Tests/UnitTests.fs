@@ -692,7 +692,7 @@ let tests =
                     "Value of Out[\"t1-s1-1\"] (RepoFiles): 2 files\na.ts\nsrc/b.ts"
                     "paths, one a line"
 
-                match Receipts.ran 1000 found with
+                match Receipts.ran 1000 None found with
                 | [ Piece.Text _; Piece.Text _; Piece.Text hint ] ->
                     Expect.stringStarts hint "[1 match, each checked against its file: `edit` one" "bash's hint"
                     Expect.stringContains hint $"`{g}.fs.editRange`" "and the cells' way"

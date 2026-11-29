@@ -150,6 +150,34 @@ let searches (command: Fx.Effects.Command) (token: CancellationToken) : Task<Res
         Task.FromResult(Ok(Fx.Effects.Fakes.ScriptedShell.output 0 "./notes.md:2:retry(3)\n" ""))
     | _ -> ran command token
 
+/// T148: `make log` prints about 63,000 characters, more than receipts show and than a command's
+/// result kept before, far less than it keeps now.
+let longLog =
+    List.init 3000 (fun i -> $"line {i:D4} abcdefghij\n") |> String.concat ""
+
+let logs (command: Fx.Effects.Command) (token: CancellationToken) : Task<Result<Output, ShellError>> =
+    match command.Spec.Program with
+    | Program.Script "make log" -> Task.FromResult(Ok(Fx.Effects.Fakes.ScriptedShell.output 0 longLog ""))
+    | _ -> ran command token
+
+/// A long log through `bash` and through a cell: receipts cut it and store all of it (blob puts the
+/// recording journals), the cell's result keeps it whole.
+let longOutput (f: Fixture) : Task<string> =
+    task {
+        f.Model.AddAll
+            [
+                Say.tool "bash" [ "command", Json.String "make log" ]
+                Say.cell "// intent: the same, as a value\ncall r = shell.run [\"make log\"]\nr"
+                Say.finish "Logged"
+            ]
+
+        do! start f "s1"
+        do! prompt f "s1" "p1" "Log"
+        let! ending = ended f "s1" 1
+        completed ending
+        return "s1"
+    }
+
 /// The hands' shell with `watch`: it prints a line, then nothing until it is killed; what it printed
 /// before it died comes after.
 let watching (inner: Shell) : Shell =
@@ -538,6 +566,30 @@ let tests =
                     match (f.Fs.FsRead.ReadFile (file "notes.md") CancellationToken.None).Result with
                     | Ok bytes -> Expect.equal (Text.Encoding.UTF8.GetString bytes) "# Notes\nretry(5)\n" "edited"
                     | Error e -> failtest (string e))
+
+            recordsAndReplays
+                "a long log: whole in the result, cut and stored in receipts (T148)"
+                (fun () -> createWith hybrid logs (Inherit []))
+                longOutput
+                (fun f report ->
+                    Expect.equal report.Requests f.Model.Requests.Length "every request"
+
+                    let receipts =
+                        f.Store.Events(ContextLog.stream "s1")
+                        |> List.map (Fx.Store.EventLog.decode ContextLog.schema)
+                        |> List.choose (fun (r: Fx.Machines.Host.Recorded<ContextEvent>) ->
+                            match r.Event with
+                            | ContextEvent.Returned receipt ->
+                                Some(receipt.Pieces |> List.map Piece.render |> String.concat "\n")
+                            | _ -> None)
+
+                    match receipts with
+                    | bash :: cell :: _ ->
+                        for shown in [ bash; cell ] do
+                            Expect.stringContains shown "characters omitted; all of it: " "cut, saying where"
+                            Expect.isFalse (shown.Contains "line 1500") "not the middle"
+                            Expect.isFalse (shown.Contains "stdout was cut") "the result itself was whole"
+                    | other -> failtest $"{other}")
 
             recordsAndReplays "a steer delivered at the next boundary" (fun () -> create []) steered ignore2
 

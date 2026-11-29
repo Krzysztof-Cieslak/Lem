@@ -174,13 +174,21 @@ module CodeActSlots =
             false
         |> Slot.withChoices [ false; true ]
 
-    /// `codeact.output.maxChars`: what a cell's or command's output keeps.
+    /// `codeact.output.maxChars`: what the model is shown of a cell's output and of a command's.
     let outputChars: Slot<int> =
         Slot.create
             "codeact.output.maxChars"
-            "Characters kept of a cell's output and of each output stream of a command (the head and the tail)."
+            "Characters the model is shown of a cell's output and of each output stream of a command (the head and the tail)."
             (count 256)
             16000
+
+    /// `codeact.output.keepChars`: what a command's result keeps of each stream for cells (T148).
+    let outputKeepChars: Slot<int> =
+        Slot.create
+            "codeact.output.keepChars"
+            "Characters a command's result keeps of each output stream for cells to process (the head and the tail; beyond, all of it goes to the environment's blob store); never fewer than codeact.output.maxChars. At most a million, so a result stays within a host call's message."
+            (Codec.int |> Codec.between 256 1_000_000)
+            1_000_000
 
     /// `codeact.receipt.maxChars`: the length of a receipt.
     let receiptChars: Slot<int> =
@@ -229,7 +237,7 @@ module CodeActSlots =
             "codeact.recall.maxBytes"
             "The most bytes of JSON of a cell's value the journal keeps for recall after a kernel restart (values beyond values.inlineMaxBytes go to the host's blob store); 0 keeps none."
             (count 0)
-            1048576
+            (4 * 1024 * 1024)
 
     /// `codeact.recall.restore`: how many kept values a new kernel gets back as `Out[cell]`.
     let recallRestore: Slot<int> =
@@ -308,6 +316,7 @@ module CodeActSlots =
             Slot.info cellTimeoutMs
             Slot.info typeCheck
             Slot.info outputChars
+            Slot.info outputKeepChars
             Slot.info receiptChars
             Slot.info readLines
             Slot.info readChars
@@ -366,6 +375,8 @@ type CodeActSettings =
         CellTimeoutMs: int
         TypeCheck: bool
         OutputChars: int
+        /// `codeact.output.keepChars`.
+        KeepChars: int
         ReceiptChars: int
         ReadLines: int
         ReadChars: int
@@ -416,6 +427,7 @@ module CodeActSettings =
             let! cellTimeout = Variants.get CodeActSlots.cellTimeoutMs
             let! typeCheck = Variants.get CodeActSlots.typeCheck
             let! outputChars = Variants.get CodeActSlots.outputChars
+            let! keepChars = Variants.get CodeActSlots.outputKeepChars
             let! receiptChars = Variants.get CodeActSlots.receiptChars
             let! readLines = Variants.get CodeActSlots.readLines
             let! readChars = Variants.get CodeActSlots.readChars
@@ -452,6 +464,7 @@ module CodeActSettings =
                     CellTimeoutMs = cellTimeout
                     TypeCheck = typeCheck
                     OutputChars = outputChars
+                    KeepChars = keepChars
                     ReceiptChars = receiptChars
                     ReadLines = readLines
                     ReadChars = readChars

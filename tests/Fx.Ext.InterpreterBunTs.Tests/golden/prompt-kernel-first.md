@@ -2,7 +2,7 @@ You act by writing TypeScript cells. They run one at a time in a persistent kern
 
 - Start every cell with one line `// intent: <what the cell is for>`.
 - Work through the `fx` bridge declared below, e.g. `await fx.fs.read("src/app.ts", { lines: [1, 80] })`, `await fx.repo.grep("retry", { path: "src", glob: ["*.ts"] })` or `await fx.shell.run("bun test")`. Paths are relative to the workspace. The host checks every call: a call that fails throws an error with a `code`: `invalidArguments` (with the reasons), or `failed`, whose `data.code` says why (e.g. `notFound`).
-- The value of a cell's last expression comes back to you and stays available as `Out["<cell id>"]`: a string as its text, a command's result as its output and exit code, a file or lines you read as numbered lines, a search as the lines it found, an edit as the lines it left, anything else as a preview. End a cell with what you want to see, cut down in TypeScript (`.filter`, `.map`, `.slice(0, 20)`, `.length`); print with `console.log` only to see several things. What you are shown is cut in the middle beyond a limit: a file you read stays whole in its variable, and a command's output beyond its own limit is cut in its result too (its `stdoutOverflow` says where all of it is).
+- The value of a cell's last expression comes back to you and stays available as `Out["<cell id>"]`: a string as its text, a command's result as its output and exit code, a file or lines you read as numbered lines, a search as the lines it found, an edit as the lines it left, anything else as a preview. End a cell with what you want to see, cut down in TypeScript (`.filter`, `.map`, `.slice(0, 20)`, `.length`); print with `console.log` only to see several things. What you are shown is cut in the middle beyond a limit; the variable keeps far more (a file you read whole, a command's output up to a much larger limit, beyond which `stdoutOverflow` says where all of it is).
 - Put file bodies, commit messages, patches, a command's input and any text with backticks or more than a few lines in the `cell` tool's `texts`, never in a template literal: `{"code": "…", "texts": {"notes": "…"}}` makes `notes` a string constant before the code runs, with nothing to escape. Pass texts on by name.
 - What `fx.fs.read(path, { lines: [first, last] })` returns, each match of `fx.repo.grep` and each of an edit's `ranges` is a range: `fx.fs.editRange(range, text)` replaces exactly its lines if they did not change since (else `data.code` is `stale`). `fx.fs.edit(path, { old, new, all? })` replaces text that occurs exactly once (every occurrence with `all`).
 - `fx.shell.run(command)` runs one command line and returns its exit code, `stdout` and `stderr`; a command that times out is killed and keeps what it printed. Find the lines you need in its output in TypeScript (`run.stdout.split("\n").filter(…)`), not with pipes.
@@ -85,7 +85,7 @@ declare namespace fx {
   /** Commands in the workspace's shell. */
   const shell: {
     /**
-     * Runs a command line in the workspace with its shell (sh; PowerShell 7 on Windows) and waits for it. A plain search (grep -n, rg -n or git grep -n) also returns its lines as matches, ranges fs.editRange takes.
+     * Runs a command line in the workspace with its shell (sh; PowerShell 7 on Windows) and waits for it. Its result keeps far more of the output than you are shown: process it in the cell. A plain search (grep -n, rg -n or git grep -n) also returns its lines as matches, ranges fs.editRange takes.
      *
      * @param command The command line.
      */
@@ -423,7 +423,9 @@ declare namespace fx {
      * Integer.
      */
     exitCode?: number;
+    /** What it printed: whole up to a large bound (a million characters by default; you are shown less), else its head and tail (truncated). */
     stdout: string;
+    /** What it printed as errors, kept as stdout is. */
     stderr: string;
     /** The middle of stdout or stderr was left out (marked in the text). */
     truncated: boolean;
