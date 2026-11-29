@@ -372,6 +372,23 @@ let questioned (f: Fixture) : Task<string> =
         return "s1"
     }
 
+/// A turn with a time budget of 3 seconds (T155): the model is told, a cell that waits is stopped at the
+/// least a cell may run, and the next boundary finds the time up and asks; the answer's turn has the
+/// whole budget again.
+let timed (f: Fixture) : Task<string> =
+    task {
+        f.Model.AddAll [ Say.cell "// intent: wait\nsleep" ]
+        do! start f "s1"
+        do! prompt f "s1" "p1" "Wait"
+        let! ending = ended f "s1" 1
+        Expect.equal ending (TurnEnd.Completed(TurnResult.NeedInput [ "q-1-2" ])) "time up: a question"
+        f.Model.AddAll [ Say.finish "Went on" ]
+        let! _ = send f "s1" "answer" (Command.Answer("q-1-2", Json.String "go on"))
+        let! ending = ended f "s1" 2
+        completed ending
+        return "s1"
+    }
+
 /// Retryable model errors are retried after a delay.
 let retried (f: Fixture) : Task<string> =
     task {
@@ -656,6 +673,44 @@ let tests =
                             | _ -> None)
 
                     Expect.equal hinted [ false; false; true; false ] "only the copy")
+
+            recordsAndReplays
+                "a time budget: told at each step, a cell capped, the turn stopped when it is up"
+                (fun () -> create [ "codeact.budget.seconds", Json.int 3 ])
+                timed
+                (fun f report ->
+                    Expect.equal report.Requests f.Model.Requests.Length "every request"
+
+                    let texts =
+                        f.Model.Requests
+                        |> List.map (fun request ->
+                            request.Messages
+                            |> List.collect _.Parts
+                            |> List.choose (fun part ->
+                                match part with
+                                | Part.Text text -> Some text.Text
+                                | Part.ToolResult result ->
+                                    Some(
+                                        result.Content
+                                        |> List.choose (fun content ->
+                                            match content with
+                                            | ToolContent.Text text -> Some text
+                                            | _ -> None)
+                                        |> String.concat "\n"
+                                    )
+                                | _ -> None)
+                            |> String.concat "\n")
+
+                    match texts with
+                    | [ first; second ] ->
+                        Expect.stringContains first "[Time: this turn has a time budget of 3 s" "told"
+                        Expect.stringContains second "cut to fit the turn's time budget" "the cell capped"
+
+                        Expect.stringContains
+                            second
+                            "[Time: this turn has a time budget of 3 s"
+                            "the whole budget again"
+                    | other -> failtest $"{other.Length} requests")
 
             recordsAndReplays
                 "a cell's commands share its timeout: one cut at it, the next refused"

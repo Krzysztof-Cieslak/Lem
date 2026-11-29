@@ -622,15 +622,23 @@ type CodeAct<'R, 'K
         }
 
     /// Runs one action and gives its receipt, and the result `finish` accepted in it. A cell's value
-    /// is kept in the journal for `recall`.
+    /// is kept in the journal for `recall`. A cell and `bash` run for at most what is left before the
+    /// turn's `deadline` (T155).
     let execute
         (hands: Hands<'K>)
         (kernel: SessionKernel<'K>)
         (settings: CodeActSettings)
         (limits: KernelLimits)
+        (deadline: Instant option)
         (journaled: RunningAction)
         (action: ToolAction)
         : Eff<'R, Executed * TurnResult option> =
+        // What is left of the turn's time, on its clock, right before a cell or a command runs.
+        let timeLeft: Eff<'R, TimeSpan option> =
+            match deadline with
+            | Some deadline -> Clock.now |> Eff.map (fun now -> Some(deadline - now))
+            | None -> Eff.ret None
+
         eff {
             let cellId = cellIdOf journaled.Call
             let! token = Eff.cancellation
@@ -665,6 +673,13 @@ type CodeAct<'R, 'K
                         }
                         (Text.Encoding.UTF8.GetBytes body)
                     |> Eff.map Some
+
+                let! left = timeLeft
+
+                let input =
+                    { input with
+                        TimeoutMs = TimeBudget.commandTimeoutMs input.TimeoutMs left
+                    }
 
                 let! executed = Eff.provide env (Hybrid.bash call settings.ReceiptChars store input)
                 return executed, None
@@ -707,12 +722,15 @@ type CodeAct<'R, 'K
                         },
                         None
                 | Ok(running, note), Ok() ->
+                    let! left = timeLeft
+                    let timeoutMs = TimeBudget.cellTimeoutMs settings.CellTimeoutMs left
+
                     let cell: CellRun =
                         {
                             CellId = cellId
                             Code = code
                             Intent = intent
-                            TimeoutMs = Some settings.CellTimeoutMs
+                            TimeoutMs = Some timeoutMs
                             Check = settings.TypeCheck && Kernel.supports running "cell/check"
                         }
 
@@ -804,6 +822,7 @@ type CodeAct<'R, 'K
                             {
                                 Pieces =
                                     Receipts.cell cellLimits note intent record.Reads record.Waiting value stored result
+                                    @ TimeBudget.stopped settings.CellTimeoutMs timeoutMs result.Outcome
                                 IsError = Receipts.isError result.Outcome
                                 Restarted = Receipts.restart note
                                 Approvals = []
@@ -835,6 +854,7 @@ type CodeAct<'R, 'K
         (kernel: SessionKernel<'K>)
         (settings: CodeActSettings)
         (limits: KernelLimits)
+        (deadline: Instant option)
         (call: CallRef)
         (toolCall: ToolCall)
         (action: ToolAction)
@@ -867,7 +887,8 @@ type CodeAct<'R, 'K
             writer.SetRunning(Some journaled)
 
             try
-                let! executed, finished = execute hands kernel settings limits journaled action
+                let! executed, finished =
+                    execute hands kernel settings limits deadline journaled action
 
                 return
                     { executed with
@@ -977,6 +998,22 @@ type CodeAct<'R, 'K
 
                 let prefix = string started
 
+                // The turn's time budget (T155) counts from when its work began, as the session's log
+                // says: the same in replay and after the host restarted.
+                let! deadline =
+                    match settings.TimeBudget with
+                    | None -> Eff.ret None
+                    | Some budget ->
+                        eff {
+                            let! history = ContextLog.load config.Sessions config.Contexts session
+
+                            match TimeBudget.since session start.Turn history.Items with
+                            | Some since -> return Some(since + budget)
+                            | None ->
+                                let! now = Clock.now
+                                return Some(now + budget)
+                        }
+
                 // A turn the host stopped during goes on where it stopped: the call in doubt gets its
                 // receipt from what people decided (or its new result, if they chose to run it again),
                 // the calls after it are answered as not run, and the next step calls the model.
@@ -1015,7 +1052,17 @@ type CodeAct<'R, 'K
                                     let! snapshot = snapshotOf hands settings $"{prefix} step {call.Step} again"
 
                                     let! executed, finished =
-                                        runAction prefix hands kernel settings limits again halted.Call action snapshot
+                                        runAction
+                                            prefix
+                                            hands
+                                            kernel
+                                            settings
+                                            limits
+                                            deadline
+                                            again
+                                            halted.Call
+                                            action
+                                            snapshot
 
                                     // A new kernel's note stays the receipt's first piece (`Receipt.Restarted`).
                                     let pieces =
@@ -1137,16 +1184,31 @@ type CodeAct<'R, 'K
 
                     kernel.Begin(core, Ensure.all settings.Evidence history.State sessionJobs.Check)
 
+                    // What is left of the turn's time (T155): with a budget, the step's clock is read
+                    // here rather than below.
+                    let! stepNow =
+                        match deadline with
+                        | Some _ -> Clock.now |> Eff.map Some
+                        | None -> Eff.ret None
+
+                    let left =
+                        match deadline, stepNow with
+                        | Some deadline, Some now -> Some(deadline - now)
+                        | _ -> None
+
+                    let timeUp = left |> Option.exists (fun left -> left <= TimeSpan.Zero)
+
                     let overBudget =
-                        step > settings.MaxSteps
+                        timeUp
+                        || step > settings.MaxSteps
                         || (settings.MaxTokens |> Option.exists (fun limit -> state.Tokens >= int64 limit))
 
                     if overBudget then
                         let used =
-                            if step > settings.MaxSteps then
-                                $"its {settings.MaxSteps} steps"
-                            else
-                                $"{state.Tokens} tokens"
+                            match settings.TimeBudget with
+                            | Some budget when timeUp -> $"its time budget ({TimeBudget.describe budget})"
+                            | _ when step > settings.MaxSteps -> $"its {settings.MaxSteps} steps"
+                            | _ -> $"{state.Tokens} tokens"
 
                         let! asked =
                             ask
@@ -1158,7 +1220,11 @@ type CodeAct<'R, 'K
                         state.Outcome <- Some asked
                     else
                         let cfg = PromptSettings.config settings.Prompt sections exclusions caching
-                        let! now = Clock.now
+
+                        let! now =
+                            match stepNow with
+                            | Some now -> Eff.ret now
+                            | None -> Clock.now
 
                         // Live-pinned files as they are now, read through the hands (T201c).
                         let! files =
@@ -1174,6 +1240,12 @@ type CodeAct<'R, 'K
 
                                     return List.ofSeq views
                                 })
+
+                        // What is left of the turn's time, at every step (T155).
+                        match settings.TimeBudget, left with
+                        | Some budget, Some left ->
+                            state.Notes <- state.Notes @ [ Instructions.timeLeft budget left (step = 1) ]
+                        | _ -> ()
 
                         let live =
                             { Live.none with
@@ -1354,6 +1426,7 @@ type CodeAct<'R, 'K
                                                         kernel
                                                         settings
                                                         limits
+                                                        deadline
                                                         call
                                                         toolCall
                                                         action

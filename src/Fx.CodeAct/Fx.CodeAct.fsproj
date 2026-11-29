@@ -21,6 +21,7 @@
     <Compile Include="Recovery.fs" />
     <Compile Include="Questions.fs" />
     <Compile Include="LoopGuard.fs" />
+    <Compile Include="TimeBudget.fs" />
     <Compile Include="Instructions.fs" />
     <Compile Include="Receipts.fs" />
     <Compile Include="Retyped.fs" />
