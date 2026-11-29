@@ -312,8 +312,13 @@ type CoreSettings =
         /// The environment of commands (`shell.run`): envd's, by default; the environment provider
         /// decides what it holds (never the host's credentials, spec §18).
         CommandEnv: EnvVars
-        /// Characters kept of each output stream of a command.
+        /// Characters of a command's output stream the model is shown, and the bound of `matches`: a
+        /// plain search gets them only when its output is no longer.
         OutputChars: int
+        /// Characters a command's result keeps of each output stream (the head and the tail), what
+        /// cells process: far more than the model is shown (T148). Beyond it, all of the stream goes to
+        /// the environment's blob store and the result names where (`Overflow`).
+        KeepChars: int
         /// The largest file `fs.read` returns.
         ReadBytes: int
         /// Files `fs.read` refuses (`excluded`): content exclusions (spec §6.5, §18), matched on the
@@ -341,13 +346,15 @@ type CoreSettings =
 
 [<RequireQualifiedAccess>]
 module CoreSettings =
-    /// The bounds the Bun kernel spike used for output (16 000 characters), and 1 MiB files.
+    /// The bounds the Bun kernel spike used for output shown (16 000 characters), a million
+    /// characters of each stream kept, and 1 MiB files.
     let defaults (workspace: string) (os: Os) : CoreSettings =
         {
             Workspace = workspace
             Os = os
             CommandEnv = Inherit []
             OutputChars = 16000
+            KeepChars = 1_000_000
             ReadBytes = 1024 * 1024
             Exclusions = Fx.Models.Exclusions.none
             Words = fun _ -> None
@@ -602,8 +609,19 @@ module CoreBindings =
                         (fun r -> r.ExitCode)
                         (Codec.int |> Codec.describe "Absent if the command timed out.")
 
-                and! stdout = Codec.field "stdout" (fun r -> r.Stdout) Codec.string
-                and! stderr = Codec.field "stderr" (fun r -> r.Stderr) Codec.string
+                and! stdout =
+                    Codec.field
+                        "stdout"
+                        (fun r -> r.Stdout)
+                        (Codec.string
+                         |> Codec.describe
+                             "What it printed: whole up to a large bound (a million characters by default; you are shown less), else its head and tail (truncated).")
+
+                and! stderr =
+                    Codec.field
+                        "stderr"
+                        (fun r -> r.Stderr)
+                        (Codec.string |> Codec.describe "What it printed as errors, kept as stdout is.")
 
                 and! truncated =
                     Codec.field
@@ -1509,7 +1527,7 @@ module CoreBindings =
         : HostBinding<'R> =
         HostBinding.create2
             "shell.run"
-            "Runs a command line in the workspace with its shell (sh; PowerShell 7 on Windows) and waits for it. A plain search (grep -n, rg -n or git grep -n) also returns its lines as matches, ranges fs.editRange takes."
+            "Runs a command line in the workspace with its shell (sh; PowerShell 7 on Windows) and waits for it. Its result keeps far more of the output than you are shown: process it in the cell. A plain search (grep -n, rg -n or git grep -n) also returns its lines as matches, ranges fs.editRange takes."
             (Arg.required "command" "The command line." Codec.string, Arg.optional "options" "" Codecs.runOptions)
             Codecs.runResult
             (fun (command, options) ->
@@ -1542,14 +1560,19 @@ module CoreBindings =
                         let printed = Printed()
                         let stdin = options.Stdin |> Option.map utf8.GetBytes |> Option.defaultValue [||]
                         let! exitCode = runFor proc stdin options.TimeoutMs printed
-                        let! stdout, outOverflow = boundStored settings settings.OutputChars printed.Stdout
-                        let! stderr, errOverflow = boundStored settings settings.OutputChars printed.Stderr
+                        // The result keeps far more than the model is shown (T148): cells process it.
+                        let keep = max settings.OutputChars settings.KeepChars
+                        let! stdout, outOverflow = boundStored settings keep printed.Stdout
+                        let! stderr, errOverflow = boundStored settings keep printed.Stderr
                         let cutOut = outOverflow.IsSome
                         let cutErr = errOverflow.IsSome
 
+                        // Matches only for output the model could be shown whole: a search that printed
+                        // more is better asked of repo.grep (bounded, with counts per file).
                         let! matches =
                             match exitCode with
-                            | Some 0 when not cutOut -> matchesOf settings cwd command stdout
+                            | Some 0 when not cutOut && stdout.Length <= settings.OutputChars ->
+                                matchesOf settings cwd command stdout
                             | _ -> Eff.ret []
 
                         return
