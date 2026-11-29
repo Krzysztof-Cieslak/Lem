@@ -938,13 +938,23 @@ let private processOn
             Close = fun () -> codeact.Close()
         }
 
-let private granted (name: string) (selections: (string * Json) list) (policy: PolicyRule list) : Granted =
+/// A session host whose hands `guarded` gives a guard of their own (before the grants guard), from
+/// the fixture's root directory.
+let private grantedOn
+    (name: string)
+    (selections: (string * Json) list)
+    (policy: PolicyRule list)
+    (guarded: string -> Hands<HandsEnv> -> Hands<HandsEnv>)
+    : Granted =
     let root = scratch name
     let workspace = Path.Combine(root, "workspace")
     Directory.CreateDirectory workspace |> ignore
     let model = Model()
     let cleanup = ResizeArray<unit -> Task>()
-    let hands = localHands (fun _ -> scriptKernel kernelOptions) root workspace cleanup
+
+    let hands =
+        localHands (fun _ -> scriptKernel kernelOptions) root workspace cleanup
+        |> guarded root
 
     let env: HostEnv =
         {
@@ -985,15 +995,50 @@ let private granted (name: string) (selections: (string * Json) list) (policy: P
         Service = service
     }
 
+let private granted (name: string) (selections: (string * Json) list) (policy: PolicyRule list) : Granted =
+    grantedOn name selections policy (fun _ hands -> hands)
+
+let private withGrantsOn
+    (name: string)
+    (selections: (string * Json) list)
+    (policy: PolicyRule list)
+    (guarded: string -> Hands<HandsEnv> -> Hands<HandsEnv>)
+    (body: Granted -> Task<unit>)
+    : Task =
+    task {
+        use g = grantedOn name selections policy guarded
+        do! body(g).WaitAsync(TimeSpan.FromSeconds 120.0)
+    }
+
 let private withGrants
     (name: string)
     (selections: (string * Json) list)
     (policy: PolicyRule list)
     (body: Granted -> Task<unit>)
     : Task =
-    task {
-        use g = granted name selections policy
-        do! body(g).WaitAsync(TimeSpan.FromSeconds 120.0)
+    withGrantsOn name selections policy (fun _ hands -> hands) body
+
+/// Hands checked against an environment's policy as `EnvHands.ofHandle` checks them where no driver
+/// confines (the default, T137): the data directory (`<root>/data`) denied, git's hooks protected.
+let private unsandboxed (root: string) (hands: Hands<HandsEnv>) : Hands<HandsEnv> =
+    let data = Path.Combine(root, "data")
+
+    let policy: SandboxPolicy =
+        {
+            Workspace = hands.Workspace
+            WorkspaceAccess = WorkspaceAccess.ReadWrite
+            Writable = []
+            Readable = []
+            Protected =
+                SandboxPolicy.protectedInWorkspace
+                |> List.map (SandboxPath.under hands.Workspace)
+            Denied = [ data ]
+            Temp = Some(Path.Combine(data, "tmp"))
+            Network = NetworkAccess.Allowed
+        }
+
+    { hands with
+        Guard = SandboxGuard.guard policy false hands.Os hands.Guard
     }
 
 let private hybrid = [ "agent.actionSurface", Json.String "hybrid" ]
@@ -1140,6 +1185,66 @@ let private turnTests =
                             let! _ = ended g.F "s1" 1
                             Expect.isFalse (File.Exists outside) "nothing written"
                         })
+            }
+
+            testTask
+                "unsandboxed: the bindings write outside the workspace on yolo approvals; credentials and protected paths stay refused" {
+                // Harbor's runs (T151): with the sandbox off, `fx.fs.write("/tmp/t.py", …)` was refused as
+                // read-only while a command wrote the same file.
+                do!
+                    withGrantsOn
+                        "grant-no-driver-yolo"
+                        [ "codeact.grants.mode", Json.String "yolo" ]
+                        []
+                        unsandboxed
+                        (fun g ->
+                            task {
+                                let outside = Path.Combine(g.F.Root, "outside", "t.py")
+                                Directory.CreateDirectory(Path.Combine(g.F.Root, "outside")) |> ignore
+                                let secret = Path.Combine(g.F.Root, "data", "credentials.json")
+
+                                g.F.Model.AddAll
+                                    [
+                                        Say.cell
+                                            $"// intent: write a script outside\ncall w = fs.write [{Json.quote outside}, \"print(1)\"]\nw"
+                                        Say.cell $"// intent: read\ncall r = fs.read [{Json.quote secret}]\nr"
+                                        Say.cell
+                                            "// intent: hook\ncall h = fs.write [\".git/hooks/pre-commit\", \"x\"]\nh"
+                                        Say.finish "Wrote the script"
+                                    ]
+
+                                do! kickoff g.F "Write a script"
+                                let! ending = ended g.F "s1" 1
+                                Expect.equal (completed ending) (TurnResult.Done("Wrote the script", [], None)) "done"
+                                Expect.equal (File.ReadAllText outside) "print(1)" "written outside, unasked"
+                                Expect.equal (requestCount g.Service) 0 "nobody asked"
+
+                                match receipts g.F "s1" with
+                                | written :: read :: hook :: _ ->
+                                    Expect.isFalse written.IsError (text written)
+
+                                    Expect.equal
+                                        written.Approvals
+                                        [ yolo "fs.write" (WorkspacePath.normalize outside) ]
+                                        "reported as yolo approvals"
+
+                                    for refused, what in [ read, "read " + secret; hook, "change " ] do
+                                        Expect.isTrue refused.IsError (text refused)
+
+                                        Expect.stringContains
+                                            (text refused)
+                                            ("this session's policy does not let it " + what)
+                                            "the policy refuses"
+
+                                        Expect.isFalse
+                                            ((text refused).Contains "the sandbox")
+                                            $"no sandbox is named: {text refused}"
+                                | other -> failtest $"{other}"
+
+                                Expect.isFalse
+                                    (File.Exists(Path.Combine(g.F.Workspace, ".git", "hooks", "pre-commit")))
+                                    "no hook"
+                            })
             }
 
             testTask "an edit outside the workspace asks a read and a write at once, from a cell and from hybrid's edit" {
