@@ -469,8 +469,8 @@ Stable and bounded when made (`codeact.receipt.maxChars`), recorded through `Con
 
 ### The retyped-text hint (T146b)
 
-A cell whose code and `texts` retype text that earlier receipts showed (copying `old` text for `fs.edit`
-out of printed output, pasting a command's output back into a string) ends its receipt with one line
+A cell whose code and `texts` retype text that earlier receipts showed (a file's lines copied into a
+string or an edit's `new` text, a command's output pasted back into a string) ends its receipt with one line
 (`Retyped`, research [kernel-first-prompting.md](../research/kernel-first-prompting.md) §4.3), after the
 edit guard's pieces:
 
@@ -481,6 +481,17 @@ edit guard's pieces:
 - **When**: the retyped characters reach `codeact.hints.retypedChars` (200; 0 turns the hint off). Only
   runs of at least 100 characters count (`Retyped.MinRun`, or the threshold if it is lower): ids, paths
   and command lines run again are short; copied blocks are long.
+- **Not an edit's old text** (T154): an edit by text must retype the text it replaces, so asking to use a
+  value by name cannot be followed there. The literals that give the `old` texts of a cell's `fs.edit`
+  changes (`old: "…"`, `'…'` or `` `…` ``, `"old": …`, literals joined with `+`) are left out of what is
+  probed, and so are a text or a variable given as one (`old: name`, `{ old }`, with the literals the name
+  is assigned), in any cell that calls `fs.edit` (`Retyped.editOld`, `Retyped.probed`). Everything else
+  counts as before, `new` texts and `fs.editRange`'s text included. Finding them reads the code lexically
+  (string literals in double, single or back quotes, `${…}`, comments, regular expressions; keys followed
+  by `:`), as TypeScript and code of its shape write them, not with a parser: an `old` text built any other
+  way still counts. In the Harbor runs of November 29, 84 of the 125 hints were on cells that call
+  `fs.edit`; with T154, 49 of them get none, and 35 still do for text retyped beside the old ones (mostly
+  `new` texts that keep unchanged lines, or new tests copied from existing ones).
 - **Against what**: the receipts the step's prompt showed (`Retyped.shown` over the transcript the step
   rendered: what a collapse hid does not count, excluded files are withheld first, receipts of the cell's
   own step are not earlier), as the model read them: a file piece's lines without their numbers, `\r\n`
@@ -495,8 +506,9 @@ edit guard's pieces:
   A probe matches the newest receipt whose value holds it by name before any other; the hint lists at most
   three names, the most retyped first (`and n more`), and adds "an earlier result" when some text came from
   elsewhere.
-- **Matching** is language-neutral: the code is probed whole, with the escapes most languages share decoded
-  (`\n`, `\t`, `\r`, `\"`, `\'`, `` \` ``, `\\`, `\$`, `\/`), and each text as it is. Probes are windows of
+- **Matching** is language-neutral: the code is probed (between the old texts left out) with the escapes
+  most languages share decoded (`\n`, `\t`, `\r`, `\"`, `\'`, `` \` ``, `\\`, `\$`, `\/`), and each text as it
+  is. Probes are windows of
   half the shortest run (at most 64 characters) every quarter window, hashed (Rabin-Karp) and looked up
   while each receipt's text is scanned once; probes with the same text share one lookup; matched windows
   that overlap make runs, whose ends are extended while the text agrees. The work is linear: the cell's
@@ -957,8 +969,12 @@ Defaults are provisional until evals decide (spec §1, principle 7).
   line endings, texts, the threshold, short runs, 0 off, several values named the most retyped first and
   at most three, printed output, a direct tool's file piece, a file value, values lost or restored with a
   new kernel, a label of another cell, the cell's own step, excluded files and quotes, bounded work on a
-  million characters); turns where cells retype a value by code and by texts (the receipt's last line, the
-  next request shows it, replayed) and with the slot at 0.
+  million characters); the old texts of `fs.edit` changes left out in every form `editOld` reads (quotes,
+  `${…}`, quoted keys, `+`, texts and names, comments, strings and regular expressions that look like a
+  call), while text retyped beside them, in `new` texts or without an `fs.edit` call still counts; turns
+  where cells retype a value by code and by texts (the receipt's last line, the next request shows it,
+  replayed), where an edit retypes its old text (no hint) and also a value beside it (hinted), and with the
+  slot at 0; a recorded session with both replays exactly (`Fx.Replay.Tests`).
 - **Background jobs** (`JobTests`): a job's output read from offsets without cutting a character, its
   tail by default and its last megabyte kept; a cell that starts a job, waits for it and reads its
   output (both ends journaled, the receipt naming the job, the notice delivered at a step boundary); a

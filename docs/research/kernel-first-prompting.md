@@ -295,6 +295,10 @@ these choices:
   first 262,144 characters and the newest 4,194,304 characters of receipts.
 - **Retyping into `texts` counts** (open question 3): copying old text into `texts` still goes through the
   context.
+- **Not an edit's `old` text** (T154): in the Harbor runs of November 29, 84 of the 125 hints were on cells
+  that call `fs.edit`, whose `old` texts an edit by text must retype, so "use that value by name" could not
+  be followed there. Those texts are left out (found lexically in the cell's code, and texts given as
+  one); 49 of the 84 then get no hint, and the other 35 still do for text retyped beside them.
 
 When a cell's code, or one of its `texts`, contains a verbatim run of at least `N` characters (200 by
 default) that an earlier receipt in the visible history showed, the cell's receipt ends with one line:
