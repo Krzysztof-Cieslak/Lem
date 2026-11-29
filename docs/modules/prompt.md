@@ -281,7 +281,7 @@ show a block only when its version differs from what the visible history last sh
 | `pins` | each pinned value once (again after a collapse hides it); each pinned file when its version or lines changed, or that it is not available |
 | `status` | `Live.Status` when it changed |
 | `time` | today's date (UTC) when it changed |
-| `notes` | `Live.Notes` (a loop-guard warning, a reminder to finish), always, last |
+| `notes` | `Live.Notes` (a loop-guard warning, a reminder to finish, the time left of a turn's budget), always, last |
 
 ## Sections
 

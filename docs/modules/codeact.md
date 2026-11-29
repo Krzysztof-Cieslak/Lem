@@ -4,7 +4,7 @@ Spec: §4.3–4.5 (functions, machines, strategies, turn results), §5 (sessions
 boundaries, prompt = pure render), §6.5 (kernel behaviour: host bridge, finishing, activity), §6.9
 (action surfaces), §6.10 (example cells), §10 (models), §13 (grants), §15 (variants), §18 (egress,
 sandbox, guardrails).
-Tasks: T127, T127b (grants), T128 (crash recovery), T206 (steering, compaction), T143 (background jobs). Builds on [sessions.md](sessions.md) (the turn-runner boundary),
+Tasks: T127, T127b (grants), T128 (crash recovery), T206 (steering, compaction), T143 (background jobs), T155 (the time budget). Builds on [sessions.md](sessions.md) (the turn-runner boundary),
 [prompt.md](prompt.md) (the render and context events), [models.md](models.md) (`ILlm`),
 [interpreters.md](interpreters.md) (the bridge and kernels), [kernel-protocol.md](kernel-protocol.md),
 [egress.md](egress.md), [environments.md](environments.md) and [grants.md](grants.md).
@@ -97,8 +97,9 @@ Each step:
    `Instructions.sandbox` of `Hands.Sandbox`, [sandbox.md](sandbox.md) "In the host") through
    `Transcript.reconcile`: recorded once (`Framed`), later changes as `Updated` at the end of the
    history.
-4. **Budgets** (`codeact.budget.steps`, `codeact.budget.tokens`): over budget, the turn asks the user to
-   go on (a question, below).
+4. **Budgets** (`codeact.budget.steps`, `codeact.budget.tokens`, `codeact.budget.seconds`): over budget,
+   the turn asks the user to go on (a question, below). With a time budget the turn's clock is read here
+   (below, "The time budget").
 5. **Compaction** (below): a summary prepared during the last step is recorded first; otherwise the
    history is compacted now if a cell asked, the window filled during the last reply, or the prompt reached
    the threshold.
@@ -295,8 +296,9 @@ host stops (T135).
     `fx run` an activity line (`  ↻ new kernel  …`). A receipt with `Restarted` always starts with that
     note (a rerun's line comes after it), so clients drop its first piece from what they show.
 - Each cell is `t<turn>-s<step>-<k>` (`-<attempt>` when people chose to run it again after a crash), with
-  its `// intent:` line, `codeact.cell.timeoutMs`, and `check` when `codeact.cell.typeCheck` is on and the
-  kernel handles `cell/check`. Its receipt names its value `Out["<cell>"]`.
+  its `// intent:` line, `codeact.cell.timeoutMs` (at most what is left of the turn's time budget, below,
+  "The time budget"), and `check` when `codeact.cell.typeCheck` is on and the kernel handles
+  `cell/check`. Its receipt names its value `Out["<cell>"]`.
 - **The cell timeout and approval waits (T141).** In dogfooding (T132) cells were stopped at the
   600-second timeout while a host call waited for a person to approve `strace`, and the receipt said
   only "timed out". Now no wait for a person counts against a cell:
@@ -534,11 +536,50 @@ edit guard's pieces:
 | `pause` | — | the conversation is sent again |
 | The same action with the same result, repeatedly | `codeact.loopGuard.repeats` (3; 0 off) | one fewer: a note warns the model; at the limit: a question (`loop`) |
 | Steps or tokens used up | `codeact.budget.steps` (100), `codeact.budget.tokens` (none) | a question (`budget`); three steps before the limit a note says so |
+| The time used up | `codeact.budget.seconds` (none) | a question (`budget`); every step says what is left (below, "The time budget") |
 
 **Questions.** The strategy ends a turn `NeedInput [id]` on a request of kind `agent.question`
 (`{question, reason}`, answered with text; reply as input, open across turns), opened through
 `TurnContext.Open` with id `q-<turn>-<step>`. The answer is the next turn's input (`Request q-1-2 was
 answered: …`). The loop guard fingerprints the tool, its canonical arguments and the receipt.
+
+### The time budget (spec §5; T155)
+
+Harbor's Terminal-Bench runs (November 29) ran out of the task's time in 12 of 180 trials: the model
+was never told the limit, asked for 30-minute command timeouts, and let cells run to the 600-second
+cell timeout (one killed a dataset download two thirds through) until Harbor killed fx.
+`codeact.budget.seconds` (none by default; `fx run --time-limit <duration>`, or the session layer through
+`session/overrides`) gives a turn a time budget:
+
+- **Where it counts from: the log.** The turn's `TurnStarted` time, as the session recorded it, plus the
+  budget is its deadline (`TimeBudget.since`, pure, over the session's events; no clock reading, so a
+  restarted host and replay find the same one). A turn that only job notices started, right after a
+  turn that ended `Waiting` on jobs, resumes that turn's work and goes on with its time (`fx run` goes on
+  through such turns: otherwise each would get the whole budget again); a turn a prompt, a steer or an
+  answer started gets the whole budget.
+- **What is left** is the deadline minus the turn's clock (journaled): read at each boundary, before the
+  budget checks (the reading `Live.Now` then uses; without a budget the turn reads no clock there), and
+  right before each cell or `bash` runs (after the kernel is acquired: a launch may install Bun).
+- **What the model reads: a note at every step** (`Instructions.timeLeft`, `note:time`, last in the
+  suffix with the other notes, recorded with the reply as `Shown`; the prefix and the cache are untouched):
+  at the first step the budget and how to plan for it (timeouts within the time left, work that may take
+  long as a background job checked between steps, finish before the time runs out, saying what is left),
+  then `[Time: 12 min left of this turn's 20 min.]`; when little is left (a tenth of the budget, between
+  one and five minutes: `TimeBudget.isShort`) it adds `Finish now: …`. Durations read in the unit that
+  matters (`45 s`, `4 min 30 s`, `12 min`, `1 h 5 min`).
+- **Cells and commands run for at most what is left**: a cell's `timeoutMs` is `codeact.cell.timeoutMs`
+  or what is left, whichever is less, but at least five seconds (`TimeBudget.MinCellMs`: a finishing cell
+  written after the deadline still runs); its commands and waits share it (above, T141), so they are cut
+  too, and the step journal shows their bound. Hybrid's `bash` gets the same bound on its `timeoutMs`. A
+  cell stopped at a timeout the budget cut ends its receipt with `[The cell's timeout was 4 min 30 s,
+  cut to fit the turn's time budget.]`.
+- **Time up**: the next boundary stops the turn as the other budgets do: a `budget` question, `The turn
+  used its time budget (20 min). Reply to let the agent go on, or say what to do instead.` (`fx run`:
+  exit code 3, the question printed). The answer starts a turn with the whole budget again.
+- **Bounds.** Nothing interrupts a cell at the deadline (a race with the kernel that replay could not take
+  again): the cut timeout stops it. A cell's own time counts apart from its commands' (T141), so a cell can
+  still run up to twice what was left, and the model call that began before the deadline runs to its end:
+  a caller with a hard limit leaves a margin (the Harbor agent does).
 
 ## Compaction (spec §5)
 
@@ -905,7 +946,7 @@ recorded and replayable (spec §15): `agent.actionSurface`, `model.role.main`, t
 |---|---|
 | `codeact.policy.textOnly`, `.lengthCut`, `.lengthRetries`, `.emptyRetries`, `.modelRetries`, `.retryDelayMs` | `nudge`, `continue`, 2, 2, 4, 1000 |
 | `codeact.loopGuard.repeats` | 3 |
-| `codeact.budget.steps`, `codeact.budget.tokens` | 100, none |
+| `codeact.budget.steps`, `codeact.budget.tokens`, `codeact.budget.seconds` (T155; `fx run --time-limit`) | 100, none, none |
 | `codeact.maxOutputTokens` | none (the model's) |
 | `codeact.cell.timeoutMs`, `codeact.cell.typeCheck` | 600000, false |
 | `codeact.output.maxChars`, `codeact.receipt.maxChars`, `codeact.read.maxLines`, `codeact.read.maxChars` | 16000, 20000, 2000, 16000 |
@@ -946,7 +987,9 @@ Defaults are provisional until evals decide (spec §1, principle 7).
   them); a cell's commands sharing its timeout (one cut at what is left, the next refused), and a cell
   stopped while its call waits for approval (the receipt names the call and what the cell never
   assigned); a grant answered after longer than the cell's timeout (the cell completes) is in the grants
-  turns.
+  turns. The time budget (`TimeBudgetTests`, on a clock the tests move
+  forward): where a turn's time counts from, the notes, a cell's commands and `bash` bounded by what is
+  left, the floor once the time is up, and the turn stopping on its question.
 - **Grants**: the parsers (both dialects case by case; seeded random lines: plain lists split exactly,
   substitutions at any depth flattened in order, and any line split or opaque, never a crash), host
   calls as grants (`PermissionTests`), the guard over the real grants service (listed, asked and

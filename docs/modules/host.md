@@ -294,8 +294,15 @@ with the first difference (or when the session was not recorded), 2 for bad argu
 
 ```
 fx run -p <prompt> [--json] [--model <provider/model>] [--surface cells-only|hybrid]
-       [--variant <slot>=<value>]... [--session <id>] [--title <text>]
+       [--variant <slot>=<value>]... [--time-limit <duration>] [--session <id>] [--title <text>]
 ```
+
+`--time-limit` (T155) is `codeact.budget.seconds` on the explicit layer: `1200` (seconds), `90s`, `20m`,
+`1h30m` (units in that order, each once). The model is told how much time is left at every step, cells
+and their commands run for at most what is left, and a turn whose time is up ends on a question (exit
+code 3, the question printed) ([codeact.md](codeact.md#the-time-budget-spec-5-t155)). It counts from the
+turn's start: a turn that ends waiting for jobs and the turn their notices start share it, so the run's
+turns together stay within it.
 
 A host in the process, on the current directory (spec §3 embedded mode, §19.5):
 
@@ -343,8 +350,8 @@ A host in the process, on the current directory (spec §3 embedded mode, §19.5)
    session's `TurnEnd` JSON).
 5. Ctrl+C interrupts the turn on the control path; a second Ctrl+C exits (130).
 
-Exit codes: 0 done (or waiting), 3 needs input (the questions are printed), 130 interrupted, 1 failed
-or abandoned, 2 bad arguments.
+Exit codes: 0 done (or waiting), 3 needs input (the questions are printed; also when the time limit
+ran out), 130 interrupted, 1 failed or abandoned, 2 bad arguments.
 
 `fx` without arguments runs the TUI on a host in this process ([tui.md](tui.md)); without a terminal
 it prints the usage.
@@ -426,6 +433,10 @@ do; nothing is ever approved for them:
    consent; a project's environment spec that asks for one is withdrawn without a terminal, so grant it
    beforehand in the project's directory: `fx grants allow env.credential GH_TOKEN --scope repo` (or
    `secret.read <name>` for a `secret:` reference).
+6. **Time**: a caller that kills the run after a while (a CI job's timeout, an eval harness) passes
+   `--time-limit` a little shorter than that, so the turn knows the limit and ends on its own, its work
+   saved (T155): the model call that began before the limit, and a cell's own time, can still overrun it
+   (codeact.md "The time budget").
 
 
 ## Chosen variables (T138)
