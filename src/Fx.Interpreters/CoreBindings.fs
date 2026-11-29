@@ -320,7 +320,7 @@ type CoreSettings =
         /// the environment's blob store and the result names where (`Overflow`).
         KeepChars: int
         /// The largest file `fs.read` returns and `repo.grep` searches, and the characters of lines and
-        /// context one `repo.grep` result carries.
+        /// context one `repo.grep` result carries: what a host call's answer can hold (T149).
         ReadBytes: int
         /// Files `fs.read` refuses (`excluded`): content exclusions (spec §6.5, §18), matched on the
         /// path relative to the workspace, with the case rules of the environment's filesystem.
@@ -348,7 +348,9 @@ type CoreSettings =
 [<RequireQualifiedAccess>]
 module CoreSettings =
     /// The bounds the Bun kernel spike used for output shown (16 000 characters), a million
-    /// characters of each stream kept, and 1 MiB files.
+    /// characters of each stream kept, and 2 MiB files: a character of a file's text takes at most 6
+    /// bytes of JSON (`\u0001`), so a file read whole stays within 12 MiB, under the 16 MiB a host
+    /// call's answer can have, with room for the rest of the result.
     let defaults (workspace: string) (os: Os) : CoreSettings =
         {
             Workspace = workspace
@@ -356,7 +358,7 @@ module CoreSettings =
             CommandEnv = Inherit []
             OutputChars = 16000
             KeepChars = 1_000_000
-            ReadBytes = 1024 * 1024
+            ReadBytes = 2 * 1024 * 1024
             Exclusions = Fx.Models.Exclusions.none
             Words = fun _ -> None
             Sandbox = None
