@@ -656,7 +656,17 @@ type CodeAct<'R, 'K
                 let! executed = Eff.provide env (Hybrid.edit call settings.ReadLines input)
                 return executed, None
             | ToolAction.Bash input ->
-                let! executed = Eff.provide env (Hybrid.bash call settings.ReceiptChars input)
+                // What the receipt cuts of a command's output is stored whole, its marker naming where
+                // (T148: the result keeps far more than the receipt shows).
+                let store (body: string) : Eff<'K, Overflow option> =
+                    CoreBindings.storeOverflow
+                        { CoreSettings.defaults hands.Workspace hands.Os with
+                            BlobRoot = hands.BlobRoot
+                        }
+                        (Text.Encoding.UTF8.GetBytes body)
+                    |> Eff.map Some
+
+                let! executed = Eff.provide env (Hybrid.bash call settings.ReceiptChars store input)
                 return executed, None
             | ToolAction.Cell input ->
                 let code = input.Code
@@ -901,6 +911,7 @@ type CodeAct<'R, 'K
                     { CoreSettings.defaults hands.Workspace hands.Os with
                         CommandEnv = hands.CommandEnv
                         OutputChars = settings.OutputChars
+                        KeepChars = settings.KeepChars
                         Exclusions = exclusions
                         Words = ShellSyntax.words (Workplace.create hands.Workspace hands.Os).Shell
                         Sandbox = hands.Sandbox

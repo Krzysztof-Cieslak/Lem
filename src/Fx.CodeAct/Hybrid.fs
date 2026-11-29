@@ -140,8 +140,15 @@ module Hybrid =
                         }
         }
 
-    /// `bash`: a command line with the environment's shell, through `shell.run`.
-    let bash (call: Call<'K>) (maxChars: int) (input: BashInput) : Eff<'K, Executed> =
+    /// `bash`: a command line with the environment's shell, through `shell.run`. Its result keeps far
+    /// more output than the receipt shows (T148): `store` keeps what the receipt cuts, whole, and says
+    /// where.
+    let bash
+        (call: Call<'K>)
+        (maxChars: int)
+        (store: string -> Eff<'K, Overflow option>)
+        (input: BashInput)
+        : Eff<'K, Executed> =
         eff {
             let options =
                 CoreBindings.Codecs.runOptions.Encode
@@ -157,9 +164,13 @@ module Hybrid =
                 match Value.decode CoreBindings.Codecs.runResult value with
                 | Error issues -> return failed ("shell.run gave an unexpected value:\n" + Issue.renderAtMost 5 issues)
                 | Ok result ->
+                    let body = Receipts.ranBody result
+
+                    let! stored = if body.Length > maxChars then store body else Eff.ret None
+
                     return
                         {
-                            Pieces = Receipts.ran maxChars result
+                            Pieces = Receipts.ran maxChars stored result
                             IsError = result.TimedOut
                             Restarted = None
                             Approvals = []

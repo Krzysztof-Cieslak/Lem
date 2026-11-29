@@ -697,19 +697,6 @@ module Receipts =
 
         $"[{matchCount result}, each a line checked against its file: `{g}.fs.editRange({label}.matches[0], text)` replaces the first one's line.]"
 
-    /// `bash`'s receipt: the command, how it ended and its output (bounded already); a search's
-    /// matches add how to edit them.
-    let ran (maxChars: int) (result: RunResult) : Piece list =
-        let header, streams = ranParts result
-
-        [
-            Piece.Text header
-            if streams <> "" then
-                Piece.output maxChars streams
-            if not result.Matches.IsEmpty then
-                Piece.Text(bashMatches result)
-        ]
-
     /// Text cut to `maxChars` (head and tail), as output is.
     let private bounded (maxChars: int) (text: string) : string =
         match Piece.output maxChars text with
@@ -770,6 +757,26 @@ module Receipts =
                 | Some overflow -> "[stderr was cut; " + CoreBindings.whereAll overflow + "]"
                 | None -> ""
             ]
+
+    /// `bash`'s receipt: the command, how it ended and its output, cut to `maxChars` (the result keeps
+    /// far more, T148: `stored` is where all of the shown output is, when it is longer), where all of a
+    /// stream the command's own bound cut is, and a search's matches with how to edit them.
+    let ran (maxChars: int) (stored: Overflow option) (result: RunResult) : Piece list =
+        let header, streams = ranParts result
+        let overflows = streamOverflows result
+
+        [
+            Piece.Text header
+            if streams <> "" then
+                Piece.Text(boundedStored maxChars stored streams)
+            if overflows <> "" then
+                Piece.Text overflows
+            if not result.Matches.IsEmpty then
+                Piece.Text(bashMatches result)
+        ]
+
+    /// The text `bash`'s receipt cuts to `maxChars`: what to store whole when it is longer.
+    let ranBody (result: RunResult) : string = snd (ranParts result)
 
     /// What a cell's receipt says about the value it ended with (a file's lines are a piece of their own).
     let private valueText (outputChars: int) (stored: Overflow option) (cellId: string) (value: CellValue) : string =
