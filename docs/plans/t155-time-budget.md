@@ -83,7 +83,8 @@ if T216a has not landed).
 
 Built as planned in the lane. A cell's cap is read after the kernel is acquired (a first launch may
 install Bun), so the time it took does not count against the cell. The `codeact-time-budget` scenario
-covers the pure parts in the JIT-vs-native diff. The Harbor agent lives in `evals/harbor` (T216a),
-which had not landed on main when this lane finished: its `fx run` gets `--time-limit <seconds>`, the
-task's agent timeout less a margin of `max(120, timeout / 10)` seconds (a model call that began before
-the limit and a cell's own time can overrun it), in the orchestrator's T216a change.
+covers the pure parts in the JIT-vs-native diff. The Harbor agent (`evals/harbor/fx_agent.py`,
+T216a, landed meanwhile) passes `--time-limit <seconds>`: the task's `[agent] timeout_sec` from its
+task.toml less a margin of `max(120, timeout / 10)` seconds (a model call that began before the limit
+and a cell's own time can overrun it); no limit when the file cannot be read; `--ak time_limit=<seconds>`
+overrides it.
