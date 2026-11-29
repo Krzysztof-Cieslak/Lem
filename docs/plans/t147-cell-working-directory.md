@@ -24,7 +24,11 @@ check the real path. This plan settles how ranges and shown paths relate to it.
 - The kernel process runs in its own directory, not the workspace, so the working directory is the
   bindings' alone; nothing needs `process.chdir`.
 
-## Decisions (proposed)
+## Decisions
+
+The person who owns fx took the proposed answers to the open questions below ("go with
+defaults"): direct tools follow the directory, it stays inside the workspace, and the bindings are
+`fx.cd` / `fx.cwd` at the top level.
 
 1. **Setting it: `fx.cd(path?)`**, a host binding, plus `fx.cwd()` to read it. `path` resolves
    against the current working directory. It must be a directory inside the workspace (`notFound`,
@@ -93,7 +97,16 @@ check the real path. This plan settles how ranges and shown paths relate to it.
    `docs/modules/codeact.md` and `interpreters.md`, AGENTS.md.
 5. Replay test of a session that changes directory; then tasks: T147 done.
 
-## Open questions
+## Found on the way
+
+- A search rooted in a lane's worktree found nothing: the workspace's `.git/info/exclude` ignores
+  `.lane/trees/`, and the walk applied the workspace's rules to the root's path. Like git, the
+  rules now start at the deepest repository (a directory holding `.git`) between the workspace and
+  the root (`Search.repositoryBase`), so a worktree is searched by its own rules.
+- The hybrid tools' descriptions still say "Relative to the workspace": changing them is a new
+  version of the tools, and only cells set a directory.
+
+## Open questions (answered)
 
 1. Should direct tools (hybrid `read`/`edit`/`bash`) follow the working directory, or only cells
    (the task's title says "a cell's")? Proposed: they follow it (point 8).
