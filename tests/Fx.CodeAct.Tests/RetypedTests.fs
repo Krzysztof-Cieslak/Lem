@@ -1,6 +1,6 @@
-/// The retyped-text hint (T146b): the detector on its own (thresholds, names, sources the kernel no
-/// longer holds, content exclusions, bounded work), and turns on the session host where a cell retypes
-/// what an earlier receipt showed.
+/// The retyped-text hint (T146b, T154): the detector on its own (thresholds, names, sources the kernel no
+/// longer holds, content exclusions, the old texts of edits left out, bounded work), and turns on the
+/// session host where a cell retypes what an earlier receipt showed.
 module Fx.CodeAct.Tests.RetypedTests
 
 open System
@@ -402,6 +402,128 @@ let units =
                 Expect.isEmpty (Retyped.hint 200 (cell $"let a = {q notes}\nlet b = {q plan}") shown) "no hint"
             }
 
+            // Harbor (November 29): 84 of the 125 hints were on cells that edit with `fs.edit`, whose `old`
+            // texts an edit by text must retype.
+            test "an fs.edit change's old text is not counted; retyping elsewhere in the cell still is" {
+                let shown = shownAt 3 [ valueReceipt 1 notes; valueReceipt 2 plan ]
+
+                let edit =
+                    $"// intent: shorten the notes\nawait fx.fs.edit(\"notes.md\", [{{ old: {q notes}, new: \"Notes: see Retry.fs\" }}])"
+
+                Expect.isEmpty (Retyped.hint 200 (cell edit) shown) "its old text"
+
+                let alsoPlan = edit + $"\nconst copy = {q plan}"
+
+                Expect.equal
+                    (Retyped.hint 200 (cell alsoPlan) shown)
+                    [ Piece.Text(named plan.Length "Out[\"t1-s2-1\"]") ]
+                    "the plan retyped elsewhere: only it counts"
+
+                let inNew =
+                    $"await fx.fs.edit(\"notes.md\", {{ old: \"Note 1\", new: {q (plan + notes)} }})"
+
+                Expect.equal
+                    (Retyped.find Retyped.MinRun shown (Retyped.probed (cell inNew))).Chars
+                    (plan.Length + notes.Length)
+                    "a new text is not an old one"
+
+                // The same literal, without an fs.edit call: counted.
+                let noEdit = $"const changes = [{{ old: {q notes}, new: \"x\" }}]"
+
+                Expect.equal
+                    (Retyped.hint 200 (cell noEdit) shown)
+                    [ Piece.Text(named notes.Length "Out[\"t1-s1-1\"]") ]
+                    "no edit"
+
+                let range = $"await fx.fs.editRange(r, {q notes})"
+                Expect.isNonEmpty (Retyped.hint 200 (cell range) shown) "editRange's text is new text"
+            }
+
+            test "an old text given as a cell's text or a name is not counted either" {
+                let shown = shownAt 2 [ valueReceipt 1 notes ]
+
+                let byText =
+                    {
+                        Code = "await fx.fs.edit(\"notes.md\", { old: before, new: \"short\" })"
+                        Texts = [ "before", notes ]
+                    }
+
+                Expect.isEmpty (Retyped.hint 200 byText shown) "a text given as old"
+
+                Expect.equal
+                    (Retyped.hint
+                        200
+                        { byText with
+                            Texts = [ "before", "x"; "body", notes ]
+                        }
+                        shown)
+                    [ Piece.Text(named notes.Length "Out[\"t1-s1-1\"]") ]
+                    "another text still counts"
+
+                let declared =
+                    $"const old = {q notes}\nawait fx.fs.edit(\"notes.md\", {{ old, new: \"short\" }})"
+
+                Expect.isEmpty (Retyped.hint 200 (cell declared) shown) "a variable named old, as a shorthand"
+
+                let joined =
+                    let lines = notes.Split '\n'
+                    let first = String.concat "\n" lines[0..3] + "\n"
+                    let rest = String.concat "\n" lines[4..]
+                    $"let gone = {q first} +\n  {q rest}\nawait fx.fs.edit(\"notes.md\", {{ old: gone, new: \"\" }})"
+
+                Expect.isEmpty (Retyped.hint 200 (cell joined) shown) "a name assigned literals joined with +"
+            }
+
+            test "editOld reads the forms of literals and keys, and nothing else" {
+                let spansOf (code: string) =
+                    (Retyped.editOld code).Spans
+                    |> List.map (fun (start, finish) -> code.Substring(start, finish - start))
+
+                let call = "fx.fs.edit(p, "
+
+                Expect.equal (spansOf (call + "{ old: \"a\\\"b\", new: 'c' })")) [ "\"a\\\"b\"" ] "double quotes"
+                Expect.equal (spansOf (call + "{ old: 'a', new: 'c' })")) [ "'a'" ] "single quotes"
+
+                Expect.equal
+                    (spansOf (call + "{ old: `a ${x.map(y => `${y}}`)} b`, new: `c` })"))
+                    [ "`a ${x.map(y => `${y}}`)} b`" ]
+                    "back quotes, with what their ${…} hold"
+
+                Expect.equal (spansOf (call + "[{ \"old\": \"a\", \"new\": \"b\" }])")) [ "\"a\"" ] "a quoted key"
+                Expect.equal (spansOf (call + "{ old: \"a\" + 'b' + c, new: d })")) [ "\"a\""; "'b'" ] "joined"
+
+                Expect.equal (spansOf "fx.fs.editRange(r, { old: \"a\" })") [] "editRange is not edit"
+                Expect.equal (spansOf (call + "{ x: y.old, z: { old: \"a\" } })")) [ "\"a\"" ] "a property read"
+
+                Expect.equal
+                    (spansOf (
+                        "// fs.edit(p, { old: \"a\" })\nconst s = \"fs.edit({ old: 'b' })\"\n"
+                        + call
+                        + "{ old: \"c\" })"
+                    ))
+                    [ "\"c\"" ]
+                    "comments and strings that look like a call"
+
+                Expect.equal
+                    (spansOf ("const r = /[\"`]/g\n" + call + "{ old: \"c\", new: s.replace(r, \"\") })"))
+                    [ "\"c\"" ]
+                    "a regular expression with quotes in it"
+
+                Expect.equal
+                    (spansOf (call + "{ old: \"unclosed\n, new: 'x' }) // it's\n" + call + "{ old: 'd' })"))
+                    [ "\"unclosed"; "'d'" ]
+                    "an unclosed literal ends with its line"
+
+                Expect.equal (Retyped.editOld (call + "{ old: before, new: after })")).Names [ "before" ] "a name"
+
+                Expect.equal
+                    (Retyped.editOld (call + "{ old: lines.join(\"\\n\"), new: x })")).Names
+                    []
+                    "an expression is not a name"
+
+                Expect.equal (Retyped.editOld "fx.fs.edit(p, {old})").Names [ "old" ] "a shorthand"
+            }
+
             test "the work is bounded: only the input's first characters are probed, in linear time" {
                 let shownText = noise 7u 1_000_000
                 let shown = shownAt 2 [ returned 1 "bash" false [ Piece.Text shownText ] ]
@@ -469,6 +591,48 @@ let turns =
 
                                 let request = f.Model.Requests[2]
                                 Expect.stringContains (requestText request) hint "the next request shows it"
+                                do! expectReplays f "s1"
+                            })
+                        ()
+            }
+
+            testTask "an edit by text that retypes its old text gets no hint; one that also retypes elsewhere does" {
+                do!
+                    within
+                        "retyped-edit"
+                        []
+                        (fun f ->
+                            task {
+                                f.Write("notes.md", notes + "\n")
+
+                                let edit (extra: string) =
+                                    Say.cell
+                                        $"// intent: shorten the notes\ncall e = fs.edit [\"notes.md\", {{\"old\": {q notes}, \"new\": \"Notes: see Retry.fs\"}}]\n{extra}e"
+
+                                f.Model.AddAll
+                                    [
+                                        Say.cell $"// intent: look at the notes\nvalue {q notes}"
+                                        Say.cell $"// intent: and the plan\nvalue {q plan}"
+                                        edit ""
+                                        // The notes are gone by now, so this edit fails: the hint is the same.
+                                        edit $"let copy = {q plan}\n"
+                                        Say.finish "Shortened the notes"
+                                    ]
+
+                                do! start f "s1"
+                                do! prompt f "s1" "p1" "Shorten the notes"
+                                let! ending = ended f "s1" 1
+                                completed ending |> ignore
+
+                                let rs = receipts f "s1"
+                                Expect.equal rs.Length 5 "a receipt a cell"
+                                Expect.isNone (hintOf rs[2]) "only its old text retyped: no hint"
+
+                                Expect.equal
+                                    (hintOf rs[3])
+                                    (Some(named plan.Length "Out[\"t1-s2-1\"]"))
+                                    "the plan retyped beside the edit: counted alone"
+
                                 do! expectReplays f "s1"
                             })
                         ()

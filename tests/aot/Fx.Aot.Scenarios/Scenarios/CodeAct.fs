@@ -1041,6 +1041,17 @@ let private retyped () : string list =
                 Code = $"let some = {Json.quote (notes.Substring(0, 150))}"
                 Texts = []
             }
+            // An edit's old texts are not counted (T154); the plan beside them is.
+            {
+                Code =
+                    $"// intent: shorten\nawait fx.fs.edit(\"notes.md\", [{{ old: {Json.quote notes}, new: `Notes: ${{n.map(x => `${{x}}`)}}` }}, {{ \"old\": 'a' + \"b\", new: before }}])\nconst copy = {Json.quote plan}"
+                Texts = []
+            }
+            {
+                Code =
+                    "// a regex: /[\"`]/\nconst r = /[\"`]/g\nawait fx.fs.edit(\"notes.md\", { old: before, new: \"x\" })"
+                Texts = [ "before", notes ]
+            }
         ]
 
     [
@@ -1050,6 +1061,12 @@ let private retyped () : string list =
                 Retyped.find Retyped.MinRun shown (Retyped.unescape input.Code :: (input.Texts |> List.map snd))
 
             yield string found
+            yield string (Retyped.editOld input.Code)
+
+            yield
+                (Retyped.probed input
+                 |> List.map (fun piece -> string piece.Length)
+                 |> String.concat ",")
 
             match Retyped.hint 200 input shown with
             | [] -> yield "no hint"

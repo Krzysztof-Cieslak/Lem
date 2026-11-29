@@ -39,19 +39,49 @@ type Retyping =
         let names = String.concat ", " this.Names
         $"retyped {this.Chars} chars ({names}; elsewhere {this.Elsewhere})"
 
+/// What a cell's code names as the text its `fs.edit` changes replace (T154): where its literals are,
+/// and the names given instead.
+type EditOld =
+    {
+        /// The literals' places in the code, quotes included: (start, end), in order, apart.
+        Spans: (int * int) list
+        /// Names given as the text (`old: name`, `{ old }`), in order of first use.
+        Names: string list
+    }
+
+    override this.ToString() =
+        let names = String.concat ", " this.Names
+        $"{this.Spans.Length} literals, names [{names}]"
+
+/// A token of a cell's code, as `Retyped.editOld` reads it.
+[<RequireQualifiedAccess>]
+type private CodeToken =
+    /// A string literal, quotes included: (start, end).
+    | Literal of start: int * finish: int
+    | Word of text: string
+    | Mark of char
+
+    override this.ToString() =
+        match this with
+        | Literal(start, finish) -> $"literal {start}..{finish}"
+        | Word text -> "word " + text
+        | Mark c -> $"mark {c}"
+
 /// The retyped-text hint (T146b, docs/research/kernel-first-prompting.md §4.3): a cell whose code or
 /// `texts` retype text that an earlier receipt in the visible history showed gets one line at the end
 /// of its receipt naming where that text is (`Out["…"]`), so the model uses the value by name next
 /// time. Pure: it reads the transcript the step rendered and the cell's input, so replay gives the
 /// same receipt; it never quotes what was retyped, and never blocks a cell.
 ///
-/// Matching is language-neutral: the cell's code is probed whole, with the escapes most languages
-/// share decoded (a string literal compares with the text it stands for); identifiers and calls never
-/// make runs this long. Probes are windows of the input at a fixed stride, hashed (Rabin-Karp) and
-/// looked up while the shown text is scanned once; overlapping matches merge into runs, whose ends are
-/// extended to where the text stops agreeing. The work is linear in what is probed (at most
-/// `MaxProbedChars` of the cell's input) and what is compared (at most `MaxShownChars` of the newest
-/// receipts).
+/// Matching is language-neutral: the cell's code is probed with the escapes most languages share
+/// decoded (a string literal compares with the text it stands for); identifiers and calls never make
+/// runs this long. Only the `old` texts of the cell's `fs.edit` changes are left out (T154, `probed`):
+/// an edit by text must retype the text it replaces. Finding them reads the code's literals and keys
+/// lexically, as TypeScript writes them. Probes are windows of the input at a fixed stride, hashed
+/// (Rabin-Karp) and looked up while the shown text is scanned once; overlapping matches merge into
+/// runs, whose ends are extended to where the text stops agreeing. The work is linear in what is
+/// probed (at most `MaxProbedChars` of the cell's input) and what is compared (at most `MaxShownChars`
+/// of the newest receipts).
 [<RequireQualifiedAccess>]
 module Retyped =
     /// Runs shorter than this many characters do not count (or the threshold, if it is lower): ids, paths
@@ -492,14 +522,285 @@ module Retyped =
         | _, true ->
             $"{start} {listed} showed; use values by name (or the variables that held them) instead of copying their text.]"
 
-    /// The hint for a cell's receipt (its last piece), when its code and texts retyped at least
-    /// `threshold` characters of what earlier receipts showed (`codeact.hints.retypedChars`; 0: never).
+    let private isWordStart (c: char) = Char.IsLetter c || c = '_' || c = '$'
+
+    let private isWordPart (c: char) =
+        Char.IsLetterOrDigit c || c = '_' || c = '$'
+
+    /// The tokens of a cell's code, read lexically in the syntax most kernel languages share (TypeScript's
+    /// in bun-ts cells): whitespace and `//` and `/* */` comments left out; string literals in double or
+    /// single quotes (an unclosed one ends with its line) or in back quotes (what their `${…}` hold is read
+    /// as code, but not returned); regular expression literals left out where a value cannot be before
+    /// them; words; any other character as a mark. One pass, without recursion, whatever the code.
+    let private tokens (code: string) : CodeToken array =
+        let result = ResizeArray<CodeToken>()
+        let n = code.Length
+        // The back-quoted literals whose `${…}` is being read, outermost first: where each starts, and
+        // how deep in braces its `${…}` is.
+        let starts = ResizeArray<int>()
+        let depths = ResizeArray<int>()
+
+        let add (token: CodeToken) =
+            if starts.Count = 0 then
+                result.Add token
+
+        // Reads the innermost back-quoted literal on from `from`: to its closing quote, or into a `${`.
+        let template (from: int) : int =
+            let mutable j = from
+            let mutable stop = false
+
+            while not stop && j < n do
+                match code[j] with
+                | '\\' -> j <- j + 2
+                | '`' ->
+                    let start = starts[starts.Count - 1]
+                    starts.RemoveAt(starts.Count - 1)
+                    depths.RemoveAt(depths.Count - 1)
+                    add (CodeToken.Literal(start, j + 1))
+                    j <- j + 1
+                    stop <- true
+                | '$' when j + 1 < n && code[j + 1] = '{' ->
+                    j <- j + 2
+                    stop <- true
+                | _ -> j <- j + 1
+
+            if not stop then
+                // Unclosed: every open literal runs to the end.
+                while starts.Count > 0 do
+                    let start = starts[starts.Count - 1]
+                    starts.RemoveAt(starts.Count - 1)
+                    depths.RemoveAt(depths.Count - 1)
+                    add (CodeToken.Literal(start, n))
+
+            min j n
+
+        let mutable i = 0
+        // Whether a value ends just before: a `/` then divides, else it starts a regular expression.
+        let mutable valueBefore = false
+
+        while i < n do
+            let c = code[i]
+            let next = if i + 1 < n then code[i + 1] else '\000'
+
+            if Char.IsWhiteSpace c then
+                i <- i + 1
+            elif c = '/' && next = '/' then
+                let e = code.IndexOf('\n', i)
+                i <- if e < 0 then n else e
+            elif c = '/' && next = '*' then
+                let e = code.IndexOf("*/", i + 2, StringComparison.Ordinal)
+                i <- if e < 0 then n else e + 2
+            elif c = '/' && not valueBefore then
+                let mutable j = i + 1
+                let mutable inClass = false
+                let mutable stop = false
+
+                while not stop && j < n && code[j] <> '\n' do
+                    match code[j] with
+                    | '\\' -> j <- j + 2
+                    | '[' ->
+                        inClass <- true
+                        j <- j + 1
+                    | ']' ->
+                        inClass <- false
+                        j <- j + 1
+                    | '/' when not inClass ->
+                        stop <- true
+                        j <- j + 1
+                    | _ -> j <- j + 1
+
+                i <- min j n
+                valueBefore <- true
+            elif c = '"' || c = '\'' then
+                let mutable j = i + 1
+                let mutable stop = false
+
+                while not stop && j < n do
+                    let d = code[j]
+
+                    if d = '\\' then
+                        j <- j + 2
+                    elif d = c then
+                        stop <- true
+                        j <- j + 1
+                    elif d = '\n' then
+                        stop <- true
+                    else
+                        j <- j + 1
+
+                let j = min j n
+                add (CodeToken.Literal(i, j))
+                i <- j
+                valueBefore <- true
+            elif c = '`' then
+                starts.Add i
+                depths.Add 0
+                i <- template (i + 1)
+                valueBefore <- true
+            elif c = '}' && depths.Count > 0 && depths[depths.Count - 1] = 0 then
+                // The end of a `${…}`: back in its literal.
+                i <- template (i + 1)
+                valueBefore <- true
+            elif isWordStart c then
+                let mutable j = i + 1
+
+                while j < n && isWordPart code[j] do
+                    j <- j + 1
+
+                add (CodeToken.Word(code.Substring(i, j - i)))
+                i <- j
+                valueBefore <- true
+            elif Char.IsDigit c then
+                let mutable j = i + 1
+
+                while j < n && (isWordPart code[j] || code[j] = '.') do
+                    j <- j + 1
+
+                i <- j
+                valueBefore <- true
+            else
+                if depths.Count > 0 then
+                    if c = '{' then
+                        depths[depths.Count - 1] <- depths[depths.Count - 1] + 1
+                    elif c = '}' then
+                        depths[depths.Count - 1] <- depths[depths.Count - 1] - 1
+
+                add (CodeToken.Mark c)
+                i <- i + 1
+                valueBefore <- c = ')' || c = ']' || c = '}'
+
+        result.ToArray()
+
+    /// Where a cell's code gives the text its `fs.edit` changes replace (T154), when it calls `fs.edit`
+    /// (the changes may be built before the call): the string literals that are the value of an `old`
+    /// key (`old: "…"`, `'…'` or `` `…` ``, `"old": …`; literals joined with `+` all count), the names
+    /// given instead (`old: name`, `{ old }`), and the literals those names are assigned (`const name =
+    /// "…"`). Read from the tokens alone, as TypeScript and code of the same shape write them; a text an
+    /// edit is given some other way still counts as retyped.
+    let editOld (code: string) : EditOld =
+        let tokens =
+            if code.Contains("edit", StringComparison.Ordinal) then
+                tokens code
+            else
+                [||]
+
+        let at (k: int) =
+            if k >= 0 && k < tokens.Length then Some tokens[k] else None
+
+        let isMark (c: char) (k: int) =
+            match at k with
+            | Some(CodeToken.Mark m) -> m = c
+            | _ -> false
+
+        let isWord (w: string) (k: int) =
+            match at k with
+            | Some(CodeToken.Word x) -> x = w
+            | _ -> false
+
+        let edits =
+            seq { 0 .. tokens.Length - 3 }
+            |> Seq.exists (fun k -> isWord "fs" k && isMark '.' (k + 1) && isWord "edit" (k + 2))
+
+        if not edits then
+            { Spans = []; Names = [] }
+        else
+            let spans = ResizeArray<int * int>()
+            let names = ResizeArray<string>()
+
+            // The literals from token `from` on, joined with `+`.
+            let literals (from: int) =
+                let mutable k = from
+                let mutable go = true
+
+                while go do
+                    match at k with
+                    | Some(CodeToken.Literal(start, finish)) ->
+                        spans.Add((start, finish))
+
+                        if isMark '+' (k + 1) then k <- k + 2 else go <- false
+                    | _ -> go <- false
+
+            // Where a value given as a name ends.
+            let ends (k: int) =
+                match at k with
+                | None -> true
+                | Some(CodeToken.Mark m) -> m = ',' || m = '}' || m = ')' || m = ']' || m = ';'
+                | _ -> false
+
+            let name (w: string) =
+                if not (names.Contains w) then
+                    names.Add w
+
+            for k in 0 .. tokens.Length - 1 do
+                let key =
+                    match tokens[k] with
+                    | CodeToken.Word "old" -> not (isMark '.' (k - 1))
+                    | CodeToken.Literal(start, finish) ->
+                        finish - start = 5
+                        && code[finish - 1] = code[start]
+                        && String.CompareOrdinal(code, start + 1, "old", 0, 3) = 0
+                    | _ -> false
+
+                if key && isMark ':' (k + 1) then
+                    match at (k + 2) with
+                    | Some(CodeToken.Literal _) -> literals (k + 2)
+                    | Some(CodeToken.Word w) when ends (k + 3) -> name w
+                    | _ -> ()
+                elif
+                    key
+                    && isWord "old" k
+                    && (isMark '{' (k - 1) || isMark ',' (k - 1))
+                    && (isMark ',' (k + 1) || isMark '}' (k + 1))
+                then
+                    name "old"
+
+            for k in 0 .. tokens.Length - 1 do
+                match tokens[k] with
+                | CodeToken.Word w when
+                    names.Contains w
+                    && isMark '=' (k + 1)
+                    && not (isMark '=' (k + 2))
+                    && not (isMark '>' (k + 2))
+                    ->
+                    literals (k + 2)
+                | _ -> ()
+
+            {
+                Spans = spans |> Seq.distinct |> Seq.sort |> List.ofSeq
+                Names = List.ofSeq names
+            }
+
+    /// What the hint probes of a cell's input: its code without the literals that give its `fs.edit`
+    /// changes' `old` texts (an edit by text must retype the text it replaces, so using a value by name
+    /// cannot be asked for there; T154), each piece between them unescaped, then its texts but those
+    /// given as such a text.
+    let probed (input: CellInput) : string list =
+        let edits = editOld input.Code
+        let pieces = ResizeArray<string>()
+        let mutable from = 0
+
+        for start, finish in edits.Spans do
+            pieces.Add(input.Code.Substring(from, start - from))
+            from <- finish
+
+        pieces.Add(input.Code.Substring from)
+
+        (pieces
+         |> Seq.filter (fun piece -> piece <> "")
+         |> Seq.map unescape
+         |> List.ofSeq)
+        @ (input.Texts
+           |> List.filter (fun (name, _) -> not (List.contains name edits.Names))
+           |> List.map snd)
+
+    /// The hint for a cell's receipt (its last piece), when what it probes of the cell's code and texts
+    /// (`probed`) retyped at least `threshold` characters of what earlier receipts showed
+    /// (`codeact.hints.retypedChars`; 0: never).
     let hint (threshold: int) (input: CellInput) (shown: ShownText list) : Piece list =
         if threshold <= 0 then
             []
         else
-            let retyping =
-                find (min MinRun threshold) shown (unescape input.Code :: (input.Texts |> List.map snd))
+            let retyping = find (min MinRun threshold) shown (probed input)
 
             if retyping.Chars >= threshold then
                 [ Piece.Text(line retyping) ]
