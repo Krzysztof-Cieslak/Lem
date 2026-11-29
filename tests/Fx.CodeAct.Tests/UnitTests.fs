@@ -125,6 +125,52 @@ let tests =
                 refused $"{{\"code\":\"x\",\"texts\":{{\"{long}\":\"\"}}}}" [ "is not a name" ]
             }
 
+            test "texts sent as a string that holds an object of strings decode as that object; other strings do not" {
+                let texts (inString: string) =
+                    Tools.decode
+                        ActionSurface.CellsOnly
+                        (call
+                            "cell"
+                            (Json.serialize (Json.Object [ "code", Json.String "x"; "texts", Json.String inString ])))
+
+                let posix = "module ``A``\n\nlet x = \"`fix`\"\n"
+
+                let held =
+                    Json.serialize (Json.Object [ "posix", Json.String posix; "m", Json.String "b" ])
+
+                let expected =
+                    Ok(
+                        ToolAction.Cell
+                            {
+                                Code = "x"
+                                Texts = [ "posix", posix; "m", "b" ]
+                            }
+                    )
+
+                Expect.equal (texts held) expected "the object"
+                Expect.equal (texts ("  " + held + "\n")) expected "with spaces around"
+                // Every such call of the Harbor runs (T153) put the arguments' own `}` in the string too.
+                Expect.equal (texts (held + "}")) expected "followed by the arguments' brace"
+                Expect.equal (texts "{}") (Ok(ToolAction.Cell { Code = "x"; Texts = [] })) "no texts"
+
+                let refusedAs (inString: string) (expected: string) =
+                    match texts inString with
+                    | Error message ->
+                        Expect.stringContains message "nothing ran" "nothing ran"
+                        Expect.stringContains message expected inString
+                    | Ok action -> failtest $"{inString}: {action}"
+
+                let notObject = "$.texts: expected object, got string"
+                refusedAs "posix" notObject
+                refusedAs """{"a":1}""" notObject
+                refusedAs """["a"]""" notObject
+                refusedAs """{"a":"x","a":"y"}""" notObject
+                refusedAs (held + "}}") notObject
+                refusedAs (held + "]") notObject
+                // The object's names are checked as an object's are.
+                refusedAs """{"1x":"a"}""" "$.texts[\"1x\"]: \"1x\" is not a name"
+            }
+
             test "tool calls decode into actions, or say why not" {
                 Expect.equal
                     (Tools.decode ActionSurface.CellsOnly (call "cell" """{"code":"x"}"""))

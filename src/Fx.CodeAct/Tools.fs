@@ -132,6 +132,30 @@ module Tools =
         else
             None
 
+    /// The object of strings a model sent as a string instead (T153: `"texts": "{\"py\": \"…\"}}"`),
+    /// if the string is one: its JSON, perhaps followed by one `}` (the model put the arguments' own
+    /// closing brace inside the string, as every such call in the Harbor runs did).
+    let private textsInString (text: string) : Json option =
+        let ofStrings (candidate: string) =
+            match Json.parse candidate with
+            | Ok(Json.Object members as parsed) when
+                members
+                |> List.forall (fun (_, value) ->
+                    match value with
+                    | Json.String _ -> true
+                    | _ -> false)
+                ->
+                Some parsed
+            | _ -> None
+
+        let trimmed = text.Trim()
+
+        match ofStrings trimmed with
+        | Some parsed -> Some parsed
+        | None when trimmed.EndsWith("}}", StringComparison.Ordinal) ->
+            ofStrings (trimmed.Substring(0, trimmed.Length - 1))
+        | None -> None
+
     let private texts: Codec<(string * string) list> =
         let pairs = Codec.keyValues Codec.string
 
@@ -158,10 +182,17 @@ module Tools =
 
             count @ invalid @ repeated
 
+        // The schema stays an object (tools render as their version did); only decoding reads an
+        // object of strings sent as a string, in every version and in replay alike.
         { pairs with
             Decode =
                 fun json ->
-                    pairs.Decode json
+                    let given =
+                        match json with
+                        | Json.String text -> textsInString text |> Option.defaultValue json
+                        | _ -> json
+
+                    pairs.Decode given
                     |> Result.bind (fun decoded ->
                         match check decoded with
                         | [] -> Ok decoded
