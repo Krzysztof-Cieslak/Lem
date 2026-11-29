@@ -1,0 +1,10 @@
+terminal-bench/count-dataset-tokens
+terminal-bench/crack-7z-hash
+terminal-bench/db-wal-recovery
+terminal-bench/distribution-search
+terminal-bench/log-summary-date-ranges
+terminal-bench/mcmc-sampling-stan
+terminal-bench/overfull-hbox
+terminal-bench/protein-assembly
+terminal-bench/sam-cell-seg
+terminal-bench/tune-mjcf
