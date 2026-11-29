@@ -149,6 +149,14 @@ module CodeActSlots =
             (Codec.option (count 1))
             None
 
+    /// `codeact.budget.seconds`: how long a turn may take (T155).
+    let timeBudget: Slot<int option> =
+        Slot.create
+            "codeact.budget.seconds"
+            "How many seconds a turn may take, from its start (a turn that resumes after waiting for background jobs goes on with the time its work had left): the model is told what is left at each step, a cell's timeout is at most what is left, and once the time is up the turn stops and asks the user to go on; null for no limit."
+            (Codec.option (count 1))
+            None
+
     /// `codeact.maxOutputTokens`: the output limit of each call.
     let maxOutputTokens: Slot<int option> =
         Slot.create
@@ -312,6 +320,7 @@ module CodeActSlots =
             Slot.info loopRepeats
             Slot.info maxSteps
             Slot.info maxTokens
+            Slot.info timeBudget
             Slot.info maxOutputTokens
             Slot.info cellTimeoutMs
             Slot.info typeCheck
@@ -371,6 +380,8 @@ type CodeActSettings =
         LoopRepeats: int
         MaxSteps: int
         MaxTokens: int option
+        /// `codeact.budget.seconds`: how long the turn may take.
+        TimeBudget: TimeSpan option
         MaxOutputTokens: int option
         CellTimeoutMs: int
         TypeCheck: bool
@@ -423,6 +434,7 @@ module CodeActSettings =
             let! loopRepeats = Variants.get CodeActSlots.loopRepeats
             let! maxSteps = Variants.get CodeActSlots.maxSteps
             let! maxTokens = Variants.get CodeActSlots.maxTokens
+            let! timeBudget = Variants.get CodeActSlots.timeBudget
             let! maxOutputTokens = Variants.get CodeActSlots.maxOutputTokens
             let! cellTimeout = Variants.get CodeActSlots.cellTimeoutMs
             let! typeCheck = Variants.get CodeActSlots.typeCheck
@@ -460,6 +472,7 @@ module CodeActSettings =
                     LoopRepeats = loopRepeats
                     MaxSteps = maxSteps
                     MaxTokens = maxTokens
+                    TimeBudget = timeBudget |> Option.map (fun seconds -> TimeSpan.FromSeconds(float seconds))
                     MaxOutputTokens = maxOutputTokens
                     CellTimeoutMs = cellTimeout
                     TypeCheck = typeCheck

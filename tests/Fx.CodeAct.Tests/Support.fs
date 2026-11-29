@@ -414,9 +414,9 @@ let baseSelections: (string * Json) list =
         "codeact.journal.snapshots", Json.Bool false
     ]
 
-/// A fixture with these variant selections (on top of `baseSelections`) and the interpreter `make` gives
-/// for the fixture's root directory.
-let createOn<'K
+/// A fixture on the host's clock `clock` (the session host's and the turns'), with these variant
+/// selections (on top of `baseSelections`) and the hands `handsOf` gives for its root and workspace.
+let createOnClock<'K
     when 'K :> IShell
     and 'K :> IFs
     and 'K :> IFsOps
@@ -424,6 +424,7 @@ let createOn<'K
     and 'K :> IIds
     and 'K :> IClock
     and 'K :> IScopeWith<'K>>
+    (clock: Clock)
     (name: string)
     (selections: (string * Json) list)
     (handsOf: string -> string -> ResizeArray<unit -> Task> -> Hands<'K>)
@@ -433,7 +434,6 @@ let createOn<'K
     let root = scratch name
     let workspace = Path.Combine(root, "workspace")
     Directory.CreateDirectory workspace |> ignore
-    let clock = SystemClock.clock
     let model = Model()
     let cleanup = ResizeArray<unit -> Task>()
     let hands = handsOf root workspace cleanup
@@ -528,6 +528,24 @@ let createOn<'K
         Variants = variants
         Cleanup = cleanup
     }
+
+/// A fixture with these variant selections (on top of `baseSelections`) and the hands `handsOf` gives
+/// for its root and workspace, on the system clock.
+let createOn<'K
+    when 'K :> IShell
+    and 'K :> IFs
+    and 'K :> IFsOps
+    and 'K :> IBlobs
+    and 'K :> IIds
+    and 'K :> IClock
+    and 'K :> IScopeWith<'K>>
+    (name: string)
+    (selections: (string * Json) list)
+    (handsOf: string -> string -> ResizeArray<unit -> Task> -> Hands<'K>)
+    (llm: Llm option)
+    (catalog: ModelRef -> ModelInfo option)
+    : Fixture =
+    createOnClock SystemClock.clock name selections handsOf llm catalog
 
 /// Hands on the local filesystem and shell, with the interpreter `make` gives for the fixture's root.
 let localHands

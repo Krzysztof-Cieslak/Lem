@@ -235,6 +235,27 @@ module Instructions =
     let budgetWarning (left: int) : Block =
         note "budget" $"[Note: this turn has {left} steps left. Finish, or reply with what is left to do.]"
 
+    /// What is left of the turn's time budget (T155), at every step: at the first, the budget and how
+    /// to plan for it; when little is left, to finish.
+    let timeLeft (budget: System.TimeSpan) (left: System.TimeSpan) (first: bool) : Block =
+        let total = TimeBudget.describe budget
+        let remaining = TimeBudget.describe left
+
+        let text =
+            String.concat
+                ""
+                [
+                    if first then
+                        $"[Time: this turn has a time budget of {total}, with {remaining} left. When it runs out, a cell running then is stopped with the commands it runs, and the turn stops. Plan for it: give commands timeouts within the time left, run work that may take long (a large build, a download, a training run) as a background job and check on it between steps, so you see how far it got and can decide in time, and finish before the time runs out, saying what is left if the work is not done."
+                    else
+                        $"[Time: {remaining} left of this turn's {total}."
+                    if TimeBudget.isShort budget left then
+                        $" Finish now: end the turn with `await {g}.finish({{ kind: \"done\", … }})`, saying what you did and what is left."
+                    "]"
+                ]
+
+        note "time" text
+
     /// What a summary request asks after the conversation (compaction, spec §5): a summary that
     /// replaces the conversation so far in the model's context, written as plain text.
     let summarize (focus: string option) : string =

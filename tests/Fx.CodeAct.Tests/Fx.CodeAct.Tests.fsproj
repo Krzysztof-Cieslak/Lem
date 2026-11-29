@@ -17,6 +17,7 @@
     <Compile Include="UnitTests.fs" />
     <Compile Include="RecoveryUnitTests.fs" />
     <Compile Include="TurnTests.fs" />
+    <Compile Include="TimeBudgetTests.fs" />
     <Compile Include="RetypedTests.fs" />
     <Compile Include="CompactionTests.fs" />
     <Compile Include="CrashTests.fs" />
