@@ -459,6 +459,7 @@ export type Piece =
       /** @default [] */
       lines?: LineRange[];
       text: string;
+      shown?: string;
     }
   | { kind: "withheld"; path: string }
   | { kind: "ref"; ref: Reference }

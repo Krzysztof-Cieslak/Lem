@@ -459,7 +459,10 @@ let tests =
                 let fileJson = CoreBindings.Codecs.fileText.Encode file
 
                 let returned =
-                    [ Returned.ofResult "shell.run" "." ranJson; Returned.ofResult "fs.read" "." fileJson ]
+                    [
+                        Returned.ofResult "shell.run" "." ranJson
+                        Returned.ofResult "fs.read" "." fileJson
+                    ]
 
                 Expect.equal
                     (CellValue.ofValue info (Some(Json.String "hi")) [])

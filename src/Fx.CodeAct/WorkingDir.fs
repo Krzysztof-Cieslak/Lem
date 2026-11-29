@@ -70,7 +70,8 @@ module WorkingDir =
 
     /// Whether a workspace-relative path (as `join` gives it) stays inside the workspace.
     let inside (os: Os) (path: string) : bool =
-        not (RuntimeSpec.isAbsoluteOn os path) && not (List.contains ".." (segments path))
+        not (RuntimeSpec.isAbsoluteOn os path)
+        && not (List.contains ".." (segments path))
 
     // ---- Calls ----------------------------------------------------------------------------------
 
@@ -123,7 +124,8 @@ module WorkingDir =
                 Some(
                     Value.Inline(
                         Json.Object(
-                            (members |> List.filter (fun (key, _) -> key <> name)) @ [ name, Json.String dir ]
+                            (members |> List.filter (fun (key, _) -> key <> name))
+                            @ [ name, Json.String dir ]
                         )
                     )
                 )
@@ -162,7 +164,10 @@ module WorkingDir =
 
             let args =
                 match call.Binding with
-                | "fs.list" -> call.Args |> at 0 (fun arg -> Some(arg |> Option.map path |> Option.defaultValue (Value.Inline(Json.String dir))))
+                | "fs.list" ->
+                    call.Args
+                    |> at 0 (fun arg ->
+                        Some(arg |> Option.map path |> Option.defaultValue (Value.Inline(Json.String dir))))
                 | binding when firstIsPath.Contains binding -> call.Args |> at 0 (Option.map path)
                 | "fs.editRange" -> call.Args |> at 0 (Option.map (inline' (mapMember "path" (joinString os dir))))
                 | "fs.patch" ->
@@ -172,7 +177,8 @@ module WorkingDir =
                         (Option.map (
                             inline' (fun json ->
                                 match json with
-                                | Json.Array patches -> Json.Array(patches |> List.map (mapMember "path" (joinString os dir)))
+                                | Json.Array patches ->
+                                    Json.Array(patches |> List.map (mapMember "path" (joinString os dir)))
                                 | other -> other)
                         ))
                 | "repo.grep" -> call.Args |> at 1 (optionDir os dir "path")

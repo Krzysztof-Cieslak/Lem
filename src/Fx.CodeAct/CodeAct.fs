@@ -682,7 +682,8 @@ type CodeAct<'R, 'K
                     match result with
                     | Ok(Value.Inline json)
                     | Error(HostCallError.Failed(_, _, Some json)) ->
-                        shown.Value <- Map.fold (fun acc k v -> Map.add k v acc) shown.Value (ShownIn.keys hands.Os here json)
+                        shown.Value <-
+                            Map.fold (fun acc k v -> Map.add k v acc) shown.Value (ShownIn.keys hands.Os here json)
                     | _ -> ()
 
                     return result
@@ -701,10 +702,19 @@ type CodeAct<'R, 'K
                             }
                             input)
 
-                return { executed with Pieces = ShownIn.apply shown.Value executed.Pieces }, None
+                return
+                    { executed with
+                        Pieces = ShownIn.apply shown.Value executed.Pieces
+                    },
+                    None
             | ToolAction.Edit input ->
                 let! executed = Eff.provide env (Hybrid.edit call settings.ReadLines input)
-                return { executed with Pieces = ShownIn.apply shown.Value executed.Pieces }, None
+
+                return
+                    { executed with
+                        Pieces = ShownIn.apply shown.Value executed.Pieces
+                    },
+                    None
             | ToolAction.Bash input ->
                 // What the receipt cuts of a command's output is stored whole, its marker naming where
                 // (T148: the result keeps far more than the receipt shows).
@@ -801,7 +811,8 @@ type CodeAct<'R, 'K
                                     match kept with
                                     | StepEvent.ValueKept {
                                                               Value = KeptJson.Handle(_, typeRef, preview)
-                                                          } -> return Some(CellValue.Handle(typeRef, preview)), Map.empty
+                                                          } ->
+                                        return Some(CellValue.Handle(typeRef, preview)), Map.empty
                                     | _ ->
                                         // A result the cell ended with shows paths relative to the
                                         // working directory of its call (T147).
@@ -880,7 +891,15 @@ type CodeAct<'R, 'K
                                     @ (ShownIn.note kernel.WorkingDir |> Option.map Piece.Text |> Option.toList)
                                     @ ShownIn.apply
                                         keys
-                                        (Receipts.cell cellLimits note intent record.Reads record.Waiting value stored result)
+                                        (Receipts.cell
+                                            cellLimits
+                                            note
+                                            intent
+                                            record.Reads
+                                            record.Waiting
+                                            value
+                                            stored
+                                            result)
                                     @ TimeBudget.stopped settings.CellTimeoutMs timeoutMs result.Outcome
                                 IsError = Receipts.isError result.Outcome
                                 Restarted = Receipts.restart note

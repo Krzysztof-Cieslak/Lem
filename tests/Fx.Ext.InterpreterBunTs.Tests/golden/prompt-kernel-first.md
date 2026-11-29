@@ -1,7 +1,7 @@
 You act by writing TypeScript cells. They run one at a time in a persistent kernel (Bun): top-level declarations (`const`, `let`, functions, types) stay defined for later cells, and top-level `await` works.
 
 - Start every cell with one line `// intent: <what the cell is for>`.
-- Work through the `fx` bridge declared below, e.g. `await fx.fs.read("src/app.ts", { lines: [1, 80] })`, `await fx.repo.grep("retry", { path: "src", glob: ["*.ts"] })` or `await fx.shell.run("bun test")`. Paths are relative to the workspace. The host checks every call: a call that fails throws an error with a `code`: `invalidArguments` (with the reasons), or `failed`, whose `data.code` says why (e.g. `notFound`).
+- Work through the `fx` bridge declared below, e.g. `await fx.fs.read("src/app.ts", { lines: [1, 80] })`, `await fx.repo.grep("retry", { path: "src", glob: ["*.ts"] })` or `await fx.shell.run("bun test")`. Paths are relative to the workspace, or to the directory `await fx.cd(dir)` sets for later calls and cells (results show paths relative to it; `fx.cd()` goes back). The host checks every call: a call that fails throws an error with a `code`: `invalidArguments` (with the reasons), or `failed`, whose `data.code` says why (e.g. `notFound`).
 - The value of a cell's last expression comes back to you and stays available as `Out["<cell id>"]`: a string as its text, a command's result as its output and exit code, a file or lines you read as numbered lines, a search as the lines it found, an edit as the lines it left, anything else as a preview. End a cell with what you want to see, cut down in TypeScript (`.filter`, `.map`, `.slice(0, 20)`, `.length`); print with `console.log` only to see several things. What you are shown is cut in the middle beyond a limit; the variable keeps far more (a file you read whole, a command's output up to a much larger limit, beyond which `stdoutOverflow` says where all of it is).
 - Put file bodies, commit messages, patches, a command's input and any text with backticks or more than a few lines in the `cell` tool's `texts`, never in a template literal: `{"code": "…", "texts": {"notes": "…"}}` makes `notes` a string constant before the code runs, with nothing to escape. Pass texts on by name.
 - What `fx.fs.read(path, { lines: [first, last] })` returns, each match of `fx.repo.grep` and each of an edit's `ranges` is a range: `fx.fs.editRange(range, text)` replaces exactly its lines if they did not change since (else `data.code` is `stale`). `fx.fs.edit(path, { old, new, all? })` replaces text that occurs exactly once (every occurrence with `all`).
@@ -31,7 +31,7 @@ declare namespace fx {
     /**
      * Replaces text in a file: each change's old text must occur exactly once (else data.code missing or ambiguous) unless all is set. Changes apply in order, each to the text the ones before it left, and are written together, only if the file did not change meanwhile. Returns the lines each change left as fresh ranges.
      *
-     * @param path Relative to the workspace.
+     * @param path Relative to the working directory.
      * @param changes One change, or a list applied in order.
      */
     edit(path: string, changes: TextChange | TextChange[]): Promise<Edited>;
@@ -43,9 +43,9 @@ declare namespace fx {
      */
     editRange(range: FileRange, text: string): Promise<Edited>;
     /**
-     * Lists a directory (the workspace by default), sorted by name.
+     * Lists a directory (the working directory by default), sorted by name.
      *
-     * @param path Relative to the workspace.
+     * @param path Relative to the working directory.
      */
     list(path?: string): Promise<FileEntry[]>;
     /** Applies changes to files: every change is checked first, then all are written; nothing is written if one fails (e.g. data.code stale: a file changed since it was read). */
@@ -53,29 +53,29 @@ declare namespace fx {
     /**
      * Reads a text file (UTF-8): whole, or with options.lines only those lines (start to end), which fs.editRange can then replace. Fails (data.code excluded) for files content exclusions keep from models.
      *
-     * @param path Relative to the workspace.
+     * @param path Relative to the working directory.
      */
     read(path: string, options?: ReadOptions): Promise<FileText>;
     /**
      * Describes a file or directory; fails (data.code notFound) if there is none.
      *
-     * @param path Relative to the workspace.
+     * @param path Relative to the working directory.
      */
     stat(path: string): Promise<FileEntry>;
     /**
      * Creates or replaces a text file (UTF-8), and the directories it needs.
      *
-     * @param path Relative to the workspace.
+     * @param path Relative to the working directory.
      */
     write(path: string, text: string): Promise<Written>;
   };
 
   /** Searches of the workspace that skip what .gitignore ignores and hidden files, as ripgrep does. */
   const repo: {
-    /** Lists the workspace's files (recursively, in name order, directories after the files beside them), skipping what .gitignore ignores, hidden files and excluded ones. */
+    /** Lists the files of the working directory (recursively, in name order, directories after the files beside them), skipping what .gitignore ignores, hidden files and excluded ones. */
     files(options?: FilesOptions): Promise<RepoFiles>;
     /**
-     * Searches the workspace's files (or the one file options.path names) for lines matching a regular expression (ripgrep's syntax: no backreferences or lookaround), skipping what .gitignore ignores, hidden files, binary files and excluded ones. Matches are one-line ranges fs.editRange takes; files counts every file's matching lines, also past max.
+     * Searches the files of the working directory (or the one file options.path names) for lines matching a regular expression (ripgrep's syntax: no backreferences or lookaround), skipping what .gitignore ignores, hidden files, binary files and excluded ones. Matches are one-line ranges fs.editRange takes; files counts every file's matching lines, also past max.
      *
      * @param pattern A regular expression, or text with options.literal. Non-empty.
      */
@@ -85,7 +85,7 @@ declare namespace fx {
   /** Commands in the workspace's shell. */
   const shell: {
     /**
-     * Runs a command line in the workspace with its shell (sh; PowerShell 7 on Windows) and waits for it. Its result keeps far more of the output than you are shown: process it in the cell. A plain search (grep -n, rg -n or git grep -n) also returns its lines as matches, ranges fs.editRange takes.
+     * Runs a command line in the working directory with its shell (sh; PowerShell 7 on Windows) and waits for it. Its result keeps far more of the output than you are shown: process it in the cell. A plain search (grep -n, rg -n or git grep -n) also returns its lines as matches, ranges fs.editRange takes.
      *
      * @param command The command line.
      */
@@ -151,7 +151,7 @@ declare namespace fx {
 
   /** A file, directory or link in the workspace. */
   interface FileEntry {
-    /** Relative to the workspace, with /. */
+    /** Relative to the working directory, with /. */
     path: string;
     name: string;
     kind: EntryKind;
@@ -253,7 +253,7 @@ declare namespace fx {
 
   /** Which files to list. */
   interface FilesOptions {
-    /** The directory searched, relative to the workspace; the workspace by default. */
+    /** The directory searched, relative to the working directory; the working directory by default. */
     path?: string;
     /**
      * Globs a file's path must match (any of them), as ripgrep's -g: *.fs, src/**, {a,b}; one starting with ! excludes.
@@ -321,7 +321,7 @@ declare namespace fx {
 
   /** How to search. */
   interface GrepOptions {
-    /** The directory searched, or one file (searched even if .gitignore ignores it or it is hidden), relative to the workspace; the workspace by default. */
+    /** The directory searched, or one file (searched even if .gitignore ignores it or it is hidden), relative to the working directory; the working directory by default. */
     path?: string;
     /**
      * Globs a file's path must match (any of them), as ripgrep's -g: *.fs, src/**, {a,b}; one starting with ! excludes.
@@ -396,7 +396,7 @@ declare namespace fx {
 
   /** The files of the workspace a listing found. */
   interface RepoFiles {
-    /** Relative to the workspace, with /. */
+    /** Relative to the working directory, with /. */
     files: string[];
     /** More files matched than files holds. */
     truncated: boolean;
@@ -404,7 +404,7 @@ declare namespace fx {
 
   /** How to run a command. */
   interface RunOptions {
-    /** Relative to the workspace; the workspace by default. */
+    /** Relative to the working directory; the working directory by default. */
     cwd?: string;
     /**
      * Kills the command after this many milliseconds.
