@@ -154,9 +154,15 @@ environment, `EnvClient`'s proxies.
   `fs.edit(string | FileRange, …)`: with one, the second argument would be `TextChange | TextChange[] |
   string`, and the declaration could not say which goes with which; with two, each signature says
   exactly what it takes, so the type check catches a mismatch before the cell runs.
-- Output is bounded (spec §6.6): each stream of a command keeps `OutputChars` (16 000) characters, the
-  head and the tail with a marker line (`… [n chars omitted] …`), never half a surrogate pair. A cut
-  stream is stored whole in the environment's blob store (T201a, `Blobs.put` on the hands' `IBlobs`):
+- Output is bounded (spec §6.6), with two bounds (T148): a command's result keeps `KeepChars`
+  (1 000 000 by default, never fewer than `OutputChars`) characters of each stream, what cells process,
+  and the model is shown `OutputChars` (16 000): receipts cut what they show and say where all of it
+  is. Until T148 the result itself kept only `OutputChars`, so a cell that filtered a long test log saw
+  only its head and tail, and `fs.write(path, run.stdout)` wrote a cut file. A plain search gets
+  `matches` only when its output fits `OutputChars` (larger searches are `repo.grep`'s). Past
+  `KeepChars`, a stream keeps the head and the tail with a marker line (`… [n chars omitted] …`), never
+  half a surrogate pair, at most a million characters so a result stays within a host call's message
+  (16 MiB, two streams, JSON escapes). A cut stream is stored whole in the environment's blob store (T201a, `Blobs.put` on the hands' `IBlobs`):
   `stdoutOverflow` / `stderrOverflow` (`Overflow {hash, bytes, path?}`) say where, and the marker
   line names it (`… [n chars omitted; all of it: <file>] …`). `path` is the blob's file where the store
   keeps files (`CoreSettings.BlobRoot`, `EnvLayout.blobs`: envd's `FileBlobStore`), else absent and
