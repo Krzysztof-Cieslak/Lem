@@ -241,6 +241,7 @@ let bridgeScenario =
                     ]
                     "fs.read", [ str "src/app.ts" ]
                     "repo.grep", [ str "tw|x"; parse """{"context": 1}""" ]
+                    "repo.grep", [ str "tw|x"; parse """{"path": "src/app.ts", "context": 1, "max": 1}""" ]
                     "repo.grep", [ str "("; parse """{"literal": true}""" ]
                     "repo.grep", [ str "(" ]
                     "repo.grep", [ str "x"; parse """{"path": ".."}""" ]
