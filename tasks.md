@@ -31,7 +31,7 @@ Earliest wave in which each task can start (longest dependency chain). Tasks in 
 - **Wave 8:** T115b Bun extension host in the host, T127 CodeAct strategy, T201a Values: blobs and output overflow, T510 First cloud env (E2B)
 - **Wave 9:** T127b CodeAct grants, T128 Crash recovery, T131 Record + replay, T135 CodeAct: a kernel that stays, T201b Values: handles and history, T203a Readable results, T205 Activity, diffs, undo, T206 Steering + compaction, T604 Memory, T605 MCP bridge
 - **Wave 10:** T129a Host composition + headless run, T138 Environments: chosen variables, T139 Cells: large arguments, T141 Cells: outcomes that say why, T143 Background jobs, T201c Values: context pins, T203b Smart previews, T204a Anchored edits, T212 Run kernel, T213 Agents, T217 Eval harness
-- **Wave 11:** T129b Client protocol + `fx serve`, T140 Cells: text without escaping, T142 Shell results with structure, T145 Jobs: notices for ends nobody saw, T202 Repo search, T214 Goals, T218 SWE-bench + TB2, T219 Capability tests, T220 Public dashboard, T304 Workflow IR + executor, T608 Agent teams
+- **Wave 11:** T129b Client protocol + `fx serve`, T140 Cells: text without escaping, T142 Shell results with structure, T145 Jobs: notices for ends nobody saw, T202 Repo search, T214 Goals, T216a Harbor baseline, T218 SWE-bench + TB2, T219 Capability tests, T220 Public dashboard, T304 Workflow IR + executor, T608 Agent teams
 - **Wave 12:** T130 Minimal TUI, T132a Headless approvals, T146b Retyped-text hint, T204b Edit guard, T305 Markdown workflows, T306 Wait gates, T403 TS workflow worker, T404 Triggers, T405 Safe outputs, T507 Multi-client + inbox, T606 ACP adapter
 - **Wave 13:** T132 Milestone: fx builds fx, T133a TUI: ask once, T133d TUI: colours and themes, T134 Approval modes, T146a Kernel-first prompting, T147 A cell's working directory, T215 Runs panel (timeline), T303 Decisions panel, T406 Templates, T508 Web client
 - **Wave 14:** T133c TUI: Markdown, T134b Yolo approvals, T146c Prompting: values by name, T307 Runs panel (graph), T609 Desktop
@@ -148,6 +148,7 @@ flowchart LR
     T213["T213 Agents"]
     T214["T214 Goals"]
     T215["T215 Runs panel (timeline)"]
+    T216a["T216a Harbor baseline"]
     T216["T216 Benchmark env provider"]
     T217["T217 Eval harness"]
     T218["T218 SWE-bench + TB2"]
@@ -388,6 +389,7 @@ flowchart LR
   T213 --> T214
   T130 --> T215
   T212 --> T215
+  T129a --> T216a
   T010 --> T216
   T112 --> T216
   T106 --> T217
@@ -460,7 +462,7 @@ flowchart LR
   classDef inprogress fill:#fff3c4,stroke:#f9a825
   classDef blocked fill:#ffcdd2,stroke:#c62828
   class T001,T002,T003,T004,T005,T006,T007,T008,T009,T101,T101b,T102,T103,T104,T105,T106,T107,T108,T109,T109b,T110,T111,T112,T113,T113b,T114,T115,T115b,T116,T117,T118,T119,T120,T121,T122,T123,T124,T125,T126,T127,T127b,T128,T129a,T129b,T130,T131,T132a,T133a,T133d,T133c,T133b,T133e,T133f,T133g,T133h,T133i,T133j,T134,T134b,T135,T137,T138,T139,T140,T141,T142,T143,T144,T145,T146a,T146b,T146c,T148,T149,T201a,T201b,T201c,T202,T203a,T203b,T204a,T204b,T206 done
-  class T132 inprogress
+  class T132,T216a inprogress
 ```
 
 <!-- /tasks:generated -->
@@ -577,9 +579,10 @@ flowchart LR
 | T213 | Agents | T109, T113, T115, T127, T201b | §7 | todo | `Agent` values; Markdown + TS authoring; typed handoffs; capability attenuation (types + sandbox); child sessions; built-ins (implementer, reviewer, qa, planner, explorer); Claude Code/OpenCode import; handles inside data (from T201b: an inline value with the paths of the references it holds, so look-alike data never becomes one). |
 | T214 | Goals | T205, T212, T213 | §8.2 | todo | Goal machine: verify checks (command/hidden/evaluator), protected paths, stop rules, FreshHandoff default, progress plan + checkpoints, `/goal`. |
 | T215 | Runs panel (timeline) | T130, T212 | §19.3 | todo | `RunView` projection shared via Fable; TUI timeline layout with run/step controls. |
+| T216a | Harbor baseline | T129a | §15 | in-progress | fx as a Harbor agent (`evals/harbor`: the published binary uploaded into each task's container, `fx run -p` headless with yolo approvals, the data directory kept with the trial, tokens and cost from the event store); fixed stratified subsets; a 20-task pilot with measured cost per task, then a first baseline of the current defaults on Claude Opus 5.5 (TB2 in full, SWE-bench Verified on the 50-task dev subset or in full), next to other harnesses' published numbers for the same model. Plan: `docs/plans/t216a-harbor-baseline.md`. |
 | T216 | Benchmark env provider | T010, T112 | §15 | todo | Docker-based benchmark-task environment provider for SWE-bench / Terminal-Bench containers. |
 | T217 | Eval harness | T106, T131, T216 | §15 | todo | Suite runner over profile matrices, metrics as folds over logs, `fx eval`, `fx test`, eval profiles restricted to API-key routes. |
-| T218 | SWE-bench + TB2 | T217 | §15 | todo | SWE-bench Verified and Terminal-Bench 2.0 suites wired up; baseline runs for both action surfaces. |
+| T218 | SWE-bench + TB2 | T217 | §15 | todo | SWE-bench Verified and Terminal-Bench 2.0 suites wired up; baseline runs for both action surfaces, checked against T216a's Harbor numbers for the same profile. |
 | T219 | Capability tests | T217 | §15 | todo | NOOA-style capability/stress tests for harness features (pass-by-reference, finish validation, previews, …). |
 | T220 | Public dashboard | T217 | §15 | todo | Continuous publishing of scores, profiles and cost for every eval run. |
 
