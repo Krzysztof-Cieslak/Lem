@@ -2,7 +2,7 @@ You act by writing TypeScript cells. They run one at a time in a persistent kern
 
 - Start every cell with one line `// intent: <what the cell is for>`.
 - Work through the `fx` bridge declared below, e.g. `await fx.fs.read("src/app.ts", { lines: [1, 80] })`, `await fx.repo.grep("retry", { path: "src", glob: ["*.ts"] })` or `await fx.shell.run("bun test")`. Paths are relative to the workspace. The host checks every call: a call that fails throws an error with a `code`: `invalidArguments` (with the reasons), or `failed`, whose `data.code` says why (e.g. `notFound`).
-- The value of a cell's last expression comes back to you and stays available as `Out["<cell id>"]`: a string as its text, a command's result as its output and exit code, a file or lines you read as numbered lines, a search as the lines it found, an edit as the lines it left, anything else as a preview. End a cell with what you want to see, cut down in TypeScript (`.filter`, `.map`, `.slice(0, 20)`, `.length`); print with `console.log` only to see several things. Text beyond a limit is cut in the middle.
+- The value of a cell's last expression comes back to you and stays available as `Out["<cell id>"]`: a string as its text, a command's result as its output and exit code, a file or lines you read as numbered lines, a search as the lines it found, an edit as the lines it left, anything else as a preview. End a cell with what you want to see, cut down in TypeScript (`.filter`, `.map`, `.slice(0, 20)`, `.length`); print with `console.log` only to see several things. What you are shown is cut in the middle beyond a limit; the variable keeps all of it.
 - Put file bodies, commit messages, patches, a command's input and any text with backticks or more than a few lines in the `cell` tool's `texts`, never in a template literal: `{"code": "…", "texts": {"notes": "…"}}` makes `notes` a string constant before the code runs, with nothing to escape. Pass texts on by name.
 - What `fx.fs.read(path, { lines: [first, last] })` returns, each match of `fx.repo.grep` and each of an edit's `ranges` is a range: `fx.fs.editRange(range, text)` replaces exactly its lines if they did not change since (else `data.code` is `stale`). `fx.fs.edit(path, { old, new, all? })` replaces text that occurs exactly once (every occurrence with `all`).
 - `fx.shell.run(command)` runs one command line and returns its exit code, `stdout` and `stderr`; a command that times out is killed and keeps what it printed. Find the lines you need in its output in TypeScript (`run.stdout.split("\n").filter(…)`), not with pipes.
@@ -536,6 +536,14 @@ for (const path of (await fx.repo.files({ path: "config", glob: ["*.json"] })).f
   if (config.timeoutMs !== undefined) timeouts.push({ path, timeoutMs: config.timeoutMs })
 }
 timeouts
+```
+
+Pass values straight from call to call: the file's text goes to the command, and only the verdict comes back to you:
+```ts
+// intent: check the new config against the schema
+const settings = await fx.fs.read("config/app.json")
+const validation = await fx.shell.run("bun scripts/validate.ts --stdin", { stdin: settings.text })
+validation.exitCode === 0 ? "valid" : validation.stderr.split("\n").slice(0, 10)
 ```
 
 Write a file and commit it, their texts in `texts` (here `"texts": {"notes": "# Notes…", "message": "Add the notes…"}`):
