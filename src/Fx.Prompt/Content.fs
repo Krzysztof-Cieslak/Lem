@@ -17,6 +17,9 @@ type FileView =
         Lines: LineRange list
         /// What the model sees: the lines, a preview or an outline.
         Text: string
+        /// The path as the model names it, when not `Path`: relative to the working directory of the
+        /// call that showed it (T147). The header shows it; everything else keys on `Path`.
+        Shown: string option
     }
 
     override this.ToString() =
@@ -148,12 +151,15 @@ module FileView =
 
             and! text = Codec.field "text" (fun v -> v.Text) Codec.string
 
+            and! shown = Codec.optionalField "shown" (fun v -> v.Shown) Codec.string
+
             return
                 {
                     Path = path
                     Digest = digest
                     Lines = lines
                     Text = text
+                    Shown = shown
                 }
         }
         |> Codec.describe "A file's content as context shows it: path, version (digest), lines and text."
@@ -176,10 +182,12 @@ module FileView =
             else
                 view.Digest
 
+        let path = view.Shown |> Option.defaultValue view.Path
+
         if digest = "" then
-            view.Path + lines
+            path + lines
         else
-            $"{view.Path}{lines} ({digest})"
+            $"{path}{lines} ({digest})"
 
 [<RequireQualifiedAccess>]
 module Reference =

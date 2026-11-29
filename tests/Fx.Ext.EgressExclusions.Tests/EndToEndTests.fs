@@ -252,6 +252,7 @@ let tests =
                             Digest = "sha256:00"
                             Lines = [ LineRange.create 1 2 ]
                             Text = text
+                            Shown = None
                         }
 
                 let sections =

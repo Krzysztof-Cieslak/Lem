@@ -107,6 +107,7 @@ let file (path: string) (lines: (int * int) list) (text: string) : FileView =
         Digest = digestOf path
         Lines = lines |> List.map (fun (a, b) -> LineRange.create a b)
         Text = text
+        Shown = None
     }
 
 /// A session, its log, and what the strategy rendered.

@@ -350,6 +350,7 @@ module ContextBindings =
                                     Digest = string file.Digest
                                     Lines = lines
                                     Text = text
+                                    Shown = None
                                 }
                 | Error _ -> return Error "it could not be read"
             | Ok _ -> return Error "it could not be read"

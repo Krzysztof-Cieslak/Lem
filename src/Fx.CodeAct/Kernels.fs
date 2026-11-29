@@ -355,6 +355,10 @@ type SessionKernel<'K
     let mutable settings: CoreSettings option = None
     let mutable checks: (TurnResult -> Issue list) list = [ Ensure.summary ]
     let mutable running: RunningCell option = None
+    // The working directory of the live kernel's host calls (T147): the workspace with each launch.
+    let mutable dir = WorkingDir.Workspace
+    // The working directory the last launch dropped (the workspace if none).
+    let mutable dropped = WorkingDir.Workspace
 
     // The current turn's guard: a kernel outlives the turn that started it.
     let mutable guard: HostCall -> Eff<'K, Result<Approval list, HostCallError>> =
@@ -385,8 +389,56 @@ type SessionKernel<'K
                             }
         }
 
+    /// `cd(path?)` and `cwd()` (T147): the working directory, set from a cell. `cd`'s path arrives
+    /// already joined to the current directory (`WorkingDir.rewrite`).
+    let workingDir (current: CoreSettings) : HostBinding<'K> list =
+        [
+            HostBinding.create1
+                "cd"
+                "Sets the working directory: relative paths, searches and commands of later calls resolve against it, and their results show paths relative to it, until the kernel restarts. Returns it relative to the workspace; without a path, the workspace again."
+                (Arg.withDefault
+                    "path"
+                    "A directory inside the workspace, relative to the working directory."
+                    "."
+                    Codec.string)
+                Codec.string
+                (fun path ->
+                    let target = WorkingDir.join current.Os WorkingDir.Workspace path
+
+                    if not (WorkingDir.inside current.Os target) then
+                        EffResult.error (
+                            HostCallError.Failed(
+                                "outsideWorkspace",
+                                $"{path} is outside the workspace: the working directory stays inside it",
+                                None
+                            )
+                        )
+                    else
+                        eff {
+                            match! Fs.stat (CoreBindings.resolve current target) with
+                            | Ok entry when entry.Kind = EntryKind.Directory ->
+                                lock gate (fun () -> dir <- target)
+                                return Ok target
+                            | Ok entry ->
+                                return
+                                    Error(
+                                        HostCallError.Failed(
+                                            "notADirectory",
+                                            $"{target} is a {entry.Kind}, not a directory",
+                                            None
+                                        )
+                                    )
+                            | Error e -> return Error(CoreBindings.fsFailed e)
+                        })
+            HostBinding.create0
+                "cwd"
+                "The working directory, relative to the workspace (. for the workspace itself)."
+                Codec.string
+                (fun () -> EffResult.ok (lock gate (fun () -> dir)))
+        ]
+
     let bindings (current: CoreSettings) : HostBinding<'K> list =
-        CoreBindings.all current @ extra current
+        CoreBindings.all current @ workingDir current @ extra current
 
     let bridge (current: CoreSettings) : Bridge<'K> =
         Bridge.create finishing
@@ -418,9 +470,12 @@ type SessionKernel<'K
             | Error _ -> ()
         | _ -> ()
 
+    // The result as the cell got it (paths relative to `here`, T147): its receipt shows it if the cell
+    // ends with it.
+    let returned (call: HostCall) (here: string) (result: Result<Value, HostCallError>) =
         match result with
         | Ok(Value.Inline json) ->
-            let returned = Returned.ofResult call.Binding json
+            let returned = Returned.ofResult call.Binding here json
 
             lock gate (fun () ->
                 match running with
@@ -435,6 +490,13 @@ type SessionKernel<'K
 
     /// The number of the last kernel this session started (journaled launches included).
     member _.Launches = lock gate (fun () -> launches |> Option.defaultValue 0)
+
+    /// The working directory of the kernel's host calls, relative to the workspace (`.`: the
+    /// workspace itself, as with each new kernel).
+    member _.WorkingDir = lock gate (fun () -> dir)
+
+    /// The working directory the latest new kernel dropped (`.`: none, or the workspace).
+    member _.DroppedWorkingDir = lock gate (fun () -> dropped)
 
     /// The live kernel, if any.
     member _.Kernel = lock gate (fun () -> kernel |> Option.map fst)
@@ -481,6 +543,15 @@ type SessionKernel<'K
                         | Some cell when call.CellId = Some cell.Id -> Some cell, Some(cell.Enter call)
                         | _ -> None, None)
 
+                let here = lock gate (fun () -> dir)
+                let os = lock gate (fun () -> settings |> Option.map _.Os)
+
+                // Paths as the workspace's, before the guards see them (T147).
+                let call =
+                    match os with
+                    | Some os -> WorkingDir.rewrite os here call
+                    | None -> call
+
                 let! allowed = guard call
 
                 // Answered; a call whose wait was cancelled stays guarded: it was stopped while it waited.
@@ -524,7 +595,14 @@ type SessionKernel<'K
                     | None -> ()
 
                     record call result
-                    return result
+
+                    let shown =
+                        match os with
+                        | Some os -> WorkingDir.present os here call.Binding result
+                        | None -> result
+
+                    returned call here shown
+                    return shown
             }
 
     /// The live kernel, or a new one (`Restarted` when an earlier one died, here or before the host
@@ -560,6 +638,8 @@ type SessionKernel<'K
                         kernel <- None
                         ended <- None
                         launches <- Some(last + 1)
+                        dropped <- dir
+                        dir <- WorkingDir.Workspace
                         previous, last, last + 1, here, endedHere)
 
                 // How the kernel before this one ended, journaled before this launch (T135): it died

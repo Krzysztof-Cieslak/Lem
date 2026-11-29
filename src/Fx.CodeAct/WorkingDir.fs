@@ -224,5 +224,28 @@ module WorkingDir =
                 Error(HostCallError.Failed(code, message, Some(presentJson os dir binding data)))
             | other -> other
 
+    /// The paths a result's JSON shows (as `present` finds them): `path` members at any depth, and
+    /// string items of a `files` member (`repo.files`).
+    let paths (json: Json) : string list =
+        let found = ResizeArray<string>()
+
+        let rec walk (json: Json) =
+            match json with
+            | Json.Object members ->
+                for key, value in members do
+                    match key, value with
+                    | "path", Json.String path -> found.Add path
+                    | "files", Json.Array files ->
+                        for file in files do
+                            match file with
+                            | Json.String path -> found.Add path
+                            | other -> walk other
+                    | _ -> walk value
+            | Json.Array items -> List.iter walk items
+            | _ -> ()
+
+        walk json
+        List.ofSeq found
+
     /// A path a result showed (relative to the working directory it was shown in) as the workspace's.
     let restore (os: Os) (dir: string) (path: string) : string = join os dir path
