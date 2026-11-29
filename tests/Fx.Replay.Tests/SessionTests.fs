@@ -412,6 +412,34 @@ let retried (f: Fixture) : Task<string> =
         return "s1"
     }
 
+/// A turn that ends on a refused reply (T150), its cut call answered and never run; then a turn that
+/// finishes.
+let refused (f: Fixture) : Task<string> =
+    task {
+        f.Model.AddAll
+            [
+                Reply.Parts(
+                    [
+                        Say.call "cell" (Json.Object [ "code", Json.String "// intent: look\nprint" ])
+                    ],
+                    StopReason.Refusal
+                )
+                Say.finish "Done"
+            ]
+
+        do! start f "s1"
+        do! prompt f "s1" "p1" "Crack the hash"
+
+        match! ended f "s1" 1 with
+        | TurnEnd.Failed reason -> Expect.equal reason "the model refused to answer" "refused"
+        | other -> failtest $"{other}"
+
+        do! prompt f "s1" "p2" "Say hello"
+        let! ending = ended f "s1" 2
+        completed ending
+        return "s1"
+    }
+
 /// Commands that hang until cancelled the first time `deploy` runs (a host that stops mid-command).
 let hangsOnce () : (Fx.Effects.Command -> CancellationToken -> Task<Result<Output, ShellError>>) * Task =
     let deploying =
@@ -711,6 +739,12 @@ let tests =
                             "[Time: this turn has a time budget of 3 s"
                             "the whole budget again"
                     | other -> failtest $"{other.Length} requests")
+
+            recordsAndReplays
+                "a refused reply ends its turn; the next turn goes on"
+                (fun () -> create [])
+                refused
+                (fun _ report -> Expect.equal report.Turns 2 "two turns")
 
             recordsAndReplays
                 "a cell's commands share its timeout: one cut at it, the next refused"

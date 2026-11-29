@@ -322,6 +322,12 @@ module Receipts =
     let skipped: Piece list =
         [ Piece.Text "Not run: the turn's result was accepted before this call." ]
 
+    /// A call of a reply that was refused or filtered: it may be cut, and the turn ended on it (T150).
+    let refused: Piece list =
+        [
+            Piece.Text "Not run: the reply was refused or filtered, so this call may be cut; the turn ended."
+        ]
+
     /// Lines numbered as `read` shows them (`cat -n`).
     let numbered (first: int) (lines: string list) : string =
         let sb = StringBuilder()

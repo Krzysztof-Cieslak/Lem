@@ -425,6 +425,44 @@ let tests =
                         ()
             }
 
+            testTask "a refused summary is no summary: never asked for again, nothing collapsed" {
+                do!
+                    compacting
+                        "summary-refused"
+                        []
+                        (fun f ->
+                            task {
+                                f.Model.AddAll
+                                    [
+                                        Say.cell "// intent: one\nprint one"
+                                        Say.cell "// intent: two\nprint two"
+                                        Say.failed (
+                                            ChatError.ContextOverflow
+                                                {
+                                                    Tokens = Some 25000
+                                                    Limit = Some window
+                                                    Message = "too long"
+                                                }
+                                        )
+                                        Reply.Parts([ Part.text "Summary: the agent" ], StopReason.Refusal)
+                                        Say.text summaryText
+                                    ]
+
+                                do! kickoff f "Count the sheep"
+                                let! ending = ended f "s1" 1
+
+                                Expect.stringContains
+                                    (failedWith ending)
+                                    "could not be compacted: the model refused to answer: Summary: the agent"
+                                    "fails, saying why"
+
+                                Expect.equal f.Model.Requests.Length 4 "the summary asked for once"
+                                Expect.isTrue (isSummary f.Model.Requests[3]) "the refused summary"
+                                Expect.isEmpty (collapses f) "nothing collapsed"
+                            })
+                        ()
+            }
+
             testTask "compaction off: cells cannot ask, and an overflow fails the turn" {
                 do!
                     compacting
