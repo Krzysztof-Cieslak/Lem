@@ -1168,6 +1168,129 @@ let tests =
                     "a ranged read"
             }
 
+            test
+                "without a driver, writes outside the policy's roots are the grants guard's; the policy's own roots hold" {
+                let call (binding: string) (args: Json list) : HostCall =
+                    {
+                        CellId = Some "c1"
+                        Binding = binding
+                        Args = args |> List.map Value.Inline
+                    }
+
+                let write (path: string) =
+                    call "fs.write" [ Json.String path; Json.String "x" ]
+
+                let read (path: string) = call "fs.read" [ Json.String path ]
+
+                // As EnvSandbox.policy builds it for an environment on Linux (T151's runs wrote /tmp).
+                let policy: Fx.Sdk.SandboxPolicy =
+                    {
+                        Workspace = "/app"
+                        WorkspaceAccess = Fx.Sdk.WorkspaceAccess.ReadWrite
+                        Writable = [ "/home/u/.fx/environments/e1/owned" ]
+                        Readable = [ "/home/u/.fx/runtimes" ]
+                        Protected = [ "/app/.git/hooks"; "/app/.git/config"; "/app/.fx" ]
+                        Denied = [ "/home/u/.ssh"; "/home/u/.fx" ]
+                        Temp = Some "/home/u/.fx/environments/e1/tmp"
+                        Network = Fx.Sdk.NetworkAccess.Allowed
+                    }
+
+                let off = SandboxGuard.refusal policy false Fx.Sdk.Os.Linux
+                let on = SandboxGuard.refusal policy true Fx.Sdk.Os.Linux
+
+                let change = Json.Object [ "old", Json.String "a"; "new", Json.String "b" ]
+
+                let range (path: string) =
+                    Json.Object
+                        [
+                            "path", Json.String path
+                            "start", Json.int 1
+                            "end", Json.int 1
+                            "text", Json.String "a\n"
+                            "digest", Json.String(string (Fx.Store.BlobHash.ofBytes [| 1uy |]))
+                            "lines", Json.int 1
+                        ]
+
+                let patch (path: string) =
+                    Json.Array
+                        [
+                            Json.Object
+                                [
+                                    "op", Json.String "create"
+                                    "path", Json.String path
+                                    "text", Json.String "x"
+                                ]
+                        ]
+
+                for edit in
+                    [
+                        write "/tmp/t.py"
+                        write "/etc/apt/sources.list.d/debian.sources"
+                        call "fs.edit" [ Json.String "/etc/nginx/nginx.conf"; change ]
+                        call "fs.editRange" [ range "/root/setup.sh"; Json.String "b" ]
+                        call "fs.patch" [ patch "/opt/gitserver/hook" ]
+                        write "../outside.txt"
+                    ] do
+                    Expect.isNone (off edit) $"no driver: the grants guard decides {edit}"
+
+                    Expect.stringStarts
+                        (on edit |> Option.defaultValue "")
+                        "the sandbox does not let this session change "
+                        $"a driver confines: unchanged ({edit})"
+
+                Expect.equal
+                    (off (read "/home/u/.ssh/id_ed25519"))
+                    (Some "this session's policy does not let it read /home/u/.ssh/id_ed25519 (none)")
+                    "credentials stay unread, and no sandbox is named"
+
+                Expect.equal
+                    (off (read "/home/u/.fx/credentials.json"))
+                    (Some "this session's policy does not let it read /home/u/.fx/credentials.json (none)")
+                    "so does the data directory"
+
+                Expect.equal
+                    (off (write "/home/u/.ssh/authorized_keys"))
+                    (Some "this session's policy does not let it change /home/u/.ssh/authorized_keys (none)")
+                    "and nothing writes there"
+
+                Expect.equal
+                    (off (write ".git/hooks/pre-commit"))
+                    (Some "this session's policy does not let it change /app/.git/hooks/pre-commit (read-only)")
+                    "protected paths stay unwritten"
+
+                Expect.isSome (off (write "/home/u/.fx/runtimes/bun/bun")) "the installed components too"
+                Expect.isNone (off (write "src/a.py")) "the workspace"
+                Expect.isNone (off (write "/home/u/.fx/environments/e1/tmp/a")) "the environment's temporary files"
+                Expect.isNone (off (read "/etc/hosts")) "reads outside every root, as before"
+
+                Expect.equal
+                    (on (read "/home/u/.ssh/id_ed25519"))
+                    (Some "the sandbox does not let this session read /home/u/.ssh/id_ed25519 (none)")
+                    "a confining driver's refusal names the sandbox"
+
+                let reviewer = Fx.Sdk.SandboxPolicy.tighten Fx.Sdk.SandboxOverrides.readOnly policy
+
+                Expect.equal
+                    (SandboxGuard.refusal reviewer false Fx.Sdk.Os.Linux (write "src/a.py"))
+                    (Some "this session's policy does not let it change /app/src/a.py (read-only)")
+                    "a reviewer's workspace stays read-only"
+
+                // Where names differ only in case, a credential location in another case is no path
+                // outside every root.
+                let mac =
+                    { policy with
+                        Denied = [ "/Users/u/.ssh" ]
+                    }
+
+                Expect.isSome
+                    (SandboxGuard.refusal mac false Fx.Sdk.Os.MacOs (write "/users/U/.SSH/authorized_keys"))
+                    "refused on macOS"
+
+                Expect.isNone
+                    (SandboxGuard.refusal mac false Fx.Sdk.Os.Linux (write "/users/U/.SSH/authorized_keys"))
+                    "another path on Linux"
+            }
+
             test "context events go after the session event their cause names" {
                 let session = Session.stream "s1"
                 let context = ContextLog.stream "s1"

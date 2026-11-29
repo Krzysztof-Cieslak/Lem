@@ -11,8 +11,13 @@ open Fx.Sdk
 /// The sandbox at the type level (spec §7.1: attenuation is enforced twice, by types and by the
 /// sandbox): the core bindings' file operations run in envd, outside the sandbox, so before each
 /// host call this refuses what the sandbox would refuse a process, by the same policy. A read needs
-/// read access to its path, a write write access (`SandboxPolicy.access`). On Windows, where no
-/// driver confines processes yet, it is the only attenuation.
+/// read access to its path, a write write access (`SandboxPolicy.access`).
+///
+/// Where no driver confines (the default, and Windows), a command writes anywhere the user can, so
+/// the bindings' writes outside every root of the policy are the grants guard's to decide, as a
+/// command's are (T151); denied paths (credentials, the data directory) and the policy's read-only
+/// roots (protected paths, a reviewer's workspace) stay refused, and a refusal names the session's
+/// policy, never a sandbox.
 ///
 /// A sandboxed process can make symbolic links where it may write, and the check here reads paths as
 /// written: so the session's file operations resolve paths beneath the policy's writable roots
@@ -105,31 +110,68 @@ module SandboxGuard =
         | PathAccess.ReadOnly -> 1
         | PathAccess.ReadWrite -> 2
 
-    /// Refuses a host call that touches a path the policy does not give it.
+    /// Whether a path is outside every root of the policy (read-only only by default). Where names
+    /// differ only in case on the OS (Windows, macOS), a root holds them all, so a credential location
+    /// written in another case is never taken for a path outside every root.
+    let private unruled (policy: SandboxPolicy) (os: Os) (path: string) : bool =
+        let fold (text: string) =
+            match os with
+            | Os.Linux -> text
+            | _ -> text.ToLowerInvariant()
+
+        not (
+            SandboxPolicy.rules policy
+            |> List.exists (fun rule -> SandboxPath.isUnder (fold rule.Root) (fold path))
+        )
+
+    /// Why the policy refuses a host call, if it does; `confines`: whether a driver confines the
+    /// session's processes to the policy. With one, a path needs the access the policy gives it. Without
+    /// one, a write outside every root of the policy is the grants guard's to decide, as a command's
+    /// write is (T151).
+    let refusal (policy: SandboxPolicy) (confines: bool) (os: Os) (call: HostCall) : string option =
+        paths policy.Workspace os call
+        |> List.tryPick (fun (path, needed) ->
+            let has = SandboxPolicy.access policy path
+
+            let grantsDecide =
+                not confines && needed = PathAccess.ReadWrite && unruled policy os path
+
+            if rank has < rank needed && not grantsDecide then
+                let what =
+                    match needed with
+                    | PathAccess.ReadWrite -> "change"
+                    | _ -> "read"
+
+                if confines then
+                    Some $"the sandbox does not let this session {what} {path} ({has})"
+                else
+                    Some $"this session's policy does not let it {what} {path} ({has})"
+            else
+                None)
+
+    /// Refuses a host call that touches a path the policy does not give it (`refusal`).
     let check<'R when 'R :> IFsOps and 'R :> IScope>
         (policy: SandboxPolicy)
+        (confines: bool)
         (os: Os)
         (call: HostCall)
         : Eff<'R, Result<unit, HostCallError>> =
         eff {
-            let needs = paths policy.Workspace os call
-
-            let refused =
-                needs
-                |> List.tryPick (fun (path, needed) ->
-                    let has = SandboxPolicy.access policy path
-
-                    if rank has < rank needed then
-                        let what =
-                            match needed with
-                            | PathAccess.ReadWrite -> "change"
-                            | _ -> "read"
-
-                        Some $"the sandbox does not let this session {what} {path} ({has})"
-                    else
-                        None)
-
-            match refused with
+            match refusal policy confines os call with
             | Some reason -> return Error(HostCallError.Denied reason)
             | None -> return Ok()
         }
+
+    /// A session's guard: the policy's check (`check`) before `next` (the grants guard's place).
+    let guard<'R, 'T when 'R :> IFsOps and 'R :> IScope>
+        (policy: SandboxPolicy)
+        (confines: bool)
+        (os: Os)
+        (next: HostCall -> Eff<'R, Result<'T, HostCallError>>)
+        : HostCall -> Eff<'R, Result<'T, HostCallError>> =
+        fun call ->
+            eff {
+                match! check policy confines os call with
+                | Error e -> return Error e
+                | Ok() -> return! next call
+            }

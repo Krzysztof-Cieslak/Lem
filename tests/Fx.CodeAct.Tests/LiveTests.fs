@@ -100,14 +100,22 @@ let private bunComponent (exe: string) : InstalledComponent =
 let private sandboxRequired () =
     Environment.GetEnvironmentVariable "SANDBOX_TESTS" = "1"
 
-/// What sandboxed the last environment `localEnvironment` opened.
-let mutable private lastSandbox: EnvSandboxInfo option = None
+/// What sandboxed the environment `localEnvironmentOn` opened for a fixture, by its root directory
+/// (tests run in parallel, on hosts with different drivers).
+let private sandboxes =
+    Collections.Concurrent.ConcurrentDictionary<string, EnvSandboxInfo>()
+
+let private sandboxOf (f: Fixture) : EnvSandboxInfo option =
+    match sandboxes.TryGetValue f.Root with
+    | true, sandbox -> Some sandbox
+    | _ -> None
 
 /// Hands in an environment of `fx.env.local` with envd embedded in this process, created on the
 /// fixture's workspace and opened through the host's `IEnvs`, as the composition root does, on a
-/// host that opted in to the sandbox (`sandbox.driver = auto`; off by default, T137); the session's
+/// host whose `sandbox.driver` is `driver` (`auto` opts in; `none`, the default, T137); the session's
 /// agent has these sandbox overrides.
-let private localEnvironmentWith
+let private localEnvironmentOn
+    (driver: string)
     (overrides: SandboxOverrides)
     (exe: string)
     (root: string)
@@ -123,7 +131,7 @@ let private localEnvironmentWith
 
     let host =
         Fx.Environments.Tests.Local.startWith
-            [ "sandbox.driver", Json.String Fx.Environments.SandboxSlots.Auto ]
+            [ "sandbox.driver", Json.String driver ]
             (Fx.Environments.Tests.Local.settings dataDir)
             log.Log
 
@@ -160,7 +168,7 @@ let private localEnvironmentWith
             Sandbox = overrides
         }
 
-    lastSandbox <- Some handle.Sandbox.Info
+    sandboxes[root] <- handle.Sandbox.Info
 
     EnvHands.ofHandle
         Fx.Effects.Live.SystemClock.clock
@@ -173,8 +181,10 @@ let private localEnvironmentWith
         }
 
 
-/// Runs a test on a fixture whose hands are an environment of the local provider, and disposes it.
-let private inEnvironmentWith
+/// Runs a test on a fixture whose hands are an environment of the local provider on a host whose
+/// `sandbox.driver` is `driver`, and disposes it.
+let private inEnvironmentOn
+    (driver: string)
     (overrides: SandboxOverrides)
     (name: string)
     (body: Fixture -> Task<unit>)
@@ -187,12 +197,15 @@ let private inEnvironmentWith
                 createOn
                     name
                     []
-                    (fun root workspace cleanup -> localEnvironmentWith overrides exe root workspace cleanup)
+                    (fun root workspace cleanup -> localEnvironmentOn driver overrides exe root workspace cleanup)
                     None
                     (fun _ -> None)
 
             do! body(f).WaitAsync(TimeSpan.FromSeconds 180.0)
         }
+
+/// On a host that opted in to the sandbox (`auto`).
+let private inEnvironmentWith = inEnvironmentOn Fx.Environments.SandboxSlots.Auto
 
 let private inEnvironment = inEnvironmentWith SandboxOverrides.none
 
@@ -272,7 +285,8 @@ let private hybrid (f: Fixture) : Task<unit> =
     }
 
 /// A reviewer's turn in a read-only sandbox (spec §7.1): its bindings refuse to write (the type
-/// level), and so does the sandbox its commands run in, wherever a driver confines them.
+/// level, with or without a driver), and so does the sandbox its commands run in, wherever a driver
+/// confines them.
 let private reviewer (f: Fixture) : Task<unit> =
     task {
         f.Write("greeting.txt", "hello\n")
@@ -295,15 +309,60 @@ let private reviewer (f: Fixture) : Task<unit> =
 
         Expect.equal (f.Read "greeting.txt") "hello\n" "the binding did not write"
         let first = receipts f "s1" |> List.head |> text
-        Expect.stringContains first "sandbox" $"the write was refused by the sandbox: {seen f}"
         Expect.stringContains first "hello" "reading works"
 
-        match lastSandbox with
+        match sandboxOf f with
         | Some sandbox when sandbox.Confines ->
+            Expect.stringContains
+                first
+                "the sandbox does not let this session change"
+                $"the write was refused by the sandbox: {seen f}"
+
             Expect.isFalse (File.Exists(f.File "made.txt")) "the command could not write"
         | Some _ when sandboxRequired () && not (OperatingSystem.IsWindows()) ->
             failtest "a driver must confine the environment's processes here"
-        | _ -> ()
+        | _ ->
+            // Nothing confines (T151): the policy still refuses, and the refusal names no sandbox.
+            Expect.stringContains
+                first
+                "this session's policy does not let it change"
+                $"the write was refused by the session's policy: {seen f}"
+    }
+
+/// With the sandbox off (the default, T137), a TypeScript cell writes and edits a file outside the
+/// workspace through the bindings, as a command could (T151: the grants guard decides; here the
+/// plan's guard allows everything), and the data directory stays unread.
+let private outsideUnsandboxed (f: Fixture) : Task<unit> =
+    task {
+        let outside = Path.Combine(f.Root, "outside")
+        Directory.CreateDirectory outside |> ignore
+        let script = Path.Combine(outside, "t.py")
+        let data = Path.Combine(f.Root, "data", "credentials.json")
+
+        f.Model.AddAll
+            [
+                Say.cell
+                    $"// intent: write a script outside the workspace and edit it\nawait {g}.fs.write({Json.quote script}, \"print(1)\\n\")\nawait {g}.fs.edit({Json.quote script}, [{{ old: \"1\", new: \"2\" }}])\nconst refused = await {g}.fs.read({Json.quote data}).then(() => \"read\", (e) => String(e.message))\nrefused"
+                Say.cell $"// intent: finish\nawait {g}.finish({{ kind: \"done\", summary: \"wrote the script\" }})"
+            ]
+
+        do! start f "s1"
+        do! prompt f "s1" "p1" "Write a script"
+        let! ending = (ended f "s1" 1).WaitAsync(TimeSpan.FromSeconds 180.0)
+        Expect.equal (completed ending) (TurnResult.Done("wrote the script", [], None)) $"finished: {seen f}"
+
+        match sandboxOf f with
+        | Some sandbox -> Expect.isFalse sandbox.Confines "the default confines nothing"
+        | None -> failtest "no environment"
+
+        Expect.equal (File.ReadAllText script) "print(2)\n" "written and edited outside the workspace"
+        let first = receipts f "s1" |> List.head
+        Expect.isFalse first.IsError $"the cell ran: {seen f}"
+
+        Expect.stringContains
+            (text first)
+            "this session's policy does not let it read"
+            $"the data directory stays unread: {seen f}"
     }
 
 /// A TypeScript cell passes a file of 212 KB to `fs.write` and 100 KB to `shell.run`'s stdin, each
@@ -651,16 +710,26 @@ let tests =
             }
 
             testTask "cells-only, in an environment of the local provider opened through IEnvs" {
-                do! inEnvironment "live-env" cellsOnly ()
+                let checkedIn (f: Fixture) =
+                    task {
+                        do! cellsOnly f
 
-                match lastSandbox with
-                | Some sandbox when sandboxRequired () && not (OperatingSystem.IsWindows()) ->
-                    Expect.isTrue sandbox.Confines $"the kernel ran in the sandbox: {sandbox}"
-                | _ -> ()
+                        match sandboxOf f with
+                        | Some sandbox when sandboxRequired () && not (OperatingSystem.IsWindows()) ->
+                            Expect.isTrue sandbox.Confines $"the kernel ran in the sandbox: {sandbox}"
+                        | _ -> ()
+                    }
+
+                do! inEnvironment "live-env" checkedIn ()
             }
 
             testTask "a reviewer's read-only sandbox, in an environment: bindings and commands cannot write" {
                 do! inEnvironmentWith SandboxOverrides.readOnly "live-reviewer" reviewer ()
+            }
+
+            testTask
+                "with the sandbox off, the bindings write and edit outside the workspace; the data directory stays unread" {
+                do! inEnvironmentOn SandboxDrivers.NoSandbox SandboxOverrides.none "live-outside" outsideUnsandboxed ()
             }
 
             testTask "a cell passes a large file and a large input in one host call each" {

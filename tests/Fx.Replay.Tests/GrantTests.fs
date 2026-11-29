@@ -250,5 +250,110 @@ let private peopleTests =
             |> ignore
     }
 
+/// With the sandbox off (T151), the bindings' writes outside the workspace are the grants guard's to
+/// decide: on yolo approvals a cell writes a script outside unasked, and a read of the data directory
+/// stays refused by the session's policy (`SandboxGuard`, before the grants guard, as `EnvHands.ofHandle`
+/// orders them). The session replays exactly.
+let private unsandboxedWrites =
+    testTask "a session whose bindings wrote outside the workspace unsandboxed, on yolo approvals, replays exactly" {
+        let env = grantsEnv ()
+        let grantsStore = InMemoryEventLog<Payload>()
+
+        let! service =
+            Eff.run env (GrantsService.start (GrantsSettings.create (GrantStoreLog.hostLocal grantsStore.Log)))
+
+        let grants = GrantsService.grants service
+
+        let under (name: string) =
+            Fx.Sdk.SandboxPath.under (IO.Path.GetDirectoryName workspace |> nonNull) name
+
+        let outside = under "outside"
+        let data = under "data"
+
+        let policy: Fx.Sdk.SandboxPolicy =
+            {
+                Workspace = workspace
+                WorkspaceAccess = Fx.Sdk.WorkspaceAccess.ReadWrite
+                Writable = []
+                Readable = []
+                Protected =
+                    Fx.Sdk.SandboxPolicy.protectedInWorkspace
+                    |> List.map (Fx.Sdk.SandboxPath.under workspace)
+                Denied = [ data ]
+                Temp = None
+                Network = Fx.Sdk.NetworkAccess.Allowed
+            }
+
+        let guard (variants: Fx.Variants.Variants) sessions (turn: TurnStart) (hands: Hands<HandsEnv>) =
+            eff {
+                let! settings = GrantSettings.ofVariants variants
+
+                return
+                    GrantGuard.attach
+                        (GrantSetup.create grants sessions turn { settings with Mode = GrantMode.Yolo })
+                        { hands with
+                            Guard = SandboxGuard.guard policy false hands.Os hands.Guard
+                        }
+            }
+
+        let f = createGuarded [] ran (Inherit []) None guard
+
+        try
+            f.Fs.AddDirectory outside
+            let script = Fx.Sdk.SandboxPath.under outside "t.py"
+            let secret = Fx.Sdk.SandboxPath.under data "credentials.json"
+
+            f.Model.AddAll
+                [
+                    Say.cell $"// intent: write a script\ncall w = fs.write [{Json.quote script}, \"print(1)\"]\nw"
+                    Say.cell $"// intent: read\ncall r = fs.read [{Json.quote secret}]\nr"
+                    Say.finish "Wrote the script"
+                ]
+
+            do! start f "s1"
+            do! prompt f "s1" "p1" "Write a script"
+            let! ending = ended f "s1" 1
+            SessionTests.completed ending
+            do! close f
+
+            match! f.Fs.FsRead.ReadFile script Threading.CancellationToken.None with
+            | Ok(bytes: byte array) -> Expect.equal (Text.Encoding.UTF8.GetString bytes) "print(1)" "written outside"
+            | Error e -> failtest $"{e}"
+
+            Expect.equal (GrantsService.snapshot service).State.Requests.Count 0 "nobody asked"
+
+            let receipts =
+                f.Store.Events(ContextLog.stream "s1")
+                |> List.map (EventLog.decode ContextLog.schema)
+                |> List.choose (fun r ->
+                    match r.Event with
+                    | Fx.Prompt.ContextEvent.Returned receipt -> Some receipt
+                    | _ -> None)
+
+            Expect.equal
+                (receipts
+                 |> List.collect _.Approvals
+                 |> List.map (fun a -> a.Action + " " + string a.By))
+                [ "fs.write yolo" ]
+                "the write, on yolo approvals"
+
+            Expect.isTrue
+                (receipts
+                 |> List.exists (fun r ->
+                     r.Pieces
+                     |> List.exists (fun p ->
+                         (Fx.Prompt.Piece.render p).Contains "this session's policy does not let it read")))
+                "the data directory stays unread"
+
+            let! report = replay f.Recording "s1"
+            dump f "s1" report
+            expectMatched report
+        finally
+            (f :> IDisposable).Dispose()
+
+            (Eff.run env (GrantsService.stop service)).Wait(TimeSpan.FromSeconds 30.0)
+            |> ignore
+    }
+
 [<Tests>]
-let tests = testList "grants" [ peopleTests; autoApprovals ]
+let tests = testList "grants" [ peopleTests; autoApprovals; unsandboxedWrites ]

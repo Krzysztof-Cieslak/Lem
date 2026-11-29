@@ -84,7 +84,8 @@ module EnvHands =
     /// directories under `EnvLayout.Owned`, the components installed for it) and started with its shell.
     /// The kernels live in `scope` (the host's), not a turn's. Every process (commands, kernels) starts
     /// in the environment's sandbox under the plan's overrides, and every host call is checked against
-    /// the same policy first (`SandboxGuard`).
+    /// the same policy first (`SandboxGuard`; where no driver confines, writes outside the policy's
+    /// roots are left to the grants guard).
     let ofHandle
         (clock: Clock)
         (ids: Ids)
@@ -95,6 +96,7 @@ module EnvHands =
         : Hands<EnvHands> =
         let handle = EnvHandle.attenuate plan.Sandbox handle
         let policy = handle.Sandbox.Policy
+        let confines = handle.Sandbox.Driver.Confines
         // Below the recording taps: the journal, the context and the model only ever see redacted
         // output (T138). The file operations resolve paths beneath the writable roots, where envd
         // follows no link (T113b): the guard's check cannot be raced.
@@ -129,16 +131,10 @@ module EnvHands =
             Os = handle.Layout.Os
             CommandEnv = Inherit []
             Interpreter = Interpreter.ofProvider plan.Options interpreterSession
-            Guard =
-                fun call ->
-                    eff {
-                        match! SandboxGuard.check policy handle.Layout.Os call with
-                        | Error e -> return Error e
-                        | Ok() -> return! plan.Guard call
-                    }
+            Guard = SandboxGuard.guard policy confines handle.Layout.Os plan.Guard
             Snapshots = Some handle.Client.Snapshots
             BlobRoot = Some(EnvLayout.blobs handle.Layout)
-            Sandbox = if handle.Sandbox.Driver.Confines then Some policy else None
+            Sandbox = if confines then Some policy else None
             Variables =
                 handle.Variables
                 |> List.map (fun variable ->
