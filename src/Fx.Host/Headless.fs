@@ -557,45 +557,51 @@ module Headless =
                             (fun asking -> asking.StartsWith(prefix, StringComparison.Ordinal))
                             watching.Token
 
+                    // Ctrl+C cancels the run; its end then ends the subscription.
+                    use _ =
+                        io.Interrupt.Register(fun () ->
+                            Eff.run
+                                env
+                                (Fx.Runs.Host.RunHost.send
+                                    host.Runs
+                                    run
+                                    (IdempotencyKey($"goal/{run}/cancel"))
+                                    by
+                                    (Fx.Runs.Command.Cancel "interrupted"))
+                            |> ignore)
+
                     try
                         let shown = Collections.Generic.HashSet<string>()
                         let mutable outcome = None
 
-                        while outcome.IsNone do
-                            if io.Interrupt.IsCancellationRequested then
-                                let key = IdempotencyKey($"goal/{run}/cancel")
+                        // Each event of the run (its log replayed, then live): the steps that ended since, until
+                        // it settles.
+                        let handle (_: Fx.Store.Feed<Fx.Runs.RunState, Fx.Runs.Event>) : Eff<HostEnv, bool> =
+                            eff {
+                                let! snapshot = Fx.Runs.Host.RunHost.state host.Runs run
+                                let state: Fx.Runs.RunState = snapshot.State
 
-                                let! _ =
-                                    Eff.run
-                                        env
-                                        (Fx.Runs.Host.RunHost.send
-                                            host.Runs
-                                            run
-                                            key
-                                            by
-                                            (Fx.Runs.Command.Cancel "interrupted"))
+                                for step: Fx.Runs.Step in state.Steps do
+                                    match step.Status with
+                                    | Fx.Runs.StepStatus.Ended ended when shown.Add(step.Id + "#" + string step.Attempt) ->
+                                        match step.Kind, ended with
+                                        | "verdict", _ -> ()
+                                        | _, Fx.Runs.StepOutcome.Done _ -> io.Show $"  ✓ {step.Label}"
+                                        | _, Fx.Runs.StepOutcome.Failed reason -> io.Show $"  ✗ {step.Label}: {reason}"
+                                        | _, Fx.Runs.StepOutcome.Skipped reason -> io.Show $"  - {step.Label}: {reason}"
+                                    | _ -> ()
 
-                                ()
+                                if settled state.Status then
+                                    outcome <- Some { Run = run; Status = state.Status }
 
-                            let! snapshot = Eff.run env (Fx.Runs.Host.RunHost.state host.Runs run)
-                            let state: Fx.Runs.RunState = snapshot.State
+                                return outcome.IsNone
+                            }
 
-                            for step: Fx.Runs.Step in state.Steps do
-                                match step.Status with
-                                | Fx.Runs.StepStatus.Ended ended when shown.Add(step.Id + "#" + string step.Attempt) ->
-                                    match step.Kind, ended with
-                                    | "verdict", _ -> ()
-                                    | _, Fx.Runs.StepOutcome.Done _ -> io.Show $"  ✓ {step.Label}"
-                                    | _, Fx.Runs.StepOutcome.Failed reason -> io.Show $"  ✗ {step.Label}: {reason}"
-                                    | _, Fx.Runs.StepOutcome.Skipped reason -> io.Show $"  - {step.Label}: {reason}"
-                                | _ -> ()
+                        let! _ = Eff.run env (Fx.Runs.Host.RunHost.subscribe host.Runs run 0L handle)
 
-                            if settled state.Status then
-                                outcome <- Some { Run = run; Status = state.Status }
-                            else
-                                do! Task.Delay(200, cancellation)
-
-                        return Ok outcome.Value
+                        match outcome with
+                        | Some ended -> return Ok ended
+                        | None -> return Error $"the run {run} stopped being followed before it settled"
                     finally
                         watching.Cancel()
                         answers.Wait(TimeSpan.FromSeconds 10.0) |> ignore
