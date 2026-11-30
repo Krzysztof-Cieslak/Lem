@@ -280,6 +280,79 @@ let private goal (args: Cli.GoalArgs) : int =
             finally
                 (Host.stop host).Wait(TimeSpan.FromSeconds 60.0) |> ignore
 
+let private workflow (args: Cli.WorkflowArgs) : int =
+    let facts = facts ()
+
+    let text =
+        try
+            Ok(IO.File.ReadAllText(IO.Path.GetFullPath(args.File, facts.CurrentDirectory)))
+        with e ->
+            Error $"cannot read {args.File}: {e.Message}"
+
+    match
+        text
+        |> Result.bind (fun t -> Json.parse t |> Result.mapError (fun e -> $"{args.File} is not JSON: {e}"))
+    with
+    | Error e -> fail [ e ]
+    | Ok json ->
+        match hostOptions facts args.Selections with
+        | Error e -> fail [ e ]
+        | Ok options ->
+            use interrupt = interrupts ()
+
+            match (Host.start options).GetAwaiter().GetResult() with
+            | Error errors -> fail errors
+            | Ok host ->
+                try
+                    let inputs = Json.Object args.Inputs
+
+                    if args.Validate then
+                        match HostWorkflows.check host.Agents.Catalog json inputs with
+                        | Ok(plan, _) ->
+                            stdout.WriteLine(
+                                $"{plan.Workflow.Name}: {plan.Workflow.Nodes.Length} nodes in {plan.Waves.Length} waves"
+                            )
+
+                            0
+                        | Error problems -> fail problems
+                    else
+                        for warning in host.Warnings do
+                            show $"warning: {warning}"
+
+                        let io: RunIo =
+                            {
+                                Show = show
+                                Answer = answer
+                                Decide = decide
+                                Interrupt = interrupt.Token
+                            }
+
+                        match
+                            (Headless.workflow host json inputs io CancellationToken.None).GetAwaiter().GetResult()
+                        with
+                        | Error e -> fail [ e ]
+                        | Ok outcome ->
+                            if args.Json then
+                                stdout.WriteLine(
+                                    Json.serialize (
+                                        Json.Object
+                                            [
+                                                "run", Json.String outcome.Run
+                                                "status", Fx.Runs.Codecs.status.Encode outcome.Status
+                                            ]
+                                    )
+                                )
+                            else
+                                match outcome.Status with
+                                | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete(output, _)) ->
+                                    stdout.WriteLine(Json.serializeIndented output)
+                                | Fx.Runs.RunStatus.Ended other -> stdout.WriteLine $"Workflow ended: {other}"
+                                | other -> stdout.WriteLine $"Workflow stopped: {other}"
+
+                            Headless.goalExitCode outcome
+                finally
+                    (Host.stop host).Wait(TimeSpan.FromSeconds 60.0) |> ignore
+
 let private printed (result: Result<string, string>) : int =
     match result with
     | Ok text ->
@@ -449,6 +522,7 @@ let main argv =
             stderr.WriteLine line)
     | Cli.Run args -> run args
     | Cli.Goal args -> goal args
+    | Cli.Workflow args -> workflow args
     | Cli.Trust args -> trust args
     | Cli.Variants view -> variants view
     | Cli.Auth command -> auth command

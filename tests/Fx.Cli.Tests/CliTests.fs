@@ -73,6 +73,39 @@ let tests =
                 Expect.stringContains Cli.usage "goal <objective> --verify <command>" "the usage"
             }
 
+            test "workflow run|validate: a file, inputs as JSON or text, selections" {
+                match
+                    Cli.parse
+                        [
+                            "workflow"
+                            "run"
+                            "fix.json"
+                            "--input"
+                            "run_id=42"
+                            "--input"
+                            "who=world"
+                            "--json"
+                            "--model"
+                            "anthropic/claude-sonnet-5-5"
+                        ]
+                with
+                | Cli.Workflow args ->
+                    Expect.equal args.File "fix.json" "file"
+                    Expect.isFalse args.Validate "run"
+                    Expect.equal args.Inputs [ "run_id", Json.int 42; "who", Json.String "world" ] "inputs"
+                    Expect.isTrue args.Json "json"
+                    Expect.equal args.Selections.Length 1 "model"
+                | other -> failtest $"{other}"
+
+                match Cli.parse [ "workflow"; "validate"; "w.json" ] with
+                | Cli.Workflow args -> Expect.isTrue args.Validate "validate"
+                | other -> failtest $"{other}"
+
+                Expect.equal (printed [ "workflow"; "run" ]).ExitCode 2 "a file is needed"
+                Expect.equal (printed [ "workflow"; "go"; "w.json" ]).ExitCode 2 "run or validate"
+                Expect.stringContains Cli.usage "workflow run <file.json>" "the usage"
+            }
+
             test "no arguments is the TUI; the usage names it and attach" {
                 match Cli.parse [] with
                 | Cli.Tui(args, []) -> Expect.equal args Fx.Tui.Live.TuiArgs.defaults "defaults"
