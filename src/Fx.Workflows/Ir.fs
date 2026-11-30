@@ -1,0 +1,423 @@
+namespace Fx.Workflows
+
+open System
+open System.Text.RegularExpressions
+open Fx.Contracts
+open Fx.Runs
+
+/// Reading the workflow IR from JSON (spec §8.4: every authoring form compiles to it).
+[<RequireQualifiedAccess>]
+module Ir =
+    /// Top-level members of later tasks, refused with the task that adds them.
+    let private laterTop =
+        [
+            "on", "triggers (T404)"
+            "outputs", "safe outputs (T405)"
+            "isolation", "isolation (T304d)"
+            "types", "workflow types (T304e)"
+            "triggers", "triggers (T404)"
+        ]
+
+    let private top =
+        [ "name"; "description"; "inputs"; "budget"; "instructions"; "nodes"; "result" ]
+
+    /// Node kinds of later tasks.
+    let private laterKinds =
+        [
+            "wait", "wait gates (T306a)"
+            "decide", "judgments (T402)"
+            "script", "script nodes (T403)"
+            "sub", "sub-workflows (T304b)"
+            "fanOut", "fan-out (T304b)"
+            "loop", "loops (T304b)"
+            "node", "extension nodes (T304c)"
+            "output", "safe outputs (T405)"
+        ]
+
+    let private nodeFields =
+        [
+            "title"
+            "needs"
+            "when"
+            "budget"
+            "retry"
+            "continueOnError"
+            "run"
+            "agent"
+            "input"
+            "context"
+            "goal"
+        ]
+
+    let private laterNodeFields =
+        [ "env", "per-node environments (T304d)"; "isolation", "isolation (T304d)" ]
+
+    let private idPattern =
+        Regex("^[A-Za-z_][A-Za-z0-9_-]*$", RegexOptions.CultureInvariant)
+
+    /// Whether a name can be a node's or an input's id.
+    let isId (name: string) =
+        idPattern.IsMatch name && name <> "inputs"
+
+    let private inputType (name: string) : InputType option =
+        match name with
+        | "string" -> Some InputType.String
+        | "number" -> Some InputType.Number
+        | "integer" -> Some InputType.Integer
+        | "boolean" -> Some InputType.Boolean
+        | "object" -> Some InputType.Object
+        | "array" -> Some InputType.Array
+        | "any" -> Some InputType.Any
+        | _ -> None
+
+    let private input (name: string) (json: Json) : Result<InputSpec, string list> =
+        let at = $"inputs.{name}"
+
+        match json with
+        | Json.String t ->
+            match inputType t with
+            | Some t ->
+                Ok
+                    {
+                        Name = name
+                        Type = t
+                        Description = None
+                        Default = None
+                    }
+            | None ->
+                Error
+                    [
+                        $"{at}: unknown type {t} (string, number, integer, boolean, object, array, any)"
+                    ]
+        | Json.Object _ ->
+            let t =
+                match Json.tryField "type" json with
+                | Some(Json.String t) -> inputType t
+                | None -> Some InputType.Any
+                | _ -> None
+
+            match t with
+            | None -> Error [ $"{at}: type is one of string, number, integer, boolean, object, array, any" ]
+            | Some t ->
+                Ok
+                    {
+                        Name = name
+                        Type = t
+                        Description =
+                            match Json.tryField "description" json with
+                            | Some(Json.String d) -> Some d
+                            | _ -> None
+                        Default =
+                            match Json.tryField "default" json with
+                            | Some Json.Null
+                            | None -> None
+                            | Some d -> Some d
+                    }
+        | _ -> Error [ $"{at}: a type name or {{type, description, default}}" ]
+
+    let private budget (at: string) (json: Json) : Result<Budget, string list> =
+        Codecs.budget.Decode json
+        |> Result.mapError (fun issues -> [ $"{at}: {Issue.render issues}" ])
+
+    let private node (id: string) (json: Json) : Result<Node, string list> =
+        match json with
+        | Json.Object fields ->
+            let at = $"nodes.{id}"
+
+            let has name =
+                fields |> List.exists (fun (k, _) -> k = name)
+
+            let field name = Json.tryField name json
+
+            let problems = ResizeArray<string>()
+
+            if not (isId id) then
+                problems.Add $"{at}: a node's id is letters, digits, _ and - (starting with a letter or _), not inputs"
+
+            for k, _ in fields do
+                match List.tryFind (fun (name, _) -> name = k) laterNodeFields with
+                | Some(_, task) -> problems.Add $"{at}.{k}: {task} is not built yet"
+                | None when List.contains k nodeFields -> ()
+                | None when List.exists (fun (name, _) -> name = k) laterKinds -> ()
+                | None -> problems.Add $"{at}: unknown member {k}"
+
+            let kinds =
+                [ "run"; "agent"; "goal" ] @ (laterKinds |> List.map fst)
+                |> List.filter has
+                // An agent node's `output` names its type (T304e), not a safe output.
+                |> List.filter (fun k -> not (k = "output" && has "agent"))
+
+            let kind =
+                match kinds with
+                | [ "run" ] ->
+                    match field "run" with
+                    | Some(Json.String command) when command.Trim() <> "" -> Some(NodeKind.Run command)
+                    | _ ->
+                        problems.Add $"{at}.run: a command line"
+                        None
+                | [ "agent" ] ->
+                    if has "output" then
+                        problems.Add $"{at}.output: typed agent outputs (T304e) are not built yet"
+
+                    let context =
+                        match field "context" with
+                        | None
+                        | Some(Json.String "fresh") -> Some AgentContext.Fresh
+                        | Some(Json.String "shared") ->
+                            problems.Add $"{at}.context: shared needs a calling session; a workflow has none"
+                            None
+                        | Some ctx ->
+                            match Json.tryField "resume" ctx with
+                            | Some(Json.String node) -> Some(AgentContext.Resume node)
+                            | _ ->
+                                problems.Add $"{at}.context: fresh or {{resume: <node>}}"
+                                None
+
+                    match field "agent", context with
+                    | Some(Json.String agent), Some context when agent.Trim() <> "" ->
+                        Some(NodeKind.Agent(agent, field "input" |> Option.defaultValue Json.Null, context))
+                    | Some(Json.String _), _
+                    | Some _, _
+                    | None, _ ->
+                        if context.IsSome then
+                            problems.Add $"{at}.agent: an agent's name"
+
+                        None
+                | [ "goal" ] ->
+                    match field "goal" with
+                    | Some(Json.Object _ as goal) -> Some(NodeKind.Goal goal)
+                    | Some(Json.String objective) ->
+                        problems.Add
+                            $"{at}.goal: a goal object ({{objective, verify, …}}), not only its objective {Json.quote objective}"
+
+                        None
+                    | _ ->
+                        problems.Add $"{at}.goal: a goal object"
+                        None
+                | [ later ] ->
+                    let task = laterKinds |> List.find (fun (k, _) -> k = later) |> snd
+                    problems.Add $"{at}: {task} are not built yet"
+                    None
+                | [] ->
+                    problems.Add $"{at}: names no kind (run, agent or goal)"
+                    None
+                | many ->
+                    problems.Add $"""{at}: names several kinds ({String.concat ", " many})"""
+                    None
+
+            if has "input" && not (has "agent") then
+                problems.Add $"{at}.input: only agent nodes take an input"
+
+            if has "context" && not (has "agent") then
+                problems.Add $"{at}.context: only agent nodes have a context"
+
+            let needs =
+                match field "needs" with
+                | None -> []
+                | Some(Json.String n) -> [ n ]
+                | Some(Json.Array items) ->
+                    items
+                    |> List.choose (fun item ->
+                        match item with
+                        | Json.String n -> Some n
+                        | _ ->
+                            problems.Add $"{at}.needs: node ids"
+                            None)
+                | Some _ ->
+                    problems.Add $"{at}.needs: a node id or a list of them"
+                    []
+
+            let text name =
+                match field name with
+                | None -> None
+                | Some(Json.String s) -> Some s
+                | Some _ ->
+                    problems.Add $"{at}.{name}: text"
+                    None
+
+            let retry =
+                match field "retry" with
+                | None -> 0
+                | Some(Json.Number n) when (JsonNumber.tryToInt n |> Option.exists (fun r -> r >= 0 && r <= 10)) ->
+                    (JsonNumber.tryToInt n).Value
+                | Some _ ->
+                    problems.Add $"{at}.retry: a number from 0 to 10"
+                    0
+
+            let continueOnError =
+                match field "continueOnError" with
+                | None -> false
+                | Some(Json.Bool b) -> b
+                | Some _ ->
+                    problems.Add $"{at}.continueOnError: true or false"
+                    false
+
+            let nodeBudget =
+                match field "budget" with
+                | None -> None
+                | Some json ->
+                    match budget $"{at}.budget" json with
+                    | Ok b -> Some b
+                    | Error es ->
+                        problems.AddRange es
+                        None
+
+            match kind with
+            | Some kind when problems.Count = 0 ->
+                Ok
+                    {
+                        Id = id
+                        Title = text "title"
+                        Kind = kind
+                        Needs = needs
+                        When = text "when"
+                        Budget = nodeBudget
+                        Retry = retry
+                        ContinueOnError = continueOnError
+                    }
+            | _ -> Error(List.ofSeq problems)
+        | _ -> Error [ $"nodes.{id}: an object" ]
+
+    let private noLimits: Budget =
+        {
+            Usd = None
+            Tokens = None
+            Steps = None
+            WallSeconds = None
+        }
+
+    /// Reads a workflow from its JSON; the problems say where and what.
+    let parse (json: Json) : Result<Workflow, string list> =
+        match json with
+        | Json.Object fields ->
+            let problems = ResizeArray<string>()
+
+            for k, _ in fields do
+                match List.tryFind (fun (name, _) -> name = k) laterTop with
+                | Some(_, task) -> problems.Add $"{k}: {task} is not built yet"
+                | None when List.contains k top -> ()
+                | None -> problems.Add $"""unknown member {k} (known: {String.concat ", " top})"""
+
+            let name =
+                match Json.tryField "name" json with
+                | Some(Json.String n) when n.Trim() <> "" -> n
+                | _ ->
+                    problems.Add "name: the workflow's name"
+                    ""
+
+            let text name =
+                match Json.tryField name json with
+                | Some(Json.String s) -> Some s
+                | None -> None
+                | Some _ ->
+                    problems.Add $"{name}: text"
+                    None
+
+            let inputs =
+                match Json.tryField "inputs" json with
+                | None -> []
+                | Some(Json.Object items) ->
+                    items
+                    |> List.choose (fun (k, v) ->
+                        if not (isId k) then
+                            problems.Add $"inputs.{k}: an input's name is letters, digits, _ and -"
+                            None
+                        else
+                            match input k v with
+                            | Ok i -> Some i
+                            | Error es ->
+                                problems.AddRange es
+                                None)
+                | Some _ ->
+                    problems.Add "inputs: an object of inputs by name"
+                    []
+
+            let workflowBudget =
+                match Json.tryField "budget" json with
+                | None -> noLimits
+                | Some b ->
+                    match budget "budget" b with
+                    | Ok b -> b
+                    | Error es ->
+                        problems.AddRange es
+                        noLimits
+
+            let nodes =
+                match Json.tryField "nodes" json with
+                | Some(Json.Object []) ->
+                    problems.Add "nodes: a workflow needs at least one node"
+                    []
+                | Some(Json.Object items) ->
+                    let ids = items |> List.map fst
+
+                    for id, count in List.countBy id ids do
+                        if count > 1 then
+                            problems.Add $"nodes.{id}: two nodes have this id"
+
+                    items
+                    |> List.choose (fun (k, v) ->
+                        match node k v with
+                        | Ok n -> Some n
+                        | Error es ->
+                            problems.AddRange es
+                            None)
+                | _ ->
+                    problems.Add "nodes: an object of nodes by id"
+                    []
+
+            if problems.Count > 0 then
+                Error(List.ofSeq problems)
+            else
+                Ok
+                    {
+                        Name = name
+                        Description = text "description"
+                        Inputs = inputs
+                        Budget = workflowBudget
+                        Instructions = text "instructions"
+                        Nodes = nodes
+                        Result = Json.tryField "result" json
+                    }
+        | _ -> Error [ "a workflow is a JSON object" ]
+
+    /// Checks inputs given to a workflow against what it declares, with defaults filled in.
+    let inputs (workflow: Workflow) (given: Json) : Result<Json, string list> =
+        let given =
+            match given with
+            | Json.Object fields -> fields
+            | _ -> []
+
+        let problems = ResizeArray<string>()
+
+        for k, _ in given do
+            if not (workflow.Inputs |> List.exists (fun i -> i.Name = k)) then
+                problems.Add $"inputs.{k}: the workflow takes no such input"
+
+        let fits (t: InputType) (value: Json) =
+            match t, value with
+            | InputType.Any, _ -> true
+            | InputType.String, Json.String _ -> true
+            | InputType.Number, Json.Number _ -> true
+            | InputType.Integer, Json.Number n -> JsonNumber.isInteger n
+            | InputType.Boolean, Json.Bool _ -> true
+            | InputType.Object, Json.Object _ -> true
+            | InputType.Array, Json.Array _ -> true
+            | _ -> false
+
+        let values =
+            workflow.Inputs
+            |> List.choose (fun i ->
+                match List.tryFind (fun (k, _) -> k = i.Name) given, i.Default with
+                | Some(_, v), _ when fits i.Type v -> Some(i.Name, v)
+                | Some(_, v), _ ->
+                    problems.Add $"inputs.{i.Name}: a {i.Type}, not {Json.describe v}"
+                    None
+                | None, Some d -> Some(i.Name, d)
+                | None, None ->
+                    problems.Add $"inputs.{i.Name}: required"
+                    None)
+
+        if problems.Count > 0 then
+            Error(List.ofSeq problems)
+        else
+            Ok(Json.Object values)
