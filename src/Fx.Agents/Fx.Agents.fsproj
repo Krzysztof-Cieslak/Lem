@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Agents (spec §7): agent definitions and their JSON, Markdown agents and their frontmatter, import from
+    Claude Code and OpenCode, typed handoffs, capability attenuation, the built-in agents and the catalog.
+    Pure: the host invokes agents (Fx.Host), the CodeAct strategy offers them to cells (Fx.CodeAct).
+    Spec: docs/modules/agents.md.
+  -->
+
+  <ItemGroup>
+    <Compile Include="Model.fs" />
+    <Compile Include="Frontmatter.fs" />
+    <Compile Include="Handoffs.fs" />
+    <Compile Include="Capabilities.fs" />
+    <Compile Include="Definition.fs" />
+    <Compile Include="Import.fs" />
+    <Compile Include="BuiltIns.fs" />
+    <Compile Include="Catalog.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Fx.Sdk\Fx.Sdk.fsproj" />
+    <ProjectReference Include="..\Fx.Runs\Fx.Runs.fsproj" />
+  </ItemGroup>
+</Project>
