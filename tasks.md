@@ -599,7 +599,7 @@ flowchart LR
 | T205 | Activity, diffs, undo | T111, T127 | §6.5, §5 | todo | Semantic activity events, per-cell workspace diffs, step snapshots, two-phase undo of agent-attributed changes. |
 | T206 | Steering + compaction | T126, T127 | §5 | done | Steer vs queue at step boundaries; `Collapsed` compaction with cache-sharing summaries, background preparation, model-callable APIs. |
 | T207 | openai.chat | T118 | §10.1 | todo | Chat Completions adapter for local models and gateways; passes wire conformance. |
-| T208 | Catalog + probes + roles | T106, T118, T123 | §10.4 | todo | Bundled catalog + live discovery, `fx connect` probes, model roles as variant slots, fallback chains (paid fallback = grant). |
+| T208 | Catalog + probes + roles | T106, T118, T123 | §10.4 | todo | Bundled catalog + live discovery, `fx connect` probes, model roles as variant slots, fallback chains (paid fallback = grant); agents' `model: { role }` resolves through the roles (from T213: until then an agent's role keeps the session's model). |
 | T209 | Sign in with ChatGPT | T120, T121 | §10.5 | todo | `oauth_pkce` method + SIWC provider with enforced request constraints and per-host ID. |
 | T210 | Copilot provider | T119, T120, T121, T124, T207 | §10.6 | todo | `fx.model.copilot`: identity profiles (`vscode-chat`, `copilot-cli`), switching, device flow, endpoint discovery, routing, content-exclusion fetch, premium-request usage. On by default. |
 | T211 | Install methods | T110, T113 | §6.1 | todo | `ReleaseIndex` (vendor-index trust default), `Package`, `System`, sandboxed `Script`; mirrors; `fx runtime bundle|import`. |
@@ -643,7 +643,7 @@ flowchart LR
 
 | ID | Task | Depends on | Spec | Status | Done when |
 |---|---|---|---|---|---|
-| T501 | SSH provider | T110, T112 | §9 | todo | `fx.env.ssh` with envd bootstrap over SSH; values that live as blobs in kernels (`value/encode` giving `Value.Blob`, kept by reference) and host-call arguments as blobs, so content stays in the remote environment (from T201a). |
+| T501 | SSH provider | T110, T112 | §9 | todo | `fx.env.ssh` with envd bootstrap over SSH; values that live as blobs in kernels (`value/encode` giving `Value.Blob`, kept by reference) and host-call arguments as blobs, so content stays in the remote environment (from T201a); `recall` keeps data that holds references (`Value.Data`, from T213: today such a value is lost when a kernel restarts). |
 | T502 | Docker provider | T216 | §9 | todo | `fx.env.docker` general-purpose provider. |
 | T503 | Materialize/export | T112, T211 | §9.3, §6.1 | todo | Workspace materialize (`existing|mount|git|upload|snapshot`) and export (`patch|branch|pr|download`); `host-push`/`prebaked` component placement. |
 | T504 | Relay + Dialback | T107, T111 | §3, §17 | todo | Relay service, Dialback transport, Noise end-to-end encryption. |

@@ -136,7 +136,7 @@ Recall does not keep such values yet.
 | What | Task |
 |---|---|
 | Model roles for agents (`model: { role }`) | T208 |
-| An agent as a session's primary agent (`/agent`) | when sessions pick one |
+| An agent as a session's primary agent (`/agent`, spec §7.3) | no task yet |
 | Workflow `agent:` nodes; goal evaluators | T304, T214 |
-| Instructions as functions of the input (TypeScript agents) | when an extension needs them |
-| Keeping data with references for `recall` | when a session needs it |
+| Keeping data with references for `recall` | T501 |
+| Instructions as functions of the input (TypeScript agents: extension code per invocation, journaled for replay) | no task yet: when an extension needs them |
