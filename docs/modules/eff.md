@@ -151,7 +151,6 @@ module Clock =
 | `ITerminal`: a deterministic fake and journaling (the shape and the local interpreter are in `src/Fx.Pty`, the conformance suite in `tests/Fx.Pty.Tests`, the proxy in `src/Fx.Envd`) | when sessions use terminals ([replay.md](replay.md)) |
 | `IRepo` | T202 |
 | `IRuns` | T212 |
-| `IAgents` | T213 |
 | `ILedger` | T301 |
 | `IJudge` | T402 |
 | `ISafeOutputs` | T405 |
