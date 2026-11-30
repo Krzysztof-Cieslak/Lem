@@ -586,6 +586,29 @@ module Replay =
                 env.Scope.Cancellation
             )
 
+    /// The hands' agents (T213) answer as recorded: no child session starts.
+    let agents<'K when 'K :> IScope>
+        (segment: ReplaySegment)
+        (lane: string)
+        (list: Fx.CodeAct.AgentInfo list)
+        (allowed: string list option)
+        : Fx.CodeAct.Agents<'K> =
+        {
+            List = list
+            Allowed = allowed
+            Invoke =
+                fun call ->
+                    fun env ->
+                        answer
+                            segment
+                            lane
+                            Ops.AgentInvoke
+                            (Inputs.json (Fx.CodeAct.AgentCodecs.call.Encode call))
+                            call.Agent
+                            Fx.CodeAct.AgentCodecs.outcome
+                            env.Scope.Cancellation
+        }
+
     /// The hands' background jobs (T143) answer as recorded: no process starts. A job's state and
     /// output depend on when they were asked, so those answers come in the order recorded.
     let jobs<'K when 'K :> IScope> (segment: ReplaySegment) (lane: string) : Fx.CodeAct.Jobs<'K> =

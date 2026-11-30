@@ -288,6 +288,7 @@ let private sessionIn
                                         Sandbox = None
                                         Variables = []
                                         Jobs = Jobs.none
+                                        Agents = Agents.none
                                     }
                             )
                     Catalog = catalog
@@ -569,6 +570,7 @@ let private recovery () : Task<string list> =
                                                 Sandbox = None
                                                 Variables = []
                                                 Jobs = Jobs.none
+                                                Agents = Agents.none
                                             }
                                     )
                             Catalog = fun _ -> None

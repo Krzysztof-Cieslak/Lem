@@ -147,6 +147,10 @@ module Ops =
     [<Literal>]
     let JobKill = "Jobs.Kill"
 
+    /// An agent's invocation (T213), journaled with what it answered: replay starts no child session.
+    [<Literal>]
+    let AgentInvoke = "Agents.Invoke"
+
     [<Literal>]
     let ReadFile = "Fs.ReadFile"
 

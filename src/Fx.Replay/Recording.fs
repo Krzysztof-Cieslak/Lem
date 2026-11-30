@@ -225,6 +225,10 @@ type HandsInfo =
         Variables: HandsVariable list
         /// The root of the environment's blob store (T201a): cut output names its files.
         BlobRoot: string option
+        /// The agents the session could invoke and the bindings its agent could use (T213): the
+        /// declarations show them, so replay declares the same (absent in earlier journals).
+        Agents: AgentInfo list
+        Allowed: string list option
     }
 
     override this.ToString() =
@@ -278,6 +282,23 @@ module HandsInfo =
                     }
                     (fun h -> h.Variables)
 
+            and! agents =
+                let agents = Codec.list AgentCodecs.info
+
+                Codec.fieldOf
+                    { Field.withDefault "agents" [] agents with
+                        Encode =
+                            fun value ->
+                                if List.isEmpty value then
+                                    None
+                                else
+                                    Some(agents.Encode value)
+                    }
+                    (fun (h: HandsInfo) -> h.Agents)
+
+            and! allowed =
+                Codec.optionalField "allowed" (fun (h: HandsInfo) -> h.Allowed) (Codec.list Codec.string)
+
             return
                 {
                     Workspace = workspace
@@ -289,6 +310,8 @@ module HandsInfo =
                     Sandbox = sandbox
                     Variables = variables
                     BlobRoot = blobRoot
+                    Agents = agents
+                    Allowed = allowed
                 }
         }
 
@@ -313,6 +336,8 @@ module HandsInfo =
             Sandbox = hands.Sandbox
             Variables = hands.Variables
             BlobRoot = hands.BlobRoot
+            Agents = hands.Agents.List
+            Allowed = hands.Agents.Allowed
         }
 
     /// The variables commands get, by name, with empty values (replay runs no command).
@@ -594,6 +619,23 @@ type RecordedCodeAct<'R, 'K
                                     job.Id,
                                     Values.jobInfo.Encode,
                                     fun () -> jobs.Kill job (inner env)
+                                )
+                }
+            Agents =
+                let inner (env: 'K) = original.WithScope env.Scope
+                let agents = hands.Agents
+
+                { agents with
+                    Invoke =
+                        fun call ->
+                            fun env ->
+                                journal.RunActing(
+                                    lane,
+                                    Ops.AgentInvoke,
+                                    Inputs.json (AgentCodecs.call.Encode call),
+                                    call.Agent,
+                                    AgentCodecs.outcome.Encode,
+                                    fun () -> agents.Invoke call (inner env)
                                 )
                 }
             Guard =

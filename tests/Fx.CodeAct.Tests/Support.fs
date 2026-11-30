@@ -588,6 +588,7 @@ let localHands
         Variables = []
         // Each host process gives its own (`createOn`).
         Jobs = Jobs.none
+        Agents = Agents.none
     }
 
 /// A fixture on local hands, with the interpreter `make` gives for its root.

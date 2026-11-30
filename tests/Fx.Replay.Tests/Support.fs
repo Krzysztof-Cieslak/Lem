@@ -516,6 +516,7 @@ let createIn
             Variables = []
             // Each host process gives its own (`start`).
             Jobs = Jobs.none
+            Agents = Agents.none
         }
 
     let overrides = selections |> List.map fst
