@@ -97,6 +97,6 @@ Steps of a goal's run (each durable, so a goal resumes by replay):
 | What | Task |
 |---|---|
 | Blocked goals as ledger decisions, answered with `run/answer` | T301, T306b |
-| `fx.goal.mark` (a plan whose items stick only when checks pass) and checkpoint commits in the user's repository | later |
-| Protected paths enforced by the sandbox (read-only mounts) as well as put back | later |
+| `fx.goal.mark` (a plan whose items stick only when checks pass) and checkpoint commits in the user's repository | T214b |
+| Protected paths enforced by the sandbox (read-only mounts) as well as put back | T214c |
 | Goals as workflow nodes | T304 |

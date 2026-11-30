@@ -43,7 +43,7 @@ outputs.
 | 9 | T307 Runs panel (graph) | T215, T304 | The workflow's graph in the TUI |
 | 10 | T406 Templates | T214, T305, T306a, T403, T405 | Bundled `ralph`, `implement-review-qa`, `spec`, `fix-ci` |
 
-After the ledger: T306b, T404, T205b whenever.
+After the ledger: T306b, T404. Off the path, whenever: T205b, T214b, T214c.
 
 ## Extension points
 

@@ -33,7 +33,7 @@ Earliest wave in which each task can start (longest dependency chain). Tasks in 
 - **Wave 10:** T129a Host composition + headless run, T138 Environments: chosen variables, T139 Cells: large arguments, T141 Cells: outcomes that say why, T143 Background jobs, T151 File bindings without a sandbox, T201c Values: context pins, T203b Smart previews, T204a Anchored edits, T205b Activity and two-phase undo, T212a Run machine, T213 Agents, T217 Eval harness
 - **Wave 11:** T129b Client protocol + `fx serve`, T140 Cells: text without escaping, T142 Shell results with structure, T145 Jobs: notices for ends nobody saw, T155 A turn's time budget, T202 Repo search, T212b Run host, T216a Harbor baseline, T218 SWE-bench + TB2, T219 Capability tests, T220 Public dashboard, T608 Agent teams
 - **Wave 12:** T130 Minimal TUI, T132a Headless approvals, T146b Retyped-text hint, T153 Cells: slips caught before they run, T204b Edit guard, T212c `run/*` protocol, T214 Goals, T507 Multi-client + inbox, T606 ACP adapter
-- **Wave 13:** T132 Milestone: fx builds fx, T133a TUI: ask once, T133d TUI: colours and themes, T134 Approval modes, T146a Kernel-first prompting, T147 A cell's working directory, T152 Edit guard: text the model typed, T154 Retyped-text hint: not for an edit's old text, T215 Runs panel (timeline), T303 Decisions panel, T304 Workflow IR + executor, T508 Web client
+- **Wave 13:** T132 Milestone: fx builds fx, T133a TUI: ask once, T133d TUI: colours and themes, T134 Approval modes, T146a Kernel-first prompting, T147 A cell's working directory, T152 Edit guard: text the model typed, T154 Retyped-text hint: not for an edit's old text, T214b Goals: progress plan and commits, T214c Goals: protected paths in the sandbox, T215 Runs panel (timeline), T303 Decisions panel, T304 Workflow IR + executor, T508 Web client
 - **Wave 14:** T133c TUI: Markdown, T134b Yolo approvals, T146c Prompting: values by name, T305 Markdown workflows, T306a Wait gates: approval and timer, T307 Runs panel (graph), T403 TS workflow worker, T404 Triggers, T405 Safe outputs, T609 Desktop
 - **Wave 15:** T133b TUI: transcript layout, T148 Command output whole in the kernel, T306b Wait gates: choice, T406 Templates
 - **Wave 16:** T133e TUI: usage and sidebar, T133f TUI: commands, T133h TUI: scrolling, T133i TUI: full width, T133j TUI: expand one item, T149 Bindings: where the model points
@@ -156,6 +156,8 @@ flowchart LR
     T212c["T212c `run/*` protocol"]
     T213["T213 Agents"]
     T214["T214 Goals"]
+    T214b["T214b Goals: progress plan and commits"]
+    T214c["T214c Goals: protected paths in the sandbox"]
     T215["T215 Runs panel (timeline)"]
     T216a["T216a Harbor baseline"]
     T216["T216 Benchmark env provider"]
@@ -412,6 +414,9 @@ flowchart LR
   T205a --> T214
   T212b --> T214
   T213 --> T214
+  T214 --> T214b
+  T214 --> T214c
+  T113 --> T214c
   T130 --> T215
   T212c --> T215
   T129a --> T216a
@@ -614,7 +619,9 @@ flowchart LR
 | T212b | Run host | T212a | §8.1, §5, §15 | done | `Fx.Runs.Host`: run actors on the event store with snapshots, durable steps that resume by replay (`IRuns`: a step's recorded output answers a program run again; in-doubt steps after a crash), child runs created and reported to their parent, the wall-clock timer, cancellation, recovery; replaying a run from its journal. |
 | T212c | `run/*` protocol | T212b, T123, T129b | §17, §19.3 | done | `run/get`, `run/list`, `run/subscribe` (replay then live), `run/pause`, `run/resume`, `run/cancel`, `run/extendBudget` (a `budget.raise` grant); generated TypeScript; `answer`, `attach`, `fork`, `relaunch` with their owners (T306, T213, later). |
 | T213 | Agents | T109, T113, T115, T127, T201b | §7 | done | `Agent` values; Markdown + TS authoring; typed handoffs; capability attenuation (types + sandbox); child sessions; built-ins (implementer, reviewer, qa, planner, explorer); Claude Code/OpenCode import; handles inside data (from T201b: an inline value with the paths of the references it holds, so look-alike data never becomes one). |
-| T214 | Goals | T205a, T212b, T213 | §8.2 | done | Goal machine: verify checks (command/hidden/evaluator), protected paths, stop rules, FreshHandoff default, progress plan + checkpoints, `/goal`, `fx goal`, `goal/start`; extension checks (`goal-check`, `Check.Ext`); docs/modules/goals.md (`fx.goal.mark` and ledger decisions for blocked goals later). |
+| T214 | Goals | T205a, T212b, T213 | §8.2 | done | Goal runs (kind `goal`): verify checks (command, hidden, evaluator, extension `goal-check`), protected paths put back after each iteration, stop rules, FreshHandoff default, a progress log in each handoff and a snapshot checkpoint per iteration; `goal/start`, `fx goal`, `/goal`; docs/modules/goals.md. Left: T214b, T214c, T306b (blocked goals as decisions). |
+| T214b | Goals: progress plan and commits | T214 | §8.2 | todo | `fx.goal.mark`: a structured plan whose items stick only when the goal's checks pass, shown in each handoff; an optional checkpoint commit per iteration in the user's repository (a branch the goal owns, never the user's current one). |
+| T214c | Goals: protected paths in the sandbox | T214, T113 | §8.2, §9.1 | todo | Where a sandbox confines the workers, protected paths are mounted read-only for them (bubblewrap, Seatbelt), not only put back after each iteration; tamper metrics (attempts recorded per goal). |
 | T215 | Runs panel (timeline) | T130, T212c | §19.3 | todo | `RunView` projection shared via Fable; TUI timeline layout with run/step controls. |
 | T216a | Harbor baseline | T129a | §15 | in-progress | fx as a Harbor agent (`evals/harbor`: the published binary uploaded into each task's container, `fx run -p` headless with yolo approvals, the data directory kept with the trial, tokens and cost from the event store); fixed stratified subsets; a 20-task pilot with measured cost per task, then a first baseline of the current defaults on Claude Opus 5.5 (TB2 in full, SWE-bench Verified on the 50-task dev subset or in full), next to other harnesses' published numbers for the same model. Plan: `docs/plans/t216a-harbor-baseline.md`. |
 | T216 | Benchmark env provider | T010, T112 | §15 | todo | Docker-based benchmark-task environment provider for SWE-bench / Terminal-Bench containers. |
@@ -633,7 +640,7 @@ flowchart LR
 | T304 | Workflow IR + executor | T212b, T213, T214 | §8.3 | todo | Workflow IR, load-time validation (typed edges), executor with replay resume, per-node environments; goal nodes as child runs of kind `goal` (T214); extension node kinds (`workflow-node`) and workflow formats (`workflow-format`), tested with a TypeScript extension. |
 | T305 | Markdown workflows | T304 | §8.4 | todo | `.fx/workflows/*.md` front-end compiling to the IR; exposed as `/commands`. |
 | T306a | Wait gates: approval and timer | T123, T304 | §8.3, §13 | todo | Durable `Approval` (a grant request) and `Timer` waits that survive restarts; `run/answer` for approvals. |
-| T306b | Wait gates: choice | T301, T306a | §8.3, §12 | todo | Durable `Choice` waits answered by a ledger decision, delivered exactly once to the run step. |
+| T306b | Wait gates: choice | T301, T306a | §8.3, §12 | todo | Durable `Choice` waits answered by a ledger decision, delivered exactly once to the run step; a blocked goal's questions (T214: kept on the run until then) become ledger decisions answered with `run/answer`, and the resumed goal's worker is told the answer. |
 | T307 | Runs panel (graph) | T215, T304 | §19.3 | todo | Graph layout for runs; `Tab` toggles timeline/graph. |
 
 ### Phase 4 — Judgments & automation
