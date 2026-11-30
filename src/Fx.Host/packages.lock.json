@@ -120,6 +120,20 @@
           "Fx.Sdk": "[0.0.0, )"
         }
       },
+      "fx.ext.copylane": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Fx.Sdk": "[0.0.0, )"
+        }
+      },
+      "fx.ext.copyworktree": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Fx.Sdk": "[0.0.0, )"
+        }
+      },
       "fx.ext.egressexclusions": {
         "type": "Project",
         "dependencies": {

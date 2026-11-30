@@ -66,6 +66,13 @@ module Builtins =
             Package.Native Fx.Ext.SandboxBubblewrap.Bubblewrap.extension
             Package.Native Fx.Ext.SandboxSeatbelt.Seatbelt.extension
             Package.Native Fx.Ext.SandboxNone.SandboxNone.extension
+            // Workspace copies for isolated workflow nodes (T304d, T304g).
+            Package.Native(
+                Fx.Ext.CopyWorktree.CopyWorktree.extensionAt (
+                    IO.Path.Combine(IO.Path.GetDirectoryName(extensions.TrimEnd('/', '\\')) |> nonNull, "worktrees")
+                )
+            )
+            Package.Native Fx.Ext.CopyLane.CopyLane.extension
             Package.Native Fx.Ext.IdentityLocalOsUser.LocalOsUser.extension
             Package.Native Fx.Ext.StoreKeyring.StoreKeyring.extension
             Package.Native Fx.Ext.StoreFile.StoreFile.extension

@@ -1188,23 +1188,13 @@ module Host =
             // Workspace-copy providers by name: the built-in `worktree`, and extensions' (`<id>` or
             // `<extension>/<id>`).
             let copyProviders: string -> CopyProvider option =
-                let builtIn =
-                    WorkspaceCopy.worktree workspaceHandle (IO.Path.Combine(paths.Data, "worktrees"))
-
                 let contributed =
                     ExtensionHost.contributions WorkspaceCopies.contributionType extensions
 
-                let lane = WorkspaceCopy.lane workspaceHandle
-
                 fun name ->
-                    if name = "worktree" then
-                        Some builtIn
-                    elif name = "lane" then
-                        Some lane
-                    else
-                        contributed
-                        |> List.tryFind (fun c -> c.Id = name || c.Extension + "/" + c.Id = name)
-                        |> Option.map WorkspaceCopy.ofContribution
+                    contributed
+                    |> List.tryFind (fun c -> c.Id = name || c.Extension + "/" + c.Id = name)
+                    |> Option.map (WorkspaceCopy.ofContribution workspaceHandle)
 
             let! runs =
                 Eff.provide

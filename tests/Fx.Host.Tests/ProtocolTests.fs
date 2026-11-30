@@ -221,7 +221,17 @@ let private workflowReplays (h: Host) (run: string) =
             Agents = h.Agents.Catalog
             Open = fun _ -> Eff.ret (Error "replay runs no work")
             // Replay answers every step from the log: the providers' work never runs.
-            Copies = fun _ -> Some(WorkspaceCopy.worktree (Eff.ret (Error "replay runs no work")) "")
+            Copies =
+                fun _ ->
+                    let none _ = Eff.ret (Error "replay runs no work")
+
+                    Some
+                        {
+                            Prepare = none
+                            Collect = none
+                            Merge = none
+                            Discard = fun _ _ -> Eff.ret (Error "replay runs no work")
+                        }
             CreateEnvironment = fun _ _ _ -> Eff.ret (Error "replay runs no work")
             DestroyEnvironment = fun _ -> Eff.ret ()
         }
@@ -2702,22 +2712,24 @@ let tests =
 
                                     copies[source.Key] <- dest
 
-                                    Eff.ret
-                                        {
-                                            Directory = Some dest
-                                            Environment = None
-                                            State =
-                                                Json.Object
-                                                    [
-                                                        "dest", Json.String dest
-                                                        "was",
-                                                        Json.Object(
-                                                            files source.Workspace
-                                                            |> Map.toList
-                                                            |> List.map (fun (k, v) -> k, Json.String v)
-                                                        )
-                                                    ]
-                                        })
+                                    Eff.ret (
+                                        Ok
+                                            {
+                                                Directory = Some dest
+                                                Environment = None
+                                                State =
+                                                    Json.Object
+                                                        [
+                                                            "dest", Json.String dest
+                                                            "was",
+                                                            Json.Object(
+                                                                files source.Workspace
+                                                                |> Map.toList
+                                                                |> List.map (fun (k, v) -> k, Json.String v)
+                                                            )
+                                                        ]
+                                            }
+                                    ))
                         Collect =
                             fun held ->
                                 Eff.delay (fun () ->
@@ -2737,12 +2749,14 @@ let tests =
                                                <> Some(Json.String v))
                                         |> List.map fst
 
-                                    Eff.ret
-                                        {
-                                            Changes = Json.Array(changed |> List.map Json.String)
-                                            Files = changed
-                                            Summary = $"{changed.Length} files"
-                                        })
+                                    Eff.ret (
+                                        Ok
+                                            {
+                                                Changes = Json.Array(changed |> List.map Json.String)
+                                                Files = changed
+                                                Summary = $"{changed.Length} files"
+                                            }
+                                    ))
                         Merge =
                             fun merge ->
                                 Eff.delay (fun () ->
@@ -2761,14 +2775,14 @@ let tests =
                                             | _ -> ()
                                     | _ -> ()
 
-                                    Eff.ret CopyMerged.Applied)
+                                    Eff.ret (Ok CopyMerged.Applied))
                         Discard =
                             fun held kept ->
                                 Eff.delay (fun () ->
                                     if not kept then
                                         IO.Directory.Delete(text "dest" held.State, true)
 
-                                    Eff.ret ())
+                                    Eff.ret (Ok()))
                     }
 
                 let extension: Extension =
@@ -2953,6 +2967,12 @@ let tests =
                         "no commits on the branch"
 
                     Expect.isEmpty (lanes p.Workspace) "the lanes are removed"
+
+                    let report = h.Extensions.Report |> List.map string
+
+                    for id in [ "fx.copy.lane"; "fx.copy.worktree" ] do
+                        Expect.exists report (fun line -> line.Contains id) $"{id} is a bundled extension"
+
                     workflowReplays h (state.Id)
                     c.Close()
                 finally

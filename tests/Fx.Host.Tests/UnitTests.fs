@@ -254,6 +254,8 @@ let tests =
                                 "sandbox.bubblewrap"
                                 "sandbox.seatbelt"
                                 "sandbox.none"
+                                "copy.worktree"
+                                "copy.lane"
                              ]
                              |> List.map Product.extensionId
                              |> List.sort)
