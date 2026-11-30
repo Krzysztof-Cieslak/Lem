@@ -338,6 +338,11 @@ type Kernel(stray: string -> unit) =
                 Type = "blob"
                 Preview = Value.preview preview value
             }
+        | Value.Data(json, _) ->
+            {
+                Type = Json.kind json
+                Preview = Value.preview preview value
+            }
         | Value.Handle(_, typeRef, p) ->
             {
                 Type = typeRef.Name

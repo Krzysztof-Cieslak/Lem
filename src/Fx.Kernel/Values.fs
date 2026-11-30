@@ -87,12 +87,28 @@ type Value =
     | Blob of blob: BlobRef * preview: Preview
     /// A live object that stays on the host (spec §6.6); kernels hold it opaquely and pass it back.
     | Handle of handle: HandleId * typeRef: TypeRef * preview: Preview
+    /// Small data that holds references (T213, handles inside data): the JSON has `null` where each
+    /// reference is, and the references come with their paths, so data that only looks like a reference
+    /// never becomes one. Never without references (that is `Inline`).
+    | Data of data: Json * refs: Nested list
 
     override this.ToString() =
         match this with
         | Inline json -> "inline " + Json.serialize json
         | Blob(blob, preview) -> $"blob {blob}: {preview.Text}"
         | Handle(handle, typeRef, preview) -> $"handle {handle} ({typeRef}): {preview.Text}"
+        | Data(json, refs) -> $"data {Json.serialize json} with {refs.Length} references"
+
+/// A reference inside data, at its path.
+and Nested =
+    {
+        Path: PathSegment list
+        /// A blob or a handle.
+        Value: Value
+    }
+
+    override this.ToString() =
+        JsonPath.render this.Path + ": " + string this.Value
 
 /// Where a kernel keeps a value it can preview or encode.
 [<RequireQualifiedAccess>]
@@ -118,10 +134,28 @@ type ValueInfo =
     override this.ToString() = $"{this.Type}: {this.Preview.Text}"
 
 module Value =
+    /// The JSON of data with the previews of its references in their places (for previews).
+    let rec private withPreviews (limits: Limits) (json: Json) (refs: Nested list) : Json =
+        let rec put (json: Json) (path: PathSegment list) (shown: Json) =
+            match path, json with
+            | [], _ -> shown
+            | PathSegment.Key key :: rest, Json.Object members ->
+                Json.Object(
+                    members
+                    |> List.map (fun (k, v) -> if k = key then k, put v rest shown else k, v)
+                )
+            | PathSegment.Index index :: rest, Json.Array items ->
+                Json.Array(items |> List.mapi (fun i v -> if i = index then put v rest shown else v))
+            | _ -> json
+
+        refs
+        |> List.fold (fun json nested -> put json nested.Path (Json.String((preview limits nested.Value).Text))) json
+
     /// The preview of a value: inline JSON is rendered within the limits; references carry theirs.
-    let preview (limits: Limits) (value: Value) : Preview =
+    and preview (limits: Limits) (value: Value) : Preview =
         match value with
         | Value.Inline json -> Preview.ofJson limits json
+        | Value.Data(json, refs) -> Preview.ofJson limits (withPreviews limits json refs)
         | Value.Blob(_, preview) -> Preview.clamp limits preview
         | Value.Handle(_, typeRef, preview) ->
             Preview.clamp
@@ -153,6 +187,14 @@ module Value =
                 [
                     Issue.create $"expected {Schema.typeName codec.Schema}, got a handle to {typeRef.Name}"
                 ]
+        | Value.Data(_, refs) ->
+            Error(
+                refs
+                |> List.map (fun nested ->
+                    Issue.at
+                        nested.Path
+                        $"expected data for {Schema.typeName codec.Schema}, got a reference ({(preview Limits.defaults nested.Value).Text})")
+            )
 
 /// Codecs of values and references.
 [<RequireQualifiedAccess>]
@@ -178,42 +220,63 @@ module ValueCodecs =
 
     /// `{"kind": "inline", "value": …}`, `{"kind": "blob", "blob": {…}, "preview": {…}}`,
     /// `{"kind": "handle", "handle": "h-…", "type": "RunView", "preview": {…}}`.
+    let private segment: Codec<PathSegment> = Fx.Contracts.Codecs.pathSegment
+
+    /// `{"kind": "inline", "value": …}` (with `"refs": [{"path": […], "value": {…}}]` when the data holds
+    /// references: `null` in the JSON where each is), `{"kind": "blob", "blob": {…}, "preview": {…}}`,
+    /// `{"kind": "handle", "handle": "h-…", "type": "RunView", "preview": {…}}`.
     let value: Codec<Value> =
-        Codec.union "kind" {
-            let! inlined =
-                Codec.case1
-                    "inline"
-                    Value.Inline
-                    (Field.required "value" (Codec.json |> Codec.describe "The value itself, as JSON."))
+        Codec.recursive "Value" (fun self ->
+            let nested: Codec<Nested> =
+                Codec.record {
+                    let! path =
+                        Codec.field "path" (fun (n: Nested) -> n.Path) (Codec.list segment |> Codec.minItems 1)
 
-            and! blob =
-                Codec.case2
-                    "blob"
-                    (fun blob preview -> Value.Blob(blob, preview))
-                    (Field.required "blob" Codecs.blobRef)
-                    (Field.required "preview" Fx.Contracts.Codecs.preview)
+                    and! value = Codec.field "value" (fun n -> n.Value) self
+                    return { Path = path; Value = value }
+                }
+                |> Codec.describe "A reference inside data, at its path (the data has null there)."
+                |> Codec.named "NestedRef"
 
-            and! handle =
-                Codec.case3
-                    "handle"
-                    (fun handle typeRef preview -> Value.Handle(handle, typeRef, preview))
-                    (Field.required "handle" handleId)
-                    (Field.required "type" typeRef)
-                    (Field.required "preview" Fx.Contracts.Codecs.preview)
+            Codec.union "kind" {
+                let! inlined =
+                    Codec.case2
+                        "inline"
+                        (fun json refs ->
+                            match refs with
+                            | Some(refs: Nested list) when not refs.IsEmpty -> Value.Data(json, refs)
+                            | _ -> Value.Inline json)
+                        (Field.required "value" (Codec.json |> Codec.describe "The value itself, as JSON."))
+                        (Field.optional "refs" (Codec.list nested))
 
-            return
-                fun value ->
-                    match value with
-                    | Value.Inline json -> inlined json
-                    | Value.Blob(b, preview) -> blob b preview
-                    | Value.Handle(h, typeRef, preview) -> handle h typeRef preview
-        }
-        |> Codec.describeCase "inline" "Small: copied."
-        |> Codec.describeCase "blob" "Large: content-addressed in the environment, read lazily."
-        |> Codec.describeCase "handle" "A live object that stays on the host; pass it back as it is."
-        |> Codec.withPreview Value.preview
-        |> Codec.describe "A value crossing a process boundary: copied when small, referenced otherwise."
-        |> Codec.named "Value"
+                and! blob =
+                    Codec.case2
+                        "blob"
+                        (fun blob preview -> Value.Blob(blob, preview))
+                        (Field.required "blob" Codecs.blobRef)
+                        (Field.required "preview" Fx.Contracts.Codecs.preview)
+
+                and! handle =
+                    Codec.case3
+                        "handle"
+                        (fun handle typeRef preview -> Value.Handle(handle, typeRef, preview))
+                        (Field.required "handle" handleId)
+                        (Field.required "type" typeRef)
+                        (Field.required "preview" Fx.Contracts.Codecs.preview)
+
+                return
+                    fun value ->
+                        match value with
+                        | Value.Inline json -> inlined json None
+                        | Value.Data(json, refs) -> inlined json (Some refs)
+                        | Value.Blob(b, preview) -> blob b preview
+                        | Value.Handle(h, typeRef, preview) -> handle h typeRef preview
+            }
+            |> Codec.describeCase "inline" "Small: copied; `refs` are the references inside it, at their paths."
+            |> Codec.describeCase "blob" "Large: content-addressed in the environment, read lazily."
+            |> Codec.describeCase "handle" "A live object that stays on the host; pass it back as it is."
+            |> Codec.withPreview Value.preview
+            |> Codec.describe "A value crossing a process boundary: copied when small, referenced otherwise.")
 
     let valueRef: Codec<ValueRef> =
         Codec.union "kind" {
