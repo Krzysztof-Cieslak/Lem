@@ -110,11 +110,7 @@ module HostGoals =
                             eff {
                                 match! diff first taken with
                                 | Ok changes ->
-                                    match
-                                        changes
-                                        |> List.map _.Path
-                                        |> List.filter (Goal.protects protect)
-                                    with
+                                    match changes |> List.map _.Path |> List.filter (Goal.protects protect) with
                                     | [] -> return [], taken
                                     | paths ->
                                         match! Eff.ofTask (fun () -> snapshots.Restore first (Some paths) token) with
@@ -163,7 +159,8 @@ module HostGoals =
                 }
 
             match! services.Workspace with
-            | Error reason -> return Ok(GoalCodecs.checkResult.Encode(failed ("the workspace is not available: " + reason)))
+            | Error reason ->
+                return Ok(GoalCodecs.checkResult.Encode(failed ("the workspace is not available: " + reason)))
             | Ok handle ->
                 let! token = Eff.cancellation
 
@@ -245,32 +242,37 @@ module HostGoals =
 
             match check with
             | Check.Command(name, run, expect) ->
-                let! recorded = context.Step (step id "check" name) (fun _ -> command services name run expect false)
+                let! recorded =
+                    context.Step (step id "check" name) (fun _ -> command services name run expect false)
 
                 return
                     match recorded with
                     | Ok json -> decode GoalCodecs.checkResult "check" json
                     | Error reason -> result false reason
             | Check.Hidden(name, run, expect) ->
-                let! recorded = context.Step (step id "check" name) (fun _ -> command services name run expect true)
+                let! recorded =
+                    context.Step (step id "check" name) (fun _ -> command services name run expect true)
 
                 return
                     match recorded with
                     | Ok json -> decode GoalCodecs.checkResult "check" json
-                    | Error reason -> { result false reason with Hidden = true }
+                    | Error reason ->
+                        { result false reason with
+                            Hidden = true
+                        }
             | Check.Ext(name, ext, settings) ->
                 let! recorded =
-                    context.Step
-                        (step id "check" name)
-                        (fun _ ->
-                            eff {
-                                match services.ExtCheck ext with
-                                | None -> return Ok(GoalCodecs.checkResult.Encode(result false $"no check {ext} is installed"))
-                                | Some run ->
-                                    match! run settings with
-                                    | Ok(passed, summary) -> return Ok(GoalCodecs.checkResult.Encode(result passed summary))
-                                    | Error reason -> return Ok(GoalCodecs.checkResult.Encode(result false reason))
-                            })
+                    context.Step (step id "check" name) (fun _ ->
+                        eff {
+                            match services.ExtCheck ext with
+                            | None ->
+                                return Ok(GoalCodecs.checkResult.Encode(result false $"no check {ext} is installed"))
+                            | Some run ->
+                                match! run settings with
+                                | Ok(passed, summary) ->
+                                    return Ok(GoalCodecs.checkResult.Encode(result passed summary))
+                                | Error reason -> return Ok(GoalCodecs.checkResult.Encode(result false reason))
+                        })
 
                 return
                     match recorded with
@@ -280,31 +282,31 @@ module HostGoals =
                 // What the goal changed so far, for the evaluator to read (its own step, so the evaluator's
                 // input is the same when the goal resumes).
                 let! diff =
-                    context.Step
-                        (step (id + "/diff") "diff" name)
-                        (fun _ ->
-                            eff {
-                                match refOf start, refOf now with
-                                | Some first, Some last ->
-                                    match! services.Workspace with
-                                    | Error reason -> return Ok(Json.String("(the change is not available: " + reason + ")"))
-                                    | Ok handle ->
-                                        let! token = Eff.cancellation
+                    context.Step (step (id + "/diff") "diff" name) (fun _ ->
+                        eff {
+                            match refOf start, refOf now with
+                            | Some first, Some last ->
+                                match! services.Workspace with
+                                | Error reason ->
+                                    return Ok(Json.String("(the change is not available: " + reason + ")"))
+                                | Ok handle ->
+                                    let! token = Eff.cancellation
 
-                                        match!
-                                            Eff.ofTask (fun () -> handle.Client.Snapshots.Patch first last None token)
-                                        with
-                                        | Ok patch ->
-                                            let patch =
-                                                if patch.Length > DiffChars then
-                                                    patch.Substring(0, DiffChars) + "\n… (cut)"
-                                                else
-                                                    patch
+                                    match!
+                                        Eff.ofTask (fun () -> handle.Client.Snapshots.Patch first last None token)
+                                    with
+                                    | Ok patch ->
+                                        let patch =
+                                            if patch.Length > DiffChars then
+                                                patch.Substring(0, DiffChars) + "\n… (cut)"
+                                            else
+                                                patch
 
-                                            return Ok(Json.String(if patch = "" then "(no changes)" else patch))
-                                        | Error e -> return Ok(Json.String("(the change is not available: " + string e + ")"))
-                                | _ -> return Ok(Json.String "(the change is not available: no snapshots)")
-                            })
+                                        return Ok(Json.String(if patch = "" then "(no changes)" else patch))
+                                    | Error e ->
+                                        return Ok(Json.String("(the change is not available: " + string e + ")"))
+                            | _ -> return Ok(Json.String "(the change is not available: no snapshots)")
+                        })
 
                 let diff =
                     match diff with
@@ -371,9 +373,8 @@ module HostGoals =
                         let run = context.Run.Id
 
                         let! started =
-                            context.Step
-                                (step "start" "checkpoint" "the workspace when the goal began")
-                                (fun _ -> checkpoint services spec $"goal {run} start" None None)
+                            context.Step (step "start" "checkpoint" "the workspace when the goal began") (fun _ ->
+                                checkpoint services spec $"goal {run} start" None None)
 
                         let start =
                             match started with
@@ -394,8 +395,7 @@ module HostGoals =
                                 | GoalContext.FreshHandoff -> child
                                 | GoalContext.Continue -> $"agent-{run}-session"
 
-                            let task =
-                                Json.Object [ "task", Json.String(Goal.handoff spec done') ]
+                            let task = Json.Object [ "task", Json.String(Goal.handoff spec done') ]
 
                             let! work =
                                 match invocation services.Agents run spec.Agent session task with
@@ -422,7 +422,12 @@ module HostGoals =
                                 context.Step
                                     (step $"{n}/checkpoint" "checkpoint" $"the workspace after iteration {n}")
                                     (fun _ ->
-                                        checkpoint services spec $"goal {run} iteration {n}" (Some start) (Some previous))
+                                        checkpoint
+                                            services
+                                            spec
+                                            $"goal {run} iteration {n}"
+                                            (Some start)
+                                            (Some previous))
 
                             let now =
                                 match saved with
@@ -445,45 +450,36 @@ module HostGoals =
 
                             iterations.Add iteration
 
-                            // The verdict is a step too: a goal resumed after it was stuck or blocked goes on
-                            // with another iteration instead of deciding the same again.
+                            // The verdict is a step too. A goal that was stuck or blocked after this iteration
+                            // and is driven again was resumed (a stuck or blocked run is driven only then): it
+                            // goes on with another iteration instead of deciding the same again.
+                            let verdictStep = $"{n}/verdict"
+
+                            let decidedBefore =
+                                context.Run.Steps
+                                |> List.exists (fun s -> s.Id = verdictStep && (RunProgram.recorded s).IsSome)
+
                             let verdict = Goal.decide spec (List.ofSeq iterations)
 
-                            let! decided =
-                                context.Step
-                                    (step $"{n}/verdict" "verdict" (string verdict))
-                                    (fun _ -> Eff.ret (Ok(Json.String(string verdict))))
-
-                            let resumed =
-                                match decided with
-                                | Ok(Json.String recorded) -> recorded <> string verdict || context.Run.Status = RunStatus.Active && n < iterations.Count
-                                | _ -> false
-
-                            ignore resumed
+                            let! _ =
+                                context.Step (step verdictStep "verdict" (string verdict)) (fun _ ->
+                                    Eff.ret (Ok(Json.String(string verdict))))
 
                             match verdict with
                             | Verdict.Next -> ()
                             | Verdict.Complete evidence ->
                                 let output =
-                                    Json.Object
-                                        [
-                                            "iterations", Json.int n
-                                            "checkpoint", Json.String now.Commit
-                                        ]
+                                    Json.Object [ "checkpoint", Json.String now.Commit; "iterations", Json.int n ]
 
                                 ended <- Some(ProgramEnd.Complete(output, evidence))
+                            | Verdict.Stuck _
+                            | Verdict.Blocked _ when decidedBefore -> ()
                             | Verdict.Stuck signal ->
-                                // Recorded once per iteration (keyed by it): a goal resumed after it goes
-                                // on with the next iteration.
-                                let! outcome = context.Send $"stuck/{n}" (Command.Stick signal)
-
-                                match outcome with
+                                match! context.Send $"stuck/{n}" (Command.Stick signal) with
                                 | Accepted _ -> ended <- Some ProgramEnd.Suspend
                                 | _ -> ()
                             | Verdict.Blocked questions ->
-                                let! outcome = context.Send $"blocked/{n}" (Command.Block questions)
-
-                                match outcome with
+                                match! context.Send $"blocked/{n}" (Command.Block questions) with
                                 | Accepted _ -> ended <- Some ProgramEnd.Suspend
                                 | _ -> ()
 
@@ -492,7 +488,7 @@ module HostGoals =
 
     /// Starts a goal: checks its definition and creates its run (a root run of kind `goal`).
     let start
-        (services: GoalServices)
+        (create: Attribution -> RunSpec -> Eff<HostEnv, Outcome>)
         (by: Attribution)
         (id: string)
         (spec: GoalSpec)
@@ -504,7 +500,10 @@ module HostGoals =
                 let title =
                     let line = spec.Objective.Split('\n').[0].Trim()
 
-                    if line.Length > 80 then line.Substring(0, 79) + "…" else line
+                    if line.Length > 80 then
+                        line.Substring(0, 79) + "…"
+                    else
+                        line
 
                 let run: RunSpec =
                     {
@@ -518,7 +517,7 @@ module HostGoals =
                         MaxDepth = RunDefaults.MaxDepth
                     }
 
-                match! services.CreateRoot by run with
+                match! create by run with
                 | Accepted _ -> return Ok id
                 | Rejected rejection -> return Error(string rejection)
                 | Stopped -> return Error "the run host stopped"

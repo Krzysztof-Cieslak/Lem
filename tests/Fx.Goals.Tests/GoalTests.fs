@@ -41,7 +41,8 @@ let private iteration (n: int) (changed: string list) (checks: CheckResult list)
         Checks = checks
     }
 
-let private failing n = iteration n [ "a.fs" ] [ result "tests" false 1 ]
+let private failing n =
+    iteration n [ "a.fs" ] [ result "tests" false 1 ]
 
 [<Tests>]
 let tests =
@@ -127,7 +128,8 @@ let tests =
 
                 Expect.equal (Goal.decide basic differently) Verdict.Next "failing differently is progress"
 
-                let still n = iteration n [] [ result "tests" false n ]
+                let still n =
+                    iteration n [] [ result "tests" false n ]
 
                 match Goal.decide basic [ failing 1; still 2; still 3 ] with
                 | Verdict.Stuck signal -> Expect.stringContains signal "changed no file" "empty"
@@ -176,14 +178,20 @@ let tests =
                         Hidden = true
                     }
 
-                let later = Goal.handoff g [ iteration 1 [ "a.fs" ] [ result "tests" false 1; hiddenFail ] ]
+                let later =
+                    Goal.handoff g [ iteration 1 [ "a.fs" ] [ result "tests" false 1; hiddenFail ] ]
+
                 Expect.stringContains later "Iteration 1: the worker said: did 1; 1 file changed." "progress"
                 Expect.stringContains later "tests exited 1" "the visible output"
                 Expect.stringContains later "secret: failed" "the hidden verdict"
                 Expect.isFalse (later.Contains "the secret output") "not its output"
 
                 let continued =
-                    Goal.handoff { g with Context = GoalContext.Continue } [ failing 1 ]
+                    Goal.handoff
+                        { g with
+                            Context = GoalContext.Continue
+                        }
+                        [ failing 1 ]
 
                 Expect.isFalse (continued.Contains "Objective") "a continued session already knows"
                 Expect.stringContains continued "did not all pass" "the checks"

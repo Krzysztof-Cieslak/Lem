@@ -348,6 +348,121 @@ export type ForkStatus =
   | { kind: "ready" }
   | { kind: "failed"; reason: string };
 
+/** A check that verifies a goal: a command (`run`, passing with exit code `expect`), a hidden command the worker never sees, an evaluator agent with a rubric, or an extension's check. */
+export type GoalCheck =
+  | {
+      kind: "command";
+      /** Non-empty. */
+      name: string;
+      /** Non-empty. */
+      run: string;
+      /**
+       * Integer.
+       *
+       * @default 0
+       */
+      expect?: number;
+    }
+  | {
+      kind: "hidden";
+      /** Non-empty. */
+      name: string;
+      /** Non-empty. */
+      run: string;
+      /**
+       * Integer.
+       *
+       * @default 0
+       */
+      expect?: number;
+    }
+  | {
+      kind: "evaluator";
+      /** Non-empty. */
+      name: string;
+      /**
+       * Non-empty.
+       *
+       * @default "reviewer"
+       */
+      agent?: string;
+      /** Non-empty. */
+      rubric: string;
+    }
+  | {
+      kind: "check";
+      /** Non-empty. */
+      name: string;
+      /** Non-empty. */
+      check: string;
+      /** @default null */
+      settings?: unknown;
+    };
+
+/** What each iteration's worker starts from: a fresh session told the progress, or the same session. */
+export type GoalContext = "freshHandoff" | "continue";
+
+/** A goal: the objective, the checks that verify it, what the worker must not change, and its budgets and stop rules. */
+export interface GoalSpec {
+  /** Non-empty. */
+  objective: string;
+  verify: GoalCheck[];
+  /**
+   * Items: Non-empty.
+   *
+   * @default []
+   */
+  protect?: string[];
+  /**
+   * Items: Non-empty.
+   *
+   * @default []
+   */
+  notes?: string[];
+  /**
+   * Non-empty.
+   *
+   * @default "implementer"
+   */
+  agent?: string;
+  /** @default "freshHandoff" */
+  context?: GoalContext;
+  /** @default {"maxIterations":10,"minIterations":1,"sameFailures":3,"emptyDiffs":2} */
+  stop?: GoalStopRules;
+  /** @default {} */
+  budget?: Budget;
+  /** @default {} */
+  iteration?: Budget;
+}
+
+/** When a goal stops without completing. */
+export interface GoalStopRules {
+  /**
+   * Integer, at least 1.
+   *
+   * @default 10
+   */
+  maxIterations?: number;
+  /**
+   * Integer, at least 1.
+   *
+   * @default 1
+   */
+  minIterations?: number;
+  /**
+   * Integer, at least 1.
+   *
+   * @default 3
+   */
+  sameFailures?: number;
+  /**
+   * Integer, at least 1.
+   *
+   * @default 2
+   */
+  emptyDiffs?: number;
+}
+
 /** Lines an edit replaced: removed lines of the old version, from line, became added lines. */
 export interface Hunk {
   /** Integer. */
@@ -1319,6 +1434,12 @@ export interface Spend {
    * @default 0
    */
   steps?: number;
+}
+
+export interface StartGoal {
+  /** Non-empty. */
+  key: string;
+  goal: GoalSpec;
 }
 
 /** A background job an action started: its id, name and command. */

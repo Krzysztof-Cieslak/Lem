@@ -101,7 +101,7 @@ module Headless =
         (host: Host)
         (by: Attribution)
         (io: RunIo)
-        (session: string option ref)
+        (owns: string -> bool)
         (cancellation: CancellationToken)
         : Task =
         let env = Host.within host cancellation
@@ -111,7 +111,7 @@ module Headless =
         let ours (request: GrantRequest) =
             match request.Context.Session with
             | None -> true
-            | Some asking -> session.Value = Some asking
+            | Some asking -> owns asking
 
         let put (request: GrantRequest) : Eff<HostEnv, unit> =
             eff {
@@ -332,7 +332,9 @@ module Headless =
                 use watching = CancellationTokenSource.CreateLinkedTokenSource cancellation
                 // The run's session, once known: its turns' requests are the run's to answer.
                 let running = ref request.Session
-                let answers = answering host by io running watching.Token
+
+                let answers =
+                    answering host by io (fun asking -> running.Value = Some asking) watching.Token
 
                 try
                     let! session =
@@ -473,3 +475,128 @@ module Headless =
         | TurnEnd.Interrupted -> 130
         | TurnEnd.Failed _
         | TurnEnd.Abandoned _ -> 1
+
+    /// How a headless goal ended: its run and the run's status (ended, stuck, blocked or budget-limited).
+    type GoalOutcome =
+        {
+            Run: string
+            Status: Fx.Runs.RunStatus
+        }
+
+    /// The exit code of a goal: 0 complete, 3 stuck, blocked or out of budget (a person decides), 130
+    /// interrupted, 1 otherwise.
+    let goalExitCode (outcome: GoalOutcome) : int =
+        match outcome.Status with
+        | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete _) -> 0
+        | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Cancelled _) -> 130
+        | Fx.Runs.RunStatus.Ended _ -> 1
+        | _ -> 3
+
+    let private settled (status: Fx.Runs.RunStatus) =
+        match status with
+        | Fx.Runs.RunStatus.Ended _
+        | Fx.Runs.RunStatus.Stuck _
+        | Fx.Runs.RunStatus.Blocked _
+        | Fx.Runs.RunStatus.BudgetLimited _ -> true
+        | _ -> false
+
+    /// Starts a goal (`fx goal`), or resumes it when `resume` names its run, and follows it until it
+    /// completes, fails, or stops for a person (stuck, blocked, out of budget): each step's end is a line
+    /// of activity, and the grant requests of its workers' sessions are put to the person.
+    let goal
+        (host: Host)
+        (spec: Fx.Goals.GoalSpec option)
+        (resume: string option)
+        (io: RunIo)
+        (cancellation: CancellationToken)
+        : Task<Result<GoalOutcome, string>> =
+        task {
+            match! HostSessions.signInLocal host Client cancellation with
+            | Error e -> return Error e
+            | Ok signedIn ->
+                let by = ClientSession.attribution signedIn
+                let env = Host.within host cancellation
+
+                let! started =
+                    match resume, spec with
+                    | Some run, _ ->
+                        task {
+                            let key = IdempotencyKey($"goal/{run}/resume/{host.Options.Ids.NewId()}")
+
+                            match!
+                                Eff.run env (Fx.Runs.Host.RunHost.send host.Runs run key by Fx.Runs.Command.Resume)
+                            with
+                            | Accepted _ -> return Ok run
+                            | Rejected rejection -> return Error(string rejection)
+                            | Stopped -> return Error "the run host stopped"
+                        }
+                    | None, Some spec ->
+                        task {
+                            match! Eff.run env (modelReady host) with
+                            | Error e -> return Error e
+                            | Ok() ->
+                                let id = "goal-" + string (host.Options.Ids.NewId())
+                                let key = IdempotencyKey("goal/" + id)
+                                return! Eff.run env (HostGoals.start (HostRuns.create host key) by id spec)
+                        }
+                    | None, None -> Task.FromResult(Error "nothing to start or resume")
+
+                match started with
+                | Error e -> return Error e
+                | Ok run ->
+                    io.Show $"goal {run}"
+                    use watching = CancellationTokenSource.CreateLinkedTokenSource cancellation
+                    // The goal's workers and evaluators are agent runs whose sessions are `agent-<goal>-…`.
+                    let prefix = "agent-" + run + "-"
+
+                    let answers =
+                        answering
+                            host
+                            by
+                            io
+                            (fun asking -> asking.StartsWith(prefix, StringComparison.Ordinal))
+                            watching.Token
+
+                    try
+                        let shown = Collections.Generic.HashSet<string>()
+                        let mutable outcome = None
+
+                        while outcome.IsNone do
+                            if io.Interrupt.IsCancellationRequested then
+                                let key = IdempotencyKey($"goal/{run}/cancel")
+
+                                let! _ =
+                                    Eff.run
+                                        env
+                                        (Fx.Runs.Host.RunHost.send
+                                            host.Runs
+                                            run
+                                            key
+                                            by
+                                            (Fx.Runs.Command.Cancel "interrupted"))
+
+                                ()
+
+                            let! snapshot = Eff.run env (Fx.Runs.Host.RunHost.state host.Runs run)
+                            let state: Fx.Runs.RunState = snapshot.State
+
+                            for step: Fx.Runs.Step in state.Steps do
+                                match step.Status with
+                                | Fx.Runs.StepStatus.Ended ended when shown.Add(step.Id + "#" + string step.Attempt) ->
+                                    match step.Kind, ended with
+                                    | "verdict", _ -> ()
+                                    | _, Fx.Runs.StepOutcome.Done _ -> io.Show $"  ✓ {step.Label}"
+                                    | _, Fx.Runs.StepOutcome.Failed reason -> io.Show $"  ✗ {step.Label}: {reason}"
+                                    | _, Fx.Runs.StepOutcome.Skipped reason -> io.Show $"  - {step.Label}: {reason}"
+                                | _ -> ()
+
+                            if settled state.Status then
+                                outcome <- Some { Run = run; Status = state.Status }
+                            else
+                                do! Task.Delay(200, cancellation)
+
+                        return Ok outcome.Value
+                    finally
+                        watching.Cancel()
+                        answers.Wait(TimeSpan.FromSeconds 10.0) |> ignore
+        }

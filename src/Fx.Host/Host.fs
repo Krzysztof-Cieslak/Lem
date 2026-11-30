@@ -1124,7 +1124,43 @@ module Host =
                     (RunHost.create
                         (Fx.Runs.Host.RunLog.typed stores.Log)
                         stores.Snapshots
-                        [ agents.Program ]
+                        [
+                            agents.Program
+                            HostGoals.program
+                                {
+                                    Workspace =
+                                        effResult {
+                                            let! environment = ensureEnvironment
+                                            return! Envs.openEnv environment |> EffResult.mapError string
+                                        }
+                                    Agents = agentCatalog
+                                    CreateRoot = agentServices.CreateRoot
+                                    ExtCheck =
+                                        let checks = ExtensionHost.contributions GoalChecks.contributionType extensions
+
+                                        fun name ->
+                                            checks
+                                            |> List.tryFind (fun c -> c.Id = name || c.Extension + "/" + c.Id = name)
+                                            |> Option.map (fun c settings ->
+                                                eff {
+                                                    let input: GoalCheckInput =
+                                                        {
+                                                            Workspace = options.Workspace
+                                                            Settings = settings
+                                                        }
+
+                                                    match!
+                                                        Eff.catch (
+                                                            Eff.delay (fun () ->
+                                                                ExtensionEnv.within c.Env (c.Value.Run input))
+                                                        )
+                                                    with
+                                                    | Ok output -> return Ok(output.Passed, output.Summary)
+                                                    | Error e ->
+                                                        return Error $"the check {name} failed: {e.GetType().Name}"
+                                                })
+                                }
+                        ]
                         RunSettings.defaults)
 
             runsHolder.Value <- Some runs

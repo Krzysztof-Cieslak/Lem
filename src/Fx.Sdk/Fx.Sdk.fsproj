@@ -23,6 +23,7 @@
     <Compile Include="Remote.fs" />
     <Compile Include="Contribution.fs" />
     <Compile Include="Hooks.fs" />
+    <Compile Include="Goals.fs" />
     <Compile Include="Methods.fs" />
     <Compile Include="Extension.fs" />
     <Compile Include="BasicExtensionEnv.fs" />

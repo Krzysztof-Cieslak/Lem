@@ -26,6 +26,7 @@ module Catalog =
         [
             ContributionType.info VariantSlots.contributionType
             ContributionType.info AgentContributions.contributionType
+            ContributionType.info GoalChecks.contributionType
             ContributionType.info ExtensionRuntimes.contributionType
             ContributionType.info ContributionTypes.contributionType
             ContributionType.info ComponentDefinitions.contributionType

@@ -208,6 +208,15 @@ type RunView =
 
     override this.ToString() = $"{this.State} at {this.Seq}"
 
+/// `goal/start` params: the client's key (starting again with it starts nothing new) and the goal.
+type StartGoal =
+    {
+        Key: string
+        Goal: Fx.Goals.GoalSpec
+    }
+
+    override this.ToString() = $"{this.Goal} [{this.Key}]"
+
 /// `run/pause`, `run/resume`, `run/cancel` params: the client's key, and a reason for people.
 type ControlRun =
     {
@@ -763,6 +772,18 @@ module ClientProtocol =
         }
         |> Codec.named "RunView"
 
+    let startGoal: Codec<StartGoal> =
+        Codec.record {
+            let! key =
+                Codec.field "key" (fun (p: StartGoal) -> p.Key) (Codec.string |> Codec.nonEmpty)
+
+            and! goal =
+                Codec.field "goal" (fun (p: StartGoal) -> p.Goal) Fx.Goals.GoalCodecs.spec
+
+            return { Key = key; Goal = goal }
+        }
+        |> Codec.named "StartGoal"
+
     let controlRun: Codec<ControlRun> =
         Codec.record {
             let! run = Codec.field "run" (fun (p: ControlRun) -> p.Run) runId
@@ -985,6 +1006,11 @@ module ClientProtocol =
         Method.define "run/extendBudget" extendRun budgetRaised
         |> Method.withErrors clientError
 
+    /// Starts a goal (spec §8.2): a root run of kind `goal` whose worker iterates until the goal's
+    /// checks pass, the stop rules make it stuck, or its budget runs out.
+    let goalStart =
+        Method.define "goal/start" startGoal runEntry |> Method.withErrors clientError
+
     // ---- identity/* --------------------------------------------------------------------------------
 
     /// Who this connection is (no token).
@@ -1082,6 +1108,7 @@ module ClientProtocol =
             runEntry.Schema
             runView.Schema
             controlRun.Schema
+            startGoal.Schema
             extendRun.Schema
             budgetRaised.Schema
             subscribeRun.Schema

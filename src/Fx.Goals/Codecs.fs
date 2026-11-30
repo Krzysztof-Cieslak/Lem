@@ -57,7 +57,8 @@ module GoalCodecs =
 
     let context: Codec<GoalContext> =
         Codec.enum [ GoalContext.FreshHandoff, "freshHandoff"; GoalContext.Continue, "continue" ]
-        |> Codec.describe "What each iteration's worker starts from: a fresh session told the progress, or the same session."
+        |> Codec.describe
+            "What each iteration's worker starts from: a fresh session told the progress, or the same session."
         |> Codec.named "GoalContext"
 
     let stop: Codec<StopRules> =
@@ -65,13 +66,25 @@ module GoalCodecs =
 
         Codec.record {
             let! max =
-                Codec.defaultField "maxIterations" (fun (s: StopRules) -> s.MaxIterations) d.MaxIterations (Codec.int |> Codec.atLeast 1)
+                Codec.defaultField
+                    "maxIterations"
+                    (fun (s: StopRules) -> s.MaxIterations)
+                    d.MaxIterations
+                    (Codec.int |> Codec.atLeast 1)
 
             and! min =
-                Codec.defaultField "minIterations" (fun s -> s.MinIterations) d.MinIterations (Codec.int |> Codec.atLeast 1)
+                Codec.defaultField
+                    "minIterations"
+                    (fun s -> s.MinIterations)
+                    d.MinIterations
+                    (Codec.int |> Codec.atLeast 1)
 
             and! same =
-                Codec.defaultField "sameFailures" (fun s -> s.SameFailures) d.SameFailures (Codec.int |> Codec.atLeast 1)
+                Codec.defaultField
+                    "sameFailures"
+                    (fun s -> s.SameFailures)
+                    d.SameFailures
+                    (Codec.int |> Codec.atLeast 1)
 
             and! empty =
                 Codec.defaultField "emptyDiffs" (fun s -> s.EmptyDiffs) d.EmptyDiffs (Codec.int |> Codec.atLeast 1)
@@ -102,10 +115,15 @@ module GoalCodecs =
             and! protect = Codec.defaultField "protect" (fun g -> g.Protect) [] (Codec.list text)
             and! notes = Codec.defaultField "notes" (fun g -> g.Notes) [] (Codec.list text)
             and! agent = Codec.defaultField "agent" (fun g -> g.Agent) "implementer" text
-            and! ctx = Codec.defaultField "context" (fun g -> g.Context) GoalContext.FreshHandoff context
+
+            and! ctx =
+                Codec.defaultField "context" (fun g -> g.Context) GoalContext.FreshHandoff context
+
             and! stopRules = Codec.defaultField "stop" (fun g -> g.Stop) StopRules.Defaults stop
             and! budget = Codec.defaultField "budget" (fun g -> g.Budget) noLimits Codecs.budget
-            and! iteration = Codec.defaultField "iteration" (fun g -> g.Iteration) noLimits Codecs.budget
+
+            and! iteration =
+                Codec.defaultField "iteration" (fun g -> g.Iteration) noLimits Codecs.budget
 
             return
                 {
@@ -120,14 +138,20 @@ module GoalCodecs =
                     Iteration = iteration
                 }
         }
-        |> Codec.describe "A goal: the objective, the checks that verify it, what the worker must not change, and its budgets and stop rules."
+        |> Codec.describe
+            "A goal: the objective, the checks that verify it, what the worker must not change, and its budgets and stop rules."
         |> Codec.named "GoalSpec"
 
     let workEnd: Codec<WorkEnd> =
         Codec.union "kind" {
-            let! proposed = Codec.case1 "proposed" WorkEnd.Proposed (Field.withDefault "summary" "" Codec.string)
-            and! asked = Codec.case1 "asked" WorkEnd.Asked (Field.required "questions" (Codec.list Codec.string))
-            and! failed = Codec.case1 "failed" WorkEnd.Failed (Field.required "reason" Codec.string)
+            let! proposed =
+                Codec.case1 "proposed" WorkEnd.Proposed (Field.withDefault "summary" "" Codec.string)
+
+            and! asked =
+                Codec.case1 "asked" WorkEnd.Asked (Field.required "questions" (Codec.list Codec.string))
+
+            and! failed =
+                Codec.case1 "failed" WorkEnd.Failed (Field.required "reason" Codec.string)
 
             return
                 fun value ->
@@ -140,10 +164,16 @@ module GoalCodecs =
 
     let checkpoint: Codec<Checkpoint> =
         Codec.record {
-            let! commit = Codec.defaultField "commit" (fun (c: Checkpoint) -> c.Commit) "" Codec.string
+            let! commit =
+                Codec.defaultField "commit" (fun (c: Checkpoint) -> c.Commit) "" Codec.string
+
             and! tree = Codec.defaultField "tree" (fun c -> c.Tree) "" Codec.string
-            and! changed = Codec.defaultField "changed" (fun c -> c.Changed) [] (Codec.list Codec.string)
-            and! restored = Codec.defaultField "restored" (fun c -> c.Restored) [] (Codec.list Codec.string)
+
+            and! changed =
+                Codec.defaultField "changed" (fun c -> c.Changed) [] (Codec.list Codec.string)
+
+            and! restored =
+                Codec.defaultField "restored" (fun c -> c.Restored) [] (Codec.list Codec.string)
 
             return
                 {

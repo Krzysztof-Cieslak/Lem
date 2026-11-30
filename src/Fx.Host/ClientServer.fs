@@ -575,6 +575,28 @@ module ClientServer =
                     return last
                 })
 
+            Handler.request ClientProtocol.goalStart (fun _ p ->
+                effResult {
+                    let! by = caller host client ClientProtocol.goalStart.Name
+                    let key = clientKey by p.Key
+
+                    // The run's id follows from the client's key, so starting again with it starts nothing new.
+                    let id =
+                        let (IdempotencyKey text) = key
+
+                        let hash =
+                            System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes text)
+
+                        "goal-" + (Convert.ToHexString hash).Substring(0, 20).ToLowerInvariant()
+
+                    match! HostGoals.start (HostRuns.create host key) by id p.Goal |> Eff.map Ok with
+                    | Error reason -> return! EffResult.error (ClientError.Invalid [ reason ])
+                    | Ok run ->
+                        match HostRuns.entries host |> List.tryFind (fun e -> e.Run = run) with
+                        | Some entry -> return entry
+                        | None -> return! EffResult.error (ClientError.UnknownRun run)
+                })
+
             Handler.request ClientProtocol.runPause (fun _ p ->
                 sendRun
                     host

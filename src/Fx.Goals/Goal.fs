@@ -51,12 +51,14 @@ module Goal =
                         Kind = "check"
                         Summary = $"{check.Name} passed"
                         Detail =
+                            // Keys in canonical order: the event store keeps JSON canonical, and replay
+                            // compares the evidence with what it kept.
                             Json.Object
                                 [
-                                    "name", Json.String check.Name
                                     match check.Exit with
                                     | Some exit -> "exit", Json.int exit
                                     | None -> ()
+                                    "name", Json.String check.Name
                                 ]
                     }
                 {
@@ -65,8 +67,8 @@ module Goal =
                     Detail =
                         Json.Object
                             [
-                                "iterations", Json.int last.Number
                                 "checkpoint", Json.String last.Checkpoint.Commit
+                                "iterations", Json.int last.Number
                             ]
                 }
             ]
@@ -122,7 +124,12 @@ module Goal =
     let private checkLine (check: Check) : string =
         match check with
         | Check.Command(name, run, expect) ->
-            let code = if expect = 0 then "" else $" (passes with exit code {expect})"
+            let code =
+                if expect = 0 then
+                    ""
+                else
+                    $" (passes with exit code {expect})"
+
             $"- {name}: `{run}`{code}"
         | Check.Hidden(name, _, _) -> $"- {name}: a check you cannot see; you are told only whether it passed"
         | Check.Evaluator(name, agent, rubric) -> $"- {name}: the {agent} agent reviews the change against: {rubric}"
@@ -136,7 +143,8 @@ module Goal =
                 if check.Hidden || check.Summary = "" then
                     $"  - {check.Name}: {verdict}"
                 else
-                    $"  - {check.Name}: {verdict}\n" + (tail SummaryChars check.Summary |> fun s -> "    " + s.Replace("\n", "\n    "))
+                    $"  - {check.Name}: {verdict}\n"
+                    + (tail SummaryChars check.Summary |> fun s -> "    " + s.Replace("\n", "\n    "))
         ]
 
     let private workLine (work: WorkEnd) : string =
@@ -173,7 +181,9 @@ module Goal =
 
                     if not spec.Protect.IsEmpty then
                         ""
-                        "Never change these paths (changes to them are put back): " + String.concat ", " spec.Protect
+
+                        "Never change these paths (changes to them are put back): "
+                        + String.concat ", " spec.Protect
 
                     if not spec.Notes.IsEmpty then
                         ""
@@ -222,7 +232,8 @@ module Goal =
         | RunEnd.Failed reason when reason.StartsWith(prefix, StringComparison.Ordinal) ->
             WorkEnd.Asked [ reason.Substring prefix.Length ]
         | RunEnd.Failed reason -> WorkEnd.Failed reason
-        | RunEnd.Impossible evidence -> WorkEnd.Failed("impossible: " + (evidence |> List.map _.Summary |> String.concat "; "))
+        | RunEnd.Impossible evidence ->
+            WorkEnd.Failed("impossible: " + (evidence |> List.map _.Summary |> String.concat "; "))
         | RunEnd.Cancelled reason -> WorkEnd.Failed("cancelled: " + reason)
 
     /// Whether a workspace path is protected by one of the globs (`*` within a segment, `**` across
@@ -258,11 +269,12 @@ module Goal =
         |> List.exists (fun glob ->
             let glob = glob.Replace('\\', '/').TrimStart('/')
 
-            let glob =
-                if glob.EndsWith "/" then glob + "**" else glob
+            let glob = if glob.EndsWith "/" then glob + "**" else glob
 
             let pattern = parts glob
             // A glob with no slash names a directory or file anywhere below the root's first level too
             // only when it says so (`**/x`): plain globs are relative to the workspace.
             matches pattern (parts path)
-            || (pattern.Length >= 1 && List.last pattern <> "**" && matches (pattern @ [ "**" ]) (parts path)))
+            || (pattern.Length >= 1
+                && List.last pattern <> "**"
+                && matches (pattern @ [ "**" ]) (parts path)))

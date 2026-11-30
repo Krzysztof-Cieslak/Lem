@@ -183,6 +183,30 @@ let private host (name: string) (extensions: Candidate list) : Place * Host =
 
     p, start opts
 
+/// A goal's run replays (RunReplay): driven over its final state, every step answered from the log,
+/// it asks for the same steps and ends the same way.
+let private goalReplays (h: Host) (run: string) =
+    let state =
+        (waitFor 60.0 (Eff.run (Host.within h CancellationToken.None) (Fx.Runs.Host.RunHost.state h.Runs run))).State
+
+    let services: GoalServices =
+        {
+            Workspace = Eff.ret (Error "replay runs no work")
+            Agents = Fx.Agents.Catalog.builtIn
+            CreateRoot = fun _ _ -> Eff.ret Fx.Machines.Stopped
+            ExtCheck = fun _ -> None
+        }
+
+    match
+        waitFor
+            60.0
+            (Eff.run
+                (Host.within h CancellationToken.None)
+                (Fx.Runs.Host.RunReplay.check (HostGoals.program services) state))
+    with
+    | Ok _ -> ()
+    | Error divergence -> failtest $"the goal does not replay: {divergence}"
+
 let private isTurnEnded (event: SessionNotice) =
     match event.Item with
     | Feed.Next recorded ->
@@ -1419,6 +1443,344 @@ let tests =
                         let child = c.Call(ClientProtocol.get, { Session = run.Run })
                         Expect.equal child.State.Title (Some "explorer (agent)") "its child session"
                     | other -> failtest $"agent runs: {other}"
+
+                    c.Close()
+                finally
+                    stop h
+
+            testCase
+                "goals: the worker iterates until the harness's check passes; changes to protected paths are put back"
+            <| fun () ->
+                match waitFor 600.0 (Fx.Kernel.Tests.PinnedBun.executable ()) with
+                | Ok _ -> ()
+                | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
+                    failtest $"Bun is not available: {reason}"
+                | Error reason -> skiptest $"Bun is not available: {reason}"
+
+                let p = place "protocol-goals"
+                p.Write("keep.txt", "original\n")
+                let model = Model()
+
+                model.AddAll
+                    [
+                        // Iteration 1: touches the protected file and does not make the check pass.
+                        $"// intent: try\nawait {g}.fs.write(\"keep.txt\", \"changed\\n\")\nawait {g}.finish({{ kind: \"done\", summary: \"tried\" }})"
+                        // Iteration 2: makes it pass.
+                        $"// intent: make the check pass\nawait {g}.fs.write(\"done.txt\", \"yes\\n\")\nawait {g}.finish({{ kind: \"done\", summary: \"made done.txt\" }})"
+                    ]
+
+                let h = start (options p model [ "model.role.main", Json.String modelId ])
+
+                try
+                    let c = embedded h
+
+                    let goal =
+                        match
+                            Json.parse
+                                """{"objective":"Create done.txt","verify":[{"kind":"command","name":"done","run":"test -f done.txt"}],"protect":["keep.txt"]}"""
+                            |> Result.mapError string
+                            |> Result.bind (fun json -> Fx.Goals.GoalCodecs.spec.Decode json |> Result.mapError string)
+                        with
+                        | Ok goal -> goal
+                        | Error e -> failtest e
+
+                    let entry = c.Call(ClientProtocol.goalStart, { Key = "g1"; Goal = goal })
+                    Expect.equal entry.Kind "goal" "a goal run"
+
+                    let again = c.Call(ClientProtocol.goalStart, { Key = "g1"; Goal = goal })
+                    Expect.equal again.Run entry.Run "the same key starts nothing new"
+
+                    let deadline = DateTime.UtcNow.AddSeconds 300.0
+                    let mutable ended = None
+
+                    while ended.IsNone do
+                        for request in (c.Call(GrantsProtocol.pending, ())).Requests do
+                            c.Call(
+                                GrantsProtocol.answer,
+                                {
+                                    Request = request.Id
+                                    Answer =
+                                        {
+                                            Effect = GrantEffect.Allow
+                                            Scope = ScopeChoice.Host
+                                            Resource = None
+                                            Expires = None
+                                            Reason = None
+                                        }
+                                }
+                            )
+                            |> ignore
+
+                        let view = c.Call(ClientProtocol.runGet, { Run = entry.Run })
+
+                        match view.State.Status with
+                        | Fx.Runs.RunStatus.Ended how -> ended <- Some(how, view.State)
+                        | Fx.Runs.RunStatus.Stuck signal -> failtest $"stuck: {signal}"
+                        | _ when DateTime.UtcNow > deadline -> failtest $"the goal did not end: {view.State.Status}"
+                        | _ -> Thread.Sleep 50
+
+                    match ended with
+                    | Some(Fx.Runs.RunEnd.Complete(output, evidence), state) ->
+                        Expect.equal (Json.tryField "iterations" output) (Some(Json.int 2)) "two iterations"
+                        goalReplays h entry.Run
+
+                        Expect.isTrue
+                            (evidence |> List.exists (fun e -> e.Summary = "done passed"))
+                            "the check's evidence"
+
+                        let first =
+                            state.Steps
+                            |> List.find (fun s -> s.Id = "1/checkpoint")
+                            |> Fx.Runs.Host.RunProgram.recorded
+
+                        match first with
+                        | Some(Ok json) ->
+                            match Fx.Goals.GoalCodecs.checkpoint.Decode json with
+                            | Ok checkpoint -> Expect.equal checkpoint.Restored [ "keep.txt" ] "put back"
+                            | Error e -> failtest $"{e}"
+                        | other -> failtest $"{other}"
+                    | other -> failtest $"{other}"
+
+                    Expect.equal (p.Read "keep.txt") "original\n" "the protected file is as it was"
+                    Expect.equal (p.Read "done.txt") "yes\n" "the worker's change stays"
+
+                    let second =
+                        model.Requests
+                        |> List.map Fx.Effects.HttpRequest.bodyText
+                        |> List.filter (fun body -> body.Contains "Iteration 1")
+
+                    match second with
+                    | body :: _ ->
+                        Expect.stringContains body "Changes to protected paths were put back: keep.txt" "told"
+                        Expect.stringContains body "done: failed" "the check's result"
+                    | [] -> failtest "the second worker was not told the progress"
+
+                    c.Close()
+                finally
+                    stop h
+
+            testCase "goals: stuck after iterations that change nothing; resumed after a restart, it goes on"
+            <| fun () ->
+                match waitFor 600.0 (Fx.Kernel.Tests.PinnedBun.executable ()) with
+                | Ok _ -> ()
+                | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
+                    failtest $"Bun is not available: {reason}"
+                | Error reason -> skiptest $"Bun is not available: {reason}"
+
+                let p = place "protocol-goals-stuck"
+                p.Write("readme.txt", "hello\n")
+                let model = Model()
+
+                let idle =
+                    $"// intent: look around\nawait {g}.finish({{ kind: \"done\", summary: \"nothing to do\" }})"
+
+                model.AddAll
+                    [
+                        idle
+                        idle
+                        $"// intent: do it\nawait {g}.fs.write(\"done.txt\", \"yes\\n\")\nawait {g}.finish({{ kind: \"done\", summary: \"did it\" }})"
+                    ]
+
+                let goal =
+                    match
+                        Json.parse
+                            """{"objective":"Create done.txt","verify":[{"kind":"hidden","name":"done","run":"test -f done.txt"}]}"""
+                        |> Result.mapError string
+                        |> Result.bind (fun json -> Fx.Goals.GoalCodecs.spec.Decode json |> Result.mapError string)
+                    with
+                    | Ok goal -> goal
+                    | Error e -> failtest e
+
+                let allow (c: Client) =
+                    for request in (c.Call(GrantsProtocol.pending, ())).Requests do
+                        c.Call(
+                            GrantsProtocol.answer,
+                            {
+                                Request = request.Id
+                                Answer =
+                                    {
+                                        Effect = GrantEffect.Allow
+                                        Scope = ScopeChoice.Host
+                                        Resource = None
+                                        Expires = None
+                                        Reason = None
+                                    }
+                            }
+                        )
+                        |> ignore
+
+                let until (c: Client) (run: string) (wanted: Fx.Runs.RunStatus -> bool) =
+                    let deadline = DateTime.UtcNow.AddSeconds 300.0
+                    let mutable found = None
+
+                    while found.IsNone do
+                        allow c
+                        let view = c.Call(ClientProtocol.runGet, { Run = run })
+
+                        if wanted view.State.Status then
+                            found <- Some view.State
+                        elif DateTime.UtcNow > deadline then
+                            failtest $"the goal is {view.State.Status}"
+                        else
+                            Thread.Sleep 50
+
+                    found.Value
+
+                let h = start (options p model [ "model.role.main", Json.String modelId ])
+
+                let run =
+                    try
+                        let c = embedded h
+                        let entry = c.Call(ClientProtocol.goalStart, { Key = "g1"; Goal = goal })
+
+                        let stuck =
+                            until c entry.Run (fun status ->
+                                match status with
+                                | Fx.Runs.RunStatus.Stuck _ -> true
+                                | _ -> false)
+
+                        match stuck.Status with
+                        | Fx.Runs.RunStatus.Stuck signal ->
+                            Expect.stringContains signal "changed no file" "no changes twice"
+                        | other -> failtest $"{other}"
+
+                        c.Close()
+                        entry.Run
+                    finally
+                        stop h
+
+                let h = start (options p model [ "model.role.main", Json.String modelId ])
+
+                try
+                    let c = embedded h
+
+                    c.Call(
+                        ClientProtocol.runResume,
+                        {
+                            Run = run
+                            Key = "resume"
+                            Reason = None
+                        }
+                    )
+                    |> ignore
+
+                    let state =
+                        until c run (fun status ->
+                            match status with
+                            | Fx.Runs.RunStatus.Ended _ -> true
+                            | _ -> false)
+
+                    match state.Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete(output, _)) ->
+                        Expect.equal (Json.tryField "iterations" output) (Some(Json.int 3)) "a third iteration"
+                        goalReplays h run
+                    | other -> failtest $"{other}"
+
+                    // The hidden check's command never reached the worker.
+                    for body in model.Requests |> List.map Fx.Effects.HttpRequest.bodyText do
+                        Expect.isFalse (body.Contains "test -f done.txt") "hidden"
+
+                    c.Close()
+                finally
+                    stop h
+
+            testCase "goals: an extension's check (goal-check) verifies the goal"
+            <| fun () ->
+                match waitFor 600.0 (Fx.Kernel.Tests.PinnedBun.executable ()) with
+                | Ok _ -> ()
+                | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
+                    failtest $"Bun is not available: {reason}"
+                | Error reason -> skiptest $"Bun is not available: {reason}"
+
+                let check: GoalCheck =
+                    {
+                        Description = "done.txt exists"
+                        Run =
+                            fun input ->
+                                let exists = IO.File.Exists(IO.Path.Combine(input.Workspace, "done.txt"))
+
+                                Eff.ret
+                                    {
+                                        Passed = exists
+                                        Summary = if exists then "found done.txt" else "no done.txt yet"
+                                    }
+                    }
+
+                let checks: Extension =
+                    {
+                        Manifest =
+                            { Manifest.create "tests.goals" "1.0.0" Runtimes.Native with
+                                Contributions = [ Declare.contribution GoalChecks.contributionType "done" ]
+                            }
+                        Activate =
+                            Eff.ret (
+                                Activation.create [ Contribution.create GoalChecks.contributionType "done" check ] []
+                            )
+                    }
+
+                let p = place "protocol-goals-ext"
+                let model = Model()
+
+                model.AddAll
+                    [
+                        $"// intent: make it\nawait {g}.fs.write(\"done.txt\", \"yes\\n\")\nawait {g}.finish({{ kind: \"done\", summary: \"made it\" }})"
+                    ]
+
+                let h =
+                    start
+                        { options p model [ "model.role.main", Json.String modelId ] with
+                            Extensions = [ Candidate.create Source.Builtin (Package.Native checks) ]
+                        }
+
+                try
+                    let c = embedded h
+
+                    let goal =
+                        match
+                            Json.parse
+                                """{"objective":"Create done.txt","verify":[{"kind":"check","name":"made","check":"tests.goals/done"}]}"""
+                            |> Result.mapError string
+                            |> Result.bind (fun json -> Fx.Goals.GoalCodecs.spec.Decode json |> Result.mapError string)
+                        with
+                        | Ok goal -> goal
+                        | Error e -> failtest e
+
+                    let entry = c.Call(ClientProtocol.goalStart, { Key = "g1"; Goal = goal })
+                    let deadline = DateTime.UtcNow.AddSeconds 300.0
+                    let mutable ended = None
+
+                    while ended.IsNone do
+                        for request in (c.Call(GrantsProtocol.pending, ())).Requests do
+                            c.Call(
+                                GrantsProtocol.answer,
+                                {
+                                    Request = request.Id
+                                    Answer =
+                                        {
+                                            Effect = GrantEffect.Allow
+                                            Scope = ScopeChoice.Host
+                                            Resource = None
+                                            Expires = None
+                                            Reason = None
+                                        }
+                                }
+                            )
+                            |> ignore
+
+                        match (c.Call(ClientProtocol.runGet, { Run = entry.Run })).State.Status with
+                        | Fx.Runs.RunStatus.Ended how -> ended <- Some how
+                        | Fx.Runs.RunStatus.Stuck signal -> failtest $"stuck: {signal}"
+                        | _ when DateTime.UtcNow > deadline -> failtest "the goal did not end"
+                        | _ -> Thread.Sleep 50
+
+                    match ended with
+                    | Some(Fx.Runs.RunEnd.Complete(output, evidence)) ->
+                        Expect.equal (Json.tryField "iterations" output) (Some(Json.int 1)) "one iteration"
+
+                        Expect.isTrue
+                            (evidence |> List.exists (fun e -> e.Summary = "made passed"))
+                            "the extension's check"
+                    | other -> failtest $"{other}"
 
                     c.Close()
                 finally
