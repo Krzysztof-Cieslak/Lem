@@ -405,6 +405,7 @@
           "Fx.Identity.Host": "[0.0.0, )",
           "Fx.Keyring": "[0.0.0, )",
           "Fx.Replay": "[0.0.0, )",
+          "Fx.Runs.Host": "[0.0.0, )",
           "Fx.Store.Live": "[0.0.0, )",
           "Fx.Transport.Http": "[0.0.0, )",
           "Fx.Tui": "[0.0.0, )"

@@ -99,11 +99,15 @@ type Client =
 
     override _.ToString() = "Client"
 
+/// The `run/event` notices every test client received.
+let private runEvents = ConcurrentQueue<RunNotice>()
+
 let private clientService (events: ConcurrentQueue<SessionNotice>) : Service<ClientEnv> =
     Service.create
         { Name = "tests"; Version = "0" }
         [
             Handler.notification ClientProtocol.event (fun _ event -> Eff.ret (events.Enqueue event))
+            Handler.notification ClientProtocol.runEventNotice (fun _ notice -> Eff.ret (runEvents.Enqueue notice))
         ]
 
 /// What a client following a session's context log receives.
@@ -1156,6 +1160,152 @@ let tests =
                 finally
                     stop h
 
+            testCase "run/*: list, get, pause, resume, extend the budget with a grant, follow with subscribe, cancel"
+            <| fun () ->
+                let _, h = host "runs" []
+
+                try
+                    let c = embedded h
+                    let alice = Fx.Machines.Attribution.create "user:alice" "test"
+
+                    let spec: Fx.Runs.RunSpec =
+                        {
+                            Id = "proto-r1"
+                            Kind = "adhoc"
+                            Title = "a run"
+                            Input = Json.Null
+                            Budget =
+                                { Fx.Runs.Budget.unlimited with
+                                    Usd = Some 1m
+                                }
+                            Parent = None
+                            Depth = 0
+                            MaxDepth = Fx.Runs.Run.DefaultMaxDepth
+                        }
+
+                    match
+                        wait (
+                            HostRuns.createTask
+                                h
+                                (Fx.Machines.IdempotencyKey "proto-r1")
+                                alice
+                                spec
+                                CancellationToken.None
+                        )
+                    with
+                    | Fx.Machines.Accepted _ -> ()
+                    | other -> failtest $"{other}"
+
+                    Expect.contains (c.Call(ClientProtocol.runList, ()) |> List.map _.Run) "proto-r1" "listed"
+                    let view = c.Call(ClientProtocol.runGet, { Run = "proto-r1" })
+                    Expect.equal view.State.Status Fx.Runs.RunStatus.Active "active"
+
+                    match c.Try(ClientProtocol.runGet, { Run = "nope" }) with
+                    | Error(CallError.Failed(ClientError.UnknownRun "nope")) -> ()
+                    | other -> failtest $"{other}"
+
+                    c.Call(
+                        ClientProtocol.runPause,
+                        {
+                            Run = "proto-r1"
+                            Key = "p1"
+                            Reason = Some "lunch"
+                        }
+                    )
+                    |> ignore
+
+                    Expect.equal
+                        (c.Call(ClientProtocol.runGet, { Run = "proto-r1" })).State.Status
+                        (Fx.Runs.RunStatus.Paused "lunch")
+                        "paused"
+
+                    match
+                        c.Try(
+                            ClientProtocol.runPause,
+                            {
+                                Run = "proto-r1"
+                                Key = "p2"
+                                Reason = None
+                            }
+                        )
+                    with
+                    | Error(CallError.Failed(ClientError.Rejected("run.paused", _))) -> ()
+                    | other -> failtest $"{other}"
+
+                    c.Call(
+                        ClientProtocol.runResume,
+                        {
+                            Run = "proto-r1"
+                            Key = "r1"
+                            Reason = None
+                        }
+                    )
+                    |> ignore
+
+                    let raised =
+                        c.Call(
+                            ClientProtocol.runExtendBudget,
+                            {
+                                Run = "proto-r1"
+                                Key = "x1"
+                                Increase =
+                                    { Fx.Runs.Budget.unlimited with
+                                        Usd = Some 4m
+                                    }
+                                Reason = Some "worth it"
+                            }
+                        )
+
+                    Expect.isNotEmpty raised.Grant "a grant allowed it"
+                    let after = (c.Call(ClientProtocol.runGet, { Run = "proto-r1" })).State
+                    Expect.equal after.Budget.Limits.Usd (Some 5m) "raised to $5"
+
+                    let grants = c.Call(GrantsProtocol.list, { All = true })
+
+                    Expect.isTrue
+                        (grants.Grants |> List.exists (fun g -> g.Grant.Id.Value = raised.Grant))
+                        "the grant is in the grants log"
+
+                    Eff.run
+                        (clientEnv c.Lifetime.Token)
+                        (Rpc.call c.Peer ClientProtocol.runSubscribe { Run = "proto-r1"; After = 0L })
+                    |> ignore
+
+                    c.Call(
+                        ClientProtocol.runCancel,
+                        {
+                            Run = "proto-r1"
+                            Key = "c1"
+                            Reason = Some "done"
+                        }
+                    )
+                    |> ignore
+
+                    until "the cancellation arrives" (fun () ->
+                        runEvents
+                        |> Seq.exists (fun notice ->
+                            notice.Run = "proto-r1"
+                            && (match notice.Item with
+                                | Fx.Store.Feed.Next recorded ->
+                                    (match recorded.Event with
+                                     | Fx.Runs.Event.Ended _ -> true
+                                     | _ -> false)
+                                | _ -> false)))
+
+                    let seqs =
+                        runEvents
+                        |> Seq.filter (fun notice -> notice.Run = "proto-r1")
+                        |> Seq.choose (fun notice ->
+                            match notice.Item with
+                            | Fx.Store.Feed.Next recorded -> Some recorded.Seq
+                            | _ -> None)
+                        |> List.ofSeq
+
+                    Expect.equal seqs [ 1L .. int64 seqs.Length ] "replayed from the first event, in order, once each"
+                    c.Close()
+                finally
+                    stop h
+
             test "the client protocol's types are generated from the codecs" {
                 let file: DeclarationFile =
                     {
@@ -1182,6 +1332,9 @@ let tests =
                         ClientProtocol.signOut.Name
                         ClientProtocol.envList.Name
                         ClientProtocol.envGet.Name
+                        ClientProtocol.runList.Name
+                        ClientProtocol.runGet.Name
+                        ClientProtocol.runSubscribe.Name
                     ]
 
                 for name in viewers do
@@ -1197,6 +1350,9 @@ let tests =
                         ClientProtocol.overrides.Name
                         ClientProtocol.close.Name
                         ClientProtocol.reopen.Name
+                        ClientProtocol.runPause.Name
+                        ClientProtocol.runResume.Name
+                        ClientProtocol.runCancel.Name
                         ClientProtocol.extName "x" "y"
                     ] do
                     Expect.equal (ClientProtocol.leastRole name) Role.Collaborator name
@@ -1207,6 +1363,7 @@ let tests =
                         ClientProtocol.revoke.Name
                         ClientProtocol.setApprovals.Name
                         ClientProtocol.envDestroy.Name
+                        ClientProtocol.runExtendBudget.Name
                     ] do
                     Expect.equal (ClientProtocol.leastRole name) Role.Owner name
             }
