@@ -217,6 +217,23 @@ type StartGoal =
 
     override this.ToString() = $"{this.Goal} [{this.Key}]"
 
+/// `workflow/start` params: the client's key (starting again with it starts nothing new), the
+/// workflow's IR and its inputs.
+type StartWorkflow =
+    {
+        Key: string
+        Workflow: Json
+        Inputs: Json
+    }
+
+    override this.ToString() = $"workflow [{this.Key}]"
+
+/// `workflow/validate` params and result.
+type ValidateWorkflow = { Workflow: Json; Inputs: Json option }
+
+/// What `workflow/validate` found: nothing when the workflow (and its inputs) hold.
+type WorkflowProblems = { Problems: string list }
+
 /// `run/pause`, `run/resume`, `run/cancel` params: the client's key, and a reason for people.
 type ControlRun =
     {
@@ -784,6 +801,48 @@ module ClientProtocol =
         }
         |> Codec.named "StartGoal"
 
+    let startWorkflow: Codec<StartWorkflow> =
+        Codec.record {
+            let! key =
+                Codec.field "key" (fun (p: StartWorkflow) -> p.Key) (Codec.string |> Codec.nonEmpty)
+
+            and! workflow =
+                Codec.field "workflow" (fun (p: StartWorkflow) -> p.Workflow) Codec.json
+
+            and! inputs =
+                Codec.defaultField "inputs" (fun (p: StartWorkflow) -> p.Inputs) (Json.Object []) Codec.json
+
+            return
+                {
+                    Key = key
+                    Workflow = workflow
+                    Inputs = inputs
+                }
+        }
+        |> Codec.describe "A workflow to start: its IR (docs/modules/workflows.md) and its inputs by name."
+        |> Codec.named "StartWorkflow"
+
+    let validateWorkflow: Codec<ValidateWorkflow> =
+        Codec.record {
+            let! workflow =
+                Codec.field "workflow" (fun (p: ValidateWorkflow) -> p.Workflow) Codec.json
+
+            and! inputs =
+                Codec.optionalField "inputs" (fun (p: ValidateWorkflow) -> p.Inputs) Codec.json
+
+            return { Workflow = workflow; Inputs = inputs }
+        }
+        |> Codec.named "ValidateWorkflow"
+
+    let workflowProblems: Codec<WorkflowProblems> =
+        Codec.record {
+            let! problems =
+                Codec.field "problems" (fun (p: WorkflowProblems) -> p.Problems) (Codec.list Codec.string)
+
+            return { Problems = problems }
+        }
+        |> Codec.named "WorkflowProblems"
+
     let controlRun: Codec<ControlRun> =
         Codec.record {
             let! run = Codec.field "run" (fun (p: ControlRun) -> p.Run) runId
@@ -1011,6 +1070,16 @@ module ClientProtocol =
     let goalStart =
         Method.define "goal/start" startGoal runEntry |> Method.withErrors clientError
 
+    /// Starts a workflow (spec §8.3): a root run of kind `workflow` that runs its nodes.
+    let workflowStart =
+        Method.define "workflow/start" startWorkflow runEntry
+        |> Method.withErrors clientError
+
+    /// Checks a workflow (and its inputs, if given) without starting it.
+    let workflowValidate =
+        Method.define "workflow/validate" validateWorkflow workflowProblems
+        |> Method.withErrors clientError
+
     // ---- identity/* --------------------------------------------------------------------------------
 
     /// Who this connection is (no token).
@@ -1074,7 +1143,8 @@ module ClientProtocol =
         | "agent/list"
         | "run/list"
         | "run/get"
-        | "run/subscribe" -> Role.Viewer
+        | "run/subscribe"
+        | "workflow/validate" -> Role.Viewer
         | "identity/sessions"
         | "identity/revoke"
         | "session/setApprovals"
@@ -1109,6 +1179,9 @@ module ClientProtocol =
             runView.Schema
             controlRun.Schema
             startGoal.Schema
+            startWorkflow.Schema
+            validateWorkflow.Schema
+            workflowProblems.Schema
             extendRun.Schema
             budgetRaised.Schema
             subscribeRun.Schema

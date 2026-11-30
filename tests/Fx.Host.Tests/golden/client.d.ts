@@ -1442,6 +1442,15 @@ export interface StartGoal {
   goal: GoalSpec;
 }
 
+/** A workflow to start: its IR (docs/modules/workflows.md) and its inputs by name. */
+export interface StartWorkflow {
+  /** Non-empty. */
+  key: string;
+  workflow: unknown;
+  /** @default {} */
+  inputs?: unknown;
+}
+
 /** A background job an action started: its id, name and command. */
 export interface StartedJob {
   id: string;
@@ -1594,4 +1603,13 @@ export interface Usage {
    * @default 0
    */
   reasoning?: number;
+}
+
+export interface ValidateWorkflow {
+  workflow: unknown;
+  inputs?: unknown;
+}
+
+export interface WorkflowProblems {
+  problems: string[];
 }

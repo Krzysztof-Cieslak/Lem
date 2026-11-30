@@ -207,6 +207,62 @@ let private goalReplays (h: Host) (run: string) =
     | Ok _ -> ()
     | Error divergence -> failtest $"the goal does not replay: {divergence}"
 
+/// A workflow's run replays (RunReplay): driven over its final state, every step answered from the log,
+/// it asks for the same steps and ends the same way.
+let private workflowReplays (h: Host) (run: string) =
+    let state =
+        (waitFor 60.0 (Eff.run (Host.within h CancellationToken.None) (Fx.Runs.Host.RunHost.state h.Runs run))).State
+
+    let services: WorkflowServices =
+        {
+            Workspace = Eff.ret (Error "replay runs no work")
+            Agents = h.Agents.Catalog
+        }
+
+    match
+        waitFor
+            60.0
+            (Eff.run
+                (Host.within h CancellationToken.None)
+                (Fx.Runs.Host.RunReplay.check (HostWorkflows.program services) state))
+    with
+    | Ok _ -> ()
+    | Error divergence -> failtest $"the workflow does not replay: {divergence}"
+
+/// Answers every pending grant request until a run settles; its state then.
+let private settle (c: Client) (run: string) : Fx.Runs.RunState =
+    let deadline = DateTime.UtcNow.AddSeconds 300.0
+    let mutable found = None
+
+    while found.IsNone do
+        for request in (c.Call(GrantsProtocol.pending, ())).Requests do
+            c.Call(
+                GrantsProtocol.answer,
+                {
+                    Request = request.Id
+                    Answer =
+                        {
+                            Effect = GrantEffect.Allow
+                            Scope = ScopeChoice.Host
+                            Resource = None
+                            Expires = None
+                            Reason = None
+                        }
+                }
+            )
+            |> ignore
+
+        let view = c.Call(ClientProtocol.runGet, { Run = run })
+
+        match view.State.Status with
+        | Fx.Runs.RunStatus.Ended _
+        | Fx.Runs.RunStatus.Stuck _
+        | Fx.Runs.RunStatus.Blocked _ -> found <- Some view.State
+        | _ when DateTime.UtcNow > deadline -> failtest $"the run did not settle: {view.State.Status}"
+        | _ -> Thread.Sleep 50
+
+    found.Value
+
 let private isTurnEnded (event: SessionNotice) =
     match event.Item with
     | Feed.Next recorded ->
@@ -1783,6 +1839,298 @@ let tests =
                     | other -> failtest $"{other}"
 
                     c.Close()
+                finally
+                    stop h
+
+            testCase
+                "workflows: commands, an agent reading a command's value, a skipped branch, a goal and a failure continued; replayed"
+            <| fun () ->
+                match waitFor 600.0 (Fx.Kernel.Tests.PinnedBun.executable ()) with
+                | Ok _ -> ()
+                | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
+                    failtest $"Bun is not available: {reason}"
+                | Error reason -> skiptest $"Bun is not available: {reason}"
+
+                let p = place "protocol-workflows"
+                let model = Model()
+
+                model.AddAll
+                    [
+                        // The agent node.
+                        $"// intent: write the notes\nawait {g}.fs.write(\"notes.txt\", \"noted\\n\")\nawait {g}.finish({{ kind: \"done\", summary: \"wrote notes\" }})"
+                        // The goal node's worker.
+                        $"// intent: make done.txt\nawait {g}.fs.write(\"done.txt\", \"yes\\n\")\nawait {g}.finish({{ kind: \"done\", summary: \"made it\" }})"
+                    ]
+
+                let workflow =
+                    match
+                        Json.parse
+                            """{
+  "name": "demo",
+  "inputs": { "who": "string" },
+  "instructions": "Keep it short.",
+  "nodes": {
+    "hello": { "run": "echo hello ${{ inputs.who }}" },
+    "flaky": { "run": "exit 3", "continueOnError": true },
+    "ask": { "agent": "implementer", "input": "Write notes.txt about: ${{ hello.output }}" },
+    "never": { "run": "echo nope", "when": "hello.exitCode != 0" },
+    "after": { "run": "echo after", "needs": "never" },
+    "fix": { "goal": { "objective": "done.txt exists", "verify": [{ "kind": "command", "name": "done", "run": "test -f done.txt" }] }, "needs": "ask" }
+  },
+  "result": { "greeting": "${{ hello.stdout }}", "notes": "${{ ask.summary }}", "iterations": "${{ fix.iterations }}", "diff": "${{ fix.diff }}", "flaky": "${{ flaky.error }}", "never": "${{ never }}" }
+}"""
+                    with
+                    | Ok json -> json
+                    | Error e -> failtest $"{e}"
+
+                let h = start (options p model [ "model.role.main", Json.String modelId ])
+
+                try
+                    let c = embedded h
+
+                    let problems =
+                        c.Call(
+                            ClientProtocol.workflowValidate,
+                            {
+                                Workflow = workflow
+                                Inputs = Some(Json.Object [])
+                            }
+                        )
+
+                    Expect.equal problems.Problems [ "inputs.who: required" ] "validate names the missing input"
+
+                    let inputs = Json.Object [ "who", Json.String "world" ]
+
+                    let entry =
+                        c.Call(
+                            ClientProtocol.workflowStart,
+                            {
+                                Key = "w1"
+                                Workflow = workflow
+                                Inputs = inputs
+                            }
+                        )
+
+                    Expect.equal entry.Kind "workflow" "a workflow run"
+
+                    let again =
+                        c.Call(
+                            ClientProtocol.workflowStart,
+                            {
+                                Key = "w1"
+                                Workflow = workflow
+                                Inputs = inputs
+                            }
+                        )
+
+                    Expect.equal again.Run entry.Run "the same key starts nothing new"
+
+                    let state = settle c entry.Run
+
+                    match state.Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete(output, evidence)) ->
+                        let field name =
+                            Json.tryField name output |> Option.defaultValue Json.Null
+
+                        Expect.equal (field "greeting") (Json.String "hello world") "the input reached the command"
+                        Expect.equal (field "notes") (Json.String "wrote notes") "the agent's typed output"
+                        Expect.equal (field "iterations") (Json.int 1) "the goal's iterations"
+
+                        match field "diff" with
+                        | Json.String diff -> Expect.stringContains diff "done.txt" "the goal's diff"
+                        | other -> failtest $"diff: {other}"
+
+                        match field "flaky" with
+                        | Json.String error -> Expect.stringContains error "exit code 3" "continued"
+                        | other -> failtest $"flaky: {other}"
+
+                        Expect.equal (field "never") Json.Null "a skipped node's value"
+
+                        let summaries = evidence |> List.map _.Summary
+                        Expect.contains summaries "never: skipped: when: hello.exitCode != 0" "when"
+                        Expect.contains summaries "after: skipped: never was skipped" "a skipped dependency"
+                    | other -> failtest $"{other}"
+
+                    Expect.equal (p.Read "notes.txt") "noted\n" "the agent worked in the workspace"
+                    Expect.equal (p.Read "done.txt") "yes\n" "so did the goal"
+
+                    let told =
+                        model.Requests
+                        |> List.map Fx.Effects.HttpRequest.bodyText
+                        |> List.exists (fun body -> body.Contains "hello world" && body.Contains "Keep it short.")
+
+                    Expect.isTrue told "the agent read the command's output and the instructions"
+                    workflowReplays h entry.Run
+
+                    let failing =
+                        match
+                            Json.parse
+                                """{"name":"failing","nodes":{"bad":{"run":"exit 2","retry":1},"later":{"run":"echo later","needs":"bad"}}}"""
+                        with
+                        | Ok json -> json
+                        | Error e -> failtest $"{e}"
+
+                    let failed =
+                        c.Call(
+                            ClientProtocol.workflowStart,
+                            {
+                                Key = "w2"
+                                Workflow = failing
+                                Inputs = Json.Object []
+                            }
+                        )
+
+                    let failedState = settle c failed.Run
+
+                    match failedState.Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Failed reason) ->
+                        Expect.stringStarts reason "bad failed: exit code 2" "the node's failure"
+                    | other -> failtest $"{other}"
+
+                    Expect.isTrue
+                        (failedState.Steps |> List.exists (fun s -> s.Id = "bad/retry/2"))
+                        "retried once under a new step"
+
+                    Expect.isFalse (failedState.Steps |> List.exists (fun s -> s.Id = "later")) "nothing ran after it"
+                    workflowReplays h failed.Run
+                    c.Close()
+                finally
+                    stop h
+
+            testCase "workflows: after a restart, done nodes stay done; an agent node cut short is retried"
+            <| fun () ->
+                match waitFor 600.0 (Fx.Kernel.Tests.PinnedBun.executable ()) with
+                | Ok _ -> ()
+                | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
+                    failtest $"Bun is not available: {reason}"
+                | Error reason -> skiptest $"Bun is not available: {reason}"
+
+                let p = place "protocol-workflows-restart"
+                let first = Model()
+                // The agent's first model call is held: the host stops while it waits.
+                let held = first.Hold 1
+
+                let workflow =
+                    match
+                        Json.parse
+                            """{"name":"restart","nodes":{
+  "count":{"run":"echo once >> count.txt"},
+  "ask":{"agent":"implementer","input":"Write notes.txt","needs":"count","retry":1}}}"""
+                    with
+                    | Ok json -> json
+                    | Error e -> failtest $"{e}"
+
+                let h = start (options p first [ "model.role.main", Json.String modelId ])
+
+                let run =
+                    try
+                        let c = embedded h
+
+                        let entry =
+                            c.Call(
+                                ClientProtocol.workflowStart,
+                                {
+                                    Key = "w1"
+                                    Workflow = workflow
+                                    Inputs = Json.Object []
+                                }
+                            )
+
+                        let asked = first.Asked 1
+                        let deadline = DateTime.UtcNow.AddSeconds 120.0
+
+                        while not asked.IsCompleted do
+                            if DateTime.UtcNow > deadline then
+                                failtest "the agent never called the model"
+
+                            for request in (c.Call(GrantsProtocol.pending, ())).Requests do
+                                c.Call(
+                                    GrantsProtocol.answer,
+                                    {
+                                        Request = request.Id
+                                        Answer =
+                                            {
+                                                Effect = GrantEffect.Allow
+                                                Scope = ScopeChoice.Host
+                                                Resource = None
+                                                Expires = None
+                                                Reason = None
+                                            }
+                                    }
+                                )
+                                |> ignore
+
+                            Thread.Sleep 20
+
+                        c.Close()
+                        entry.Run
+                    finally
+                        stop h
+                        held.TrySetResult() |> ignore
+
+                let second = Model()
+
+                second.AddAll
+                    [
+                        $"// intent: write the notes\nawait {g}.fs.write(\"notes.txt\", \"noted\\n\")\nawait {g}.finish({{ kind: \"done\", summary: \"wrote notes\" }})"
+                    ]
+
+                let h = start (options p second [ "model.role.main", Json.String modelId ])
+
+                try
+                    let c = embedded h
+                    let state = settle c run
+
+                    match state.Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete _) -> ()
+                    | other -> failtest $"{other}"
+
+                    Expect.equal (p.Read "count.txt") "once\n" "the command ran once"
+                    Expect.equal (p.Read "notes.txt") "noted\n" "the agent node finished after the restart"
+                    workflowReplays h run
+                    c.Close()
+                finally
+                    stop h
+
+            testCase "workflows: run headless, each step's end is a line and the outcome is the run's end"
+            <| fun () ->
+                let p = place "protocol-workflows-headless"
+                withoutKernel p
+                let h = start (options p (Model()) [ "model.role.main", Json.String modelId ])
+
+                try
+                    let lines = Collections.Concurrent.ConcurrentQueue<string>()
+
+                    let io: RunIo =
+                        {
+                            Show = lines.Enqueue
+                            Answer = fun _ -> Task.FromResult None
+                            Decide = fun _ -> Task.FromResult None
+                            Interrupt = CancellationToken.None
+                        }
+
+                    let workflow =
+                        match
+                            Json.parse
+                                """{"name":"headless","nodes":{"hi":{"run":"echo hi"},"no":{"run":"echo no","when":"false"}},"result":"${{ hi.stdout }}"}"""
+                        with
+                        | Ok json -> json
+                        | Error e -> failtest $"{e}"
+
+                    match waitFor 120.0 (Headless.workflow h workflow (Json.Object []) io CancellationToken.None) with
+                    | Ok outcome ->
+                        match outcome.Status with
+                        | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete(output, _)) ->
+                            Expect.equal output (Json.String "hi") "the result"
+                        | other -> failtest $"{other}"
+
+                        Expect.equal (Headless.goalExitCode outcome) 0 "exit 0"
+                    | Error e -> failtest e
+
+                    let shown = List.ofSeq lines
+                    Expect.exists shown (fun l -> l.StartsWith "workflow ") "the run"
+                    Expect.contains shown "  ✓ hi" "the command"
+                    Expect.contains shown "  - no: skipped" "the skip"
                 finally
                     stop h
 

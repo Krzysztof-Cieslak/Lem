@@ -1,0 +1,538 @@
+namespace Fx.Host
+
+open System
+open System.Text
+open Fx.Contracts
+open Fx.Effects
+open Fx.Machines
+open Fx.Envd
+open Fx.Environments
+open Fx.Runs
+open Fx.Runs.Host
+open Fx.Agents
+open Fx.Goals
+open Fx.Workflows
+
+/// What the workflow program needs from the host.
+[<NoEquality; NoComparison>]
+type WorkflowServices =
+    {
+        /// The host's workspace environment: `run` nodes' commands, goal nodes' diffs.
+        Workspace: Eff<HostEnv, Result<EnvHandle, string>>
+        /// The agents' catalog: agent nodes, and the types validation checks paths against.
+        Agents: Catalog
+    }
+
+    override _.ToString() = "workflow services"
+
+/// How a node ended, as the executor keeps it.
+[<RequireQualifiedAccess>]
+type NodeEnd =
+    | Done of value: Json
+    | Skipped of reason: string
+    /// Failed with `continueOnError`: its value is `{error}`.
+    | Continued of reason: string
+    | Failed of reason: string
+
+    override this.ToString() =
+        match this with
+        | Done _ -> "done"
+        | Skipped reason -> "skipped: " + reason
+        | Continued reason -> "failed (continued): " + reason
+        | Failed reason -> "failed: " + reason
+
+/// Workflows on a host (spec §8.3, T304a): runs of kind `workflow` whose input is the workflow's IR and
+/// its inputs. The nodes run in waves (`Plan.Waves`), a wave's nodes at once; each node is a durable
+/// step (`run`, a skip) or a step whose work is a child run (`agent`, `goal`), so a workflow resumes by
+/// replay. See docs/modules/workflows.md.
+[<RequireQualifiedAccess>]
+module HostWorkflows =
+    [<Literal>]
+    let Kind = "workflow"
+
+    /// The most characters of a command's streams a node's value keeps.
+    [<Literal>]
+    let StreamChars = 20000
+
+    /// The most characters of a goal's diff a node's value keeps.
+    [<Literal>]
+    let DiffChars = 60000
+
+    let private utf8 = UTF8Encoding(false)
+
+    let private noLimits: Budget =
+        {
+            Usd = None
+            Tokens = None
+            Steps = None
+            WallSeconds = None
+        }
+
+    /// What validation knows of the host's agents.
+    let catalogs (agents: Catalog) : Catalogs =
+        {
+            AgentExists = fun name -> (Catalog.tryFind name agents).IsSome
+            AgentOutput =
+                fun name ->
+                    Catalog.tryFind name agents
+                    |> Option.bind (Catalog.outputOf agents)
+                    |> Option.map _.Schema
+        }
+
+    /// A run's input: the workflow and its inputs (checked, defaults filled in).
+    let input (workflow: Json) (inputs: Json) : Json =
+        Json.Object [ "inputs", inputs; "workflow", workflow ]
+
+    let private step (id: string) (kind: string) (label: string) (input: string) : StepStart =
+        RunProgram.step id kind label input
+
+    /// Runs a command line in the workspace: the node's value, or why it failed (exit code not 0).
+    let private command (services: WorkflowServices) (line: string) : Eff<HostEnv, Result<Json, string>> =
+        eff {
+            match! services.Workspace with
+            | Error reason -> return Error("the workspace is not available: " + reason)
+            | Ok handle ->
+                let! token = Eff.cancellation
+
+                let spec: Fx.Effects.Command =
+                    {
+                        Spec =
+                            {
+                                Program = Program.Script line
+                                Cwd = Some handle.Layout.Workspace
+                                Env = Inherit []
+                            }
+                        Stdin = [||]
+                    }
+
+                match! Eff.ofTask (fun () -> handle.Client.Shell.Run spec token) with
+                | Error e -> return Error(string e)
+                | Ok output ->
+                    let stdout = utf8.GetString output.Stdout
+                    let stderr = utf8.GetString output.Stderr
+
+                    if output.ExitCode <> 0 then
+                        return Error($"exit code {output.ExitCode}\n" + Goal.tail Goal.SummaryChars (stdout + stderr))
+                    else
+                        // Canonical key order: the event store keeps JSON canonical (replay compares).
+                        return
+                            Ok(
+                                Json.Object
+                                    [
+                                        "exitCode", Json.int output.ExitCode
+                                        "output", Json.String(Goal.tail StreamChars (stdout + stderr))
+                                        "stderr", Json.String(Goal.tail StreamChars stderr)
+                                        "stdout", Json.String(Goal.tail StreamChars stdout)
+                                    ]
+                            )
+        }
+
+    /// A snapshot of the workspace (`{commit, tree}`), or `null` without snapshots.
+    let private snapshot (services: WorkflowServices) (message: string) : Eff<HostEnv, Result<Json, string>> =
+        eff {
+            match! services.Workspace with
+            | Error _ -> return Ok Json.Null
+            | Ok handle ->
+                let! token = Eff.cancellation
+
+                match! Eff.ofTask (fun () -> handle.Client.Snapshots.Take message token) with
+                | Ok taken ->
+                    return Ok(Json.Object [ "commit", Json.String taken.Commit; "tree", Json.String taken.Tree ])
+                | Error _ -> return Ok Json.Null
+        }
+
+    /// The diff from a snapshot (`{commit, tree}`) to the workspace now.
+    let private diffSince
+        (services: WorkflowServices)
+        (before: Json)
+        (message: string)
+        : Eff<HostEnv, Result<Json, string>> =
+        eff {
+            match Json.tryField "commit" before, Json.tryField "tree" before with
+            | Some(Json.String commit), Some(Json.String tree) ->
+                match! services.Workspace with
+                | Error _ -> return Ok(Json.String "")
+                | Ok handle ->
+                    let! token = Eff.cancellation
+                    let snapshots = handle.Client.Snapshots
+
+                    match! Eff.ofTask (fun () -> snapshots.Take message token) with
+                    | Error _ -> return Ok(Json.String "")
+                    | Ok now ->
+                        let from = { Commit = commit; Tree = tree }
+
+                        match! Eff.ofTask (fun () -> snapshots.Patch from now None token) with
+                        | Ok patch ->
+                            let patch =
+                                if patch.Length > DiffChars then
+                                    patch.Substring(0, DiffChars) + "\n… (cut)"
+                                else
+                                    patch
+
+                            return Ok(Json.String patch)
+                        | Error _ -> return Ok(Json.String "")
+            | _ -> return Ok(Json.String "")
+        }
+
+    /// An agent's invocation by a workflow (no calling session): what the agent program reads.
+    let private invocation (agent: AgentDef) (run: string) (session: string) (context: string) (input: Json) : Json =
+        Invocation.codec.Encode
+            {
+                Agent = agent.Name
+                Caller = run
+                Session = session
+                Context = context
+                Input = input
+                Attenuation = Capabilities.attenuate Capabilities.all agent.Capabilities agent.Sandbox
+            }
+
+    /// An agent node's input: interpolated; a string for a `TaskRequest` is its task; the workflow's
+    /// instructions join a `TaskRequest`'s context; then read by the agent's input type.
+    let private agentInput
+        (catalog: Catalog)
+        (agent: AgentDef)
+        (instructions: string option)
+        (value: Json)
+        : Result<Json, string> =
+        match Catalog.inputOf catalog agent with
+        | None -> Error $"{agent.Name}'s input type is not in the catalog"
+        | Some inputType ->
+            // Untyped agents take a string (wrapped by the catalog's type); typed ones a TaskRequest.
+            let isTask = inputType.Name = "TaskRequest"
+
+            let value =
+                match value with
+                | Json.String task when isTask -> Json.Object [ "task", Json.String task ]
+                | Json.Null when isTask -> Json.Object [ "task", Json.String "" ]
+                | other -> other
+
+            let value =
+                match instructions, value with
+                | Some text, Json.Object fields when isTask ->
+                    let context =
+                        match Json.tryField "context" value with
+                        | Some(Json.String c) when c <> "" -> c + "\n\n" + text
+                        | _ -> text
+
+                    Json.Object(
+                        (fields |> List.filter (fun (k, _) -> k <> "context"))
+                        @ [ "context", Json.String context ]
+                    )
+                | _ -> value
+
+            inputType.Read value
+            |> Result.mapError (fun issues -> "input: " + Issue.render issues)
+
+    /// How many attempts a node has, and the step id of attempt `k` (1-based).
+    let private stepId (node: Node) (k: int) =
+        if k = 1 then node.Id else $"{node.Id}/retry/{k}"
+
+    /// Runs one node (its attempts) once its dependencies ended.
+    let private runNode
+        (services: WorkflowServices)
+        (context: RunContext<HostEnv>)
+        (plan: Plan)
+        (scope: Map<string, Json>)
+        (sessions: Map<string, string>)
+        (ends: Map<string, NodeEnd>)
+        (node: Node)
+        : Eff<HostEnv, string * NodeEnd * string option> =
+        eff {
+            let run = context.Run.Id
+            let workflow = plan.Workflow
+            let deps = plan.Dependencies[node.Id]
+
+            let skippedDep =
+                deps
+                |> List.tryFind (fun d ->
+                    match ends.TryFind d with
+                    | Some(NodeEnd.Skipped _) -> true
+                    | _ -> false)
+
+            let wanted =
+                match node.When with
+                | None -> true
+                | Some w ->
+                    match Expr.condition w with
+                    | Ok e -> Expr.truthy (Expr.eval scope e)
+                    | Error _ -> false
+
+            let skip (reason: string) =
+                eff {
+                    let! _ =
+                        context.Step (step node.Id "skip" node.Label node.Id) (fun _ ->
+                            Eff.ret (Ok(Json.Object [ "skipped", Json.String reason ])))
+
+                    return node.Id, NodeEnd.Skipped reason, None
+                }
+
+            match skippedDep with
+            | Some d -> return! skip $"{d} was skipped"
+            | None when not wanted -> return! skip $"when: {node.When.Value}"
+            | None ->
+                // One attempt: the value and, for agents, the session it worked in.
+                let attempt (k: int) : Eff<HostEnv, Result<Json, string> * string option> =
+                    let id = stepId node k
+
+                    match node.Kind with
+                    | NodeKind.Run line ->
+                        let line =
+                            match Expr.template line with
+                            | Ok parts ->
+                                match Expr.render scope parts with
+                                | Json.String s -> s
+                                | other -> Json.serialize other
+                            | Error _ -> line
+
+                        context.Step (step id "run" node.Label line) (fun _ -> command services line)
+                        |> Eff.map (fun r -> r, None)
+                    | NodeKind.Agent(name, input, agentContext) ->
+                        eff {
+                            match Catalog.tryFind name services.Agents with
+                            | None -> return Error $"no agent {name}", None
+                            | Some agent ->
+                                match
+                                    agentInput
+                                        services.Agents
+                                        agent
+                                        workflow.Instructions
+                                        (Expr.interpolate scope input)
+                                with
+                                | Error e -> return Error e, None
+                                | Ok input ->
+                                    let child =
+                                        if k = 1 then
+                                            $"agent-{run}-{node.Id}"
+                                        else
+                                            $"agent-{run}-{node.Id}-{k}"
+
+                                    let session, mode =
+                                        match agentContext with
+                                        | AgentContext.Resume other ->
+                                            (sessions.TryFind other |> Option.defaultValue child), "resume"
+                                        | AgentContext.Fresh -> child, "fresh"
+
+                                    let! ended =
+                                        context.Child
+                                            (step id "agent" node.Label name)
+                                            {
+                                                Run = child
+                                                Kind = "agent"
+                                                Title = $"{name}: {node.Label}"
+                                                Input = invocation agent run session mode input
+                                                Budget = node.Budget |> Option.defaultValue noLimits
+                                            }
+
+                                    match ended with
+                                    | RunEnd.Complete(output, _) ->
+                                        return
+                                            Ok(Json.tryField "output" output |> Option.defaultValue Json.Null),
+                                            Some session
+                                    | RunEnd.Failed reason -> return Error reason, Some session
+                                    | other -> return Error(string other), Some session
+                        }
+                    | NodeKind.Goal goal ->
+                        eff {
+                            match GoalCodecs.spec.Decode(Expr.interpolate scope goal) with
+                            | Error issues -> return Error("goal: " + Issue.render issues), None
+                            | Ok spec ->
+                                let spec =
+                                    match workflow.Instructions with
+                                    | Some text ->
+                                        { spec with
+                                            Notes = spec.Notes @ [ text ]
+                                        }
+                                    | None -> spec
+
+                                let! before =
+                                    context.Step
+                                        (step (id + "/before") "checkpoint" $"the workspace before {node.Label}" "")
+                                        (fun _ -> snapshot services $"workflow {run} before {node.Id}")
+
+                                let child =
+                                    if k = 1 then
+                                        $"goal-{run}-{node.Id}"
+                                    else
+                                        $"goal-{run}-{node.Id}-{k}"
+
+                                let! ended =
+                                    context.Child
+                                        (step id "goal" node.Label spec.Objective)
+                                        {
+                                            Run = child
+                                            Kind = HostGoals.Kind
+                                            Title = spec.Objective
+                                            Input = GoalCodecs.spec.Encode spec
+                                            Budget = node.Budget |> Option.defaultValue spec.Budget
+                                        }
+
+                                match ended with
+                                | RunEnd.Complete(output, _) ->
+                                    let! diff =
+                                        context.Step
+                                            (step (id + "/diff") "diff" $"what {node.Label} changed" "")
+                                            (fun _ ->
+                                                diffSince
+                                                    services
+                                                    (match before with
+                                                     | Ok b -> b
+                                                     | Error _ -> Json.Null)
+                                                    $"workflow {run} after {node.Id}")
+
+                                    let field name =
+                                        Json.tryField name output |> Option.defaultValue Json.Null
+
+                                    return
+                                        Ok(
+                                            Json.Object
+                                                [
+                                                    "checkpoint", field "checkpoint"
+                                                    "diff",
+                                                    (match diff with
+                                                     | Ok d -> d
+                                                     | Error _ -> Json.String "")
+                                                    "iterations", field "iterations"
+                                                ]
+                                        ),
+                                        None
+                                | RunEnd.Failed reason -> return Error("the goal failed: " + reason), None
+                                | RunEnd.Impossible evidence ->
+                                    return
+                                        Error(
+                                            "the goal is impossible: "
+                                            + (evidence |> List.map _.Summary |> String.concat "; ")
+                                        ),
+                                        None
+                                | RunEnd.Cancelled reason -> return Error("the goal was cancelled: " + reason), None
+                        }
+
+                let mutable k = 1
+                let mutable result = None
+
+                while result.IsNone do
+                    let! outcome, session = attempt k
+
+                    match outcome with
+                    | Ok value -> result <- Some(NodeEnd.Done value, session)
+                    | Error _ when k <= node.Retry -> k <- k + 1
+                    | Error reason when node.ContinueOnError -> result <- Some(NodeEnd.Continued reason, session)
+                    | Error reason -> result <- Some(NodeEnd.Failed reason, session)
+
+                let ended, session = result.Value
+                return node.Id, ended, session
+        }
+
+    /// The evidence of a workflow's end: how each node ended.
+    let private evidence (plan: Plan) (ends: Map<string, NodeEnd>) : Evidence list =
+        [
+            for node in plan.Workflow.Nodes do
+                match ends.TryFind node.Id with
+                | Some ended ->
+                    {
+                        Kind = "node"
+                        Summary = $"{node.Id}: {ended}"
+                        Detail = Json.Null
+                    }
+                | None -> ()
+        ]
+
+    /// The program of runs of kind `workflow`.
+    let program (services: WorkflowServices) : RunProgram<HostEnv> =
+        RunProgram.create Kind (fun context ->
+            eff {
+                let input = context.Run.Input
+
+                let parsed =
+                    match Json.tryField "workflow" input with
+                    | Some workflow -> Validate.json (catalogs services.Agents) workflow
+                    | None -> Error [ "the run's input has no workflow" ]
+
+                match parsed with
+                | Error problems ->
+                    return ProgramEnd.Fail("the workflow does not validate: " + String.concat "; " problems)
+                | Ok plan ->
+                    match Ir.inputs plan.Workflow (Json.tryField "inputs" input |> Option.defaultValue Json.Null) with
+                    | Error problems -> return ProgramEnd.Fail("inputs: " + String.concat "; " problems)
+                    | Ok inputs ->
+                        let mutable scope = Map.ofList [ "inputs", inputs ]
+                        let mutable sessions = Map.empty
+                        let mutable ends = Map.empty
+                        let mutable failed = None
+
+                        for wave in plan.Waves do
+                            if failed.IsNone then
+                                let nodes = wave |> List.map plan.Node
+                                let scopeNow, sessionsNow, endsNow = scope, sessions, ends
+
+                                let! results =
+                                    nodes
+                                    |> List.map (runNode services context plan scopeNow sessionsNow endsNow)
+                                    |> Eff.all
+
+                                for id, ended, session in results do
+                                    ends <- ends.Add(id, ended)
+
+                                    match session with
+                                    | Some s -> sessions <- sessions.Add(id, s)
+                                    | None -> ()
+
+                                    match ended with
+                                    | NodeEnd.Done value -> scope <- scope.Add(id, value)
+                                    | NodeEnd.Continued reason ->
+                                        scope <- scope.Add(id, Json.Object [ "error", Json.String reason ])
+                                    | NodeEnd.Skipped _ -> scope <- scope.Add(id, Json.Null)
+                                    | NodeEnd.Failed reason ->
+                                        if failed.IsNone then
+                                            failed <- Some $"{id} failed: {reason}"
+
+                        match failed with
+                        | Some reason -> return ProgramEnd.Fail reason
+                        | None ->
+                            let output =
+                                match plan.Workflow.Result with
+                                | Some result -> Expr.interpolate scope result
+                                | None ->
+                                    Json.Object(
+                                        plan.Workflow.Nodes
+                                        |> List.choose (fun n -> scope.TryFind n.Id |> Option.map (fun v -> n.Id, v))
+                                    )
+
+                            return ProgramEnd.Complete(Json.canonicalize output, evidence plan ends)
+            })
+
+    /// Checks a workflow and its inputs: the plan and the inputs with defaults, or every problem.
+    let check (agents: Catalog) (workflow: Json) (inputs: Json) : Result<Plan * Json, string list> =
+        match Validate.json (catalogs agents) workflow with
+        | Error problems -> Error problems
+        | Ok plan -> Ir.inputs plan.Workflow inputs |> Result.map (fun inputs -> plan, inputs)
+
+    /// Starts a workflow: checks it and its inputs and creates its run (a root run of kind `workflow`).
+    let start
+        (agents: Catalog)
+        (create: Attribution -> RunSpec -> Eff<HostEnv, Outcome>)
+        (by: Attribution)
+        (id: string)
+        (workflow: Json)
+        (inputs: Json)
+        : Eff<HostEnv, Result<string, string>> =
+        eff {
+            match check agents workflow inputs with
+            | Error problems -> return Error(String.concat "; " problems)
+            | Ok(plan, inputs) ->
+                let run: RunSpec =
+                    {
+                        Id = id
+                        Kind = Kind
+                        Title = plan.Workflow.Name
+                        Input = input workflow inputs
+                        Budget = plan.Workflow.Budget
+                        Parent = None
+                        Depth = 0
+                        MaxDepth = RunDefaults.MaxDepth
+                    }
+
+                match! create by run with
+                | Accepted _ -> return Ok id
+                | Rejected rejection -> return Error(string rejection)
+                | Stopped -> return Error "the run host stopped"
+        }

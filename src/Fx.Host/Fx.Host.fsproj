@@ -23,6 +23,7 @@
     <Compile Include="EnvConsent.fs" />
     <Compile Include="HostAgents.fs" />
     <Compile Include="HostGoals.fs" />
+    <Compile Include="HostWorkflows.fs" />
     <Compile Include="Host.fs" />
     <Compile Include="Activity.fs" />
     <Compile Include="GrantsCommand.fs" />
@@ -47,6 +48,7 @@
     <ProjectReference Include="..\Fx.Runs.Host\Fx.Runs.Host.fsproj" />
     <ProjectReference Include="..\Fx.Agents\Fx.Agents.fsproj" />
     <ProjectReference Include="..\Fx.Goals\Fx.Goals.fsproj" />
+    <ProjectReference Include="..\Fx.Workflows\Fx.Workflows.fsproj" />
     <ProjectReference Include="..\Fx.Identity.Host\Fx.Identity.Host.fsproj" />
     <ProjectReference Include="..\Fx.Effects.Live\Fx.Effects.Live.fsproj" />
     <ProjectReference Include="..\Fx.Store.Live\Fx.Store.Live.fsproj" />

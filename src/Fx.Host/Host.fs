@@ -1118,6 +1118,12 @@ module Host =
 
             let agents = HostAgents(agentServices)
 
+            let workspaceHandle: Eff<HostEnv, Result<EnvHandle, string>> =
+                effResult {
+                    let! environment = ensureEnvironment
+                    return! Envs.openEnv environment |> EffResult.mapError string
+                }
+
             let! runs =
                 Eff.provide
                     env
@@ -1126,13 +1132,14 @@ module Host =
                         stores.Snapshots
                         [
                             agents.Program
+                            HostWorkflows.program
+                                {
+                                    Workspace = workspaceHandle
+                                    Agents = agentCatalog
+                                }
                             HostGoals.program
                                 {
-                                    Workspace =
-                                        effResult {
-                                            let! environment = ensureEnvironment
-                                            return! Envs.openEnv environment |> EffResult.mapError string
-                                        }
+                                    Workspace = workspaceHandle
                                     Agents = agentCatalog
                                     CreateRoot = agentServices.CreateRoot
                                     ExtCheck =

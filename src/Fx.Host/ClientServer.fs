@@ -597,6 +597,51 @@ module ClientServer =
                         | None -> return! EffResult.error (ClientError.UnknownRun run)
                 })
 
+            Handler.request ClientProtocol.workflowStart (fun _ p ->
+                effResult {
+                    let! by = caller host client ClientProtocol.workflowStart.Name
+                    let key = clientKey by p.Key
+
+                    // The run's id follows from the client's key, so starting again with it starts nothing new.
+                    let id =
+                        let (IdempotencyKey text) = key
+
+                        let hash =
+                            System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes text)
+
+                        "workflow-" + (Convert.ToHexString hash).Substring(0, 20).ToLowerInvariant()
+
+                    match!
+                        HostWorkflows.start host.Agents.Catalog (HostRuns.create host key) by id p.Workflow p.Inputs
+                        |> Eff.map Ok
+                    with
+                    | Error reason -> return! EffResult.error (ClientError.Invalid [ reason ])
+                    | Ok run ->
+                        match HostRuns.entries host |> List.tryFind (fun e -> e.Run = run) with
+                        | Some entry -> return entry
+                        | None -> return! EffResult.error (ClientError.UnknownRun run)
+                })
+
+            Handler.request ClientProtocol.workflowValidate (fun _ p ->
+                effResult {
+                    let! _ = caller host client ClientProtocol.workflowValidate.Name
+
+                    let problems =
+                        match p.Inputs with
+                        | Some inputs ->
+                            match HostWorkflows.check host.Agents.Catalog p.Workflow inputs with
+                            | Ok _ -> []
+                            | Error problems -> problems
+                        | None ->
+                            match
+                                Fx.Workflows.Validate.json (HostWorkflows.catalogs host.Agents.Catalog) p.Workflow
+                            with
+                            | Ok _ -> []
+                            | Error problems -> problems
+
+                    return { Problems = problems }
+                })
+
             Handler.request ClientProtocol.runPause (fun _ p ->
                 sendRun
                     host
