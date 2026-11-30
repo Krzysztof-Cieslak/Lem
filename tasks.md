@@ -29,7 +29,7 @@ Earliest wave in which each task can start (longest dependency chain). Tasks in 
 - **Wave 6:** T109b Extension host capabilities, T113b envd paths beneath roots, T114 fx.runtime.bun, T119 anthropic.messages, T120 openai.responses, T124 Egress hooks, T126 Prompt render, T137 Sandbox opt-in, T207 openai.chat, T208 Catalog + probes + roles, T211 Install methods, T216 Benchmark env provider, T302 Ledger git store, T401 Decision adapters, T501 SSH provider, T505 Device pairing, T506 GitHub OAuth + OIDC, T509 Cloud model routes, T511 AppContainer sandbox
 - **Wave 7:** T115 fx.exthost.bun, T117 bun-ts kernel, T144 Prompt cache across pauses, T209 Sign in with ChatGPT, T210 Copilot provider, T402 Judgments, T502 Docker provider, T503 Materialize/export, T512 Sandbox: copy-on-write home, T601 Egress redaction, T602 fsi interpreter, T603 python + monty, T607 LSP components
 - **Wave 8:** T115b Bun extension host in the host, T127 CodeAct strategy, T201a Values: blobs and output overflow, T510 First cloud env (E2B)
-- **Wave 9:** T127b CodeAct grants, T128 Crash recovery, T131 Record + replay, T135 CodeAct: a kernel that stays, T150 Refusals end the turn, T201b Values: handles and history, T203a Readable results, T205a Step snapshots and per-cell diffs, T206 Steering + compaction, T604 Memory, T605 MCP bridge
+- **Wave 9:** T115c Extension packages in the CLI host, T127b CodeAct grants, T128 Crash recovery, T131 Record + replay, T135 CodeAct: a kernel that stays, T150 Refusals end the turn, T201b Values: handles and history, T203a Readable results, T205a Step snapshots and per-cell diffs, T206 Steering + compaction, T604 Memory, T605 MCP bridge
 - **Wave 10:** T129a Host composition + headless run, T138 Environments: chosen variables, T139 Cells: large arguments, T141 Cells: outcomes that say why, T143 Background jobs, T151 File bindings without a sandbox, T201c Values: context pins, T203b Smart previews, T204a Anchored edits, T205b Activity and two-phase undo, T212a Run machine, T213 Agents, T217 Eval harness
 - **Wave 11:** T129b Client protocol + `fx serve`, T140 Cells: text without escaping, T142 Shell results with structure, T145 Jobs: notices for ends nobody saw, T155 A turn's time budget, T202 Repo search, T212b Run host, T213b Agent runs after a host restart, T216a Harbor baseline, T218 SWE-bench + TB2, T219 Capability tests, T220 Public dashboard, T608 Agent teams
 - **Wave 12:** T129c Client protocol: session/context under load, T130 Minimal TUI, T132a Headless approvals, T146b Retyped-text hint, T153 Cells: slips caught before they run, T204b Edit guard, T212c `run/*` protocol, T214 Goals, T507 Multi-client + inbox, T606 ACP adapter
@@ -79,6 +79,7 @@ flowchart LR
     T114["T114 fx.runtime.bun"]
     T115["T115 fx.exthost.bun"]
     T115b["T115b Bun extension host in the host"]
+    T115c["T115c Extension packages in the CLI host"]
     T116["T116 Kernel protocol"]
     T117["T117 bun-ts kernel"]
     T118["T118 Canonical model"]
@@ -260,6 +261,7 @@ flowchart LR
   T115 --> T115b
   T110 --> T115b
   T123 --> T115b
+  T115b --> T115c
   T101 --> T116
   T107 --> T116
   T109 --> T117
@@ -451,7 +453,6 @@ flowchart LR
   T115b --> T304c
   T304b --> T304d
   T304d --> T304g
-  T115b --> T304g
   T304d --> T304f
   T304a --> T304e
   T304a --> T305
@@ -517,7 +518,7 @@ flowchart LR
   classDef inprogress fill:#fff3c4,stroke:#f9a825
   classDef blocked fill:#ffcdd2,stroke:#c62828
   class T001,T002,T003,T004,T005,T006,T007,T008,T009,T101,T101b,T102,T103,T104,T105,T106,T107,T108,T109,T109b,T110,T111,T112,T113,T113b,T114,T115,T115b,T116,T117,T118,T119,T120,T121,T122,T123,T124,T125,T126,T127,T127b,T128,T129a,T129b,T130,T131,T132a,T132,T133a,T133d,T133c,T133b,T133e,T133f,T133g,T133h,T133i,T133j,T134,T134b,T135,T137,T138,T139,T140,T141,T142,T143,T144,T145,T146a,T146b,T146c,T148,T147,T149,T150,T151,T152,T153,T154,T155,T201a,T201b,T201c,T202,T203a,T203b,T204a,T204b,T205a,T206,T212a,T212b,T212c,T213,T214,T304a,T304b,T304d done
-  class T216a inprogress
+  class T216a,T304g inprogress
 ```
 
 <!-- /tasks:generated -->
@@ -562,6 +563,7 @@ flowchart LR
 | T114 | fx.runtime.bun | T009, T110 | §6.2–6.3 | done | Bun `RuntimeSpec` with pinned digests for all targets and hardened `LaunchSpec` as data; installed through the component installer. |
 | T115 | fx.exthost.bun | T109, T114 | §6.3, §16.1 | done | `ExtensionRuntime "bun"`: TS extension host speaking the extension protocol; TS sample extension passes parity tests. |
 | T115b | Bun extension host in the host | T115, T110, T123 | §6.3, §16.1, §16.4 | done | `fx.exthost.bun` among the built-ins (`Builtins.candidates`): its files (`ExthostBun.files`, carried in the binary) written into the data directory with hash checks (spec §16.4), the pinned Bun it requires installed in the bootstrap's components phase (`HostSettings.InstallComponents` on the host's installer; a first install is a person's grant), the installed Bun's path in its launch (`${bin.bun}`); a Bun package from host config loads through it; the built-ins test in `tests/Fx.Host.Tests` no longer leaves `Fx.Ext.ExthostBun` out; host tests with a fake installer, and the host's live tests on the pinned Bun. |
+| T115c | Extension packages in the CLI host | T115b | §16.1, §16.4 | todo | Third-party extension packages (F# process, TypeScript on `bun`) loaded by the CLI's host from host config and, once trusted, the project (`extensions.packages`: a directory with its manifest), with privileged contributions only from host config; today only built-ins load (`Live.options` passes no packages). |
 | T116 | Kernel protocol | T101, T107 | §6.4 | done | Kernel protocol spec (`cell/*`, `value/*`, `host/call`, `finish`, `recall`) + kernel conformance suite v1 (runs on all OSes). |
 | T117 | bun-ts kernel | T109, T111, T114, T116 | §6.3–6.5 | done | `fx.interpreter.bun-ts`: persistent cells, transpile, bounded output, host bridge (`fx.*` stubs from codecs), `fx.finish`; passes kernel conformance. |
 | T118 | Canonical model | T101, T101b, T108 | §10.2–10.3 | done | Canonical chat model (typed parts, `ProviderState`), `ChatWire` contract, typed errors, wire-conformance harness over recorded streams. |
@@ -665,7 +667,7 @@ flowchart LR
 | T304b | Workflow control flow | T304a | §8.3 | done | `fanOut` with a number of items decided at run time (`items: ${{ plan.steps }}`, checked at load against the list's type): a body (a node, or nodes) run per item with `item` and `index` in scope, `concurrency`, `join` (`all`, `any`, or `{ atLeast }`), a list value; each item its own steps and child runs, so a restart resumes only unfinished items. `loop` (a body run until `until` holds, at most `max` times, with `iteration` and `previous` in scope) and `sub` (a workflow as a child run with a carved budget). Plan: [docs/plans/t304b-control-flow.md](docs/plans/t304b-control-flow.md). |
 | T304c | Workflow extension points | T304a, T115b | §8.3, §8.4, §16 | todo | `workflow-node` (extension node kinds: settings, input and output schemas, run as a step) and `workflow-format` (a file format compiled to the IR, chosen by file extension in `fx workflow`) contribution types in F# and TypeScript, tested with a TypeScript extension. |
 | T304d | Workflow isolation: worktrees and merge | T304b | §8.3, §9 | done | `isolation` on a node, and per item on a fan-out: its work happens in a copy of the workspace from a `workspace-copy` provider (an extension point in F# and TypeScript: prepare, collect, merge, discard; the built-in `worktree` with `sandbox` and `network` settings), with an environment on the copy; the host fixes the merge order (node order after a wave, item order before a join), calls a resolver agent on a conflict, and records each call as a step; `merge: none` keeps the copy. Plan: [docs/plans/t304d-isolation.md](docs/plans/t304d-isolation.md). |
-| T304g | Workspace-copy providers: lane | T304d, T115b | §8.3, §16 | todo | A `lane` provider as an example extension in TypeScript (`lane new <key> --base <ref>`, changes as the lane's branch, merged its own way), run end to end through the Bun extension host in the host tests. |
+| T304g | Workspace-copy providers: lane | T304d | §8.3 | in-progress | A built-in `lane` provider (the CLI loads no third-party extension packages yet: T115c): each copy is a lane (`lane new`) branched from a commit of the workspace's current state (uncommitted and untracked work included, also from inside a lane), its work committed on the lane's branch; changes come back as a patch (default: works into a dirty workspace, main checkout or lane), or with `lane merge` (`land: "lane"`, into a clean branch, the worktree brought up to date); `merge: none` keeps the lane and its branch for review; conflicts keep the lane. Tested end to end with the real `lane` where it is installed. |
 | T304f | Workflow nodes' environments | T304d | §8.3, §9 | todo | Per-node environments (`env: "<name>"`, a spec from host or project config): a node's commands, agents and goals run in that environment (a container, a remote machine), its changes brought back like an isolated node's. |
 | T304e | Workflow types | T304a | §8.3, §7.3 | todo | Custom output types for agent nodes (`output:` a named type the workflow declares, or a schema), so branches test typed fields (`classify.kind == 'flaky'`); declared types checked at load. |
 | T305 | Markdown workflows | T304a, T304c | §8.4 | todo | `.fx/workflows/*.md` front-end compiling to the IR; exposed as `/commands`. |
