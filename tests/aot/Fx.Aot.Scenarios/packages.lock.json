@@ -411,6 +411,14 @@
           "Fx.Machines": "[0.0.0, )"
         }
       },
+      "fx.runs.host": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Fx.Runs": "[0.0.0, )",
+          "Fx.Store": "[0.0.0, )"
+        }
+      },
       "fx.sdk": {
         "type": "Project",
         "dependencies": {

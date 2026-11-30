@@ -134,7 +134,7 @@
           "Fx.Pty": "[0.0.0, )",
           "Fx.Replay": "[0.0.0, )",
           "Fx.Rpc": "[0.0.0, )",
-          "Fx.Runs": "[0.0.0, )",
+          "Fx.Runs.Host": "[0.0.0, )",
           "Fx.Sessions.Host": "[0.0.0, )",
           "Fx.Sqlite": "[0.0.0, )",
           "Fx.Store.Live": "[0.0.0, )",
@@ -538,6 +538,14 @@
           "FSharp.Core": "[11.0.101, )",
           "Fx.Contracts": "[0.0.0, )",
           "Fx.Machines": "[0.0.0, )"
+        }
+      },
+      "fx.runs.host": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Fx.Runs": "[0.0.0, )",
+          "Fx.Store": "[0.0.0, )"
         }
       },
       "fx.sdk": {
