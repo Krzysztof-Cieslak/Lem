@@ -34,7 +34,7 @@ outputs.
 |---|---|---|---|
 | 1 | T205a Step snapshots and per-cell diffs | — | See what each cell changed; diff a turn's steps |
 | 2 | T214 Goals | T205a | `/goal "…" --verify "bun test"`: loop until the checks pass, within a budget |
-| 3 | T304 Workflow IR + executor | T214 | Workflows in the IR (F# and JSON), run with `run/*`, resume after a restart |
+| 3 | T304a Workflow IR + executor (then T304b control flow, T304c extension points, T304d environments, T304e types) | T214 | Workflows in the IR (JSON), `fx workflow run`, resume after a restart |
 | 4 | T305 Markdown workflows | T304 | `.fx/workflows/*.md` as `/commands` |
 | 5 | T306a Wait gates: approval and timer | T304 | `wait: { approval: … }` survives restarts, answered from the TUI |
 | 6 | T405 Safe outputs | T304 | Workflows open PRs (`fx.outputs.github`) through a checked final stage |
