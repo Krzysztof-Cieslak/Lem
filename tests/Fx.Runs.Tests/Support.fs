@@ -80,7 +80,12 @@ let budget (usd: decimal option) (tokens: int64 option) (steps: int option) (wal
         WallSeconds = wall
     }
 
-let spend (usd: decimal) (tokens: int64) : Spend = { Usd = usd; Tokens = tokens; Steps = 0 }
+let spend (usd: decimal) (tokens: int64) : Spend =
+    {
+        Usd = usd
+        Tokens = tokens
+        Steps = 0
+    }
 
 let spec (id: string) (limits: Budget) : RunSpec =
     {
@@ -98,8 +103,7 @@ let created (limits: Budget) : Drive =
     fresh |> send alice (Command.Create(spec "r1" limits))
 
 /// A run of $10, 1000 tokens, 5 steps and an hour.
-let bounded: Drive =
-    created (budget (Some 10m) (Some 1000L) (Some 5) (Some 3600L))
+let bounded: Drive = created (budget (Some 10m) (Some 1000L) (Some 5) (Some 3600L))
 
 let step (id: string) : StepStart =
     {
@@ -111,7 +115,8 @@ let step (id: string) : StepStart =
         Reserve = Spend.zero
     }
 
-let start (id: string) = send system (Command.StartStep(step id))
+let start (id: string) =
+    send system (Command.StartStep(step id))
 
 let reserving (id: string) (reserve: Spend) =
     send system (Command.StartStep { step id with Reserve = reserve })

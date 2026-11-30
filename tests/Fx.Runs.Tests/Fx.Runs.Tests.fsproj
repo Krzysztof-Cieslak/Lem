@@ -3,6 +3,8 @@
     <Compile Include="Golden.fs" />
     <Compile Include="Support.fs" />
     <Compile Include="MachineTests.fs" />
+    <Compile Include="PropertyTests.fs" />
+    <Compile Include="CodecTests.fs" />
     <Compile Include="ArchitectureTests.fs" />
   </ItemGroup>
 

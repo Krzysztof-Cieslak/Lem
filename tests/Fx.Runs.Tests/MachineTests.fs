@@ -25,16 +25,31 @@ let tests =
                     ]
                     "drive, and the deadline an hour after creation"
 
-                Expect.equal (bounded |> send alice (Command.Create(spec "r1" Budget.unlimited)) |> rejected) Rejections.Created "once"
+                Expect.equal
+                    (bounded |> send alice (Command.Create(spec "r1" Budget.unlimited)) |> rejected)
+                    Rejections.Created
+                    "once"
 
                 Expect.equal
-                    (fresh |> send alice (Command.Create { spec "r1" Budget.unlimited with Kind = " " }) |> rejected)
+                    (fresh
+                     |> send
+                         alice
+                         (Command.Create
+                             { spec "r1" Budget.unlimited with
+                                 Kind = " "
+                             })
+                     |> rejected)
                     Rejections.Invalid
                     "a kind is required"
 
                 Expect.equal
                     (fresh
-                     |> send alice (Command.Create { spec "r1" Budget.unlimited with Depth = 1 })
+                     |> send
+                         alice
+                         (Command.Create
+                             { spec "r1" Budget.unlimited with
+                                 Depth = 1
+                             })
                      |> rejected)
                     Rejections.Invalid
                     "a child has a parent"
@@ -48,10 +63,7 @@ let tests =
             }
 
             test "a step's output is recorded; a done step never starts again, a failed one starts again" {
-                let run =
-                    bounded
-                    |> start "logs"
-                    |> finish "logs" (Json.String "3 failing")
+                let run = bounded |> start "logs" |> finish "logs" (Json.String "3 failing")
 
                 Expect.equal (Run.output "logs" run.State) (Some(Json.String "3 failing")) "recorded"
                 Expect.equal (run |> start "logs" |> rejected) Rejections.StepDone "never again"
@@ -67,17 +79,29 @@ let tests =
                 Expect.equal (failed |> start "fix" |> rejected) Rejections.StepRunning "not twice at once"
 
                 Expect.equal
-                    (failed |> send system (Command.StartStep { step "x" with Parent = Some "nope" }) |> rejected)
+                    (failed
+                     |> send system (Command.StartStep { step "x" with Parent = Some "nope" })
+                     |> rejected)
                     Rejections.UnknownStep
                     "a parent step must exist"
 
-                let nested = failed |> send system (Command.StartStep { step "fix/1" with Parent = Some "fix" })
+                let nested =
+                    failed
+                    |> send
+                        system
+                        (Command.StartStep
+                            { step "fix/1" with
+                                Parent = Some "fix"
+                            })
+
                 Expect.equal (stepOf "fix/1" nested).Parent (Some "fix") "steps form a tree"
             }
 
             test "steps wait and resume; the run shows waiting when every live step waits" {
                 let waiting =
-                    bounded |> start "approve" |> send system (Command.WaitStep("approve", "Open PR?"))
+                    bounded
+                    |> start "approve"
+                    |> send system (Command.WaitStep("approve", "Open PR?"))
 
                 Expect.equal (stepOf "approve" waiting).Status (StepStatus.Waiting "Open PR?") "waiting"
                 Expect.isTrue (Run.isWaiting waiting.State) "the run waits"
@@ -85,7 +109,12 @@ let tests =
                 let resumed = waiting |> send system (Command.ResumeStep "approve")
                 Expect.equal (stepOf "approve" resumed).Status StepStatus.Running "running again"
                 Expect.isFalse (Run.isWaiting resumed.State) "no longer"
-                Expect.equal (resumed |> send system (Command.ResumeStep "approve") |> rejected) Rejections.StepRunning "not waiting"
+
+                Expect.equal
+                    (resumed |> send system (Command.ResumeStep "approve") |> rejected)
+                    Rejections.StepRunning
+                    "not waiting"
+
                 Expect.equal (bounded |> finish "none" Json.Null |> rejected) Rejections.UnknownStep "unknown"
             }
 
@@ -97,7 +126,11 @@ let tests =
                 Expect.equal (appended two) [ "exhausted usd" ] "$12 > $10: no step, the run is limited"
                 Expect.equal two.State.Status (RunStatus.BudgetLimited [ Dimension.Usd ]) "budget limited"
                 Expect.isNone (Run.tryStep "b" two.State) "b did not start"
-                Expect.equal (two |> start "c" |> rejected) Rejections.Budget "nothing starts until the budget is raised"
+
+                Expect.equal
+                    (two |> start "c" |> rejected)
+                    Rejections.Budget
+                    "nothing starts until the budget is raised"
 
                 // The running step goes on, spends less than it reserved, and its end releases the rest.
                 let spent = two |> charge "a" 2m 100L
@@ -109,7 +142,12 @@ let tests =
 
             test "a charge that reaches a limit is recorded, and the run becomes budget-limited" {
                 let run = bounded |> start "a" |> charge "a" 4m 600L |> charge "a" 1m 500L
-                Expect.equal (appended run) [ "charged a $1, 500 tokens, 0 steps"; "exhausted tokens" ] "recorded, then limited"
+
+                Expect.equal
+                    (appended run)
+                    [ "charged a $1, 500 tokens, 0 steps"; "exhausted tokens" ]
+                    "recorded, then limited"
+
                 Expect.equal run.State.Budget.Spent.Tokens 1100L "spent is what was spent"
 
                 let more = run |> charge "a" 6m 0L
@@ -159,7 +197,9 @@ let tests =
                     Rejections.Invalid
                     "a raise raises something"
 
-                let active = bounded |> send bob (Command.ExtendBudget(budget None None (Some 1) None, None))
+                let active =
+                    bounded |> send bob (Command.ExtendBudget(budget None None (Some 1) None, None))
+
                 Expect.equal active.State.Budget.Limits.Steps (Some 6) "a raise of an active run"
                 Expect.equal active.State.Status RunStatus.Active "still active"
 
@@ -178,7 +218,10 @@ let tests =
                 Expect.equal late.State.Status (RunStatus.BudgetLimited [ Dimension.Wall ]) "limited"
                 Expect.equal (late |> send system Command.ExpireWall |> appended) [] "once"
 
-                let raised = late |> send bob (Command.ExtendBudget(budget None None None (Some 600L), Some "g"))
+                let raised =
+                    late
+                    |> send bob (Command.ExtendBudget(budget None None None (Some 600L), Some "g"))
+
                 Expect.equal raised.State.Status RunStatus.Active "active again"
 
                 Expect.contains
@@ -192,7 +235,9 @@ let tests =
 
             test "children get carved budgets, reserved in the parent until they report" {
                 let parent = bounded |> start "a" |> charge "a" 4m 0L
-                let carved = parent |> startChild "fix" "r2" (budget (Some 100m) None (Some 2) (Some 60L))
+
+                let carved =
+                    parent |> startChild "fix" "r2" (budget (Some 100m) None (Some 2) (Some 60L))
 
                 Expect.equal
                     (appended carved)
@@ -219,8 +264,15 @@ let tests =
                     ]
                     "the host creates the child"
 
-                Expect.equal carved.State.Budget.Reserved { Usd = 6m; Tokens = 1000L; Steps = 2 } "reserved in the parent"
-                Expect.equal (carved |> reserving "b" (spend 0.01m 0L) |> appended) [ "exhausted usd" ] "nothing left beside the child"
+                Expect.equal
+                    carved.State.Budget.Reserved
+                    { Usd = 6m; Tokens = 1000L; Steps = 2 }
+                    "reserved in the parent"
+
+                Expect.equal
+                    (carved |> reserving "b" (spend 0.01m 0L) |> appended)
+                    [ "exhausted usd" ]
+                    "nothing left beside the child"
 
                 let reported =
                     carved
@@ -233,18 +285,30 @@ let tests =
                             { Usd = 1.5m; Tokens = 300L; Steps = 2 }
                         ))
 
-                Expect.equal (Run.output "fix" reported.State) (Some(Json.String "fixed")) "the child's output is the step's"
+                Expect.equal
+                    (Run.output "fix" reported.State)
+                    (Some(Json.String "fixed"))
+                    "the child's output is the step's"
+
                 Expect.equal reported.State.Budget.Reserved Spend.zero "the rest is released"
-                Expect.equal reported.State.Budget.Spent { Usd = 5.5m; Tokens = 300L; Steps = 4 } "what the child spent is charged"
 
                 Expect.equal
-                    (reported |> send system (Command.ChildEnded("fix", "r2", RunEnd.Failed "x", Spend.zero)) |> rejected)
+                    reported.State.Budget.Spent
+                    { Usd = 5.5m; Tokens = 300L; Steps = 4 }
+                    "what the child spent is charged"
+
+                Expect.equal
+                    (reported
+                     |> send system (Command.ChildEnded("fix", "r2", RunEnd.Failed "x", Spend.zero))
+                     |> rejected)
                     Rejections.UnknownChild
                     "reported once"
             }
 
             test "a child with nothing to carve is not started, and nesting is bounded" {
-                let empty = bounded |> start "a" |> charge "a" 9.5m 0L |> reserving "b" (spend 0.5m 0L)
+                let empty =
+                    bounded |> start "a" |> charge "a" 9.5m 0L |> reserving "b" (spend 0.5m 0L)
+
                 let refused = empty |> startChild "c" "r2" Budget.unlimited
                 Expect.equal (appended refused) [ "exhausted usd" ] "no dollars left to carve"
 
@@ -260,9 +324,16 @@ let tests =
                             })
 
                 Expect.equal (deep |> startChild "c" "r10" Budget.unlimited |> rejected) Rejections.TooDeep "too deep"
-                Expect.equal (bounded |> startChild "c" "r1" Budget.unlimited |> rejected) Rejections.Invalid "not itself"
 
-                let unlimited = created Budget.unlimited |> startChild "c" "r2" (budget (Some 1m) None None None)
+                Expect.equal
+                    (bounded |> startChild "c" "r1" Budget.unlimited |> rejected)
+                    Rejections.Invalid
+                    "not itself"
+
+                let unlimited =
+                    created Budget.unlimited
+                    |> startChild "c" "r2" (budget (Some 1m) None None None)
+
                 Expect.equal (stepOf "c" unlimited).Child.Value.Allotment (budget (Some 1m) None None None) "as asked"
             }
 
@@ -278,10 +349,20 @@ let tests =
 
                 let stuck = bounded |> send system (Command.Stick "same failing checks")
                 Expect.equal (stuck |> start "b" |> rejected) Rejections.NotActive "stuck"
-                Expect.equal (stuck |> send system (Command.Block [ "d1" ]) |> rejected) Rejections.NotActive "one at a time"
+
+                Expect.equal
+                    (stuck |> send system (Command.Block [ "d1" ]) |> rejected)
+                    Rejections.NotActive
+                    "one at a time"
+
                 let blocked = bounded |> send system (Command.Block [ "d1"; "d2" ])
                 Expect.equal blocked.State.Status (RunStatus.Blocked [ "d1"; "d2" ]) "blocked"
-                Expect.equal (bounded |> send system (Command.Block []) |> rejected) Rejections.Invalid "names decisions"
+
+                Expect.equal
+                    (bounded |> send system (Command.Block []) |> rejected)
+                    Rejections.Invalid
+                    "names decisions"
+
                 Expect.equal (blocked |> send alice Command.Resume).State.Status RunStatus.Active "unblocked"
             }
 
@@ -289,7 +370,11 @@ let tests =
                 let busy = bounded |> start "a"
                 Expect.equal (busy |> send system (Command.Complete(Json.Null, [])) |> rejected) Rejections.Busy "busy"
 
-                let complete = busy |> finish "a" Json.Null |> send system (Command.Complete(Json.String "ok", []))
+                let complete =
+                    busy
+                    |> finish "a" Json.Null
+                    |> send system (Command.Complete(Json.String "ok", []))
+
                 Expect.equal complete.State.Status (RunStatus.Ended(RunEnd.Complete(Json.String "ok", []))) "complete"
                 Expect.equal complete.LastIntents [] "a root run reports to nobody"
                 Expect.equal (complete |> start "b" |> rejected) Rejections.Ended "ended"
@@ -303,11 +388,7 @@ let tests =
 
                 Expect.equal
                     (appended cancelled)
-                    [
-                        "a cancelled"
-                        "fix cancelled"
-                        "ended cancelled: wrong branch by user:bob"
-                    ]
+                    [ "a cancelled"; "fix cancelled"; "ended cancelled: wrong branch by user:bob" ]
                     "live steps cancelled, then the end"
 
                 Expect.equal
@@ -387,19 +468,34 @@ let tests =
                     "only the plain running step is in doubt: gates and children are durable"
 
                 match intents |> List.skip 2 with
-                | [ Intent.CreateChild child ] -> Expect.equal (child.Id, child.Kind, child.Parent) ("r2", "goal", Some { Run = "r1"; Step = "fix" }) "the child again, as asked for"
+                | [ Intent.CreateChild child ] ->
+                    Expect.equal
+                        (child.Id, child.Kind, child.Parent)
+                        ("r2", "goal", Some { Run = "r1"; Step = "fix" })
+                        "the child again, as asked for"
                 | other -> failtest (string other)
 
                 let recovered = run |> send system Command.Recover
                 Expect.equal (appended recovered) [ "a in doubt" ] "marked in doubt"
                 Expect.equal (stepOf "a" recovered).Reserved Spend.zero "its reservation is released"
-                Expect.equal (recovered |> start "a" |> appended) [ "started a (run) \"step a\" #2" ] "it may start again"
+
+                Expect.equal
+                    (recovered |> start "a" |> appended)
+                    [ "started a (run) \"step a\" #2" ]
+                    "it may start again"
+
                 Expect.equal (Run.recover Run.initial) [] "nothing for an empty log"
             }
 
             test "commands are read through their JSON first" {
                 let odd = bounded |> send system (Command.Pause "")
                 Expect.equal odd.State.Status (RunStatus.Paused "") "an empty reason is fine"
-                Expect.equal (bounded |> send system (Command.StartStep { step "" with Kind = "x" }) |> rejected) Rejections.Invalid "an id"
+
+                Expect.equal
+                    (bounded
+                     |> send system (Command.StartStep { step "" with Kind = "x" })
+                     |> rejected)
+                    Rejections.Invalid
+                    "an id"
             }
         ]
