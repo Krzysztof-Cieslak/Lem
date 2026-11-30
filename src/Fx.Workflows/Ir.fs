@@ -27,9 +27,6 @@ module Ir =
             "wait", "wait gates (T306a)"
             "decide", "judgments (T402)"
             "script", "script nodes (T403)"
-            "sub", "sub-workflows (T304b)"
-            "fanOut", "fan-out (T304b)"
-            "loop", "loops (T304b)"
             "node", "extension nodes (T304c)"
             "output", "safe outputs (T405)"
         ]
@@ -47,7 +44,13 @@ module Ir =
             "input"
             "context"
             "goal"
+            "fanOut"
+            "loop"
+            "sub"
         ]
+
+    /// Names a body's nodes cannot take: what a body's scope already holds.
+    let reserved = [ "inputs"; "item"; "index"; "iteration"; "previous"; "result" ]
 
     let private laterNodeFields =
         [ "env", "per-node environments (T304d)"; "isolation", "isolation (T304d)" ]
@@ -119,7 +122,7 @@ module Ir =
         Codecs.budget.Decode json
         |> Result.mapError (fun issues -> [ $"{at}: {Issue.render issues}" ])
 
-    let private node (id: string) (json: Json) : Result<Node, string list> =
+    let rec private node (id: string) (json: Json) : Result<Node, string list> =
         match json with
         | Json.Object fields ->
             let at = $"nodes.{id}"
@@ -142,7 +145,8 @@ module Ir =
                 | None -> problems.Add $"{at}: unknown member {k}"
 
             let kinds =
-                [ "run"; "agent"; "goal" ] @ (laterKinds |> List.map fst)
+                [ "run"; "agent"; "goal"; "fanOut"; "loop"; "sub" ]
+                @ (laterKinds |> List.map fst)
                 |> List.filter has
                 // An agent node's `output` names its type (T304e), not a safe output.
                 |> List.filter (fun k -> not (k = "output" && has "agent"))
@@ -194,12 +198,131 @@ module Ir =
                     | _ ->
                         problems.Add $"{at}.goal: a goal object"
                         None
+                | [ "fanOut" ] ->
+                    match field "fanOut" with
+                    | Some(Json.Object _ as f) ->
+                        let items =
+                            match Json.tryField "items" f with
+                            | Some(Json.String s) when s.Trim() <> "" -> Some s
+                            | _ ->
+                                problems.Add
+                                    $"{at}.fanOut.items: an expression giving a list, e.g. ${{{{ plan.steps }}}}"
+
+                                None
+
+                        let count (name: string) (fallback: int) (low: int) (high: int) =
+                            match Json.tryField name f with
+                            | None -> fallback
+                            | Some(Json.Number n) when
+                                (JsonNumber.tryToInt n |> Option.exists (fun v -> v >= low && v <= high))
+                                ->
+                                (JsonNumber.tryToInt n).Value
+                            | Some _ ->
+                                problems.Add $"{at}.fanOut.{name}: a number from {low} to {high}"
+                                fallback
+
+                        let join =
+                            match Json.tryField "join" f with
+                            | None
+                            | Some(Json.String "all") -> Join.All
+                            | Some(Json.String "any") -> Join.Any
+                            | Some j ->
+                                match Json.tryField "atLeast" j with
+                                | Some(Json.Number n) when (JsonNumber.tryToInt n |> Option.exists (fun v -> v >= 1)) ->
+                                    Join.AtLeast (JsonNumber.tryToInt n).Value
+                                | _ ->
+                                    problems.Add $"{at}.fanOut.join: all, any or {{atLeast: n}}"
+                                    Join.All
+
+                        for k, _ in
+                            (match f with
+                             | Json.Object fs -> fs
+                             | _ -> []) do
+                            if
+                                not (
+                                    List.contains
+                                        k
+                                        [ "items"; "node"; "nodes"; "result"; "concurrency"; "maxItems"; "join" ]
+                                )
+                            then
+                                problems.Add $"{at}.fanOut: unknown member {k}"
+
+                        let concurrency = count "concurrency" 4 1 64
+                        let maxItems = count "maxItems" 50 1 1000
+
+                        match items, body $"{at}.fanOut" f problems with
+                        | Some items, Some b ->
+                            Some(
+                                NodeKind.FanOut
+                                    {
+                                        Items = items
+                                        Body = b
+                                        Concurrency = concurrency
+                                        MaxItems = maxItems
+                                        Join = join
+                                    }
+                            )
+                        | _ -> None
+                    | _ ->
+                        problems.Add $"{at}.fanOut: {{items, node}} or {{items, nodes, result}}"
+                        None
+                | [ "loop" ] ->
+                    match field "loop" with
+                    | Some(Json.Object _ as l) ->
+                        for k, _ in
+                            (match l with
+                             | Json.Object fs -> fs
+                             | _ -> []) do
+                            if not (List.contains k [ "until"; "max"; "node"; "nodes"; "result" ]) then
+                                problems.Add $"{at}.loop: unknown member {k}"
+
+                        let until =
+                            match Json.tryField "until" l with
+                            | Some(Json.String s) when s.Trim() <> "" -> Some s
+                            | _ ->
+                                problems.Add $"{at}.loop.until: an expression that ends the loop when true"
+                                None
+
+                        let max =
+                            match Json.tryField "max" l with
+                            | None -> 3
+                            | Some(Json.Number n) when
+                                (JsonNumber.tryToInt n |> Option.exists (fun v -> v >= 1 && v <= 50))
+                                ->
+                                (JsonNumber.tryToInt n).Value
+                            | Some _ ->
+                                problems.Add $"{at}.loop.max: a number from 1 to 50"
+                                3
+
+                        match until, body $"{at}.loop" l problems with
+                        | Some until, Some b -> Some(NodeKind.Loop { Body = b; Until = until; Max = max })
+                        | _ -> None
+                    | _ ->
+                        problems.Add $"{at}.loop: {{until, max, node}} or {{until, max, nodes, result}}"
+                        None
+                | [ "sub" ] ->
+                    match field "sub" with
+                    | Some(Json.Object _ as s) ->
+                        match Json.tryField "workflow" s with
+                        | Some(Json.Object _ as w) ->
+                            Some(NodeKind.Sub(w, Json.tryField "inputs" s |> Option.defaultValue (Json.Object [])))
+                        | Some(Json.String name) ->
+                            problems.Add
+                                $"{at}.sub.workflow: workflows by name ({name}) come with T305; give the workflow inline"
+
+                            None
+                        | _ ->
+                            problems.Add $"{at}.sub.workflow: a workflow"
+                            None
+                    | _ ->
+                        problems.Add $"{at}.sub: {{workflow, inputs}}"
+                        None
                 | [ later ] ->
                     let task = laterKinds |> List.find (fun (k, _) -> k = later) |> snd
                     problems.Add $"{at}: {task} are not built yet"
                     None
                 | [] ->
-                    problems.Add $"{at}: names no kind (run, agent or goal)"
+                    problems.Add $"{at}: names no kind (run, agent, goal, fanOut, loop or sub)"
                     None
                 | many ->
                     problems.Add $"""{at}: names several kinds ({String.concat ", " many})"""
@@ -277,6 +400,48 @@ module Ir =
                     }
             | _ -> Error(List.ofSeq problems)
         | _ -> Error [ $"nodes.{id}: an object" ]
+
+    /// A fan-out's or a loop's body: one node (`node`), or nodes and a result.
+    and private body (at: string) (json: Json) (problems: ResizeArray<string>) : Body option =
+        let nested (id: string) (value: Json) =
+            if List.contains id reserved then
+                problems.Add $"{at}.nodes.{id}: a body's node cannot be named {id}"
+                None
+            else
+                match node id value with
+                | Ok n -> Some n
+                | Error es ->
+                    for e in es do
+                        problems.Add $"{at}.{e}"
+
+                    None
+
+        match Json.tryField "node" json, Json.tryField "nodes" json with
+        | Some(Json.Object _ as one), None ->
+            nested "body" one
+            |> Option.map (fun n ->
+                {
+                    Nodes = [ n ]
+                    Result = Json.tryField "result" json
+                })
+        | None, Some(Json.Object items) when not items.IsEmpty ->
+            for k, count in List.countBy fst items do
+                if count > 1 then
+                    problems.Add $"{at}.nodes.{k}: two nodes have this id"
+
+            let nodes = items |> List.map (fun (k, v) -> nested k v)
+
+            if nodes |> List.forall Option.isSome then
+                Some
+                    {
+                        Nodes = nodes |> List.choose id
+                        Result = Json.tryField "result" json
+                    }
+            else
+                None
+        | _ ->
+            problems.Add $"{at}: a body: node, or nodes (and result)"
+            None
 
     let private noLimits: Budget =
         {

@@ -49,6 +49,22 @@ type AgentContext =
         | Fresh -> "fresh"
         | Resume node -> "resume " + node
 
+/// How a fan-out's items decide its end.
+[<RequireQualifiedAccess>]
+type Join =
+    /// Every item must succeed.
+    | All
+    /// At least one must.
+    | Any
+    /// At least this many must.
+    | AtLeast of int
+
+    override this.ToString() =
+        match this with
+        | All -> "all"
+        | Any -> "any"
+        | AtLeast n -> $"at least {n}"
+
 /// What a node does.
 [<RequireQualifiedAccess>]
 type NodeKind =
@@ -58,17 +74,60 @@ type NodeKind =
     | Agent of agent: string * input: Json * context: AgentContext
     /// A goal (its JSON, templates in its strings) run as a child run of kind `goal`.
     | Goal of spec: Json
+    /// A body run once per item of a list computed at run time (T304b).
+    | FanOut of FanOut
+    /// A body run until a condition holds (T304b).
+    | Loop of Loop
+    /// A workflow run as a child run (T304b): its IR and its inputs (templates).
+    | Sub of workflow: Json * inputs: Json
 
     member this.Name =
         match this with
         | Run _ -> "run"
         | Agent _ -> "agent"
         | Goal _ -> "goal"
+        | FanOut _ -> "fanOut"
+        | Loop _ -> "loop"
+        | Sub _ -> "sub"
 
     override this.ToString() = this.Name
 
+/// A graph run inside a node: a fan-out item or a loop iteration.
+and Body =
+    {
+        Nodes: Node list
+        /// The body's result (templates); `None`: its only node's value, or every node's value by id.
+        Result: Json option
+    }
+
+    override this.ToString() = $"body ({this.Nodes.Length} nodes)"
+
+and FanOut =
+    {
+        /// An expression (a template) giving the list.
+        Items: string
+        Body: Body
+        /// How many items run at once.
+        Concurrency: int
+        /// The most items it runs; a longer list fails the node.
+        MaxItems: int
+        Join: Join
+    }
+
+    override this.ToString() = $"fan-out over {this.Items}"
+
+and Loop =
+    {
+        Body: Body
+        /// Ends the loop when true (an expression; `result` is the iteration's result).
+        Until: string
+        Max: int
+    }
+
+    override this.ToString() = $"loop until {this.Until}"
+
 /// A node of a workflow.
-type Node =
+and Node =
     {
         Id: string
         Title: string option

@@ -86,6 +86,30 @@ module Validate =
         | SchemaKind.Null -> "null"
         | _ -> "a value"
 
+    let private anySchema: Schema =
+        {
+            Kind = SchemaKind.Any
+            Description = None
+        }
+
+    /// The schema a path leads to, where it is known: `Any` past maps, unions with several cases, and
+    /// anything else open. Paths that lead nowhere give `Any` too (`checkPath` reports them).
+    let rec schemaAt (s: Schema) (segments: Segment list) : Schema =
+        match segments with
+        | [] -> s
+        | segment :: rest ->
+            match s.Kind, segment with
+            | SchemaKind.Named named, _ -> schemaAt named.Body segments
+            | SchemaKind.Nullable inner, _ -> schemaAt inner segments
+            | SchemaKind.Map value, Segment.Field _ -> schemaAt value rest
+            | SchemaKind.Object o, Segment.Field name ->
+                match o.Fields |> List.tryFind (fun f -> f.Name = name) with
+                | Some f -> schemaAt f.Schema rest
+                | None -> anySchema
+            | SchemaKind.Array a, Segment.Index _ -> schemaAt a.Items rest
+            | SchemaKind.Tuple items, Segment.Index i when i < items.Length -> schemaAt items[i] rest
+            | _ -> anySchema
+
     /// Whether a path leads somewhere in a schema: `Ok` or why not.
     let rec checkPath (s: Schema) (segments: Segment list) : Result<unit, string> =
         match segments with
@@ -130,8 +154,8 @@ module Validate =
             | _, Segment.Index i -> Error $"{kindName s} has no item [{i}]"
             | _, Segment.Field name -> Error $"{kindName s} has no field {name}"
 
-    /// Every template string and condition of a node, by where it is.
-    let private expressions (node: Node) : (string * Result<Expr list, string>) list =
+    /// Every expression of a node's own settings (not its body's), by where it is.
+    let private expressions (at: string) (node: Node) : (string * Result<Expr list, string>) list =
         let holes (where: string) (results: Result<Part list, string> list) =
             let exprs =
                 results
@@ -162,26 +186,26 @@ module Validate =
                         | Error _ -> [])
                 )
 
-        let at = $"nodes.{node.Id}"
-
         [
             match node.Kind with
             | NodeKind.Run command -> holes (at + ".run") [ Expr.template command ]
             | NodeKind.Agent(_, input, _) -> holes (at + ".input") (Expr.templates input)
             | NodeKind.Goal goal -> holes (at + ".goal") (Expr.templates goal)
+            | NodeKind.FanOut f -> holes (at + ".fanOut.items") [ Expr.template f.Items ]
+            | NodeKind.Loop _ -> ()
+            | NodeKind.Sub(_, inputs) -> holes (at + ".sub.inputs") (Expr.templates inputs)
             match node.When with
             | Some w -> at + ".when", Expr.condition w |> Result.map List.singleton
             | None -> ()
         ]
 
-    /// The value a node gives, as a schema.
-    let private valueOf (catalogs: Catalogs) (node: Node) : Schema =
-        let value =
-            match node.Kind with
-            | NodeKind.Run _ -> runValue
-            | NodeKind.Goal _ -> goalValue
-            | NodeKind.Agent(agent, _, _) -> catalogs.AgentOutput agent |> Option.defaultValue (schema SchemaKind.Any)
+    /// A lone `${{ path }}`: its path.
+    let private lonePath (text: string) : (string * Segment list) option =
+        match Expr.template text with
+        | Ok [ Part.Hole(Expr.Path(root, segments)) ] -> Some(root, segments)
+        | _ -> None
 
+    let private withError (node: Node) (value: Schema) : Schema =
         // A node that may fail without failing the workflow gives `{error}` then.
         if node.ContinueOnError then
             let error =
@@ -191,28 +215,86 @@ module Validate =
                     Presence = Presence.Optional
                 }
 
-            let rec withError (s: Schema) =
+            let rec add (s: Schema) =
                 match s.Kind with
-                | SchemaKind.Named named -> withError named.Body
+                | SchemaKind.Named named -> add named.Body
                 | SchemaKind.Object o -> schema (SchemaKind.Object { o with Fields = o.Fields @ [ error ] })
                 | _ -> schema SchemaKind.Any
 
-            withError value
+            add value
         else
             value
 
-    /// Checks a workflow: `Ok` with its plan, or every problem found.
-    let workflow (catalogs: Catalogs) (workflow: Workflow) : Result<Plan, string list> =
-        let problems = ResizeArray<string>()
-        let ids = workflow.Nodes |> List.map _.Id |> Set.ofList
-        let byId = workflow.Nodes |> List.map (fun n -> n.Id, n) |> Map.ofList
+    /// The value a node gives, as a schema (no problems reported: validation reports them).
+    let rec private valueOf (catalogs: Catalogs) (node: Node) : Schema =
+        let value =
+            match node.Kind with
+            | NodeKind.Run _ -> runValue
+            | NodeKind.Goal _ -> goalValue
+            | NodeKind.Agent(agent, _, _) -> catalogs.AgentOutput agent |> Option.defaultValue anySchema
+            | NodeKind.FanOut f ->
+                schema (
+                    SchemaKind.Array
+                        {
+                            Items = resultOf catalogs f.Body
+                            MinItems = None
+                            MaxItems = None
+                        }
+                )
+            | NodeKind.Loop l -> resultOf catalogs l.Body
+            | NodeKind.Sub _ -> anySchema
 
-        // Where a path leads, checked against the type of its root.
-        let reference (where: string) (self: string option) (root: string, segments: Segment list) : string option =
+        withError node value
+
+    /// What a body gives: its only node's value, the schema a lone `${{ node.path }}` result leads to, or
+    /// `Any`.
+    and private resultOf (catalogs: Catalogs) (body: Body) : Schema =
+        match body.Result, body.Nodes with
+        | None, [ only ] -> valueOf catalogs only
+        | Some(Json.String text), nodes ->
+            match lonePath text with
+            | Some(root, segments) ->
+                match nodes |> List.tryFind (fun n -> n.Id = root) with
+                | Some n -> schemaAt (valueOf catalogs n) segments
+                | None -> anySchema
+            | None -> anySchema
+        | _ -> anySchema
+
+    /// What a graph may read besides its own nodes: a name's schema, and whether it is a node of an
+    /// enclosing graph (reading one makes the enclosing node depend on it).
+    type private Visible = Map<string, Schema * bool>
+
+    let private integerSchema = schema integer
+
+    /// Validates a graph (the workflow, or a body inside a node): its dependencies, waves, and the names
+    /// of enclosing graphs' nodes it reads.
+    let rec private graph
+        (catalogs: Catalogs)
+        (inputs: InputSpec list)
+        (problems: ResizeArray<string>)
+        (at: string)
+        (outer: Visible)
+        (nodes: Node list)
+        (result: Json option)
+        : Map<string, string list> * string list list * Set<string> =
+        let ids = nodes |> List.map _.Id |> Set.ofList
+        let byId = nodes |> List.map (fun n -> n.Id, n) |> Map.ofList
+        let outerReads = Collections.Generic.HashSet<string>()
+
+        // A path an expression reads, checked against the type of its root: the local node it makes a
+        // dependency of, if any.
+        let reference (where: string) (self: string option) (extra: Visible) (root: string, segments: Segment list) =
+            let check (s: Schema) =
+                match checkPath s segments with
+                | Ok() -> ()
+                | Error why ->
+                    let path = root + (segments |> List.map string |> String.concat "")
+                    problems.Add $"{where}: {path}: {why}"
+
             if root = "inputs" then
                 match segments with
                 | Segment.Field name :: rest ->
-                    match workflow.Inputs |> List.tryFind (fun i -> i.Name = name) with
+                    match inputs |> List.tryFind (fun i -> i.Name = name) with
                     | None -> problems.Add $"{where}: inputs.{name} is not an input of the workflow"
                     | Some i ->
                         match checkPath (inputSchema i.Type) rest with
@@ -225,12 +307,11 @@ module Validate =
                 problems.Add $"{where}: a node cannot read its own value"
                 None
             else
-                match byId.TryFind root with
-                | None ->
-                    let known = "inputs" :: (workflow.Nodes |> List.map _.Id) |> String.concat ", "
-                    problems.Add $"{where}: unknown name {root} (known: {known})"
+                match extra.TryFind root, byId.TryFind root, outer.TryFind root with
+                | Some(s, _), _, _ ->
+                    check s
                     None
-                | Some target ->
+                | None, Some target, _ ->
                     match checkPath (valueOf catalogs target) segments with
                     | Ok() -> ()
                     | Error why ->
@@ -238,71 +319,240 @@ module Validate =
                         problems.Add $"{where}: {path}: in the value of {root} (a {target.Kind} node), {why}"
 
                     Some root
+                | None, None, Some(s, isNode) ->
+                    check s
+
+                    if isNode then
+                        outerReads.Add root |> ignore
+
+                    None
+                | None, None, None ->
+                    let known =
+                        "inputs" :: (nodes |> List.map _.Id)
+                        @ (outer |> Map.keys |> List.ofSeq)
+                        @ (extra |> Map.keys |> List.ofSeq)
+                        |> List.distinct
+                        |> String.concat ", "
+
+                    problems.Add $"{where}: unknown name {root} (known: {known})"
+                    None
+
+        let readsOf (where: string) (self: string option) (extra: Visible) (parsed: Result<Expr list, string>) =
+            match parsed with
+            | Error e ->
+                problems.Add $"{where}: {e}"
+                []
+            | Ok exprs -> exprs |> List.collect Expr.paths |> List.choose (reference where self extra)
+
+        // What a body inside a node of this graph may read: this graph's other nodes, what this graph
+        // may read, and the body's own names.
+        let visibleTo (self: string) (own: (string * Schema) list) : Visible =
+            let local =
+                nodes
+                |> List.filter (fun n -> n.Id <> self)
+                |> List.map (fun n -> n.Id, (valueOf catalogs n, true))
+
+            let mutable visible = outer
+
+            for name, value in local do
+                visible <- visible.Add(name, value)
+
+            for name, s in own do
+                visible <- visible.Add(name, (s, false))
+
+            visible
+
+        // A body's reads of this graph's nodes are the enclosing node's dependencies; its reads of names
+        // further out are this graph's.
+        let bodyReads (bodyOuter: Set<string>) : string list =
+            [
+                for name in bodyOuter do
+                    if ids.Contains name then
+                        name
+                    elif outer.ContainsKey name then
+                        outerReads.Add name |> ignore
+            ]
 
         let dependencies =
-            workflow.Nodes
+            nodes
             |> List.map (fun node ->
-                let at = $"nodes.{node.Id}"
+                let nat = $"{at}nodes.{node.Id}"
 
                 for need in node.Needs do
                     if need = node.Id then
-                        problems.Add $"{at}.needs: a node cannot need itself"
+                        problems.Add $"{nat}.needs: a node cannot need itself"
                     elif not (ids.Contains need) then
-                        problems.Add $"{at}.needs: unknown node {need}"
+                        problems.Add $"{nat}.needs: unknown node {need}"
 
                 let read =
-                    expressions node
-                    |> List.collect (fun (where, parsed) ->
-                        match parsed with
-                        | Error e ->
-                            problems.Add $"{where}: {e}"
-                            []
-                        | Ok exprs -> exprs |> List.collect Expr.paths |> List.choose (reference where (Some node.Id)))
+                    expressions nat node
+                    |> List.collect (fun (where, parsed) -> readsOf where (Some node.Id) Map.empty parsed)
 
-                let resumed =
+                let more =
                     match node.Kind with
                     | NodeKind.Agent(agent, _, context) ->
                         if not (catalogs.AgentExists agent) then
-                            problems.Add $"{at}.agent: no agent {agent}"
+                            problems.Add $"{nat}.agent: no agent {agent}"
 
                         match context with
                         | AgentContext.Resume other ->
                             match byId.TryFind other with
                             | Some { Kind = NodeKind.Agent _ } when other <> node.Id -> [ other ]
                             | _ ->
-                                problems.Add $"{at}.context: resume names an earlier agent node, not {other}"
+                                problems.Add $"{nat}.context: resume names an earlier agent node, not {other}"
                                 []
                         | AgentContext.Fresh -> []
                     | NodeKind.Goal goal ->
                         match GoalCodecs.spec.Decode goal with
-                        | Error issues -> problems.Add $"{at}.goal: {Issue.render issues}"
+                        | Error issues -> problems.Add $"{nat}.goal: {Issue.render issues}"
                         | Ok spec ->
                             for problem in Goal.validate spec do
-                                problems.Add $"{at}.goal: {problem}"
+                                problems.Add $"{nat}.goal: {problem}"
 
                             if not (catalogs.AgentExists spec.Agent) then
-                                problems.Add $"{at}.goal.agent: no agent {spec.Agent}"
+                                problems.Add $"{nat}.goal.agent: no agent {spec.Agent}"
 
                         []
                     | NodeKind.Run _ -> []
+                    | NodeKind.FanOut f ->
+                        // The item's type: the list's item type when `items` is a path into a known list.
+                        let item =
+                            match lonePath f.Items with
+                            | Some(root, segments) ->
+                                let listSchema =
+                                    match byId.TryFind root, outer.TryFind root with
+                                    | Some target, _ when target.Id <> node.Id ->
+                                        Some(schemaAt (valueOf catalogs target) segments)
+                                    | None, Some(s, _) -> Some(schemaAt s segments)
+                                    | _ when root = "inputs" ->
+                                        match segments with
+                                        | Segment.Field name :: rest ->
+                                            inputs
+                                            |> List.tryFind (fun i -> i.Name = name)
+                                            |> Option.map (fun i -> schemaAt (inputSchema i.Type) rest)
+                                        | _ -> None
+                                    | _ -> None
+
+                                let rec itemOf (s: Schema) =
+                                    match s.Kind with
+                                    | SchemaKind.Named named -> itemOf named.Body
+                                    | SchemaKind.Nullable inner -> itemOf inner
+                                    | SchemaKind.Array a -> a.Items
+                                    | SchemaKind.Any
+                                    | SchemaKind.AnyOf _
+                                    | SchemaKind.Ref _
+                                    | SchemaKind.Tuple _ -> anySchema
+                                    | _ ->
+                                        problems.Add
+                                            $"{nat}.fanOut.items: {f.Items.Trim()} is {kindName s}, not a list"
+
+                                        anySchema
+
+                                listSchema |> Option.map itemOf |> Option.defaultValue anySchema
+                            | None -> anySchema
+
+                        let visible = visibleTo node.Id [ "item", item; "index", integerSchema ]
+
+                        let _, _, reads =
+                            graph catalogs inputs problems $"{nat}.fanOut." visible f.Body.Nodes f.Body.Result
+
+                        match f.Join with
+                        | Join.AtLeast n when n > f.MaxItems ->
+                            problems.Add
+                                $"{nat}.fanOut.join: at least {n} of at most {f.MaxItems} items can never hold"
+                        | _ -> ()
+
+                        bodyReads reads
+                    | NodeKind.Loop l ->
+                        let result = resultOf catalogs l.Body
+
+                        let nullable = schema (SchemaKind.Nullable result)
+
+                        let visible = visibleTo node.Id [ "iteration", integerSchema; "previous", nullable ]
+
+                        let _, _, reads =
+                            graph catalogs inputs problems $"{nat}.loop." visible l.Body.Nodes l.Body.Result
+
+                        // `until` sees the iteration's result and its body's nodes too.
+                        let untilScope: Visible =
+                            let mutable v = visible.Add("result", (result, false))
+
+                            for n in l.Body.Nodes do
+                                v <- v.Add(n.Id, (valueOf catalogs n, false))
+
+                            v
+
+                        let untilReads =
+                            match Expr.condition l.Until with
+                            | Error e ->
+                                problems.Add $"{nat}.loop.until: {e}"
+                                Set.empty
+                            | Ok e ->
+                                let _, _, r =
+                                    graph
+                                        catalogs
+                                        inputs
+                                        problems
+                                        $"{nat}.loop.until."
+                                        untilScope
+                                        []
+                                        (Some(Json.String("${{ " + string e + " }}")))
+
+                                r
+
+                        bodyReads (Set.union reads untilReads)
+                    | NodeKind.Sub(workflow, subInputs) ->
+                        match Ir.parse workflow with
+                        | Error es ->
+                            for e in es do
+                                problems.Add $"{nat}.sub.workflow.{e}"
+                        | Ok inner ->
+                            let innerProblems = ResizeArray<string>()
+
+                            let _, _, _ =
+                                graph
+                                    catalogs
+                                    inner.Inputs
+                                    innerProblems
+                                    $"{nat}.sub.workflow."
+                                    Map.empty
+                                    inner.Nodes
+                                    inner.Result
+
+                            for e in innerProblems do
+                                problems.Add e
+
+                            match subInputs with
+                            | Json.Object fields ->
+                                for k, _ in fields do
+                                    if not (inner.Inputs |> List.exists (fun i -> i.Name = k)) then
+                                        problems.Add $"{nat}.sub.inputs.{k}: the workflow takes no such input"
+
+                                for i in inner.Inputs do
+                                    if i.Default.IsNone && not (fields |> List.exists (fun (k, _) -> k = i.Name)) then
+                                        problems.Add $"{nat}.sub.inputs.{i.Name}: required"
+                            | _ -> problems.Add $"{nat}.sub.inputs: an object of inputs by name"
+
+                        []
 
                 let deps =
-                    node.Needs @ read @ resumed
+                    node.Needs @ read @ more
                     |> List.filter (fun d -> ids.Contains d && d <> node.Id)
                     |> List.distinct
 
                 node.Id, deps)
             |> Map.ofList
 
-        match workflow.Result with
-        | Some result ->
-            for parsed in Expr.templates result do
+        match result with
+        | Some r ->
+            // A graph's result reads its own nodes (all of which end before it) and what it may see.
+            for parsed in Expr.templates r do
                 match parsed with
-                | Error e -> problems.Add $"result: {e}"
+                | Error e -> problems.Add $"{at}result: {e}"
                 | Ok parts ->
                     for part in parts do
                         match part with
-                        | Part.Hole e -> Expr.paths e |> List.iter (reference "result" None >> ignore)
+                        | Part.Hole e -> Expr.paths e |> List.iter (reference $"{at}result" None Map.empty >> ignore)
                         | Part.Text _ -> ()
         | None -> ()
 
@@ -313,7 +563,7 @@ module Validate =
         while changed do
             changed <- false
 
-            for node in workflow.Nodes do
+            for node in nodes do
                 if not (level.ContainsKey node.Id) then
                     let deps = dependencies[node.Id]
 
@@ -322,22 +572,60 @@ module Validate =
                         changed <- true
 
         let unplaced =
-            workflow.Nodes
-            |> List.filter (fun n -> not (level.ContainsKey n.Id))
-            |> List.map _.Id
+            nodes |> List.filter (fun n -> not (level.ContainsKey n.Id)) |> List.map _.Id
 
         if not unplaced.IsEmpty then
-            problems.Add $"""nodes: a cycle among {String.concat ", " unplaced}"""
+            problems.Add $"""{at}nodes: a cycle among {String.concat ", " unplaced}"""
+
+        let waves =
+            nodes
+            |> List.filter (fun n -> level.ContainsKey n.Id)
+            |> List.groupBy (fun n -> level[n.Id])
+            |> List.sortBy fst
+            |> List.map (snd >> List.map _.Id)
+
+        dependencies, waves, Set.ofSeq outerReads
+
+    /// A body's plan: its nodes' dependencies and waves (bodies are checked with their workflow).
+    let body (body: Body) : Map<string, string list> * string list list =
+        let quiet: Catalogs =
+            {
+                AgentExists = fun _ -> true
+                AgentOutput = fun _ -> None
+            }
+
+        let problems = ResizeArray<string>()
+        let ids = body.Nodes |> List.map _.Id |> Set.ofList
+
+        // Every root an expression of the body reads that is not one of its nodes is visible from outside.
+        let roots =
+            body.Nodes
+            |> List.collect (fun n ->
+                expressions "" n
+                |> List.collect (fun (_, parsed) ->
+                    match parsed with
+                    | Ok exprs -> exprs |> List.collect Expr.paths |> List.map fst
+                    | Error _ -> []))
+            |> List.filter (fun r -> not (ids.Contains r) && r <> "inputs")
+
+        let visible: Visible =
+            // Names from outside are visible to the body; only its own nodes order it.
+            roots
+            |> List.fold (fun (v: Visible) r -> v.Add(r, (anySchema, false))) Map.empty
+
+        let deps, waves, _ = graph quiet [] problems "" visible body.Nodes None
+        deps, waves
+
+    /// Checks a workflow: `Ok` with its plan, or every problem found.
+    let workflow (catalogs: Catalogs) (workflow: Workflow) : Result<Plan, string list> =
+        let problems = ResizeArray<string>()
+
+        let dependencies, waves, _ =
+            graph catalogs workflow.Inputs problems "" Map.empty workflow.Nodes workflow.Result
 
         if problems.Count > 0 then
             Error(List.ofSeq problems |> List.distinct)
         else
-            let waves =
-                workflow.Nodes
-                |> List.groupBy (fun n -> level[n.Id])
-                |> List.sortBy fst
-                |> List.map (snd >> List.map _.Id)
-
             Ok
                 {
                     Workflow = workflow

@@ -196,7 +196,7 @@ let tests =
                           "c":{"agent":"explorer","output":"FailureKind"},
                           "e":{"run":"x","env":"cloud"}}}"""
 
-                for task in [ "T404"; "T405"; "T306a"; "T304b"; "T304e"; "T304d" ] do
+                for task in [ "T404"; "T405"; "T306a"; "T304e"; "T304d" ] do
                     Expect.exists ps (fun p -> p.Contains task) task
             }
 
@@ -233,5 +233,160 @@ let tests =
                 | Ok _ -> failtest "accepted"
 
                 Expect.isError (Ir.inputs workflow (json "{}")) "required"
+            }
+
+            test "fanOut: items from a list decided at run time, item typed from the list, outer reads as edges" {
+                let catalogs: Catalogs =
+                    {
+                        AgentExists = fun _ -> true
+                        AgentOutput =
+                            fun name ->
+                                match name with
+                                | "planner" ->
+                                    let stepSchema = str [ "description"; "check" ]
+
+                                    Some
+                                        {
+                                            Kind =
+                                                SchemaKind.Object
+                                                    {
+                                                        Fields =
+                                                            [
+                                                                {
+                                                                    Name = "steps"
+                                                                    Schema =
+                                                                        {
+                                                                            Kind =
+                                                                                SchemaKind.Array
+                                                                                    {
+                                                                                        Items = stepSchema
+                                                                                        MinItems = None
+                                                                                        MaxItems = None
+                                                                                    }
+                                                                            Description = None
+                                                                        }
+                                                                    Presence = Presence.Required
+                                                                }
+                                                            ]
+                                                        UnknownFields = UnknownFields.Ignore
+                                                    }
+                                            Description = None
+                                        }
+                                | _ -> None
+                    }
+
+                let plan =
+                    Validate.json
+                        catalogs
+                        (json
+                            """{"name":"par","nodes":{
+                              "plan":{"agent":"planner","input":"split it"},
+                              "ctx":{"run":"git log -1"},
+                              "impl":{"fanOut":{"items":"${{ plan.steps }}","concurrency":2,"join":"all",
+                                "node":{"agent":"implementer","input":"${{ index }}: ${{ item.description }} after ${{ ctx.output }}"}}},
+                              "review":{"agent":"reviewer","input":{"diff":"${{ impl[0].summary }}","intent":"x"}}}}""")
+                    |> ok
+
+                Expect.equal plan.Dependencies["impl"] [ "plan"; "ctx" ] "items and the body's outer read are edges"
+                Expect.equal plan.Waves [ [ "plan"; "ctx" ]; [ "impl" ]; [ "review" ] ] "waves"
+
+                match plan.Workflow.Nodes[2].Kind with
+                | NodeKind.FanOut f ->
+                    Expect.equal f.Concurrency 2 "concurrency"
+                    Expect.equal f.Join Join.All "join"
+                    Expect.equal f.MaxItems 50 "maxItems default"
+                | other -> failtest $"{other}"
+
+                let typed =
+                    match
+                        Validate.json
+                            catalogs
+                            (json
+                                """{"name":"par","nodes":{
+                                  "plan":{"agent":"planner","input":"split it"},
+                                  "impl":{"fanOut":{"items":"${{ plan.steps }}","node":{"run":"echo ${{ item.title }}"}}},
+                                  "bad":{"fanOut":{"items":"${{ plan }}","node":{"run":"echo"}}},
+                                  "self":{"fanOut":{"items":"${{ plan.steps }}","node":{"run":"${{ self }}"}}}}}""")
+                    with
+                    | Error ps -> ps
+                    | Ok _ -> failtest "accepted"
+
+                Expect.exists
+                    typed
+                    (fun p -> p.Contains "item.title" && p.Contains "Review has no field title")
+                    "the item's type"
+
+                Expect.exists
+                    typed
+                    (fun p -> p.Contains "nodes.bad.fanOut.items" && p.Contains "not a list")
+                    "not a list"
+
+                Expect.exists
+                    typed
+                    (fun p -> p.Contains "nodes.self.fanOut." && p.Contains "unknown name self")
+                    "a body cannot read its own node"
+            }
+
+            test "fanOut and loop bodies: nodes and a result; loop's until sees result; limits" {
+                let plan =
+                    validate
+                        """{"name":"l","inputs":{"tasks":"array"},"nodes":{
+                          "fan":{"fanOut":{"items":"${{ inputs.tasks }}","join":{"atLeast":1},"maxItems":5,
+                            "nodes":{"a":{"run":"echo ${{ item }}"},"b":{"run":"echo ${{ a.output }}"}},"result":"${{ b.stdout }}"}},
+                          "fix":{"loop":{"max":3,"until":"result.exitCode == 0 || iteration >= 2",
+                            "node":{"run":"make || echo ${{ previous.output }}"}}}}}"""
+                    |> ok
+
+                Expect.equal plan.Waves [ [ "fan"; "fix" ] ] "one wave"
+
+                let ps =
+                    problems
+                        """{"name":"l","nodes":{
+                          "a":{"loop":{"until":"result.nope","node":{"run":"x"}}},
+                          "b":{"fanOut":{"items":"${{ a }}","join":{"atLeast":9},"maxItems":3,"node":{"run":"x"}}},
+                          "c":{"run":"x"}}}"""
+
+                let parsing =
+                    problems
+                        """{"name":"l","nodes":{
+                          "c":{"fanOut":{"items":"x","nodes":{"item":{"run":"x"}}}},
+                          "d":{"loop":{"node":{"run":"x"}}}}}"""
+
+                Expect.exists ps (fun p -> p.Contains "loop.until" && p.Contains "result.nope") "until's typed result"
+                Expect.exists ps (fun p -> p.Contains "at least 9 of at most 3") "an impossible join"
+                Expect.exists parsing (fun p -> p.Contains "cannot be named item") "reserved names"
+                Expect.exists parsing (fun p -> p.Contains "nodes.d.loop.until") "until is required"
+            }
+
+            test "sub: an inline workflow checked with its inputs" {
+                let plan =
+                    validate
+                        """{"name":"outer","nodes":{
+                          "pre":{"run":"echo hi"},
+                          "inner":{"sub":{"workflow":{"name":"inner","inputs":{"msg":"string"},"nodes":{"say":{"run":"echo ${{ inputs.msg }}"}},"result":"${{ say.stdout }}"},
+                                            "inputs":{"msg":"${{ pre.stdout }}"}}}}}"""
+                    |> ok
+
+                Expect.equal plan.Dependencies["inner"] [ "pre" ] "inputs read outer nodes"
+
+                let ps =
+                    problems
+                        """{"name":"outer","nodes":{
+                          "inner":{"sub":{"workflow":{"name":"inner","inputs":{"msg":"string"},"nodes":{"say":{"run":"echo ${{ nope.x }}"}}},
+                                            "inputs":{"other":1}}}}}"""
+
+                let named =
+                    problems """{"name":"outer","nodes":{"named":{"sub":{"workflow":"fix-ci"}}}}"""
+
+                Expect.exists
+                    ps
+                    (fun p ->
+                        p.Contains "nodes.inner.sub.workflow.nodes.say"
+                        && p.Contains "unknown name nope")
+                    "inner problems"
+
+                Expect.exists ps (fun p -> p.Contains "sub.inputs.other") "unknown input"
+                Expect.exists ps (fun p -> p.Contains "sub.inputs.msg: required") "required input"
+                Expect.exists named (fun p -> p.Contains "T305") "by name later"
             }
         ]
