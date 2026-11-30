@@ -144,8 +144,29 @@ program validates again, then runs the waves in order, a wave's nodes at once (`
   and branch stay as they are) under the host's data directory (`worktrees/<run>/`); changes come back
   as a binary patch applied with `git apply` (`--check` first; a conflict keeps the worktree). Settings:
   `sandbox` (a driver: the copy's environment is confined) and `network` (a policy). It needs a git
-  repository in a local directory. Extensions' providers are named `<id>` or `<extension>/<id>`; a
-  `lane` provider is T304g, remote machines need T304f.
+  repository in a local directory. Extensions' providers are named `<id>` or `<extension>/<id>`; remote
+  machines need T304f.
+
+  The built-in **`lane`** provider (T304g) makes each copy a lane (`lane new`, so `lane ls` shows them
+  and the repository's lane notes travel with the work), commits its work on the lane's branch
+  (`fx: <key>`), and brings it back by `land`:
+  - **`patch`** (the default): the lane branches from a commit of the workspace's current state, made
+    as the worktree provider makes it, so uncommitted and untracked work is in every lane, also when
+    the workflow runs inside a lane (`lane new --dirty` reads the main checkout's state, not the current
+    lane's); its changes come back with `git apply` into the workspace, dirty or not, main checkout or
+    lane; the branch it ran from gets no commits.
+  - **`lane`**: the lane branches from the workspace's branch, which must be clean and on a branch, and
+    comes back with `lane merge` (rebased onto it, the branch fast-forwarded: the lanes' commits stay
+    on it). When that branch is checked out in a lane, `lane merge` moves it without updating that
+    checkout; the provider then brings the checkout's index and files from the old commit to the new
+    one (`git read-tree -m -u`). A rebase that conflicts is aborted and the lane kept.
+
+  Settings: `land`, `prefix` (lanes' names: `<prefix>-<key>-<hash>`, `fx` by default). A lane whose
+  changes did not come back (a conflict, `merge: "none"`) is kept, its branch ready to review, push or
+  merge by hand; the others are removed (`lane rm`). It needs `lane` installed and set up in the
+  repository (`lane init`). The host runs one lane-provider operation at a time (`lane new` writes the
+  repository's config, `lane ls` refreshes every lane's index): lanes are made and merged one by one,
+  their work runs at once.
 
 - **Nested steps**: a fan-out's or a loop's step does its body's steps inside its work, so they are its
   children in the step tree; done, it answers from the log; driven again before (a restart), its body's
@@ -162,7 +183,8 @@ program validates again, then runs the waves in order, a wave's nodes at once (`
 - `workflow/start {key, workflow, inputs}` (collaborator) checks the workflow and its inputs and
   creates a root run (its id from the client's key: starting again with the key starts nothing new);
   `workflow/validate {workflow, inputs?}` (viewer) answers `{problems}`.
-- `fx workflow run <file.json> [--input name=value]... [--json]` runs one headless (values are JSON,
+- `fx workflow run <file.json> [--input name=value]... [--json]` runs one headless (a model is needed
+  only when the workflow has agents: agent and goal nodes, resolvers) (values are JSON,
   else text), putting its agents' grant requests to the person, printing each step's end and the
   result; exit 0 complete, 3 stuck, blocked or out of budget, 1 failed, 130 interrupted.
   `fx workflow validate <file.json>` checks one.
