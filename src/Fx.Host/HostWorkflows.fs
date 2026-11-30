@@ -223,15 +223,80 @@ module HostWorkflows =
             inputType.Read value
             |> Result.mapError (fun issues -> "input: " + Issue.render issues)
 
-    /// How many attempts a node has, and the step id of attempt `k` (1-based).
-    let private stepId (node: Node) (k: int) =
-        if k = 1 then node.Id else $"{node.Id}/retry/{k}"
+    /// A graph the executor runs: the workflow's, or a body's (a fan-out item, a loop iteration).
+    type private Graph =
+        {
+            Nodes: Node list
+            Dependencies: Map<string, string list>
+            Waves: string list list
+            /// What the graph gives (templates); `None`: its only node's value, or every node's by id.
+            Result: Json option
+        }
+
+    let private graphOf (body: Body) : Graph =
+        let deps, waves = Validate.body body
+
+        {
+            Nodes = body.Nodes
+            Dependencies = deps
+            Waves = waves
+            Result = body.Result
+        }
+
+    /// Where a graph runs: step ids start with `Prefix`, child runs' ids with `Dashed`.
+    type private Place =
+        {
+            Prefix: string
+            Dashed: string
+            /// The step whose work runs this graph (a fan-out's, a loop's), if any.
+            Parent: string option
+        }
+
+    let private top =
+        {
+            Prefix = ""
+            Dashed = ""
+            Parent = None
+        }
+
+    let private inside (place: Place) (id: string) : Place =
+        {
+            Prefix = place.Prefix + id + "/"
+            Dashed = place.Dashed + id.Replace('/', '-') + "-"
+            Parent = place.Parent
+        }
+
+    /// What a graph ended with: each node's end, the values in scope after it, and the first failure.
+    type private Ended =
+        {
+            Ends: Map<string, NodeEnd>
+            Scope: Map<string, Json>
+            Failed: string option
+        }
+
+    /// A graph's result, from the scope its nodes left.
+    let private resultOf (graph: Graph) (ended: Ended) : Json =
+        match graph.Result, graph.Nodes with
+        | Some result, _ -> Expr.interpolate ended.Scope result
+        | None, [ only ] -> ended.Scope.TryFind only.Id |> Option.defaultValue Json.Null
+        | None, nodes ->
+            Json.Object(
+                nodes
+                |> List.choose (fun n -> ended.Scope.TryFind n.Id |> Option.map (fun v -> n.Id, v))
+            )
+
+    let private label (place: Place) (node: Node) =
+        match place.Prefix with
+        | "" -> node.Label
+        | prefix -> prefix.TrimEnd('/') + " " + node.Label
 
     /// Runs one node (its attempts) once its dependencies ended.
-    let private runNode
+    let rec private runNode
         (services: WorkflowServices)
         (context: RunContext<HostEnv>)
-        (plan: Plan)
+        (workflow: Workflow)
+        (place: Place)
+        (graph: Graph)
         (scope: Map<string, Json>)
         (sessions: Map<string, string>)
         (ends: Map<string, NodeEnd>)
@@ -239,8 +304,13 @@ module HostWorkflows =
         : Eff<HostEnv, string * NodeEnd * string option> =
         eff {
             let run = context.Run.Id
-            let workflow = plan.Workflow
-            let deps = plan.Dependencies[node.Id]
+            let deps = graph.Dependencies[node.Id]
+            let label = label place node
+
+            let step id kind label input =
+                { step id kind label input with
+                    Parent = place.Parent
+                }
 
             let skippedDep =
                 deps
@@ -260,7 +330,7 @@ module HostWorkflows =
             let skip (reason: string) =
                 eff {
                     let! _ =
-                        context.Step (step node.Id "skip" node.Label node.Id) (fun _ ->
+                        context.Step (step (place.Prefix + node.Id) "skip" label node.Id) (fun _ ->
                             Eff.ret (Ok(Json.Object [ "skipped", Json.String reason ])))
 
                     return node.Id, NodeEnd.Skipped reason, None
@@ -272,7 +342,11 @@ module HostWorkflows =
             | None ->
                 // One attempt: the value and, for agents, the session it worked in.
                 let attempt (k: int) : Eff<HostEnv, Result<Json, string> * string option> =
-                    let id = stepId node k
+                    let id = if k = 1 then node.Id else $"{node.Id}/retry/{k}"
+                    let stepId = place.Prefix + id
+
+                    let childId (kind: string) =
+                        $"{kind}-{run}-{place.Dashed}{id.Replace('/', '-')}"
 
                     match node.Kind with
                     | NodeKind.Run line ->
@@ -284,7 +358,7 @@ module HostWorkflows =
                                 | other -> Json.serialize other
                             | Error _ -> line
 
-                        context.Step (step id "run" node.Label line) (fun _ -> command services line)
+                        context.Step (step stepId "run" label line) (fun _ -> command services line)
                         |> Eff.map (fun r -> r, None)
                     | NodeKind.Agent(name, input, agentContext) ->
                         eff {
@@ -300,11 +374,7 @@ module HostWorkflows =
                                 with
                                 | Error e -> return Error e, None
                                 | Ok input ->
-                                    let child =
-                                        if k = 1 then
-                                            $"agent-{run}-{node.Id}"
-                                        else
-                                            $"agent-{run}-{node.Id}-{k}"
+                                    let child = childId "agent"
 
                                     let session, mode =
                                         match agentContext with
@@ -314,11 +384,11 @@ module HostWorkflows =
 
                                     let! ended =
                                         context.Child
-                                            (step id "agent" node.Label name)
+                                            (step stepId "agent" label name)
                                             {
                                                 Run = child
                                                 Kind = "agent"
-                                                Title = $"{name}: {node.Label}"
+                                                Title = $"{name}: {label}"
                                                 Input = invocation agent run session mode input
                                                 Budget = node.Budget |> Option.defaultValue noLimits
                                             }
@@ -346,20 +416,14 @@ module HostWorkflows =
 
                                 let! before =
                                     context.Step
-                                        (step (id + "/before") "checkpoint" $"the workspace before {node.Label}" "")
-                                        (fun _ -> snapshot services $"workflow {run} before {node.Id}")
-
-                                let child =
-                                    if k = 1 then
-                                        $"goal-{run}-{node.Id}"
-                                    else
-                                        $"goal-{run}-{node.Id}-{k}"
+                                        (step (stepId + "/before") "checkpoint" $"the workspace before {label}" "")
+                                        (fun _ -> snapshot services $"workflow {run} before {stepId}")
 
                                 let! ended =
                                     context.Child
-                                        (step id "goal" node.Label spec.Objective)
+                                        (step stepId "goal" label spec.Objective)
                                         {
-                                            Run = child
+                                            Run = childId "goal"
                                             Kind = HostGoals.Kind
                                             Title = spec.Objective
                                             Input = GoalCodecs.spec.Encode spec
@@ -370,14 +434,14 @@ module HostWorkflows =
                                 | RunEnd.Complete(output, _) ->
                                     let! diff =
                                         context.Step
-                                            (step (id + "/diff") "diff" $"what {node.Label} changed" "")
+                                            (step (stepId + "/diff") "diff" $"what {label} changed" "")
                                             (fun _ ->
                                                 diffSince
                                                     services
                                                     (match before with
                                                      | Ok b -> b
                                                      | Error _ -> Json.Null)
-                                                    $"workflow {run} after {node.Id}")
+                                                    $"workflow {run} after {stepId}")
 
                                     let field name =
                                         Json.tryField name output |> Option.defaultValue Json.Null
@@ -405,6 +469,168 @@ module HostWorkflows =
                                         None
                                 | RunEnd.Cancelled reason -> return Error("the goal was cancelled: " + reason), None
                         }
+                    | NodeKind.FanOut fan ->
+                        // The fan-out is a step whose work runs its items: done, it answers with their results;
+                        // driven again before, the items that ended answer from the log and only the rest run.
+                        context.Step (step stepId "fanOut" label fan.Items) (fun _ ->
+                            eff {
+                                match Expr.template fan.Items |> Result.map (Expr.render scope) with
+                                | Error e -> return Error("items: " + e)
+                                | Ok(Json.Array items) when items.Length > fan.MaxItems ->
+                                    return Error $"items: {items.Length} items, more than maxItems ({fan.MaxItems})"
+                                | Ok(Json.Array items) ->
+                                    let body = graphOf fan.Body
+                                    let gate = new Threading.SemaphoreSlim(fan.Concurrency)
+
+                                    let one (index: int) (item: Json) : Eff<HostEnv, Result<Json, string> * bool> =
+                                        eff {
+                                            let! token = Eff.cancellation
+                                            do! Eff.ofTask (fun () -> task { do! gate.WaitAsync token })
+
+                                            try
+                                                let itemScope = scope.Add("item", item).Add("index", Json.int index)
+
+                                                let! ended =
+                                                    runGraph
+                                                        services
+                                                        context
+                                                        workflow
+                                                        { inside (inside place id) (string index) with
+                                                            Parent = Some stepId
+                                                        }
+                                                        body
+                                                        itemScope
+
+                                                match ended.Failed with
+                                                | Some reason -> return Error reason, false
+                                                | None ->
+                                                    let skippedOnly =
+                                                        not ended.Ends.IsEmpty
+                                                        && ended.Ends
+                                                           |> Map.forall (fun _ e ->
+                                                               match e with
+                                                               | NodeEnd.Skipped _ -> true
+                                                               | _ -> false)
+
+                                                    return Ok(resultOf body ended), skippedOnly
+                                            finally
+                                                gate.Release() |> ignore
+                                        }
+
+                                    let! results = items |> List.mapi one |> Eff.all
+
+                                    let succeeded =
+                                        results
+                                        |> List.filter (fun (r, skipped) -> Result.isOk r && not skipped)
+                                        |> List.length
+
+                                    let failures =
+                                        results
+                                        |> List.choose (fun (r, _) ->
+                                            match r with
+                                            | Error e -> Some e
+                                            | Ok _ -> None)
+
+                                    let value =
+                                        results
+                                        |> List.map (fun (r, skipped) ->
+                                            match r with
+                                            | Ok _ when skipped -> Json.Null
+                                            | Ok v -> v
+                                            | Error e -> Json.Object [ "error", Json.String e ])
+                                        |> Json.Array
+
+                                    let held =
+                                        match fan.Join with
+                                        | Join.All -> failures.IsEmpty
+                                        | Join.Any -> succeeded >= 1
+                                        | Join.AtLeast n -> succeeded >= n
+
+                                    if held then
+                                        return Ok(Json.canonicalize value)
+                                    else
+                                        let first =
+                                            failures
+                                            |> List.tryHead
+                                            |> Option.map (fun e -> "; first failure: " + e)
+                                            |> Option.defaultValue ""
+
+                                        return
+                                            Error
+                                                $"join {fan.Join}: {succeeded} of {items.Length} items succeeded{first}"
+                                | Ok other -> return Error $"items: not a list but {Json.describe other}"
+                            })
+                        |> Eff.map (fun r -> r, None)
+                    | NodeKind.Loop loop ->
+                        context.Step (step stepId "loop" label loop.Until) (fun _ ->
+                            eff {
+                                let body = graphOf loop.Body
+                                let mutable previous = Json.Null
+                                let mutable outcome = None
+                                let mutable iteration = 0
+
+                                while outcome.IsNone do
+                                    iteration <- iteration + 1
+
+                                    let iterScope =
+                                        scope.Add("iteration", Json.int iteration).Add("previous", previous)
+
+                                    let! ended =
+                                        runGraph
+                                            services
+                                            context
+                                            workflow
+                                            { inside (inside place id) (string iteration) with
+                                                Parent = Some stepId
+                                            }
+                                            body
+                                            iterScope
+
+                                    match ended.Failed with
+                                    | Some reason -> outcome <- Some(Error $"iteration {iteration}: {reason}")
+                                    | None ->
+                                        let result = resultOf body ended
+
+                                        let holds =
+                                            match Expr.condition loop.Until with
+                                            | Ok e -> Expr.truthy (Expr.eval (ended.Scope.Add("result", result)) e)
+                                            | Error _ -> false
+
+                                        if holds then
+                                            outcome <- Some(Ok(Json.canonicalize result))
+                                        elif iteration >= loop.Max then
+                                            outcome <-
+                                                Some(
+                                                    Error
+                                                        $"until ({loop.Until.Trim()}) did not hold after {loop.Max} iterations"
+                                                )
+                                        else
+                                            previous <- result
+
+                                return outcome.Value
+                            })
+                        |> Eff.map (fun r -> r, None)
+                    | NodeKind.Sub(inner, inputs) ->
+                        eff {
+                            match checkWith services.Agents inner (Expr.interpolate scope inputs) with
+                            | Error problems -> return Error("sub: " + String.concat "; " problems), None
+                            | Ok(plan, resolved) ->
+                                let! ended =
+                                    context.Child
+                                        (step stepId "sub" label plan.Workflow.Name)
+                                        {
+                                            Run = childId "workflow"
+                                            Kind = Kind
+                                            Title = plan.Workflow.Name
+                                            Input = input inner resolved
+                                            Budget = node.Budget |> Option.defaultValue plan.Workflow.Budget
+                                        }
+
+                                match ended with
+                                | RunEnd.Complete(output, _) -> return Ok output, None
+                                | RunEnd.Failed reason -> return Error("the workflow failed: " + reason), None
+                                | other -> return Error(string other), None
+                        }
 
                 let mutable k = 1
                 let mutable result = None
@@ -421,6 +647,62 @@ module HostWorkflows =
                 let ended, session = result.Value
                 return node.Id, ended, session
         }
+
+    /// Runs a graph's waves in order, a wave's nodes at once; stops after a wave with a failure.
+    and private runGraph
+        (services: WorkflowServices)
+        (context: RunContext<HostEnv>)
+        (workflow: Workflow)
+        (place: Place)
+        (graph: Graph)
+        (scope0: Map<string, Json>)
+        : Eff<HostEnv, Ended> =
+        eff {
+            let byId = graph.Nodes |> List.map (fun n -> n.Id, n) |> Map.ofList
+            let mutable scope = scope0
+            let mutable sessions = Map.empty
+            let mutable ends = Map.empty
+            let mutable failed = None
+
+            for wave in graph.Waves do
+                if failed.IsNone then
+                    let nodes = wave |> List.map (fun id -> byId[id])
+                    let scopeNow, sessionsNow, endsNow = scope, sessions, ends
+
+                    let! results =
+                        nodes
+                        |> List.map (runNode services context workflow place graph scopeNow sessionsNow endsNow)
+                        |> Eff.all
+
+                    for id, ended, session in results do
+                        ends <- ends.Add(id, ended)
+
+                        match session with
+                        | Some s -> sessions <- sessions.Add(id, s)
+                        | None -> ()
+
+                        match ended with
+                        | NodeEnd.Done value -> scope <- scope.Add(id, value)
+                        | NodeEnd.Continued reason ->
+                            scope <- scope.Add(id, Json.Object [ "error", Json.String reason ])
+                        | NodeEnd.Skipped _ -> scope <- scope.Add(id, Json.Null)
+                        | NodeEnd.Failed reason ->
+                            if failed.IsNone then
+                                failed <- Some $"{place.Prefix}{id} failed: {reason}"
+
+            return
+                {
+                    Ends = ends
+                    Scope = scope
+                    Failed = failed
+                }
+        }
+
+    /// Checks a workflow and its inputs (for `sub` nodes, before `check` below is defined).
+    and private checkWith (agents: Catalog) (workflow: Json) (inputs: Json) : Result<Plan * Json, string list> =
+        match Validate.json (catalogs agents) workflow with
+        | Error problems -> Error problems
+        | Ok plan -> Ir.inputs plan.Workflow inputs |> Result.map (fun inputs -> plan, inputs)
 
     /// The evidence of a workflow's end: how each node ended.
     let private evidence (plan: Plan) (ends: Map<string, NodeEnd>) : Evidence list =
@@ -454,50 +736,32 @@ module HostWorkflows =
                     match Ir.inputs plan.Workflow (Json.tryField "inputs" input |> Option.defaultValue Json.Null) with
                     | Error problems -> return ProgramEnd.Fail("inputs: " + String.concat "; " problems)
                     | Ok inputs ->
-                        let mutable scope = Map.ofList [ "inputs", inputs ]
-                        let mutable sessions = Map.empty
-                        let mutable ends = Map.empty
-                        let mutable failed = None
+                        let graph =
+                            {
+                                Nodes = plan.Workflow.Nodes
+                                Dependencies = plan.Dependencies
+                                Waves = plan.Waves
+                                Result = plan.Workflow.Result
+                            }
 
-                        for wave in plan.Waves do
-                            if failed.IsNone then
-                                let nodes = wave |> List.map plan.Node
-                                let scopeNow, sessionsNow, endsNow = scope, sessions, ends
+                        let! ended =
+                            runGraph services context plan.Workflow top graph (Map.ofList [ "inputs", inputs ])
 
-                                let! results =
-                                    nodes
-                                    |> List.map (runNode services context plan scopeNow sessionsNow endsNow)
-                                    |> Eff.all
-
-                                for id, ended, session in results do
-                                    ends <- ends.Add(id, ended)
-
-                                    match session with
-                                    | Some s -> sessions <- sessions.Add(id, s)
-                                    | None -> ()
-
-                                    match ended with
-                                    | NodeEnd.Done value -> scope <- scope.Add(id, value)
-                                    | NodeEnd.Continued reason ->
-                                        scope <- scope.Add(id, Json.Object [ "error", Json.String reason ])
-                                    | NodeEnd.Skipped _ -> scope <- scope.Add(id, Json.Null)
-                                    | NodeEnd.Failed reason ->
-                                        if failed.IsNone then
-                                            failed <- Some $"{id} failed: {reason}"
-
-                        match failed with
+                        match ended.Failed with
                         | Some reason -> return ProgramEnd.Fail reason
                         | None ->
+                            // Without a result, every node's value by id (a body's single node gives its own).
                             let output =
                                 match plan.Workflow.Result with
-                                | Some result -> Expr.interpolate scope result
+                                | Some _ -> resultOf graph ended
                                 | None ->
                                     Json.Object(
                                         plan.Workflow.Nodes
-                                        |> List.choose (fun n -> scope.TryFind n.Id |> Option.map (fun v -> n.Id, v))
+                                        |> List.choose (fun n ->
+                                            ended.Scope.TryFind n.Id |> Option.map (fun v -> n.Id, v))
                                     )
 
-                            return ProgramEnd.Complete(Json.canonicalize output, evidence plan ends)
+                            return ProgramEnd.Complete(Json.canonicalize output, evidence plan ended.Ends)
             })
 
     /// Checks a workflow and its inputs: the plan and the inputs with defaults, or every problem.
