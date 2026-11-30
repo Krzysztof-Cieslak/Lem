@@ -5,7 +5,9 @@
 //   lives only in this module's WeakMaps, so cells can neither read nor forge one: plain data never
 //   encodes as a reference.
 // - `encode` turns what a cell holds back into a `Value`: references as they came, everything else
-//   as strict JSON (no functions, cycles, bigints, non-finite numbers or references inside data).
+//   as strict JSON (no functions, cycles, bigints or non-finite numbers). References inside data travel
+//   beside it with their paths (`refs`), `null` in their place, so data that only looks like one never
+//   becomes one (T213).
 // - `preview` renders any value within `Limits`, in the style of the host's previews.
 
 import type { BlobRef, Limits, Preview, Value, ValueInfo } from "./protocol.d.ts";
@@ -40,8 +42,11 @@ function reference(realm: Realm, fields: Record<string, unknown>, text: string):
 /** What cells see of a value. */
 export function decode(realm: Realm, value: Value): unknown {
   switch (value.kind) {
-    case "inline":
-      return value.value === undefined ? null : realm.fromJson(JSON.stringify(value.value));
+    case "inline": {
+      const data = value.value === undefined ? null : realm.fromJson(JSON.stringify(value.value));
+      for (const nested of value.refs ?? []) place(data, nested.path, decode(realm, nested.value));
+      return data;
+    }
     case "blob": {
       const target = reference(realm, { size: value.blob.size, preview: value.preview.text }, `Blob(${value.preview.text})`);
       blobs.set(target, { blob: value.blob, preview: value.preview });
@@ -53,6 +58,22 @@ export function decode(realm: Realm, value: Value): unknown {
       return target;
     }
   }
+}
+
+/** Puts a reference at its path inside decoded data (where the JSON has `null`). */
+function place(data: unknown, path: (string | number)[], target: unknown): void {
+  let parent = data as Record<string | number, unknown> | null;
+  for (let i = 0; i < path.length - 1; i++) {
+    if (parent === null || typeof parent !== "object") return;
+    parent = parent[path[i]!] as Record<string | number, unknown> | null;
+  }
+  if (parent !== null && typeof parent === "object") parent[path[path.length - 1]!] = target;
+}
+
+/** A reference found inside data, at its path. */
+interface Found {
+  path: (string | number)[];
+  value: Value;
 }
 
 /** Why a value has no `Value` form. */
@@ -88,7 +109,7 @@ function at(path: string): string {
  * Strict JSON: what `JSON.stringify` would write, or `NotEncodable` where it would lose data. With
  * `omitUndefined`, object members that are `undefined` are left out (optional fields of arguments).
  */
-function toJson(value: unknown, path: string, seen: Set<object>, omitUndefined: boolean): unknown {
+function toJson(value: unknown, path: string, seen: Set<object>, omitUndefined: boolean, refs: Found[] = [], segments: (string | number)[] = []): unknown {
   switch (typeof value) {
     case "string":
     case "boolean":
@@ -107,21 +128,28 @@ function toJson(value: unknown, path: string, seen: Set<object>, omitUndefined: 
   }
   if (value === null) return null;
   const object = value as object;
-  if (handles.has(object) || blobs.has(object)) {
-    throw new NotEncodable(typeName(object), `a reference inside a value${at(path)}: pass it on its own`);
+  const handle = handles.get(object);
+  if (handle) {
+    refs.push({ path: segments, value: { kind: "handle", handle: handle.handle, type: handle.type, preview: handle.preview } });
+    return null;
+  }
+  const blob = blobs.get(object);
+  if (blob) {
+    refs.push({ path: segments, value: { kind: "blob", blob: blob.blob, preview: blob.preview } });
+    return null;
   }
   if (seen.has(object)) throw new NotEncodable(typeName(object), `a cycle${at(path)}`);
   const toJSON = (object as { toJSON?: unknown }).toJSON;
-  if (typeof toJSON === "function") return toJson(toJSON.call(object), path, seen, omitUndefined);
+  if (typeof toJSON === "function") return toJson(toJSON.call(object), path, seen, omitUndefined, refs, segments);
   seen.add(object);
   try {
-    if (Array.isArray(object)) return object.map((item, i) => toJson(item, `${path}[${i}]`, seen, omitUndefined));
+    if (Array.isArray(object)) return object.map((item, i) => toJson(item, `${path}[${i}]`, seen, omitUndefined, refs, [...segments, i]));
     if (!isPlainObject(object)) throw new NotEncodable(typeName(object), `a ${typeName(object)} has no JSON form${at(path)}`);
     const result: Record<string, unknown> = {};
     for (const key of Object.keys(object)) {
       const member = (object as Record<string, unknown>)[key];
       if (member === undefined && omitUndefined) continue;
-      result[key] = toJson(member, path === "" ? key : `${path}.${key}`, seen, omitUndefined);
+      result[key] = toJson(member, path === "" ? key : `${path}.${key}`, seen, omitUndefined, refs, [...segments, key]);
     }
     return result;
   } finally {
@@ -141,10 +169,11 @@ export function encode(value: unknown, maxBytes: number, omitUndefined = false):
     const blob = blobs.get(value);
     if (blob) return { kind: "blob", blob: blob.blob, preview: blob.preview };
   }
-  const json = toJson(value, "", new Set(), omitUndefined);
+  const refs: Found[] = [];
+  const json = toJson(value, "", new Set(), omitUndefined, refs);
   const bytes = Buffer.byteLength(JSON.stringify(json));
   if (bytes > maxBytes) throw new TooLarge(bytes, maxBytes);
-  return { kind: "inline", value: json };
+  return refs.length === 0 ? { kind: "inline", value: json } : { kind: "inline", value: json, refs };
 }
 
 /** The type of a value as TypeScript names it (across realms). */

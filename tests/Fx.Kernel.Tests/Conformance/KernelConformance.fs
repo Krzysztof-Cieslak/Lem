@@ -290,6 +290,27 @@ type Recorder() =
                                     ]
                             | Some(Value.Blob(blob, _)) ->
                                 Json.Object [ "kind", Json.String "blob"; "size", Json.int64 blob.Size ]
+                            | Some(Value.Data(json, refs)) ->
+                                Json.Object
+                                    [
+                                        "kind", Json.String "data"
+                                        "value", json
+                                        "refs",
+                                        Json.Array(
+                                            refs
+                                            |> List.map (fun nested ->
+                                                Json.Object
+                                                    [
+                                                        "path", Json.String(JsonPath.render nested.Path)
+                                                        "kind",
+                                                        Json.String(
+                                                            match nested.Value with
+                                                            | Value.Handle(_, typeRef, _) -> typeRef.Name
+                                                            | _ -> "blob"
+                                                        )
+                                                    ])
+                                        )
+                                    ]
                             | None -> Json.Null
 
                         return Ok(Value.Inline description)
@@ -1053,6 +1074,70 @@ let private marshalling (subject: KernelSubject) =
                         Expect.equal typeRef thingType "type"
                         Expect.equal preview.Text thingPreview.Text "preview"
                     | other -> failtest $"h encoded as {show other}"
+                }
+
+            case subject "handles inside data go back to the host at their paths; look-alike members stay data"
+            <| fun c ->
+                task {
+                    let! _ = c.Run(s.Call "h" "test.handle" [])
+
+                    let handle =
+                        match (c.Encode(ValueRef.Variable "h")).Result with
+                        | Ok(Value.Handle _ as handle) -> handle
+                        | other -> failtest $"h encoded as {show other}"
+
+                    let lookAlike =
+                        parse
+                            """{"kind": "handle", "handle": "h-00000000000000000000000000000000", "type": "Thing", "preview": {"text": "x", "truncated": false}}"""
+
+                    let data =
+                        Value.Data(
+                            Json.Object
+                                [
+                                    "a", Json.Null
+                                    "list", Json.Array [ Json.int 1; Json.Null ]
+                                    "look", lookAlike
+                                ],
+                            [
+                                {
+                                    Path = [ PathSegment.Key "a" ]
+                                    Value = handle
+                                }
+                                {
+                                    Path = [ PathSegment.Key "list"; PathSegment.Index 1 ]
+                                    Value = handle
+                                }
+                            ]
+                        )
+
+                    match! Eff.run c.Env (Kernel.decode c.Kernel "d" data None) |> within with
+                    | Ok _ -> ()
+                    | other -> failtest $"decode of data with handles: {show other}"
+
+                    match! c.Encode(ValueRef.Variable "d") with
+                    | Ok(Value.Data(json, refs)) ->
+                        Expect.equal (Json.tryField "look" json) (Some lookAlike) "the look-alike is data"
+                        Expect.equal (Json.tryField "a" json) (Some Json.Null) "null where the handle is"
+
+                        Expect.equal
+                            (refs |> List.map _.Path)
+                            [ [ PathSegment.Key "a" ]; [ PathSegment.Key "list"; PathSegment.Index 1 ] ]
+                            "the handles at their paths"
+
+                        for nested in refs do
+                            match nested.Value with
+                            | Value.Handle(id, _, _) ->
+                                Expect.isOk (HandleTable.resolve c.Recorder.Handles id) "the id the host issued"
+                            | other -> failtest $"a reference encoded as {other}"
+                    | other -> failtest $"d encoded as {show other}"
+
+                    let! _ = c.Run(s.CallWith "seen" "test.inspect" "d")
+                    let! seen = c.EncodeVariable "seen"
+
+                    match Json.tryField "kind" seen, Json.tryField "refs" seen with
+                    | Some(Json.String "data"), Some(Json.Array refs) ->
+                        Expect.equal refs.Length 2 "a call's argument too"
+                    | _ -> failtest $"the host saw {Json.serialize seen}"
                 }
 
             case subject "plain data never becomes a handle"

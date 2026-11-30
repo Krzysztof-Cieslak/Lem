@@ -398,6 +398,13 @@ export interface Limits {
   maxStringChars: number;
 }
 
+/** A reference inside data, at its path (the data has null there). */
+export interface NestedRef {
+  /** Non-empty. */
+  path: (string | number)[];
+  value: Value;
+}
+
 export type OutputKind = "text" | "error";
 
 /** How the kernel installs packages for a session. */
@@ -436,10 +443,11 @@ export interface RecallParams {
 /** A value crossing a process boundary: copied when small, referenced otherwise. */
 export type Value =
   | {
-      /** Small: copied. */
+      /** Small: copied; `refs` are the references inside it, at their paths. */
       kind: "inline";
       /** The value itself, as JSON. */
       value: unknown;
+      refs?: NestedRef[];
     }
   | {
       /** Large: content-addressed in the environment, read lazily. */

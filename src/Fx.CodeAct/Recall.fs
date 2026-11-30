@@ -76,6 +76,7 @@ module Recall =
 
                             return event, Some json
                 | Ok(Value.Blob _) -> return lost "a value in the environment's blob store is not kept yet"
+                | Ok(Value.Data _) -> return lost "data that holds references is not kept yet"
                 | Ok(Value.Handle(id, typeRef, preview)) ->
                     // By reference (T201b): a handle has no JSON form; it comes back into a new kernel
                     // while the session's table has it.

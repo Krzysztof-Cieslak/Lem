@@ -152,6 +152,7 @@ module ContextBindings =
         match value with
         | Value.Inline(Json.String text) -> [ Piece.Text text ]
         | Value.Inline json -> [ Piece.Text(Json.serialize json) ]
+        | Value.Data _ -> [ Piece.Text (Value.preview Limits.defaults value).Text ]
         | Value.Blob(blob, preview) ->
             [
                 Piece.Ref

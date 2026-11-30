@@ -91,7 +91,22 @@ describe("encoding", () => {
     expect(String(decoded)).toBe("Thing(a thing)");
     const lookalike = { ...decoded };
     expect(values.encode(lookalike, 1000).kind).toBe("inline");
-    expect(() => values.encode({ inside: decoded }, 1000)).toThrow(values.NotEncodable);
+    expect(values.encode({ inside: decoded, list: [1, decoded] }, 1000)).toEqual({
+      kind: "inline",
+      value: { inside: null, list: [1, null] },
+      refs: [
+        { path: ["inside"], value: handle },
+        { path: ["list", 1], value: handle },
+      ],
+    });
+  });
+
+  test("data with references decodes with the references in place", () => {
+    const handle: Value = { kind: "handle", handle: "h-2", type: "Thing", preview: { text: "b", truncated: false } };
+    const data = values.decode(realm, { kind: "inline", value: { a: null, b: [null], c: 1 }, refs: [{ path: ["a"], value: handle }, { path: ["b", 0], value: handle }] }) as { a: unknown; b: unknown[]; c: number };
+    expect(String(data.a)).toBe("Thing(b)");
+    expect(values.encode(data.b[0], 10)).toEqual(handle);
+    expect(data.c).toBe(1);
   });
 
   test("inline values are created in the cells' realm", () => {
