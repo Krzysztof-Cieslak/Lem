@@ -15,6 +15,7 @@
     <Compile Include="Trust.fs" />
     <Compile Include="Builtins.fs" />
     <Compile Include="SessionIndex.fs" />
+    <Compile Include="RunIndex.fs" />
     <Compile Include="HostEnv.fs" />
     <Compile Include="Stores.fs" />
     <Compile Include="Streaming.fs" />
@@ -25,6 +26,7 @@
     <Compile Include="GrantsCommand.fs" />
     <Compile Include="GrantPrompts.fs" />
     <Compile Include="HostSessions.fs" />
+    <Compile Include="HostRuns.fs" />
     <Compile Include="Approvals.fs" />
     <Compile Include="Headless.fs" />
     <Compile Include="Commands.fs" />
@@ -40,6 +42,7 @@
     <ProjectReference Include="..\Fx.Replay\Fx.Replay.fsproj" />
     <ProjectReference Include="..\Fx.Extensions\Fx.Extensions.fsproj" />
     <ProjectReference Include="..\Fx.Grants.Host\Fx.Grants.Host.fsproj" />
+    <ProjectReference Include="..\Fx.Runs.Host\Fx.Runs.Host.fsproj" />
     <ProjectReference Include="..\Fx.Identity.Host\Fx.Identity.Host.fsproj" />
     <ProjectReference Include="..\Fx.Effects.Live\Fx.Effects.Live.fsproj" />
     <ProjectReference Include="..\Fx.Store.Live\Fx.Store.Live.fsproj" />

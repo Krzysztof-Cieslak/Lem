@@ -23,6 +23,7 @@ open Fx.Identity.Host
 open Fx.Kernel
 open Fx.Sessions
 open Fx.Sessions.Host
+open Fx.Runs.Host
 open Fx.Prompt
 open Fx.CodeAct
 open Fx.Replay
@@ -163,6 +164,9 @@ type Host
         profiles: ProfileBinder<HostEnv>,
         index: EventLog<IndexEvent>,
         entries: ConcurrentDictionary<string, SessionEntry>,
+        runs: RunHost<HostEnv>,
+        runIndex: EventLog<RunIndexEvent>,
+        runEntries: ConcurrentDictionary<string, RunEntry>,
         ensureEnvironment: Eff<HostEnv, Result<string, string>>,
         lockfile: Lockfile option,
         warnings: string list,
@@ -188,6 +192,10 @@ type Host
     member _.Profiles = profiles
     member _.Index = index
     member internal _.Entries = entries
+    /// The runs (goals, workflows, ad-hoc runs) of the host: one actor per run (docs/modules/runs.md).
+    member _.Runs = runs
+    member _.RunIndex = runIndex
+    member internal _.RunEntries = runEntries
     member internal _.EnsureEnvironment = ensureEnvironment
     /// The components planned for environments (`None` when planning failed: see `Warnings`).
     member _.Lockfile = lockfile
@@ -982,6 +990,26 @@ module Host =
                 for notice in JobNotices.lostAll snapshot.State do
                     do! Eff.ofTask (fun () -> notifyJob notice)
 
+            // Runs (spec §8.1): programs come with goals and workflows (T214, T304); until then runs
+            // are driven from outside. Runs with work in flight are woken: their actors recover.
+            let runIndex = RunIndex.typed stores.Log
+            let! indexedRuns = RunIndex.entries runIndex
+
+            let runEntries =
+                ConcurrentDictionary<string, RunEntry>(
+                    indexedRuns |> List.map (fun e -> Collections.Generic.KeyValuePair(e.Run, e))
+                )
+
+            let! runs =
+                Eff.provide
+                    env
+                    (RunHost.create (Fx.Runs.Host.RunLog.typed stores.Log) stores.Snapshots [] RunSettings.defaults)
+
+            cleanup.Push(fun () -> Eff.run env (RunHost.stop runs) :> Task)
+
+            for entry in indexedRuns do
+                do! Eff.provide env (HostRunsWake.wake runs entry.Run)
+
             return
                 Host(
                     options,
@@ -999,6 +1027,9 @@ module Host =
                     profiles,
                     index,
                     entries,
+                    runs,
+                    runIndex,
+                    runEntries,
                     ensureEnvironment,
                     lockfile,
                     List.ofSeq warnings,

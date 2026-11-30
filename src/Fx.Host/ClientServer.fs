@@ -16,6 +16,7 @@ open Fx.Grants
 open Fx.Grants.Host
 open Fx.Sessions
 open Fx.Sessions.Host
+open Fx.Runs.Host
 
 /// One client connection on the host: who signed in (`ClientConnection`, set by `initialize`) and the
 /// request kinds it can answer (its `answers` member).
@@ -432,6 +433,178 @@ module ClientServer =
                 | None -> ()
         ]
 
+    let private knownRun (host: Host) (run: string) : Eff<HostEnv, Result<unit, ClientError>> =
+        HostRuns.exists host run
+        |> Eff.map (fun exists -> if exists then Ok() else Error(ClientError.UnknownRun run))
+
+    let private runAppended (outcome: Outcome) : Result<Committed, ClientError> =
+        match outcome with
+        | Accepted a -> Ok { After = a.After; Count = a.Count }
+        | Rejected rejection -> Error(ClientError.Rejected(rejection.Code, rejection.Message))
+        | Stopped -> Error(ClientError.Unavailable "the run's actor stopped: send it again")
+
+    /// Sends a client's command to a run, as `methodName` allows.
+    let private sendRun
+        (host: Host)
+        (client: ClientState)
+        (methodName: string)
+        (run: string)
+        (key: string)
+        (command: Fx.Runs.Command)
+        : Eff<HostEnv, Result<Committed, ClientError>> =
+        effResult {
+            let! by = caller host client methodName
+            do! knownRun host run
+            let! outcome = RunHost.send host.Runs run (clientKey by key) by command
+            let! result = runAppended outcome
+            return result
+        }
+
+    /// Describes a raise for the grant: `usd+5, wall+600s`.
+    let private raiseText (increase: Fx.Runs.Budget) : string =
+        [
+            increase.Usd |> Option.map (fun usd -> "usd+" + string usd)
+            increase.Tokens |> Option.map (fun tokens -> "tokens+" + string tokens)
+            increase.Steps |> Option.map (fun steps -> "steps+" + string steps)
+            increase.WallSeconds
+            |> Option.map (fun seconds -> "wall+" + string seconds + "s")
+        ]
+        |> List.choose id
+        |> String.concat ", "
+
+    /// The grant a person makes for a raise (spec §8.2: raising a budget is a grant): a `budget.raise`
+    /// request for `<run>/budget`, answered once by the same person.
+    let private raiseGrant (host: Host) (by: Attribution) (p: ExtendRun) : Eff<HostEnv, Result<string, ClientError>> =
+        let failed (e: GrantError) = ClientError.Rejected(e.Code, string e)
+
+        effResult {
+            let ask: GrantAsk =
+                {
+                    Key = "run/" + p.Run + "/raise/" + (clientKey by p.Key).Value
+                    Action = ActionName "budget.raise"
+                    Resource = p.Run + "/budget"
+                    Context =
+                        { GrantContext.none with
+                            Run = Some p.Run
+                        }
+                    Requester =
+                        {
+                            Principal = by.Principal
+                            Agent = None
+                            Extension = None
+                        }
+                    Summary = "Raise the budget of run " + p.Run + " by " + raiseText p.Increase
+                    Evidence = []
+                    Suggestions = []
+                    Scopes = [ ScopeKind.Once ]
+                    Expires = None
+                }
+
+            let! asked = GrantsService.request host.Grants ask |> EffResult.mapError failed
+
+            let! resolution =
+                match asked with
+                | AskOutcome.Settled resolution -> EffResult.ok resolution
+                | AskOutcome.Pending request ->
+                    GrantsService.answer
+                        host.Grants
+                        by
+                        request
+                        {
+                            Effect = GrantEffect.Allow
+                            Scope = ScopeChoice.Once
+                            Resource = None
+                            Expires = None
+                            Reason = p.Reason
+                        }
+                    |> EffResult.mapError failed
+
+            match resolution with
+            | Resolution.Allowed grant -> return grant.Value
+            | other -> return! EffResult.error (ClientError.Rejected("run.not-granted", string other))
+        }
+
+    let private runHandlers (host: Host) (client: ClientState) : Handler<HostEnv> list =
+        [
+            Handler.request ClientProtocol.runList (fun _ () ->
+                effResult {
+                    let! _ = caller host client ClientProtocol.runList.Name
+                    return HostRuns.entries host
+                })
+
+            Handler.request ClientProtocol.runGet (fun _ p ->
+                effResult {
+                    let! _ = caller host client ClientProtocol.runGet.Name
+                    do! knownRun host p.Run
+                    let! snapshot = RunHost.state host.Runs p.Run
+
+                    return
+                        {
+                            Seq = snapshot.Seq
+                            State = snapshot.State
+                        }
+                })
+
+            Handler.request ClientProtocol.runSubscribe (fun context p ->
+                effResult {
+                    let! _ = caller host client ClientProtocol.runSubscribe.Name
+                    do! knownRun host p.Run
+
+                    let! last =
+                        RunHost.subscribe host.Runs p.Run p.After (fun item ->
+                            Rpc.notify context.Peer ClientProtocol.runEventNotice { Run = p.Run; Item = item }
+                            |> Eff.map Result.isOk)
+
+                    return last
+                })
+
+            Handler.request ClientProtocol.runPause (fun _ p ->
+                sendRun
+                    host
+                    client
+                    ClientProtocol.runPause.Name
+                    p.Run
+                    p.Key
+                    (Fx.Runs.Command.Pause(defaultArg p.Reason "")))
+
+            Handler.request ClientProtocol.runResume (fun _ p ->
+                sendRun host client ClientProtocol.runResume.Name p.Run p.Key Fx.Runs.Command.Resume)
+
+            // The control path: RunHost.send routes a cancel past the queue.
+            Handler.request ClientProtocol.runCancel (fun _ p ->
+                sendRun
+                    host
+                    client
+                    ClientProtocol.runCancel.Name
+                    p.Run
+                    p.Key
+                    (Fx.Runs.Command.Cancel(defaultArg p.Reason "")))
+
+            Handler.request ClientProtocol.runExtendBudget (fun _ p ->
+                effResult {
+                    let! by = caller host client ClientProtocol.runExtendBudget.Name
+                    do! knownRun host p.Run
+                    let! grant = raiseGrant host by p
+
+                    let! outcome =
+                        RunHost.send
+                            host.Runs
+                            p.Run
+                            (clientKey by p.Key)
+                            by
+                            (Fx.Runs.Command.ExtendBudget(p.Increase, Some grant))
+
+                    let! committed = runAppended outcome
+
+                    return
+                        {
+                            Grant = grant
+                            After = committed.After
+                            Count = committed.Count
+                        }
+                })
+        ]
+
     /// Every handler of the protocol for one connection.
     let handlers (host: Host) (client: ClientState) : Handler<HostEnv> list =
         let person (_: RequestContext) : Result<Attribution, GrantError> =
@@ -442,6 +615,7 @@ module ClientServer =
         @ identityHandlers host client
         @ envHandlers host client
         @ extHandlers host client
+        @ runHandlers host client
         @ GrantsProtocol.handlers host.Grants person
 
     /// The capabilities a client offered (`answers`), if it said.
