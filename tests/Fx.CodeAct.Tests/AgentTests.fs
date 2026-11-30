@@ -111,6 +111,54 @@ let tests =
                         })
             }
 
+            testTask "@reviewer in a prompt: the model is told, and cannot finish until it invoked the reviewer" {
+                let calls = ConcurrentQueue<AgentCall>()
+
+                do!
+                    withFixture "agents-mention" calls None (fun f ->
+                        task {
+                            f.Model.AddAll
+                                [
+                                    Say.finish "Done without it"
+                                    Say.cell
+                                        "// intent: review\ncall r = agents.reviewer [{\"diff\": \"d\", \"intent\": \"i\"}]\nr"
+                                    Say.finish "Reviewed"
+                                ]
+
+                            do! start f "s1"
+                            do! prompt f "s1" "p1" "Please ask @reviewer (and @nobody) to look at it"
+                            let! ending = ended f "s1" 1
+
+                            Expect.equal
+                                (completed ending)
+                                (Fx.Sessions.TurnResult.Done("Reviewed", [], None))
+                                "done, after the review"
+
+                            Expect.equal calls.Count 1 "invoked once"
+
+                            let first = (replies f "s1").Head
+
+                            let shown =
+                                first.Shown
+                                |> List.filter (fun block -> block.Id = "note:agents")
+                                |> List.collect (fun block -> block.Pieces |> List.map Fx.Prompt.Piece.render)
+                                |> String.concat "\n"
+
+                            Expect.stringContains
+                                shown
+                                "`reviewer` (ReviewRequest -> Review)"
+                                "the note names the agent"
+
+                            Expect.isFalse (shown.Contains "nobody") "only agents the session has"
+
+                            match receipts f "s1" with
+                            | refused :: _ ->
+                                Expect.isTrue refused.IsError "the early finish was refused"
+                                Expect.stringContains (text refused) "the person asked for the reviewer agent" "why"
+                            | [] -> failtest "no receipts"
+                        })
+            }
+
             testTask "an agent's session declares only the bindings it may use" {
                 let calls = ConcurrentQueue<AgentCall>()
 

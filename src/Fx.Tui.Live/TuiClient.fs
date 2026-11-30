@@ -288,6 +288,22 @@ module TuiClient =
                         }
 
                 sent inbox "override" result
+            | Cmd.ListAgents session ->
+                match! Rpc.call peer ClientProtocol.agentList { Session = session } with
+                | Ok agents ->
+                    inbox.Post(
+                        Msg.Agents(
+                            agents
+                            |> List.map (fun a ->
+                                {
+                                    Name = a.Name
+                                    Description = a.Description
+                                    Input = a.Input
+                                    Output = a.Output
+                                })
+                        )
+                    )
+                | Error _ -> ()
             | Cmd.ListSessions ->
                 match! Rpc.call peer ClientProtocol.list () with
                 | Ok entries -> inbox.Post(Msg.Sessions(entries |> List.map infoOf))

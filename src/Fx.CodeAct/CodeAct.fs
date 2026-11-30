@@ -1121,7 +1121,11 @@ type CodeAct<'R, 'K
                         Instructions.recordedTools (Transcript.ofItems history.Items).Current
                         |> Option.defaultValue (Tools.current settings.Surface)
 
-                    kernel.Begin(core, Ensure.all settings.Evidence history.State sessionJobs.Check)
+                    kernel.Begin(
+                        core,
+                        Ensure.all settings.Evidence history.State sessionJobs.Check
+                        @ [ AgentBindings.ensure (agentsOf session) ]
+                    )
 
                     let! executed, finished =
                         match resumed.Decided with
@@ -1243,6 +1247,23 @@ type CodeAct<'R, 'K
                     state.Step <- state.Step + 1
                     let step = state.Step
                     let! delivered = context.Boundary step
+
+                    // Agents the person asked for (`@name`, T213): the model is told to invoke each.
+                    let sessionAgents = agentsOf context.Turn.Session
+
+                    let asked =
+                        (if step = 1 then context.Turn.Inputs else []) @ delivered
+                        |> List.collect (fun input ->
+                            match input.Content with
+                            | InputContent.Text text -> AgentBindings.mentioned sessionAgents.Hands.List text
+                            | _ -> [])
+                        |> List.distinctBy _.Name
+                        |> List.filter (fun agent -> not (List.contains agent.Name sessionAgents.Mentioned))
+
+                    if not asked.IsEmpty then
+                        sessionAgents.Mention(asked |> List.map _.Name)
+                        state.Notes <- state.Notes @ [ AgentBindings.note asked ]
+
                     let! history = ContextLog.load config.Sessions config.Contexts session
 
                     // What the turn learns of the session's jobs (T143), from the log alone: jobs lost
@@ -1275,7 +1296,11 @@ type CodeAct<'R, 'K
                                 return Transcript.ofItems history.Items
                             }
 
-                    kernel.Begin(core, Ensure.all settings.Evidence history.State sessionJobs.Check)
+                    kernel.Begin(
+                        core,
+                        Ensure.all settings.Evidence history.State sessionJobs.Check
+                        @ [ AgentBindings.ensure (agentsOf session) ]
+                    )
 
                     // What is left of the turn's time (T155): with a budget, the step's clock is read
                     // here rather than below.
@@ -1681,6 +1706,7 @@ type CodeAct<'R, 'K
                                                 state.Notes <- state.Notes @ [ Instructions.nudge ]
                                             | TextOnlyPolicy.Done when
                                                 (Ensure.all settings.Evidence history.State sessionJobs.Check
+                                                 @ [ AgentBindings.ensure (agentsOf session) ]
                                                  |> List.collect (fun check -> check (TurnResult.Done(text, [], None))))
                                                     .IsEmpty
                                                 ->
@@ -1740,6 +1766,7 @@ type CodeAct<'R, 'K
                 envs[start.Session] <- hands.Env
                 (jobsOf start.Session).Hands <- hands.Jobs
                 (agentsOf start.Session).Hands <- hands.Agents
+                (agentsOf start.Session).Begin()
                 kernel.Allowed <- hands.Agents.Allowed
                 let! held = kernel.Enter()
                 use _ = held
@@ -1812,6 +1839,7 @@ type CodeAct<'R, 'K
                         envs[session] <- hands.Env
                         (jobsOf session).Hands <- hands.Jobs
                         (agentsOf session).Hands <- hands.Agents
+                        (agentsOf session).Begin()
                         kernel.Allowed <- hands.Agents.Allowed
                         let! held = kernel.Enter()
                         use _ = held

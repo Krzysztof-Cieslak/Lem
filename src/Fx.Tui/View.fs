@@ -1037,12 +1037,32 @@ module View =
             ]
             |> panel t width t.Accent
 
-    /// What a `/` prompt being typed may name.
+    /// What a `/` prompt or an `@` being typed may name, and mentions of agents the session does not have.
     let suggestions (model: Model) : Row list =
         let t = theme model
 
+        let agents =
+            App.mentioning model
+            |> List.truncate 6
+            |> List.mapi (fun i agent ->
+                let style = if i = 0 then t.Selected else t.Text
+
+                Row.fit
+                    model.Width
+                    [
+                        indent 2
+                        s style (" " + Text.pad 14 ("@" + agent.Name) + " ")
+                        s t.Muted ($"  {agent.Input} -> {agent.Output}  " + agent.Description)
+                    ])
+
+        let unknown =
+            App.unknownMentions model
+            |> List.map (fun name ->
+                Row.fit model.Width [ indent 2; s t.Warning ($"@{name}: this session has no such agent") ])
+
         match model.Palette with
         | Some _ -> []
+        | None when not agents.IsEmpty || not unknown.IsEmpty -> agents @ unknown
         | None ->
             App.slashes model
             |> List.truncate 6
@@ -1146,6 +1166,54 @@ module View =
 
         [ s t.Muted (String.concat " · " parts) ]
 
+    /// A prompt line with its `@mentions` marked: an agent of the session in the accent, an unknown one as
+    /// a warning (T213).
+    let private mentionSpans (model: Model) (line: string) : Span list =
+        let t = theme model
+
+        if model.Agents.IsEmpty || not (line.Contains '@') then
+            [ p line ]
+        else
+            let spans = ResizeArray<Span>()
+            let plain = Text.StringBuilder()
+            let mutable i = 0
+
+            let flush () =
+                if plain.Length > 0 then
+                    spans.Add(p (plain.ToString()))
+                    plain.Clear() |> ignore
+
+            while i < line.Length do
+                if line[i] = '@' && (i = 0 || Char.IsWhiteSpace line[i - 1] || line[i - 1] = '(') then
+                    let mutable j = i + 1
+
+                    while j < line.Length
+                          && (Char.IsAsciiLetterLower line[j] || Char.IsAsciiDigit line[j] || line[j] = '-') do
+                        j <- j + 1
+
+                    let name = line.Substring(i + 1, j - i - 1)
+
+                    if name = "" then
+                        plain.Append '@' |> ignore
+                    else
+                        flush ()
+
+                        let style =
+                            if model.Agents |> List.exists (fun a -> a.Name = name) then
+                                Style.withBold t.Accent
+                            else
+                                t.Warning
+
+                        spans.Add(s style ("@" + name))
+
+                    i <- max j (i + 1)
+                else
+                    plain.Append line[i] |> ignore
+                    i <- i + 1
+
+            flush ()
+            List.ofSeq spans
+
     /// The prompt being typed in its box (at most `rows` of it, scrolled to the cursor) with the info
     /// line under it, and the cursor's place in them.
     let editor (model: Model) (rows: int) : Row list * (int * int) =
@@ -1165,7 +1233,7 @@ module View =
             else
                 p "  "
 
-        let typed = shown |> List.mapi (fun i line -> [ lead i; p line ])
+        let typed = shown |> List.mapi (fun i line -> lead i :: mentionSpans model line)
         let box = panel t width t.Bar (typed @ [ info model ])
         // The padding row a painted panel has above.
         let top = if t.Panel = Color.Default then 0 else 1

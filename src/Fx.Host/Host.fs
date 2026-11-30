@@ -167,6 +167,7 @@ type Host
         runs: RunHost<HostEnv>,
         runIndex: EventLog<RunIndexEvent>,
         runEntries: ConcurrentDictionary<string, RunEntry>,
+        agents: HostAgents,
         ensureEnvironment: Eff<HostEnv, Result<string, string>>,
         lockfile: Lockfile option,
         warnings: string list,
@@ -196,6 +197,8 @@ type Host
     member _.Runs = runs
     member _.RunIndex = runIndex
     member internal _.RunEntries = runEntries
+    /// The agents sessions may invoke (spec §7, T213).
+    member _.Agents = agents
     member internal _.EnsureEnvironment = ensureEnvironment
     /// The components planned for environments (`None` when planning failed: see `Warnings`).
     member _.Lockfile = lockfile
@@ -1152,6 +1155,7 @@ module Host =
                     runs,
                     runIndex,
                     runEntries,
+                    agents,
                     ensureEnvironment,
                     lockfile,
                     List.ofSeq warnings,
