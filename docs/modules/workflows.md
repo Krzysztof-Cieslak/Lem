@@ -1,0 +1,144 @@
+# Workflows (`Fx.Workflows`, `Fx.Host` HostWorkflows)
+
+Spec: §8.3, §8.4 (with §8.1, §8.2, §7). Task: T304a. Plans: [t304-workflows.md](../plans/t304-workflows.md),
+[workflows-and-goals.md](../plans/workflows-and-goals.md).
+
+A workflow is a graph of nodes (commands, agents, goals) with inputs, a budget and a result. Every
+authoring form compiles to one IR, JSON, which a run of kind `workflow` executes.
+
+## Code map
+
+| What | Where |
+|---|---|
+| `Workflow`, `Node`, `NodeKind`, `InputSpec`, `Plan`, `Catalogs` | `src/Fx.Workflows/Model.fs` |
+| Expressions: `Expr.parse`, `eval`, `template`, `render`, `interpolate`, `condition` | `src/Fx.Workflows/Expr.fs` |
+| `Ir.parse` (JSON → `Workflow`), `Ir.inputs` (inputs checked, defaults) | `src/Fx.Workflows/Ir.fs` |
+| `Validate.workflow` / `json`: graph, expressions, typed edges, waves | `src/Fx.Workflows/Validate.fs` |
+| The run program, `HostWorkflows.check`, `start` | `src/Fx.Host/HostWorkflows.fs` |
+| `workflow/start`, `workflow/validate`, `fx workflow run|validate` | `ClientProtocol.fs`, `ClientServer.fs`, `Headless.fs`, `src/Fx.Cli` |
+
+## The IR
+
+```json
+{
+  "name": "fix-ci",
+  "description": "Fix a failing CI run",
+  "inputs": { "run_id": "string", "strict": { "type": "boolean", "default": false, "description": "…" } },
+  "budget": { "usd": 15, "wallSeconds": 7200 },
+  "instructions": "Keep changes minimal. Never weaken or delete tests.",
+  "nodes": {
+    "logs":   { "run": "gh run view ${{ inputs.run_id }} --log-failed" },
+    "fix":    { "goal": { "objective": "CI passes", "verify": [{ "kind": "command", "name": "test", "run": "dotnet test" }],
+                          "protect": ["tests/**"] }, "needs": "logs", "budget": { "usd": 5 } },
+    "review": { "agent": "reviewer", "input": { "diff": "${{ fix.diff }}", "intent": "fix CI" } },
+    "again":  { "agent": "implementer", "input": "Address: ${{ review.summary }}", "context": { "resume": "review" },
+                "when": "review.verdict != 'approve'", "retry": 1 }
+  },
+  "result": { "verdict": "${{ review.verdict }}" }
+}
+```
+
+- **Inputs**: a type name (`string`, `number`, `integer`, `boolean`, `object`, `array`, `any`) or
+  `{type, description, default}`; an input without a default is required. `Ir.inputs` checks given
+  inputs and fills defaults.
+- **Nodes** are keyed by id (letters, digits, `_`, `-`; not `inputs`), in the order written. The key
+  naming the kind decides it:
+
+| Kind | Settings | Its value |
+|---|---|---|
+| `run` | a command line (templates), run in the workspace; exit code not 0 fails it | `{exitCode, output, stderr, stdout}` (tails) |
+| `agent` | `agent`, `input` (templates; a string is a `TaskRequest`'s task), `context`: `fresh` or `{resume: <agent node>}` | the agent's typed output (`TaskResult` for most built-ins) |
+| `goal` | a goal (docs/modules/goals.md; templates in its strings) | `{checkpoint, diff, iterations}` (`diff`: what the goal changed) |
+
+  Common: `title`, `needs` (an id or a list), `when` (an expression, bare or as `${{ }}`), `budget`
+  (carved for agents and goals), `retry` (0-10 more attempts), `continueOnError` (the value is then
+  `{error}`). The workflow's `instructions` join a `TaskRequest`'s `context` and every goal's notes.
+- **Result**: `result` (templates) is the run's output; without it, every node's value by id.
+- **Refused at load, naming the task**: `wait` (T306a), `decide` (T402), `script` (T403), `sub`,
+  `fanOut`, `loop` (T304b), `node` (T304c), `output` and top-level `outputs` (T405), `env` and
+  `isolation` (T304d), an agent node's `output` type and `types` (T304e), `on`/`triggers` (T404).
+
+## Expressions
+
+`${{ … }}` in any string of a node's settings or the result, and `when`: paths from `inputs` or a
+node's id (`logs.output`, `review.findings[0].file`, `x["odd-name"]`), string (`'…'`, `"…"`), number,
+`true`, `false` and `null` literals, `== != < <= > >=`, `&& || !` and parentheses. A path that leads
+nowhere is `null`; `false`, `null`, `0` and `""` are false. A string that is one `${{ }}` is that value
+(any JSON); with text around it the result is a string (strings as they are, `null` as nothing, other
+values as JSON). No functions and no side effects: evaluation is deterministic, so replay agrees.
+
+## Validation (load time)
+
+`Validate.workflow` reports every problem with where it is (`nodes.review.input: …`):
+
+- the IR's shape (above), unknown nodes in `needs`, unknown names in expressions, inputs not declared;
+- **edges** are `needs` plus every node an expression reads (and a resumed node): a node cannot read
+  itself, and **cycles** are reported with their nodes;
+- **typed edges**: every path into a node's value is checked against its schema: the kinds' fixed
+  shapes, an agent's output type from the catalog (e.g. `review.kind` → `Review has no field kind (its
+  fields: verdict, summary, findings)`), and `{error}` for `continueOnError` nodes; paths into an input
+  against its declared type;
+- agents exist; a goal node's goal reads and passes `Goal.validate`.
+
+A valid workflow has a `Plan`: each node's dependencies, and **waves**: a node's wave is one more than
+its latest dependency's, nodes in a wave in the order written.
+
+## The executor (runs of kind `workflow`)
+
+The run's input is `{inputs, workflow}` (`HostWorkflows.input`); its budget the workflow's. The
+program validates again, then runs the waves in order, a wave's nodes at once (`Eff.all`):
+
+| Step id | Kind | What |
+|---|---|---|
+| `<node>` | `run` | the command; output its value |
+| `<node>` | `agent` (a child run of kind `agent`, `agent-<run>-<node>`) | the agent's work in a fresh (or resumed) session |
+| `<node>/before`, `<node>`, `<node>/diff` | `checkpoint`, `goal` (a child run `goal-<run>-<node>`), `diff` | a snapshot, the goal, and the patch since the snapshot |
+| `<node>` | `skip` | `{skipped: reason}`: `when` was false, or a dependency was skipped |
+| `<node>/retry/<k>` | as above | attempt `k` after a failure (child runs `…-<k>`) |
+
+- A node whose dependency was skipped is skipped; one whose dependency failed with
+  `continueOnError` runs. A failure (after retries) without `continueOnError` fails the workflow
+  (`<node> failed: <reason>`) once its wave ends; no later wave runs.
+- The end is `Complete(result, evidence)`: the result canonicalized (the event store keeps JSON
+  canonical, and replay compares it), and one `node` evidence per node (`fix: done`,
+  `never: skipped: when: …`).
+- **Resume by replay**: every node is a durable step, so a workflow driven again (a host restart, a
+  resume) answers done nodes from the log and runs only the rest; an agent node cut short by a restart
+  fails its child run and is run again when it has `retry`. A goal node whose goal is stuck or blocked
+  waits for the goal (resume the goal's run). `RunReplay.check (HostWorkflows.program …)` over a
+  workflow's final state asks the same steps and ends the same way (the host tests check it).
+
+## Starting workflows
+
+- `workflow/start {key, workflow, inputs}` (collaborator) checks the workflow and its inputs and
+  creates a root run (its id from the client's key: starting again with the key starts nothing new);
+  `workflow/validate {workflow, inputs?}` (viewer) answers `{problems}`.
+- `fx workflow run <file.json> [--input name=value]... [--json]` runs one headless (values are JSON,
+  else text), putting its agents' grant requests to the person, printing each step's end and the
+  result; exit 0 complete, 3 stuck, blocked or out of budget, 1 failed, 130 interrupted.
+  `fx workflow validate <file.json>` checks one.
+- Markdown workflows as `/commands` are T305; the Runs panel shows workflows (T215, T307).
+
+## Testing
+
+- `tests/Fx.Workflows.Tests`: expressions and templates, parsing, waves, typed edges, graph problems,
+  refused kinds, inputs.
+- `tests/Fx.Host.Tests` (`workflows:`): commands, an agent reading a command's value and the
+  instructions, a skipped branch, a goal and its diff, a failure continued, the result, replay; a failing
+  node retried and failing the workflow; `workflow/start` twice with one key; `workflow/validate`; a
+  host restart mid-workflow: done nodes stay done, the agent node cut short is retried.
+- `tests/Fx.Cli.Tests`: `fx workflow` arguments.
+
+## Left for later
+
+| What | Task |
+|---|---|
+| `loop`, `fanOut`, `sub` | T304b |
+| `workflow-node`, `workflow-format` (F# and TypeScript) | T304c |
+| Per-node environments, isolation (worktrees) | T304d |
+| Custom output types for agent nodes | T304e |
+| Markdown workflows, `/commands` | T305 |
+| `wait` (approval, timer) | T306a |
+| TypeScript workflows, `fx.workflow.run` | T403 |
+| Safe outputs (`output` nodes) | T405 |
+| Triggers | T404 |

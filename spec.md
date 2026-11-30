@@ -561,6 +561,7 @@ and NodeSpec = { Node: Node; Context: Fresh | Shared of NodeId | Resume of NodeI
 ```
 
 - Agent and goal nodes run as child sessions; resume by replay; **`Wait` is durable** (`Approval` → grant, `Choice` → decision); branching only on typed outputs; per-node environments.
+- **As built (T304a):** the IR is JSON (`src/Fx.Workflows`: inputs, budget, instructions, nodes keyed by id, `result`); expressions are `${{ }}` templates and `when` conditions over `inputs` and nodes' values; edges are `needs` plus what expressions read, checked at load against the values' types (typed edges); runs of kind `workflow` run nodes in waves, each a durable step or a child run. `run`, `agent` and `goal` nodes now; `loop`, `fanOut`, `sub` (T304b), extension nodes and formats (T304c), environments (T304d), custom types (T304e), waits (T306a), scripts (T403), safe outputs (T405) are refused at load until they land. Module spec: `docs/modules/workflows.md`.
 
 ### 8.4 Authoring workflows: three forms, one IR
 
