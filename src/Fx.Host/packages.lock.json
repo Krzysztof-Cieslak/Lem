@@ -228,6 +228,14 @@
           "Fx.Sdk.Process": "[0.0.0, )"
         }
       },
+      "fx.goals": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Fx.Contracts": "[0.0.0, )",
+          "Fx.Runs": "[0.0.0, )"
+        }
+      },
       "fx.grants": {
         "type": "Project",
         "dependencies": {

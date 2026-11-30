@@ -37,6 +37,7 @@
     <Project Path="src/Fx.Sessions.Host/Fx.Sessions.Host.fsproj" />
     <Project Path="src/Fx.Runs/Fx.Runs.fsproj" />
     <Project Path="src/Fx.Agents/Fx.Agents.fsproj" />
+    <Project Path="src/Fx.Goals/Fx.Goals.fsproj" />
     <Project Path="src/Fx.Runs.Host/Fx.Runs.Host.fsproj" />
     <Project Path="src/Fx.Prompt/Fx.Prompt.fsproj" />
     <Project Path="src/Fx.Grants/Fx.Grants.fsproj" />
@@ -110,6 +111,7 @@
     <Project Path="tests/Fx.Sessions.Host.Tests/Fx.Sessions.Host.Tests.fsproj" />
     <Project Path="tests/Fx.Runs.Tests/Fx.Runs.Tests.fsproj" />
     <Project Path="tests/Fx.Agents.Tests/Fx.Agents.Tests.fsproj" />
+    <Project Path="tests/Fx.Goals.Tests/Fx.Goals.Tests.fsproj" />
     <Project Path="tests/Fx.Runs.Host.Tests/Fx.Runs.Host.Tests.fsproj" />
     <Project Path="tests/Fx.Prompt.Tests/Fx.Prompt.Tests.fsproj" />
     <Project Path="tests/Fx.Environments.Tests/Fx.Environments.Tests.fsproj" />

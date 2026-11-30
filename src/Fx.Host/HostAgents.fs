@@ -114,6 +114,8 @@ type HostAgents(services: AgentServices) =
     // The child sessions of invocations, by session: what they may use (rebuilt as runs are driven).
     let invocations = ConcurrentDictionary<string, Invocation>(StringComparer.Ordinal)
     let gates = ConcurrentDictionary<string, SemaphoreSlim>(StringComparer.Ordinal)
+    // The run each invocation's session works for, by session (its nested invocations are its children).
+    let runOfSession = ConcurrentDictionary<string, string>(StringComparer.Ordinal)
 
     let runs () =
         match runsRef.Value with
@@ -328,6 +330,7 @@ type HostAgents(services: AgentServices) =
                 | Error issues -> return ProgramEnd.Fail("not an invocation: " + Issue.render issues)
                 | Ok invocation ->
                     invocations[invocation.Session] <- invocation
+                    runOfSession[invocation.Session] <- context.Run.Id
 
                     match Catalog.tryFind invocation.Agent services.Catalog with
                     | None -> return ProgramEnd.Fail $"no agent {invocation.Agent}"
@@ -357,8 +360,8 @@ type HostAgents(services: AgentServices) =
 
     /// The run of an agent's session, if it is one (its runs carve its invocations' budgets).
     member private _.RunOf(session: string) : string option =
-        match invocations.TryGetValue session with
-        | true, _ when session.StartsWith("agent-", StringComparison.Ordinal) -> Some session
+        match runOfSession.TryGetValue session with
+        | true, run -> Some run
         | _ -> None
 
     /// The agents a session may invoke, as its cells see them.
