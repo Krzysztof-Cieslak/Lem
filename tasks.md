@@ -34,8 +34,8 @@ Earliest wave in which each task can start (longest dependency chain). Tasks in 
 - **Wave 11:** T129b Client protocol + `fx serve`, T140 Cells: text without escaping, T142 Shell results with structure, T145 Jobs: notices for ends nobody saw, T155 A turn's time budget, T202 Repo search, T212b Run host, T213b Agent runs after a host restart, T216a Harbor baseline, T218 SWE-bench + TB2, T219 Capability tests, T220 Public dashboard, T608 Agent teams
 - **Wave 12:** T129c Client protocol: session/context under load, T130 Minimal TUI, T132a Headless approvals, T146b Retyped-text hint, T153 Cells: slips caught before they run, T204b Edit guard, T212c `run/*` protocol, T214 Goals, T507 Multi-client + inbox, T606 ACP adapter
 - **Wave 13:** T132 Milestone: fx builds fx, T133a TUI: ask once, T133d TUI: colours and themes, T134 Approval modes, T146a Kernel-first prompting, T147 A cell's working directory, T152 Edit guard: text the model typed, T154 Retyped-text hint: not for an edit's old text, T214b Goals: progress plan and commits, T214c Goals: protected paths in the sandbox, T215 Runs panel (timeline), T303 Decisions panel, T304a Workflow IR + executor, T508 Web client
-- **Wave 14:** T133c TUI: Markdown, T134b Yolo approvals, T146c Prompting: values by name, T304b Workflow control flow, T304c Workflow extension points, T304d Workflow nodes' environments, T304e Workflow types, T306a Wait gates: approval and timer, T307 Runs panel (graph), T403 TS workflow worker, T404 Triggers, T405 Safe outputs, T609 Desktop
-- **Wave 15:** T133b TUI: transcript layout, T148 Command output whole in the kernel, T305 Markdown workflows, T306b Wait gates: choice
+- **Wave 14:** T133c TUI: Markdown, T134b Yolo approvals, T146c Prompting: values by name, T304b Workflow control flow, T304c Workflow extension points, T304e Workflow types, T306a Wait gates: approval and timer, T307 Runs panel (graph), T403 TS workflow worker, T404 Triggers, T405 Safe outputs, T609 Desktop
+- **Wave 15:** T133b TUI: transcript layout, T148 Command output whole in the kernel, T304d Workflow isolation: worktrees and merge, T305 Markdown workflows, T306b Wait gates: choice
 - **Wave 16:** T133e TUI: usage and sidebar, T133f TUI: commands, T133h TUI: scrolling, T133i TUI: full width, T133j TUI: expand one item, T149 Bindings: where the model points, T406 Templates
 - **Wave 17:** T133g TUI: start screen
 
@@ -175,7 +175,7 @@ flowchart LR
     T304a["T304a Workflow IR + executor"]
     T304b["T304b Workflow control flow"]
     T304c["T304c Workflow extension points"]
-    T304d["T304d Workflow nodes' environments"]
+    T304d["T304d Workflow isolation: worktrees and merge"]
     T304e["T304e Workflow types"]
     T305["T305 Markdown workflows"]
     T306a["T306a Wait gates: approval and timer"]
@@ -447,7 +447,7 @@ flowchart LR
   T304a --> T304b
   T304a --> T304c
   T115b --> T304c
-  T304a --> T304d
+  T304b --> T304d
   T304a --> T304e
   T304a --> T305
   T304c --> T305
@@ -470,6 +470,7 @@ flowchart LR
   T304a --> T405
   T214 --> T406
   T304b --> T406
+  T304d --> T406
   T304e --> T406
   T305 --> T406
   T306a --> T406
@@ -511,7 +512,7 @@ flowchart LR
   classDef inprogress fill:#fff3c4,stroke:#f9a825
   classDef blocked fill:#ffcdd2,stroke:#c62828
   class T001,T002,T003,T004,T005,T006,T007,T008,T009,T101,T101b,T102,T103,T104,T105,T106,T107,T108,T109,T109b,T110,T111,T112,T113,T113b,T114,T115,T115b,T116,T117,T118,T119,T120,T121,T122,T123,T124,T125,T126,T127,T127b,T128,T129a,T129b,T130,T131,T132a,T132,T133a,T133d,T133c,T133b,T133e,T133f,T133g,T133h,T133i,T133j,T134,T134b,T135,T137,T138,T139,T140,T141,T142,T143,T144,T145,T146a,T146b,T146c,T148,T147,T149,T150,T151,T152,T153,T154,T155,T201a,T201b,T201c,T202,T203a,T203b,T204a,T204b,T205a,T206,T212a,T212b,T212c,T213,T214,T304a done
-  class T216a inprogress
+  class T216a,T304b inprogress
 ```
 
 <!-- /tasks:generated -->
@@ -656,9 +657,9 @@ flowchart LR
 | T302 | Ledger git store | T301 | §12.5 | todo | `fx.ledger.git`: one file per event, causal parents, follows branches, Conflicted detection, opt-in `.fx/ledger/`, schema upcasters, history-rewrite warnings; merge tests. |
 | T303 | Decisions panel | T130, T301 | §19.4 | todo | Decisions panel (open/settled/Conflicted/history-lost), promote, resolve; grants view polish. |
 | T304a | Workflow IR + executor | T212b, T213, T214 | §8.3 | done | The workflow IR as JSON (inputs, budget, instructions, nodes, outputs), `${{ }}` expressions and `when` predicates, load-time validation (unknown nodes, cycles, references only to upstream nodes, typed edges against inputs' types and nodes' output schemas), the executor (runs of kind `workflow`: ready nodes in waves, each a durable step or child run; `run`, `agent` and `goal` nodes; `needs`, `when`, `retry`, `continueOnError`, per-node budgets; outputs), resume by replay; `workflow/start`, `fx workflow run|validate`; kinds of later tasks rejected at load naming them. `workflow/validate`; docs/modules/workflows.md. Plan: [docs/plans/t304-workflows.md](docs/plans/t304-workflows.md). Left: T304b-e, T213b (agent runs after a restart). |
-| T304b | Workflow control flow | T304a | §8.3 | todo | `loop` (body nodes, `until`, `max`), `fanOut` (items, body, join, concurrency), `sub` (a workflow as a child run with a carved budget). |
+| T304b | Workflow control flow | T304a | §8.3 | in-progress | `fanOut` with a number of items decided at run time (`items: ${{ plan.steps }}`, checked at load against the list's type): a body (a node, or nodes) run per item with `item` and `index` in scope, `concurrency`, `join` (`all`, `any`, or `{ atLeast }`), a list value; each item its own steps and child runs, so a restart resumes only unfinished items. `loop` (a body run until `until` holds, at most `max` times, with `iteration` and `previous` in scope) and `sub` (a workflow as a child run with a carved budget). Plan: [docs/plans/t304b-control-flow.md](docs/plans/t304b-control-flow.md). |
 | T304c | Workflow extension points | T304a, T115b | §8.3, §8.4, §16 | todo | `workflow-node` (extension node kinds: settings, input and output schemas, run as a step) and `workflow-format` (a file format compiled to the IR, chosen by file extension in `fx workflow`) contribution types in F# and TypeScript, tested with a TypeScript extension. |
-| T304d | Workflow nodes' environments | T304a | §8.3, §9 | todo | Per-node environments (`env:`) and isolation (`isolation: { worktree }`): a node's commands, agents and goals run in the environment or worktree it names. |
+| T304d | Workflow isolation: worktrees and merge | T304b | §8.3, §9 | todo | Isolation per node and per fan-out item (`isolation: { worktree: true }`): each gets its own git worktree branched from the same commit, so parallel coding agents never write over each other; a deterministic `merge` step (or node) brings the branches back in order, stops on conflicts with evidence, or hands them to a resolver agent; per-node environments (`env:`). |
 | T304e | Workflow types | T304a | §8.3, §7.3 | todo | Custom output types for agent nodes (`output:` a named type the workflow declares, or a schema), so branches test typed fields (`classify.kind == 'flaky'`); declared types checked at load. |
 | T305 | Markdown workflows | T304a, T304c | §8.4 | todo | `.fx/workflows/*.md` front-end compiling to the IR; exposed as `/commands`. |
 | T306a | Wait gates: approval and timer | T123, T304a | §8.3, §13 | todo | Durable `Approval` (a grant request) and `Timer` waits that survive restarts; `run/answer` for approvals. |
@@ -674,7 +675,7 @@ flowchart LR
 | T403 | TS workflow worker | T115, T304a | §8.4 | todo | Host-side deterministic workflow worker (journaled steps, Date/random blocked); model-authored workflows via `fx.workflow.run`. |
 | T404 | Triggers | T301, T304a | §8.5 | todo | `fx.triggers.core`: manual, cron, webhook (untrusted payload), file, ledger, run; overlap/rate policies. |
 | T405 | Safe outputs | T123, T304a | §8.5 | todo | Safe outputs as extension points (plan: workflows-and-goals.md): `safe-output-kind` (provider-neutral intent and result schemas; bundled pull request, issue, comment, branch push) and privileged `safe-output-applier` (validate, preview, idempotent apply, matched by kind and target); `ISafeOutputs` intents with max/schema/staged mode, `fx.outputs.<kind>` bindings for the kinds a workflow declares; deterministic apply stage behind a `safeOutput.apply` grant; `fx.outputs.github` on the public SDK only, and a TypeScript test applier that passes the same tests. |
-| T406 | Templates | T214, T304b, T304e, T305, T306a, T403, T405 | §8.6 | todo | `ralph`, `implement-review-qa`, `spec`, `fix-ci` templates with `fx test` coverage. |
+| T406 | Templates | T214, T304b, T304d, T304e, T305, T306a, T403, T405 | §8.6 | todo | `ralph`, `implement-review-qa`, `implement-parallel` (planner → N implementers in their own worktrees → merge → review), `spec`, `fix-ci` templates with `fx test` coverage. |
 
 ### Phase 5 — Distribution & teams
 

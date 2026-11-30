@@ -33,15 +33,19 @@ outputs.
 | # | Task | Waits for | What a person can do once it lands |
 |---|---|---|---|
 | 1 | T205a Step snapshots and per-cell diffs | — | See what each cell changed; diff a turn's steps |
-| 2 | T214 Goals | T205a | `/goal "…" --verify "bun test"`: loop until the checks pass, within a budget |
-| 3 | T304a Workflow IR + executor (then T304b control flow, T304c extension points, T304d environments, T304e types) | T214 | Workflows in the IR (JSON), `fx workflow run`, resume after a restart |
-| 4 | T305 Markdown workflows | T304 | `.fx/workflows/*.md` as `/commands` |
-| 5 | T306a Wait gates: approval and timer | T304 | `wait: { approval: … }` survives restarts, answered from the TUI |
-| 6 | T405 Safe outputs | T304 | Workflows open PRs (`fx.outputs.github`) through a checked final stage |
-| 7 | T403 TS workflow worker | T304 | TypeScript workflows; `fx.workflow.run` from cells |
-| 8 | T215 Runs panel (timeline) | — | Watch and control runs in the TUI |
-| 9 | T307 Runs panel (graph) | T215, T304 | The workflow's graph in the TUI |
-| 10 | T406 Templates | T214, T305, T306a, T403, T405 | Bundled `ralph`, `implement-review-qa`, `spec`, `fix-ci` |
+| 2 | T214 Goals | T205a | `fx goal "…" --verify "bun test"`, `/goal`: loop until the checks pass, within a budget |
+| 3 | T304a Workflow IR + executor | T214 | Workflows in the IR (JSON), `fx workflow run`, resume after a restart |
+| 4 | T304b Control flow | T304a | `fanOut` over a list decided at run time (planner → N agents in parallel), `loop`, `sub` |
+| 5 | T304d Isolation: worktrees and merge | T304b | Parallel coding agents in their own worktrees, merged back deterministically |
+| 6 | T304c Extension points | T304a | Extension node kinds and workflow formats (F#, TypeScript) |
+| 7 | T305 Markdown workflows | T304a, T304c | `.fx/workflows/*.md` as `/commands` |
+| 8 | T306a Wait gates: approval and timer | T304a | `wait: { approval: … }` survives restarts, answered from the TUI |
+| 9 | T405 Safe outputs | T304a | Workflows open PRs (`fx.outputs.github`) through a checked final stage |
+| 10 | T304e Workflow types | T304a | Custom output types for agent nodes (`classify.kind == 'flaky'`) |
+| 11 | T403 TS workflow worker | T304a | TypeScript workflows; `fx.workflow.run` from cells |
+| 12 | T215 Runs panel (timeline) | — | Watch and control runs in the TUI |
+| 13 | T307 Runs panel (graph) | T215, T304a | The workflow's graph in the TUI |
+| 14 | T406 Templates | T214, T304b, T304d, T304e, T305, T306a, T403, T405 | Bundled `ralph`, `implement-review-qa`, `implement-parallel`, `spec`, `fix-ci` |
 
 After the ledger: T306b, T404. Off the path, whenever: T205b, T214b, T214c.
 
