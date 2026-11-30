@@ -49,13 +49,22 @@ authoring form compiles to one IR, JSON, which a run of kind `workflow` executes
 | `run` | a command line (templates), run in the workspace; exit code not 0 fails it | `{exitCode, output, stderr, stdout}` (tails) |
 | `agent` | `agent`, `input` (templates; a string is a `TaskRequest`'s task), `context`: `fresh` or `{resume: <agent node>}` | the agent's typed output (`TaskResult` for most built-ins) |
 | `goal` | a goal (docs/modules/goals.md; templates in its strings) | `{checkpoint, diff, iterations}` (`diff`: what the goal changed) |
+| `fanOut` | `items` (an expression giving a list), a body (`node`, or `nodes` and `result`), `concurrency` (4), `maxItems` (50), `join` (`all`, `any`, `{atLeast: n}`) | the items' results in item order (`{error}` for a failed item, `null` for a skipped one) |
+| `loop` | a body, `until` (an expression), `max` (3) | the last iteration's result |
+| `sub` | `workflow` (an inline IR; by name with T305), `inputs` (templates) | the workflow's result |
 
   Common: `title`, `needs` (an id or a list), `when` (an expression, bare or as `${{ }}`), `budget`
   (carved for agents and goals), `retry` (0-10 more attempts), `continueOnError` (the value is then
   `{error}`). The workflow's `instructions` join a `TaskRequest`'s `context` and every goal's notes.
 - **Result**: `result` (templates) is the run's output; without it, every node's value by id.
-- **Refused at load, naming the task**: `wait` (T306a), `decide` (T402), `script` (T403), `sub`,
-  `fanOut`, `loop` (T304b), `node` (T304c), `output` and top-level `outputs` (T405), `env` and
+- **Bodies** (`fanOut`, `loop`): a body is a small graph run the same way as the workflow (waves, skips,
+  retries). It sees the workflow's inputs and nodes (reading one makes the fan-out or loop depend on
+  it), its own nodes, and `item` and `index` (from 0) in a fan-out, `iteration` (from 1) and `previous`
+  (the last iteration's result, `null` first) in a loop; `until` also sees `result`. Its result is
+  `result` (templates), else its only node's value, else every node's value by id. Body nodes cannot be
+  named `inputs`, `item`, `index`, `iteration`, `previous` or `result`; `node` gives the body one node
+  named `body`.
+- **Refused at load, naming the task**: `wait` (T306a), `decide` (T402), `script` (T403), `node` (T304c), `output` and top-level `outputs` (T405), `env` and
   `isolation` (T304d), an agent node's `output` type and `types` (T304e), `on`/`triggers` (T404).
 
 ## Expressions
@@ -95,6 +104,9 @@ program validates again, then runs the waves in order, a wave's nodes at once (`
 | `<node>/before`, `<node>`, `<node>/diff` | `checkpoint`, `goal` (a child run `goal-<run>-<node>`), `diff` | a snapshot, the goal, and the patch since the snapshot |
 | `<node>` | `skip` | `{skipped: reason}`: `when` was false, or a dependency was skipped |
 | `<node>/retry/<k>` | as above | attempt `k` after a failure (child runs `…-<k>`) |
+| `<node>`, then `<node>/<index>/<body node>` | `fanOut`, then the body's kinds | the fan-out's step does its items' work: each item's body runs under its prefix, at most `concurrency` at once; the join decides its end |
+| `<node>`, then `<node>/<iteration>/<body node>` | `loop`, then the body's kinds | iterations until `until` holds; reaching `max` fails it |
+| `<node>` | `sub` (a child run of kind `workflow`, `workflow-<run>-<node>`) | the workflow, its inputs checked, its budget carved |
 
 - A node whose dependency was skipped is skipped; one whose dependency failed with
   `continueOnError` runs. A failure (after retries) without `continueOnError` fails the workflow
@@ -102,6 +114,11 @@ program validates again, then runs the waves in order, a wave's nodes at once (`
 - The end is `Complete(result, evidence)`: the result canonicalized (the event store keeps JSON
   canonical, and replay compares it), and one `node` evidence per node (`fix: done`,
   `never: skipped: when: …`).
+- **Fan-outs of agents that write** run in one working directory until T304d gives each item its own
+  worktree: give them disjoint files, or keep the writing in a goal or agent after the fan-out.
+- **Nested steps**: a fan-out's or a loop's step does its body's steps inside its work, so they are its
+  children in the step tree; done, it answers from the log; driven again before (a restart), its body's
+  steps that ended answer from the log and only the rest run.
 - **Resume by replay**: every node is a durable step, so a workflow driven again (a host restart, a
   resume) answers done nodes from the log and runs only the rest; a command cut short runs again as a
   new attempt of its step, and an agent or goal node waits for its child run, which recovers on its own
@@ -135,7 +152,8 @@ program validates again, then runs the waves in order, a wave's nodes at once (`
 
 | What | Task |
 |---|---|
-| `loop`, `fanOut`, `sub` | T304b |
+| Isolation for parallel writers (a worktree per node or fan-out item, then a merge) | T304d |
+| `sub` workflows by name | T305 |
 | `workflow-node`, `workflow-format` (F# and TypeScript) | T304c |
 | Per-node environments, isolation (worktrees) | T304d |
 | Custom output types for agent nodes | T304e |
