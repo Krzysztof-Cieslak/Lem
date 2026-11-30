@@ -18,13 +18,17 @@ type GoalServices =
     {
         /// The host's workspace environment: its shell runs the checks, its snapshots are the checkpoints.
         Workspace: Eff<HostEnv, Result<EnvHandle, string>>
+        /// An environment by id (an isolated workflow node's worktree, T304d); `None`: `Workspace`.
+        Open: string option -> Eff<HostEnv, Result<EnvHandle, string>>
+        /// The environment this goal works in (set per run from its input).
+        Environment: string option
         /// The agents' catalog (the worker and evaluators are agent runs, T213).
         Agents: Catalog
         /// Creates a root run (indexed).
         CreateRoot: Attribution -> RunSpec -> Eff<HostEnv, Outcome>
         /// An extension's check (`goal-check`), by name: settings in, whether it passed and what it says
         /// out.
-        ExtCheck: string -> (Json -> Eff<HostEnv, Result<bool * string, string>>) option
+        ExtCheck: string -> (string -> Json -> Eff<HostEnv, Result<bool * string, string>>) option
     }
 
     override _.ToString() = "goal services"
@@ -193,7 +197,14 @@ module HostGoals =
         }
 
     /// An agent's invocation by the goal (no calling session): what the agent program reads.
-    let private invocation (catalog: Catalog) (run: string) (agent: string) (session: string) (input: Json) =
+    let private invocation
+        (catalog: Catalog)
+        (environment: string option)
+        (run: string)
+        (agent: string)
+        (session: string)
+        (input: Json)
+        =
         match Catalog.tryFind agent catalog with
         | None -> Error $"no agent {agent}"
         | Some def ->
@@ -206,6 +217,7 @@ module HostGoals =
                         Context = "fresh"
                         Input = input
                         Attenuation = Capabilities.attenuate Capabilities.all def.Capabilities def.Sandbox
+                        Environment = environment
                     }
             )
 
@@ -268,7 +280,14 @@ module HostGoals =
                             | None ->
                                 return Ok(GoalCodecs.checkResult.Encode(result false $"no check {ext} is installed"))
                             | Some run ->
-                                match! run settings with
+                                let! workspace = services.Workspace
+
+                                let path =
+                                    match workspace with
+                                    | Ok handle -> handle.Layout.Workspace
+                                    | Error _ -> ""
+
+                                match! run path settings with
                                 | Ok(passed, summary) ->
                                     return Ok(GoalCodecs.checkResult.Encode(result passed summary))
                                 | Error reason -> return Ok(GoalCodecs.checkResult.Encode(result false reason))
@@ -322,7 +341,7 @@ module HostGoals =
                             "intent", Json.String(spec.Objective + "\n\nJudge it against: " + rubric)
                         ]
 
-                match invocation services.Agents context.Run.Id agent child input with
+                match invocation services.Agents services.Environment context.Run.Id agent child input with
                 | Error reason -> return result false reason
                 | Ok input ->
                     let! ended =
@@ -364,6 +383,18 @@ module HostGoals =
     let program (services: GoalServices) : RunProgram<HostEnv> =
         RunProgram.create Kind (fun context ->
             eff {
+                // A goal of an isolated workflow node works in the node's worktree (T304d).
+                let environment =
+                    match Json.tryField "environment" context.Run.Input with
+                    | Some(Json.String id) -> Some id
+                    | _ -> None
+
+                let services =
+                    { services with
+                        Workspace = services.Open environment
+                        Environment = environment
+                    }
+
                 match GoalCodecs.spec.Decode context.Run.Input with
                 | Error issues -> return ProgramEnd.Fail("not a goal: " + Issue.render issues)
                 | Ok spec ->
@@ -398,7 +429,7 @@ module HostGoals =
                             let task = Json.Object [ "task", Json.String(Goal.handoff spec done') ]
 
                             let! work =
-                                match invocation services.Agents run spec.Agent session task with
+                                match invocation services.Agents services.Environment run spec.Agent session task with
                                 | Error reason -> Eff.ret (WorkEnd.Failed reason)
                                 | Ok input ->
                                     context.Child

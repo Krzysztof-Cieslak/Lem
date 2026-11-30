@@ -15,6 +15,9 @@ type Invocation =
         Context: string
         Input: Json
         Attenuation: Attenuation
+        /// The environment its session works in (an isolated workflow node's worktree, T304d); `None`:
+        /// the host's workspace.
+        Environment: string option
     }
 
     override this.ToString() =
@@ -59,6 +62,9 @@ module Invocation =
             and! context = Codec.field "context" (fun i -> i.Context) Codec.string
             and! input = Codec.field "input" (fun i -> i.Input) Codec.json
             and! att = Codec.field "attenuation" (fun i -> i.Attenuation) attenuation
+            // Added with workflow isolation (T304d): absent for the host's workspace.
+            and! environment =
+                Codec.optionalField "environment" (fun i -> i.Environment) Codec.string
 
             return
                 {
@@ -68,6 +74,7 @@ module Invocation =
                     Context = context
                     Input = input
                     Attenuation = att
+                    Environment = environment
                 }
         }
         |> Codec.named "AgentInvocation"

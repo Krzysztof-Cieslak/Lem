@@ -192,6 +192,8 @@ let private goalReplays (h: Host) (run: string) =
     let services: GoalServices =
         {
             Workspace = Eff.ret (Error "replay runs no work")
+            Open = fun _ -> Eff.ret (Error "replay runs no work")
+            Environment = None
             Agents = Fx.Agents.Catalog.builtIn
             CreateRoot = fun _ _ -> Eff.ret Fx.Machines.Stopped
             ExtCheck = fun _ -> None
@@ -217,6 +219,10 @@ let private workflowReplays (h: Host) (run: string) =
         {
             Workspace = Eff.ret (Error "replay runs no work")
             Agents = h.Agents.Catalog
+            Open = fun _ -> Eff.ret (Error "replay runs no work")
+            Worktrees = ""
+            CreateEnvironment = fun _ _ -> Eff.ret (Error "replay runs no work")
+            DestroyEnvironment = fun _ -> Eff.ret ()
         }
 
     match
@@ -290,6 +296,41 @@ let private settle (conn: Client) (run: string) : Fx.Runs.RunState =
         | _ -> Thread.Sleep 50
 
     found.Value
+
+/// Runs git in a place's workspace (tests set up repositories this way).
+let private gitIn (p: Place) (args: string list) : string =
+    let start = Diagnostics.ProcessStartInfo("git", args)
+    start.WorkingDirectory <- p.Workspace
+    start.RedirectStandardOutput <- true
+    start.RedirectStandardError <- true
+
+    for name, value in
+        [
+            "GIT_AUTHOR_NAME", "test"
+            "GIT_AUTHOR_EMAIL", "test@localhost"
+            "GIT_COMMITTER_NAME", "test"
+            "GIT_COMMITTER_EMAIL", "test@localhost"
+        ] do
+        start.Environment[name] <- value
+
+    use proc = Diagnostics.Process.Start start |> nonNull
+    let out = proc.StandardOutput.ReadToEnd()
+    let err = proc.StandardError.ReadToEnd()
+    proc.WaitForExit()
+
+    if proc.ExitCode <> 0 then
+        failtest $"""git {String.concat " " args}: {err}"""
+
+    out
+
+/// A place whose workspace is a git repository with one commit.
+let private repository (name: string) : Place =
+    let p = place name
+    gitIn p [ "init"; "-q" ] |> ignore
+    p.Write("base.txt", "base\n")
+    gitIn p [ "add"; "-A" ] |> ignore
+    gitIn p [ "commit"; "-q"; "-m"; "base" ] |> ignore
+    p
 
 let private isTurnEnded (event: SessionNotice) =
     match event.Item with
@@ -2395,6 +2436,181 @@ let tests =
                     Expect.equal (ran |> List.filter ((=) "0")) [ "0" ] "item 0 ran once"
                     Expect.equal (ran |> List.filter ((=) "1")) [ "1"; "1" ] "item 1 ran again"
                     workflowReplays h run
+                    c.Close()
+                finally
+                    stop h
+
+            testCase
+                "workflows: isolated fan-out items work in their own worktrees and their changes come back in item order"
+            <| fun () ->
+                let p = repository "protocol-workflows-isolation"
+                withoutKernel p
+
+                let workflow =
+                    match
+                        Json.parse
+                            """{"name":"isolated","inputs":{"items":"array"},"nodes":{
+  "prep":{"run":"echo pre > pre.txt"},
+  "each":{"needs":"prep","isolation":"worktree","fanOut":{"items":"${{ inputs.items }}","concurrency":3,
+    "node":{"run":"echo ${{ item }} > mark.txt && sleep 0.3 && cat mark.txt && rm mark.txt && cat pre.txt > out-${{ item }}.txt"}}},
+  "single":{"needs":"each","isolation":"worktree","run":"echo one > single.txt && rm base.txt"}}}"""
+                    with
+                    | Ok json -> json
+                    | Error e -> failtest $"{e}"
+
+                let h = start (options p (Model()) [ "model.role.main", Json.String modelId ])
+
+                try
+                    let c = embedded h
+
+                    let entry =
+                        c.Call(
+                            ClientProtocol.workflowStart,
+                            {
+                                Key = "w1"
+                                Workflow = workflow
+                                Inputs =
+                                    Json.Object
+                                        [ "items", Json.Array [ Json.String "a"; Json.String "b"; Json.String "c" ] ]
+                            }
+                        )
+
+                    let state = settle c entry.Run
+
+                    match state.Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete(output, _)) ->
+                        match Json.tryField "each" output with
+                        | Some(Json.Array items) ->
+                            let marks =
+                                items
+                                |> List.map (fun i ->
+                                    match Json.tryField "stdout" i with
+                                    | Some(Json.String s) -> s
+                                    | other -> failtest $"{other}")
+
+                            Expect.equal
+                                marks
+                                [ "a"; "b"; "c" ]
+                                "each item saw only its own file, though they ran at once"
+                        | other -> failtest $"each: {other}"
+                    | other -> failtest $"{other}"
+
+                    for item in [ "a"; "b"; "c" ] do
+                        Expect.equal
+                            (p.Read $"out-{item}.txt")
+                            "pre\n"
+                            $"item {item}'s change came back, made from the uncommitted pre.txt"
+
+                    Expect.isFalse (IO.File.Exists(p.File "mark.txt")) "nothing else"
+                    Expect.equal (p.Read "single.txt") "one\n" "an isolated node's change"
+                    Expect.isFalse (IO.File.Exists(p.File "base.txt")) "deletions come back too"
+                    let commits = (gitIn p [ "rev-list"; "--count"; "HEAD" ]).Trim()
+                    Expect.equal commits "1" "the user's branch has no new commits"
+
+                    let steps = state.Steps |> List.map _.Id
+
+                    for id in
+                        [
+                            "each/0/isolate"
+                            "each/2/patch"
+                            "each/1/merge"
+                            "each/0/cleanup"
+                            "single/isolate"
+                            "single/merge"
+                        ] do
+                        Expect.contains steps id $"step {id}"
+
+                    let worktrees = gitIn p [ "worktree"; "list" ]
+                    Expect.equal (worktrees.Trim().Split('\n').Length) 1 "the worktrees are gone"
+                    workflowReplays h entry.Run
+
+                    // Items that change the same file: the first applies, the second conflicts.
+                    let conflicting =
+                        match
+                            Json.parse
+                                """{"name":"clash","inputs":{"items":"array"},"nodes":{"each":{"isolation":"worktree","fanOut":{"items":"${{ inputs.items }}","node":{"run":"echo ${{ item }} > same.txt"}}}}}"""
+                        with
+                        | Ok json -> json
+                        | Error e -> failtest $"{e}"
+
+                    let clashed =
+                        c.Call(
+                            ClientProtocol.workflowStart,
+                            {
+                                Key = "w2"
+                                Workflow = conflicting
+                                Inputs = Json.Object [ "items", Json.Array [ Json.String "x"; Json.String "y" ] ]
+                            }
+                        )
+
+                    match (settle c clashed.Run).Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Failed reason) ->
+                        Expect.stringContains reason "do not apply (same.txt)" "the conflict names the file"
+                        Expect.stringContains reason "worktree is kept at" "and where to look"
+                    | other -> failtest $"{other}"
+
+                    Expect.equal (p.Read "same.txt") "x\n" "the first item's change applied"
+                    workflowReplays h clashed.Run
+                    c.Close()
+                finally
+                    stop h
+
+            testCase "workflows: an isolated agent works in its worktree; a resolver integrates a conflicting change"
+            <| fun () ->
+                match waitFor 600.0 (Fx.Kernel.Tests.PinnedBun.executable ()) with
+                | Ok _ -> ()
+                | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
+                    failtest $"Bun is not available: {reason}"
+                | Error reason -> skiptest $"Bun is not available: {reason}"
+
+                let p = repository "protocol-workflows-isolation-agents"
+                let model = Model()
+
+                model.AddAll
+                    [
+                        // The isolated agent node: it writes in its worktree and sees no notes.txt yet.
+                        $"// intent: write the plan\nawait {g}.fs.write(\"plan.txt\", \"planned\\n\")\nawait {g}.finish({{ kind: \"done\", summary: \"planned\" }})"
+                        // The resolver, in the workspace: same.txt holds x; it adds y.
+                        $"// intent: integrate\nconst now = await {g}.fs.read(\"same.txt\")\nawait {g}.fs.write(\"same.txt\", \"x\\ny\\n\")\nawait {g}.finish({{ kind: \"done\", summary: \"integrated\" }})"
+                    ]
+
+                let workflow =
+                    match
+                        Json.parse
+                            """{"name":"agents","inputs":{"items":"array"},"nodes":{
+  "plan":{"agent":"implementer","input":"Write plan.txt","isolation":"worktree"},
+  "each":{"needs":"plan","isolation":{"worktree":true,"resolver":"implementer"},"fanOut":{"items":"${{ inputs.items }}","concurrency":1,
+    "node":{"run":"echo ${{ item }} > same.txt"}}}}}"""
+                    with
+                    | Ok json -> json
+                    | Error e -> failtest $"{e}"
+
+                let h = start (options p model [ "model.role.main", Json.String modelId ])
+
+                try
+                    let c = embedded h
+
+                    let entry =
+                        c.Call(
+                            ClientProtocol.workflowStart,
+                            {
+                                Key = "w1"
+                                Workflow = workflow
+                                Inputs = Json.Object [ "items", Json.Array [ Json.String "x"; Json.String "y" ] ]
+                            }
+                        )
+
+                    let state = settle c entry.Run
+
+                    match state.Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete _) -> ()
+                    | other -> failtest $"{other}"
+
+                    Expect.equal (p.Read "plan.txt") "planned\n" "the isolated agent's change came back"
+                    Expect.equal (p.Read "same.txt") "x\ny\n" "the resolver integrated the second item's change"
+
+                    Expect.contains (state.Steps |> List.map _.Id) "each/1/resolve" "the resolver's step"
+                    workflowReplays h entry.Run
                     c.Close()
                 finally
                     stop h

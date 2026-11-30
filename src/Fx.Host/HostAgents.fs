@@ -93,8 +93,8 @@ type AgentServices =
         Catalog: Catalog
         Sessions: SessionHost<HostEnv>
         Contexts: EventLog<ContextEvent>
-        /// Indexes and starts a session in the host's workspace.
-        StartSession: Attribution -> string -> string option -> Eff<HostEnv, Result<unit, string>>
+        /// Indexes and starts a session: in the environment given, or the host's workspace.
+        StartSession: Attribution -> string -> string option -> string option -> Eff<HostEnv, Result<unit, string>>
         /// Sets a session's variant overrides.
         SetOverrides: string -> string -> (string * Json option) list -> Eff<HostEnv, Result<unit, string>>
         /// Creates a root run (indexed).
@@ -235,7 +235,12 @@ type HostAgents(services: AgentServices) =
                             | Rejected rejection -> return Error(string rejection)
                             | Stopped -> return Error "the caller's session stopped"
                         }
-                    | _ -> services.StartSession by invocation.Session (Some(agent.Name + " (agent)"))
+                    | _ ->
+                        services.StartSession
+                            by
+                            invocation.Session
+                            (Some(agent.Name + " (agent)"))
+                            invocation.Environment
 
                 match started with
                 | Error e -> return Error e
@@ -432,6 +437,11 @@ type HostAgents(services: AgentServices) =
                                         (this.CapabilitiesOf call.Session)
                                         agent.Capabilities
                                         agent.Sandbox
+                                // An agent invoked from an isolated session works in the same worktree.
+                                Environment =
+                                    match invocations.TryGetValue call.Session with
+                                    | true, caller -> caller.Environment
+                                    | _ -> None
                             }
 
                         invocations[session] <- invocation

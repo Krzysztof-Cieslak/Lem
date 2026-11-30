@@ -1048,9 +1048,13 @@ module Host =
                     Sessions = sessions
                     Contexts = ContextLog.typed stores.Log
                     StartSession =
-                        fun by session title ->
+                        fun by session title given ->
                             effResult {
-                                let! environment = ensureEnvironment
+                                let! environment =
+                                    match given with
+                                    | Some environment -> EffResult.ok environment
+                                    | None -> ensureEnvironment
+
 
                                 let entry =
                                     {
@@ -1124,6 +1128,44 @@ module Host =
                     return! Envs.openEnv environment |> EffResult.mapError string
                 }
 
+            // Environments of isolated workflow nodes (T304d): by id, or the host's workspace.
+            let openEnvironment (environment: string option) : Eff<HostEnv, Result<EnvHandle, string>> =
+                match environment with
+                | None -> workspaceHandle
+                | Some id -> Envs.openEnv id |> EffResult.mapError string
+
+            // A worktree's environment: the workspace's spec on the worktree's directory.
+            let worktreeEnvironment (name: string) (path: string) : Eff<HostEnv, Result<string, string>> =
+                eff {
+                    match spec.Workspace.Source with
+                    | MaterializeKind.Existing ->
+                        let worktree =
+                            { spec with
+                                Name = name
+                                Workspace = { spec.Workspace with Path = Some path }
+                            }
+
+                        let! records = Envs.list
+
+                        match
+                            records
+                            |> List.tryFindBack (fun r ->
+                                r.Spec.Name = name && r.Spec.Workspace.Path = Some path && not r.Terminal)
+                        with
+                        | Some record -> return Ok record.Id
+                        | None ->
+                            match! Envs.create worktree with
+                            | Ok record -> return Ok record.Id
+                            | Error(EnvError.NotReady record) ->
+                                let! _ = Envs.destroy record.Id
+                                return Error(string (EnvError.NotReady record))
+                            | Error e -> return Error(string e)
+                    | other ->
+                        return
+                            Error
+                                $"isolation needs a workspace that is a local directory; this environment's is {other} (T304f)"
+                }
+
             let! runs =
                 Eff.provide
                     env
@@ -1136,10 +1178,16 @@ module Host =
                                 {
                                     Workspace = workspaceHandle
                                     Agents = agentCatalog
+                                    Open = openEnvironment
+                                    Worktrees = IO.Path.Combine(paths.Data, "worktrees")
+                                    CreateEnvironment = worktreeEnvironment
+                                    DestroyEnvironment = fun id -> Envs.destroy id |> Eff.map ignore
                                 }
                             HostGoals.program
                                 {
                                     Workspace = workspaceHandle
+                                    Open = openEnvironment
+                                    Environment = None
                                     Agents = agentCatalog
                                     CreateRoot = agentServices.CreateRoot
                                     ExtCheck =
@@ -1148,11 +1196,12 @@ module Host =
                                         fun name ->
                                             checks
                                             |> List.tryFind (fun c -> c.Id = name || c.Extension + "/" + c.Id = name)
-                                            |> Option.map (fun c settings ->
+                                            |> Option.map (fun c workspace settings ->
                                                 eff {
                                                     let input: GoalCheckInput =
                                                         {
-                                                            Workspace = options.Workspace
+                                                            Workspace =
+                                                                if workspace = "" then options.Workspace else workspace
                                                             Settings = settings
                                                         }
 
