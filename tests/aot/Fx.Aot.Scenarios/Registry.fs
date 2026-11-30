@@ -39,6 +39,7 @@ let all: Scenario list =
             Models.scenarios
             Interpreters.scenarios
             Sessions.scenarios
+            Runs.scenarios
             ModelsAnthropic.scenarios
             Prompt.scenarios
             Grants.scenarios
