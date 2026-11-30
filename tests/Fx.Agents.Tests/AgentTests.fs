@@ -248,6 +248,82 @@ let tests =
                     "types checked at load"
             }
 
+            test "what @fx/sdk's agent() writes reads as a definition (an extension's contribution)" {
+                let json =
+                    Json.parse
+                        """{"name":"reviewer","description":"Reviews a change. Read-only.","input":"ReviewRequest","output":"Review","model":{"role":"review"},"capabilities":["fs.read","repo","shell.test","llm"],"sandbox":{"workspace":"read-only"},"context":"fresh","budget":{"usd":2},"ensure":["every finding cites file:line evidence"],"instructions":"You review changes."}"""
+                    |> ok
+
+                let agent = Definition.ofJson (AgentSource.Extension "acme.review") "" "" json |> ok
+                Expect.equal agent.Instructions "You review changes." "instructions from the JSON"
+                Expect.equal agent.Sandbox SandboxOverrides.readOnly "sandbox"
+                let catalog = Catalog.builtIn |> Catalog.add agent
+
+                Expect.equal
+                    (Catalog.tryFind "reviewer" catalog).Value.Source
+                    (AgentSource.Extension "acme.review")
+                    "replaces the built-in"
+            }
+
+            test "an invocation: the child's first prompt, and its result read into the output type" {
+                let explorer = (Catalog.tryFind "explorer" Catalog.builtIn).Value
+                let output = (Catalog.outputOf Catalog.builtIn explorer).Value
+
+                let prompt =
+                    Invocation.prompt
+                        explorer
+                        "ExploreRequest"
+                        output.Name
+                        output.Schema
+                        (Json.Object [ "question", Json.String "Where?" ])
+
+                Expect.stringContains prompt "You are the `explorer` agent" "who it is"
+                Expect.stringContains prompt "\"question\": \"Where?\"" "its input"
+                Expect.stringContains prompt "every finding points at a file" "its checks"
+                Expect.stringContains prompt "evidence item of kind `output`" "how to hand back"
+
+                let detail = Json.Object [ "answer", Json.String "here" ]
+
+                Expect.equal
+                    (Invocation.output output "found" [ "output", "Exploration", detail ])
+                    (Ok(Json.Object [ "answer", Json.String "here"; "findings", Json.Array [] ]))
+                    "the output evidence, read"
+
+                Expect.isError (Invocation.output output "found" []) "no output evidence"
+                Expect.isError (Invocation.output output "found" [ "output", "x", Json.Object [] ]) "not an Exploration"
+                let taskResult = (Handoffs.tryFind Handoffs.builtIn "TaskResult").Value
+
+                Expect.equal
+                    (Invocation.output taskResult "did it" [ "command", "dotnet test passed", Json.Null ])
+                    (Ok(
+                        Json.Object
+                            [
+                                "summary", Json.String "did it"
+                                "evidence",
+                                Json.Array
+                                    [
+                                        Json.Object
+                                            [
+                                                "kind", Json.String "command"
+                                                "summary", Json.String "dotnet test passed"
+                                            ]
+                                    ]
+                                "changes", Json.Array []
+                            ]
+                    ))
+                    "an untyped agent's TaskResult is the turn's result"
+
+                let task =
+                    Invocation.prompt
+                        (Catalog.tryFind "implementer" Catalog.builtIn).Value
+                        "string"
+                        "TaskResult"
+                        Codec.json.Schema
+                        (Json.String "Fix the bug")
+
+                Expect.stringContains task "Fix the bug" "a task in words stays words"
+            }
+
             test "the catalog: a later layer replaces an agent by name, an earlier one does not" {
                 let mine =
                     Definition.ofMarkdown (AgentSource.Project ".fx/agents/reviewer.md") "reviewer.md" reviewerMd

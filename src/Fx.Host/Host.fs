@@ -877,6 +877,10 @@ module Host =
 
             // Each turn's hands ask the grants log before sensitive host calls (T127b), with the
             // settings of the turn's profile: kernels outlive turns, and use the running turn's guard.
+            // Agents (T213): set once the session and run hosts are up; a session's hands ask it whom they
+            // may invoke and what the session's own agent may use.
+            let hostAgents: HostAgents option ref = ref None
+
             let hands (turn: TurnStart) : Eff<HostEnv, Result<Hands<EnvHands>, string>> =
                 effResult {
                     let! variants = profileOf turn.Profile
@@ -887,6 +891,19 @@ module Host =
                         | _ -> ensureEnvironment
 
                     let! plan = kernelPlan variants
+
+                    // An agent's session runs in its agent's tighter sandbox (spec §7.1).
+                    let plan =
+                        match
+                            hostAgents.Value
+                            |> Option.bind (fun agents -> agents.AttenuationOf turn.Session)
+                        with
+                        | Some attenuation ->
+                            { plan with
+                                Sandbox = attenuation.Sandbox
+                            }
+                        | None -> plan
+
                     let! handle = Envs.openEnv environment |> EffResult.mapError string
                     let! grantSettings = GrantSettings.ofVariants variants
 
@@ -904,6 +921,10 @@ module Host =
                     let hands =
                         { EnvHands.ofHandle options.Clock options.Ids hostScope plan turn.Session handle with
                             Jobs = liveJobs.Jobs
+                            Agents =
+                                match hostAgents.Value with
+                                | Some agents -> agents.ForSession env turn.Session
+                                | None -> Agents.none
                         }
 
                     return GrantGuard.attach guarded hands
@@ -1000,11 +1021,112 @@ module Host =
                     indexedRuns |> List.map (fun e -> Collections.Generic.KeyValuePair(e.Run, e))
                 )
 
+            // Agents (spec §7, T213): the catalog, and the program of runs of kind `agent`, whose work is a
+            // child session; invocations of root sessions are root runs, an agent's invocations its run's
+            // children.
+            let runsHolder: RunHost<HostEnv> option ref = ref None
+
+            let! agentCatalog =
+                Eff.provide
+                    env
+                    (AgentCatalog.load
+                        (IO.Path.Combine(paths.Data, "agents"))
+                        options.Workspace
+                        config.ProjectTrusted
+                        (ExtensionHost.contributions AgentContributions.contributionType extensions
+                         |> List.map (fun c -> c.Extension, c.Value)))
+
+            for issue in agentCatalog.Issues do
+                warnings.Add $"agent {issue}"
+
+            let agentServices: AgentServices =
+                {
+                    Catalog = agentCatalog
+                    Sessions = sessions
+                    Contexts = ContextLog.typed stores.Log
+                    StartSession =
+                        fun by session title ->
+                            effResult {
+                                let! environment = ensureEnvironment
+
+                                let entry =
+                                    {
+                                        Session = session
+                                        Workspace = options.Workspace
+                                        Environment = environment
+                                        Title = title
+                                    }
+
+                                do! SessionIndex.add index by entry |> Eff.map Ok
+                                entries[session] <- entry
+                                let! profile = profiles.Bind [] |> EffResult.mapError (String.concat "; ")
+
+                                let! outcome =
+                                    SessionHost.start
+                                        sessions
+                                        session
+                                        (IdempotencyKey("start/" + session))
+                                        by
+                                        profile.Id
+                                        title
+                                    |> Eff.map Ok
+
+                                match outcome with
+                                | Fx.Machines.Accepted _ -> return ()
+                                | Fx.Machines.Rejected rejection when rejection.Code = Fx.Sessions.Rejections.Started ->
+                                    return ()
+                                | Fx.Machines.Rejected rejection -> return! EffResult.error (string rejection)
+                                | Fx.Machines.Stopped -> return! EffResult.error "the session host stopped"
+                            }
+                    SetOverrides =
+                        fun session key changes ->
+                            SessionHost.setOverrides
+                                sessions
+                                profiles
+                                session
+                                (IdempotencyKey key)
+                                (Attribution.system "agents")
+                                changes
+                            |> Eff.map (fun result ->
+                                match result with
+                                | Ok(Fx.Machines.Accepted _) -> Ok()
+                                | Ok other -> Error(string other)
+                                | Error issues -> Error(String.concat "; " issues))
+                    CreateRoot =
+                        fun by spec ->
+                            eff {
+                                let entry =
+                                    {
+                                        Run = spec.Id
+                                        Kind = spec.Kind
+                                        Title = spec.Title
+                                    }
+
+                                do! RunIndex.add runIndex by entry
+                                runEntries[spec.Id] <- entry
+
+                                match runsHolder.Value with
+                                | Some runs ->
+                                    return! RunHost.createRun runs (IdempotencyKey("create/" + spec.Id)) by spec
+                                | None -> return Fx.Machines.Stopped
+                            }
+                    Concurrency = 4
+                }
+
+            let agents = HostAgents(agentServices)
+
             let! runs =
                 Eff.provide
                     env
-                    (RunHost.create (Fx.Runs.Host.RunLog.typed stores.Log) stores.Snapshots [] RunSettings.defaults)
+                    (RunHost.create
+                        (Fx.Runs.Host.RunLog.typed stores.Log)
+                        stores.Snapshots
+                        [ agents.Program ]
+                        RunSettings.defaults)
 
+            runsHolder.Value <- Some runs
+            agents.Attach runs
+            hostAgents.Value <- Some agents
             cleanup.Push(fun () -> Eff.run env (RunHost.stop runs) :> Task)
 
             for entry in indexedRuns do

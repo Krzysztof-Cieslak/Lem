@@ -21,6 +21,7 @@
     <Compile Include="Streaming.fs" />
     <Compile Include="Setup.fs" />
     <Compile Include="EnvConsent.fs" />
+    <Compile Include="HostAgents.fs" />
     <Compile Include="Host.fs" />
     <Compile Include="Activity.fs" />
     <Compile Include="GrantsCommand.fs" />
@@ -43,6 +44,7 @@
     <ProjectReference Include="..\Fx.Extensions\Fx.Extensions.fsproj" />
     <ProjectReference Include="..\Fx.Grants.Host\Fx.Grants.Host.fsproj" />
     <ProjectReference Include="..\Fx.Runs.Host\Fx.Runs.Host.fsproj" />
+    <ProjectReference Include="..\Fx.Agents\Fx.Agents.fsproj" />
     <ProjectReference Include="..\Fx.Identity.Host\Fx.Identity.Host.fsproj" />
     <ProjectReference Include="..\Fx.Effects.Live\Fx.Effects.Live.fsproj" />
     <ProjectReference Include="..\Fx.Store.Live\Fx.Store.Live.fsproj" />

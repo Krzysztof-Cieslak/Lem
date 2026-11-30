@@ -14,6 +14,14 @@
         "resolved": "11.0.0",
         "contentHash": "gK2aq4XvChj5kvozpPHrkfKkr7zc5Z4xoTrJb4GPZzDEPMlCk0TX632bwY3LsWcX2UVcVRQBBGzsBGC2lq6YhA=="
       },
+      "fx.agents": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Fx.Runs": "[0.0.0, )",
+          "Fx.Sdk": "[0.0.0, )"
+        }
+      },
       "fx.auth": {
         "type": "Project",
         "dependencies": {
@@ -258,6 +266,7 @@
         "type": "Project",
         "dependencies": {
           "FSharp.Core": "[11.0.101, )",
+          "Fx.Agents": "[0.0.0, )",
           "Fx.Auth": "[0.0.0, )",
           "Fx.CodeAct": "[0.0.0, )",
           "Fx.Components.Live": "[0.0.0, )",

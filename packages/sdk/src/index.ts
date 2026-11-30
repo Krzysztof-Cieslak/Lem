@@ -2,6 +2,7 @@
 // contracts an extension sees (types generated from the F# codecs), the extension API, and the
 // extension protocol's server. See docs/modules/sdk.md.
 
+export * from "./agent.ts";
 export * from "./codec.ts";
 export * from "./extension.ts";
 export * from "./host.ts";
