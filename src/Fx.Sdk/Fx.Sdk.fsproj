@@ -25,6 +25,7 @@
     <Compile Include="Hooks.fs" />
     <Compile Include="Goals.fs" />
     <Compile Include="WorkspaceCopies.fs" />
+    <Compile Include="WorkflowExtensions.fs" />
     <Compile Include="Methods.fs" />
     <Compile Include="Extension.fs" />
     <Compile Include="BasicExtensionEnv.fs" />

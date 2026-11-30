@@ -144,33 +144,21 @@ let private exthostRoot () : string =
 
     root
 
-/// The sample as a package for the `bun` runtime: its module bundled into `extension.js`.
-let private samplePackage (bun: string) : Task<string> =
-    task {
-        let root = fresh "sample"
-
-        do!
-            TypeScriptSample.bundle
-                bun
-                (Repo.path [ "packages"; "sample-extension"; "src"; "sample.ts" ])
-                (Path.Combine(root, ExthostBun.EntryFile))
-
-        return root
-    }
-
 let private remove (path: string) =
     try
         Directory.Delete(path, true)
     with _ ->
         ()
 
-/// The TypeScript sample on the `bun` runtime: the extension host and the sample, through the
-/// bootstrap's process and hosted phases. The pinned Bun stands for the installed component.
-let load () : Task<Loaded> =
+/// A TypeScript package on the `bun` runtime: the extension host and the package (its manifest, and
+/// its module bundled into `extension.js`), through the bootstrap's process and hosted phases. The
+/// pinned Bun stands for the installed component.
+let loadPackage (packageManifest: Manifest) (source: string) : Task<Loaded> =
     task {
         let! bun = pinnedBun ()
         let exthost = exthostRoot ()
-        let! sample = samplePackage bun
+        let sample = fresh packageManifest.Id
+        do! TypeScriptSample.bundle bun source (Path.Combine(sample, ExthostBun.EntryFile))
 
         let env =
             hostEnv (LocalShell.create (LocalShell.defaultShell ()) AppContext.BaseDirectory)
@@ -203,7 +191,7 @@ let load () : Task<Loaded> =
                             Candidate.create
                                 Source.Builtin
                                 (Package.Manifest(
-                                    { Sample.manifest with
+                                    { packageManifest with
                                         Runtime = ExthostBun.RuntimeName
                                     },
                                     Some sample
@@ -225,6 +213,10 @@ let load () : Task<Loaded> =
                         }
             }
     }
+
+/// The TypeScript sample on the `bun` runtime.
+let load () : Task<Loaded> =
+    loadPackage Sample.manifest (Repo.path [ "packages"; "sample-extension"; "src"; "sample.ts" ])
 
 [<Tests>]
 let tests =

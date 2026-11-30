@@ -280,6 +280,92 @@ export const GoalChecks = {
   } as ContributionType<GoalCheck>,
 };
 
+/** What an extension node is asked to do: its settings (templates filled in), and where it runs. */
+export interface WorkflowNodeCall {
+  /** The workflow run's id. */
+  readonly run: string;
+  /** The node's step id in the run (`review`, `impl/2/review`). */
+  readonly node: string;
+  /** The workspace the node works in (absolute; an isolated node's copy). */
+  readonly workspace: string;
+  readonly settings: Json;
+}
+
+/** A node's value, or why it failed. */
+export type WorkflowNodeResult = { readonly value: Json } | { readonly error: string };
+
+/**
+ * A node kind an extension contributes to workflows (`workflow-node`, T304c): `{ node: "<id>", settings }` in a
+ * workflow runs it as a durable step. `settings` and `output` are JSON Schemas (types, properties, required,
+ * items, enum), so workflows are checked when they load.
+ */
+export interface WorkflowNodeKind {
+  readonly description: string;
+  readonly settings?: Json;
+  readonly output?: Json;
+  run(call: WorkflowNodeCall, env: ExtensionEnv): WorkflowNodeResult | Promise<WorkflowNodeResult>;
+}
+
+/** A workflow file to compile. */
+export interface WorkflowSource {
+  readonly path: string;
+  readonly text: string;
+}
+
+/** A compiled workflow (its IR), or the problems that stop it. */
+export type WorkflowCompiled = { readonly workflow: Json } | { readonly problems: readonly string[] };
+
+/**
+ * A format of workflow files an extension contributes (`workflow-format`, T304c): files whose name ends with one
+ * of `extensions` are compiled to the workflow IR and join the catalog.
+ */
+export interface WorkflowFormatter {
+  readonly description: string;
+  readonly extensions: readonly string[];
+  compile(source: WorkflowSource, env: ExtensionEnv): WorkflowCompiled | Promise<WorkflowCompiled>;
+}
+
+const workflowNodeCall: Codec<WorkflowNodeCall> = Codec.record({
+  run: Codec.string,
+  node: Codec.string,
+  workspace: Codec.string,
+  settings: Codec.withDefault(Codec.json, {}),
+});
+
+const workflowSource: Codec<WorkflowSource> = Codec.record({ path: Codec.string, text: Codec.string });
+
+/** Workflow node kinds an extension contributes (`workflow-node`), the same as F# extensions' (`WorkflowNodes`). */
+export const WorkflowNodes = {
+  contributionType: {
+    name: "workflow-node",
+    kind: "code",
+    toJson: (kind) => ({
+      description: kind.description,
+      ...(kind.settings === undefined ? {} : { settings: kind.settings }),
+      ...(kind.output === undefined ? {} : { output: kind.output }),
+    }),
+    serve: (kind) =>
+      serving(workflowNodeCall, async (call, env) => {
+        const result = await kind.run(call, env);
+        return "error" in result ? { error: result.error } : { value: result.value };
+      }),
+  } as ContributionType<WorkflowNodeKind>,
+};
+
+/** Workflow formats an extension contributes (`workflow-format`), the same as F# extensions' (`WorkflowFormats`). */
+export const WorkflowFormats = {
+  contributionType: {
+    name: "workflow-format",
+    kind: "code",
+    toJson: (format) => ({ description: format.description, extensions: [...format.extensions] }),
+    serve: (format) =>
+      serving(workflowSource, async (source, env) => {
+        const result = await format.compile(source, env);
+        return "problems" in result ? { problems: [...result.problems] } : { workflow: result.workflow };
+      }),
+  } as ContributionType<WorkflowFormatter>,
+};
+
 /** What a workspace-copy provider is asked to copy: the enclosing workspace and the workflow's settings. */
 export interface CopySource {
   readonly key: string;
