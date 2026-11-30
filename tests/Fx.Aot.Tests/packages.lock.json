@@ -372,6 +372,14 @@
           "Fx.Sdk.Process": "[0.0.0, )"
         }
       },
+      "fx.goals": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Fx.Contracts": "[0.0.0, )",
+          "Fx.Runs": "[0.0.0, )"
+        }
+      },
       "fx.grants": {
         "type": "Project",
         "dependencies": {
@@ -418,6 +426,7 @@
           "Fx.Ext.StoreFile": "[0.0.0, )",
           "Fx.Ext.StoreKeyring": "[0.0.0, )",
           "Fx.Extensions": "[0.0.0, )",
+          "Fx.Goals": "[0.0.0, )",
           "Fx.Grants.Host": "[0.0.0, )",
           "Fx.Identity.Host": "[0.0.0, )",
           "Fx.Keyring": "[0.0.0, )",
