@@ -51,13 +51,70 @@ export interface Block {
   pieces: Piece[];
 }
 
+/** Limits per dimension; an absent dimension has no limit. */
+export interface Budget {
+  usd?: number;
+  /** Integer. */
+  tokens?: number;
+  /** Integer. */
+  steps?: number;
+  /** Integer. */
+  wallSeconds?: number;
+}
+
+/** A dimension of a run's budget. */
+export type BudgetDimension = "usd" | "tokens" | "steps" | "wall";
+
+/** The grant that allowed a raise, and what the run appended. */
+export interface BudgetRaised {
+  grant: string;
+  /** Integer. */
+  after: number;
+  /** Integer. */
+  count: number;
+}
+
+/** A run's limits, what it spent and what is reserved. */
+export interface BudgetState {
+  limits: Budget;
+  spent: Spend;
+  reserved: Spend;
+  /**
+   * Microseconds since the Unix epoch, UTC.
+   * Integer.
+   */
+  deadline?: number;
+}
+
 export type CacheTtl = "short" | "long";
+
+/** A child run a step started, with the budget carved for it. */
+export interface ChildRun {
+  spec: ChildSpec;
+  allotment: Budget;
+  end?: RunEnd;
+}
+
+/** A child run as a step asks for it. */
+export interface ChildSpec {
+  /** Non-empty. */
+  run: string;
+  /** Non-empty. */
+  kind: string;
+  /** @default "" */
+  title?: string;
+  /** @default null */
+  input?: unknown;
+  /** @default {} */
+  budget?: Budget;
+}
 
 /** Why the host refused a request of the client protocol. */
 export type ClientError =
   | { kind: "forbidden"; failure: IdentityFailure }
   | { kind: "unknownSession"; session: string }
   | { kind: "unknownEnvironment"; id: string }
+  | { kind: "unknownRun"; run: string }
   | { kind: "rejected"; code: string; message: string }
   | { kind: "cannotAnswer"; request: string }
   | { kind: "invalid"; reasons: string[] }
@@ -137,6 +194,17 @@ export interface ContextNotice {
   item: RecordedContextEvent;
 }
 
+export interface ControlRun {
+  /**
+   * A run's id.
+   * Non-empty.
+   */
+  run: string;
+  /** Non-empty. */
+  key: string;
+  reason?: string;
+}
+
 /** A session in the host's workspace; with an id the client chose, creating again is harmless. */
 export interface CreateSession {
   /** From 1 to 128 characters. */
@@ -206,6 +274,18 @@ export type ExtCallError =
         | { kind: "crashed"; detail: string }
         | { kind: "unreachable"; reason: string };
     };
+
+export interface ExtendRun {
+  /**
+   * A run's id.
+   * Non-empty.
+   */
+  run: string;
+  /** Non-empty. */
+  key: string;
+  increase: Budget;
+  reason?: string;
+}
 
 /** A fork: a session whose history is this one's up to an event. */
 export interface Fork {
@@ -384,6 +464,14 @@ export interface OverrideSession {
   set?: { [key: string]: unknown };
   /** @default [] */
   unset?: string[];
+}
+
+/** The step of another run that a child run does the work of. */
+export interface ParentRef {
+  /** Non-empty. */
+  run: string;
+  /** Non-empty. */
+  step: string;
 }
 
 /** A typed part of a message. */
@@ -606,6 +694,312 @@ export type Resolution =
   | { kind: "cancelled"; reason: string }
   | { kind: "expired" }
   | { kind: "expiredWithAnswer"; response: unknown };
+
+/** How a run ended. */
+export type RunEnd =
+  | {
+      kind: "complete";
+      /** @default null */
+      output?: unknown;
+      /** @default [] */
+      evidence?: Evidence[];
+    }
+  | { kind: "failed"; reason: string }
+  | { kind: "impossible"; evidence: Evidence[] }
+  | { kind: "cancelled"; reason: string };
+
+/** A run the host created. */
+export interface RunEntry {
+  run: string;
+  kind: string;
+  title: string;
+}
+
+/** What happened to a run (version 1 of the run's event schema). */
+export type RunEvent =
+  | {
+      kind: "created";
+      run: RunSpec;
+      /** Who sent a command (the principal) and what delivered it. */
+      by: Attribution;
+      /**
+       * Microseconds since the Unix epoch, UTC.
+       * Integer.
+       */
+      at: number;
+    }
+  | {
+      kind: "stepStarted";
+      step: StepStart;
+      /** Integer, at least 1. */
+      attempt: number;
+      /**
+       * Microseconds since the Unix epoch, UTC.
+       * Integer.
+       */
+      at: number;
+    }
+  | {
+      kind: "childCarved";
+      /** Non-empty. */
+      step: string;
+      child: ChildSpec;
+      allotment: Budget;
+    }
+  | {
+      kind: "charged";
+      /** Non-empty. */
+      step: string;
+      spend: Spend;
+    }
+  | {
+      kind: "stepWaiting";
+      /** Non-empty. */
+      step: string;
+      reason: string;
+    }
+  | {
+      kind: "stepResumed";
+      /** Non-empty. */
+      step: string;
+    }
+  | {
+      kind: "stepEnded";
+      /** Non-empty. */
+      step: string;
+      outcome: StepOutcome;
+      /**
+       * Microseconds since the Unix epoch, UTC.
+       * Integer.
+       */
+      at: number;
+    }
+  | {
+      kind: "childReported";
+      /** Non-empty. */
+      step: string;
+      /** Non-empty. */
+      run: string;
+      end: RunEnd;
+      spent: Spend;
+    }
+  | {
+      kind: "stepInDoubt";
+      /** Non-empty. */
+      step: string;
+    }
+  | {
+      kind: "stepCancelled";
+      /** Non-empty. */
+      step: string;
+    }
+  | {
+      kind: "budgetExhausted";
+      /** Non-empty. */
+      dimensions: BudgetDimension[];
+    }
+  | {
+      kind: "budgetExtended";
+      increase: Budget;
+      /** Non-empty. */
+      grant?: string;
+      /** Who sent a command (the principal) and what delivered it. */
+      by: Attribution;
+    }
+  | {
+      kind: "paused";
+      reason: string;
+      /** Who sent a command (the principal) and what delivered it. */
+      by: Attribution;
+    }
+  | {
+      kind: "resumed";
+      /** Who sent a command (the principal) and what delivered it. */
+      by: Attribution;
+    }
+  | {
+      kind: "stuck";
+      /** Non-empty. */
+      signal: string;
+    }
+  | {
+      kind: "blocked";
+      /** Non-empty. Items: Non-empty. */
+      decisions: string[];
+    }
+  | {
+      kind: "ended";
+      end: RunEnd;
+      /** Who sent a command (the principal) and what delivered it. */
+      by: Attribution;
+      /**
+       * Microseconds since the Unix epoch, UTC.
+       * Integer.
+       */
+      at: number;
+    };
+
+/** What a run subscriber receives: the state at a sequence number, replacing what it had, or the next event. */
+export type RunFeed =
+  | {
+      kind: "reset";
+      /** Integer, at least 1. */
+      seq: number;
+      state: RunState;
+    }
+  | {
+      /** A run event with its position, time, sender, key and cause. */
+      kind: "event";
+      /**
+       * An event stream, `kind/id`.
+       * Non-empty.
+       */
+      stream: string;
+      /** Integer, at least 1. */
+      seq: number;
+      event: RunEvent;
+      /**
+       * Microseconds since the Unix epoch, UTC.
+       * Integer.
+       */
+      at: number;
+      /** Who sent a command (the principal) and what delivered it. */
+      by: Attribution;
+      /**
+       * The idempotency key of a command.
+       * Non-empty.
+       */
+      key: string;
+      /** The position of an event: its stream and sequence number. */
+      cause?: EventRef;
+    };
+
+export interface RunNotice {
+  run: string;
+  item: RunFeed;
+}
+
+export interface RunRef {
+  /**
+   * A run's id.
+   * Non-empty.
+   */
+  run: string;
+}
+
+/** A run as it is created. */
+export interface RunSpec {
+  /** Non-empty. */
+  id: string;
+  /** Non-empty. */
+  kind: string;
+  /** @default "" */
+  title?: string;
+  /** @default null */
+  input?: unknown;
+  /** @default {} */
+  budget?: Budget;
+  parent?: ParentRef;
+  /**
+   * Integer, at least 0.
+   *
+   * @default 0
+   */
+  depth?: number;
+  /**
+   * Integer, at least 0.
+   *
+   * @default 4
+   */
+  maxDepth?: number;
+}
+
+/** A run's state: the fold of its log. */
+export interface RunState {
+  id: string;
+  /** Integer, at least 0. */
+  seq: number;
+  kind: string;
+  title: string;
+  /** @default null */
+  input?: unknown;
+  status: RunStatus;
+  budget: BudgetState;
+  parent?: ParentRef;
+  /** Integer, at least 0. */
+  depth: number;
+  /** Integer, at least 0. */
+  maxDepth: number;
+  steps: RunStep[];
+  /**
+   * Microseconds since the Unix epoch, UTC.
+   * Integer.
+   */
+  createdAt: number;
+  /**
+   * Microseconds since the Unix epoch, UTC.
+   * Integer.
+   */
+  endedAt?: number;
+}
+
+/** Where a run is (spec §19.3). */
+export type RunStatus =
+  | { kind: "new" }
+  | { kind: "active" }
+  | { kind: "paused"; reason: string }
+  | {
+      kind: "stuck";
+      /** Non-empty. */
+      signal: string;
+    }
+  | {
+      kind: "blocked";
+      /** Non-empty. Items: Non-empty. */
+      decisions: string[];
+    }
+  | {
+      kind: "budgetLimited";
+      /** Non-empty. */
+      dimensions: BudgetDimension[];
+    }
+  | { kind: "ended"; end: RunEnd };
+
+/** A step of a run. */
+export interface RunStep {
+  /** Non-empty. */
+  id: string;
+  /** Non-empty. */
+  parent?: string;
+  /** Non-empty. */
+  kind: string;
+  label: string;
+  input: string;
+  /** Integer, at least 1. */
+  attempt: number;
+  status: StepStatus;
+  spent: Spend;
+  reserved: Spend;
+  child?: ChildRun;
+  /**
+   * Microseconds since the Unix epoch, UTC.
+   * Integer.
+   */
+  startedAt: number;
+  /**
+   * Microseconds since the Unix epoch, UTC.
+   * Integer.
+   */
+  endedAt?: number;
+  /** Integer, at least 1. */
+  seq: number;
+}
+
+export interface RunView {
+  /** Integer. */
+  seq: number;
+  state: RunState;
+}
 
 /** The turn in progress and the inputs delivered to it. */
 export interface RunningTurn {
@@ -888,12 +1282,64 @@ export interface SetApprovals {
   mode: "ask" | "auto" | "yolo";
 }
 
+/** Amounts spent or reserved. */
+export interface Spend {
+  /** @default 0 */
+  usd?: number;
+  /**
+   * Integer.
+   *
+   * @default 0
+   */
+  tokens?: number;
+  /**
+   * Integer.
+   *
+   * @default 0
+   */
+  steps?: number;
+}
+
 /** A background job an action started: its id, name and command. */
 export interface StartedJob {
   id: string;
   name: string;
   command: string;
 }
+
+/** How a step ended. */
+export type StepOutcome =
+  | {
+      kind: "done";
+      /** @default null */
+      output?: unknown;
+    }
+  | { kind: "failed"; reason: string }
+  | { kind: "skipped"; reason: string };
+
+/** A step as the run's program starts it. */
+export interface StepStart {
+  /** Non-empty. */
+  id: string;
+  /** Non-empty. */
+  parent?: string;
+  /** Non-empty. */
+  kind: string;
+  /** @default "" */
+  label?: string;
+  /** @default "" */
+  input?: string;
+  /** @default {"usd":0,"tokens":0,"steps":0} */
+  reserve?: Spend;
+}
+
+/** Where a step is. */
+export type StepStatus =
+  | { kind: "running" }
+  | { kind: "waiting"; reason: string }
+  | { kind: "ended"; outcome: StepOutcome }
+  | { kind: "cancelled" }
+  | { kind: "inDoubt" };
 
 /** What the model is writing in a running turn, as it writes it: text the reply adds, or a tool call it started. Not recorded: the complete reply arrives as a context event. */
 export interface StreamingNotice {
@@ -905,6 +1351,20 @@ export interface StreamingNotice {
   /** @default "" */
   text?: string;
   tool?: string;
+}
+
+export interface SubscribeRun {
+  /**
+   * A run's id.
+   * Non-empty.
+   */
+  run: string;
+  /**
+   * Integer, at least 0.
+   *
+   * @default 0
+   */
+  after?: number;
 }
 
 export interface SubscribeSession {
