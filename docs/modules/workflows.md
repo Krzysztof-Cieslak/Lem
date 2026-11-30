@@ -65,9 +65,10 @@ authoring form compiles to one IR, JSON, which a run of kind `workflow` executes
   named `inputs`, `item`, `index`, `iteration`, `previous`, `result`, `isolate`, `patch`, `merge`,
   `cleanup` or `resolve`; `node` gives the body one node
   named `body`.
-- **Refused at load, naming the task**: `wait` (T306a), `decide` (T402), `script` (T403), `node` (T304c), `output` and top-level `outputs` (T405), `env`
+- **Refused at load, naming the task**: `wait` (T306a), `decide` (T402), `script` (T403), `output` and top-level `outputs` (T405), `env`
   (T304f), an agent node's `output` type and `types` (T304e), `on`/`triggers` (T404).
 
+[object Object]
 ## Expressions
 
 `${{ … }}` in any string of a node's settings or the result, and `when`: paths from `inputs` or a
@@ -185,8 +186,8 @@ program validates again, then runs the waves in order, a wave's nodes at once (`
 
 Workflows by name: the host's `<data>/workflows` and, in a trusted project, `.fx/workflows` (the
 project's replaces the host's of the same name; two of one name in one place is an issue). Each file is
-read by the format its extension names (`HostWorkflows.formats`: `.json` now; Markdown is T305b,
-extensions' formats T304c) into the IR; its `name` is its name in the catalog. Files that do not read
+read by the format its extension names (`.json`, built in, or an extension's `workflow-format`;
+Markdown is T305b) into the IR; its `name` is its name in the catalog. Files that do not read
 are listed as issues. The catalog is read afresh when asked (`HostWorkflows.load`), so a new file shows
 without a restart.
 
@@ -229,7 +230,6 @@ without a restart.
 | What | Task |
 |---|---|
 | Per-node environments (`env:`), isolation in environments that are not local directories | T304f |
-| `workflow-node`, `workflow-format` (F# and TypeScript) | T304c |
 | Per-node environments, isolation (worktrees) | T304d |
 | Custom output types for agent nodes | T304e |
 | Markdown workflows, `/commands` | T305 |
