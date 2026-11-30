@@ -20,7 +20,12 @@ outputs.
 3. **T205 is split** so goals wait only for what they use: **T205a** step snapshots and per-cell diffs
    (a goal's checkpoints, the empty-diff stop rule, the files a step changed); **T205b** activity events
    and two-phase undo, with the TUI's diff/undo, later and off the path.
-4. One lane and one PR per task, in one GitHub stack (AGENTS.md), each with its own plan in
+4. **Everything is an extension point, and the bundled implementations use only the public SDK.**
+   GitHub safe outputs, the Markdown format, goal checks and node kinds are contributions of
+   contribution types that a third-party extension (F# or TypeScript) can contribute to as well; each
+   task proves it with a TypeScript test extension that passes the same tests as the bundled one
+   (see Extension points).
+5. One lane and one PR per task, in one GitHub stack (AGENTS.md), each with its own plan in
    `docs/plans/` written at the start of its lane.
 
 ## Order (the stack, bottom to top)
@@ -39,6 +44,55 @@ outputs.
 | 10 | T406 Templates | T214, T305, T306a, T403, T405 | Bundled `ralph`, `implement-review-qa`, `spec`, `fix-ci` |
 
 After the ledger: T306b, T404, T205b whenever.
+
+## Extension points
+
+Each is a contribution type (docs/modules/extensions.md): data or code, code served over the
+extension protocol so TypeScript extensions can contribute it. The core owns the generic part
+(recording, budgets, grants, replay); contributions own what is specific to a system.
+
+### Safe outputs (T405)
+
+Two types, so that *what* a workflow asks for is separate from *who* carries it out, and a workflow
+written against GitHub runs unchanged against GitLab, Bitbucket, Gitea or Azure DevOps:
+
+| Type | Kind | Privileged | Holds |
+|---|---|---|---|
+| `safe-output-kind` | data | no | A name (`create-pull-request`), a description, the intent's schema and the result's schema (`{ url, number }`), provider-neutral |
+| `safe-output-applier` | code | **yes** (host config or policy only, spec §16.5) | The kinds it handles, the targets it matches (a git remote pattern such as `github.com/**`, or a named target from host config), and three operations |
+
+An applier's operations:
+
+- `validate(intent, target) -> issues`: no side effects; the provider's own rules (branch exists, labels
+  allowed, body size).
+- `preview(intent, target) -> markdown`: what staged mode shows and what the approval card says.
+- `apply(intent, target, key) -> result`: **idempotent by `key`** (the run and the intent), since the
+  apply step may run again after a crash (a step in doubt); credentials come from `ISecrets`/identity
+  and network goes through egress, as for any extension.
+
+The core does the rest, the same for every system: agents get `fx.outputs.<kind>(intent)` only for the
+kinds their workflow declares (bindings typed from the kind's schema; nothing else reaches outside);
+intents are run events checked against the schema and `max`; staged mode stops before applying; the
+apply stage is a deterministic run step after policy checks and an optional `safeOutput.apply` grant
+(resource `<kind>:<target>`); results are recorded, so replay never applies again. Which applier
+serves an output is resolved when the workflow loads (kind + target, `origin`'s remote by default): a
+workflow whose outputs have no applier fails validation, not halfway through.
+
+Bundled: the kinds `create-pull-request`, `create-issue`, `add-comment`, `push-branch`; the applier
+`fx.outputs.github` (on the public SDK only). Tests: a TypeScript test applier (an in-memory forge)
+passes the same suite, so GitLab or Jira is an extension, not a change to fx.
+
+### The other points
+
+| Type | Task | What a contribution adds |
+|---|---|---|
+| `goal-check` | T214 | A goal's `Check.Ext`: runs against the workspace, answers pass/fail with evidence |
+| `workflow-node` | T304 | `Node.Ext`: a node kind with its settings' schema, input and output schemas, run as a run step or a child run |
+| `workflow-format` | T304, T305 | A file format compiled to the IR; Markdown (`.fx/workflows/*.md`) is the bundled one |
+| `workflow` | T305, T406 | Workflows extensions ship (the bundled templates are ones) |
+| `workflow-wait` | T306a | `Wait.Event`: a wait an extension answers (approval and timer are the core's) |
+| `trigger` | T404 (after the ledger) | A trigger; its payload is untrusted data |
+
 
 ## T205a: what goals need from snapshots
 
