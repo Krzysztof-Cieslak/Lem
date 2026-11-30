@@ -1,0 +1,142 @@
+# Agents (`Fx.Agents`)
+
+Spec: §7 (with §6.6, §8.1, §9.1, §13, §17, §19.2). Task: T213; plan: [t213-agents.md](../plans/t213-agents.md).
+Code: [`src/Fx.Agents`](../../src/Fx.Agents) (definitions, Markdown, imports, handoffs, attenuation, built-ins,
+catalog, invocations), `src/Fx.CodeAct/Agents.fs` (the hands' agents and the `fx.agents` bindings),
+`src/Fx.Host/HostAgents.fs` (the catalog a host loads, the run program, invocations), `packages/sdk/src/agent.ts`.
+Tests: `tests/Fx.Agents.Tests`, `tests/Fx.CodeAct.Tests/AgentTests.fs`, the agents tests of
+`tests/Fx.Host.Tests` and `tests/Fx.Tui.Tests`, `packages/sdk/test/agent.test.ts`, the `agents` scenario of the
+JIT-vs-native diff.
+
+An agent is a value: instructions, typed input and output, what it may use, its sandbox, its model, its
+context policy, its budget and its checks. A session invokes one from a cell; the work happens in a child
+session under a run of kind `agent`, whose budget comes out of the caller's run when the caller is an agent
+itself.
+
+## Definitions
+
+`AgentDef`: `Name` (lowercase letters, digits, `-`), `Description`, `Input`/`Output` (handoff types by name;
+none: `string` and `TaskResult`, spec §7.1), `Model` (`{ role }` or `{ model: <provider>/<model> }`; none: the
+caller's), `Capabilities` (none: the caller's), `Sandbox` (`SandboxOverrides`: only ever less), `Context`
+(`fresh`, the default; `shared`: a fork of the caller's session; `{ resume: key }`: one session per caller and
+key), `Budget` (`usd`, `turns`, `tokens`, `wall`), `Ensure` (checks in words), `Instructions`.
+
+| Form | Where | Read by |
+|---|---|---|
+| Markdown: frontmatter and body | `.fx/agents/*.md` (trusted projects), the host's `agents` directory | `Definition.ofMarkdown` (`Frontmatter`: the YAML subset agent files use) |
+| TypeScript: `agent({...})` in `@fx/sdk` (types by name or as codecs) | an extension's `agent` data contributions | `Definition.ofJson` |
+| F# | an extension's `agent` contributions (`AgentContributions.contributionType`) | `Definition.ofJson` |
+| Claude Code subagents | `.claude/agents/*.md` | `Import.claudeCode`: tools to capabilities, model aliases kept as `anthropic/<alias>` |
+| OpenCode agents | `.opencode/agent/*.md`, `.opencode/agents/*.md` | `Import.openCode`: `tools` switches and `permission: deny` take capabilities away |
+
+What does not fit is an issue with its source (unknown members, capabilities, types, a name that is not one);
+imports also note what they could not carry over (MCP tools, `temperature`, …). The host lists the catalog's
+issues as warnings.
+
+**Catalog.** Layers in order: built-in, host, extensions, imported, project; a later layer replaces an agent
+of the same name. Agents are checked against the catalog's handoff types when added (spec §7.3: schemas checked
+at load).
+
+**Built-ins** (`BuiltIns`, written as Markdown agents): `implementer` (`TaskRequest -> TaskResult`), `reviewer`
+(`ReviewRequest -> Review`, read-only), `qa` (`QaRequest -> QaReport`, no file writes), `planner` (`PlanRequest ->
+Plan`, read-only), `explorer` (`ExploreRequest -> Exploration`, read-only).
+
+## Typed handoffs
+
+`HandoffType`: a name, a schema (what cells' declarations show) and `Read` (JSON into the type's canonical form,
+with issues). `Handoffs.builtIn`: `string`, `json`, `TaskRequest`, `TaskResult`, `ReviewRequest`, `Review`,
+`QaRequest`, `QaReport`, `PlanRequest`, `Plan`, `ExploreRequest`, `Exploration`. An invocation's input is read into
+the agent's input type before anything starts; its output is read into the output type before it is handed back.
+
+## Attenuation (spec §7.1: twice)
+
+| Capability | Bindings | Sandbox when absent |
+|---|---|---|
+| `fs.read` | `fs.read`, `fs.list`, `fs.stat` | |
+| `fs.write` | `fs.write`, `fs.patch`, `fs.edit`, `fs.editRange` | a read-only workspace |
+| `repo` | `repo.*` | |
+| `shell`, `shell.test` | `shell.*` | |
+| `jobs` | `jobs.*` | |
+| `net` | | no network |
+| `history` | `history.*`, `context.*` | |
+| `agents` | `agents.*` | |
+| `llm`, `ledger.read`, `ledger.write` | (model calls; the ledger, T301) | |
+
+Every agent keeps `blobs.*`, `cd`, `cwd` and `recall`. `Capabilities.attenuate caller declared sandbox` keeps only
+what the caller may use (a session that is no agent's may use everything), so nested agents only ever narrow.
+**Types:** the child's kernel declares only the allowed bindings (`Hands.Agents.Allowed`, `SessionKernel.Allowed`):
+a binding it does not declare cannot be called. **Sandbox:** the host gives the child's kernel plan the tightened
+overrides (`KernelPlan.Sandbox`), which the sandbox driver enforces when one confines, and `SandboxGuard` checks on
+every host call otherwise.
+
+## Invoking
+
+From cells (CodeAct, `AgentBindings`):
+
+```ts
+const r = await fx.agents.reviewer({ diff, intent: "fix CI" })   // { agent, summary, output: Review, run }
+const again = await fx.agents.reviewer({ diff: newDiff, intent }, { resume: r.run })
+const all = await fx.agents.list()
+```
+
+- The declarations carry each agent's input and output types and description, so the agent list is in the
+  bridge's declarations (the cached prefix).
+- The result is data with a handle inside (`run`, an `AgentRun`): pass it as `{ resume: run }` to prompt the same
+  session again. An input that holds references is refused: the child cannot use the caller's handles.
+- `options.context`: `fresh` or `shared`, over the agent's own policy.
+- The hands' `Agents` capability answers; a recording journals each invocation's answer (`Agents.Invoke`), and
+  replay answers from the journal without starting a child session. The agents listed and the bindings allowed are
+  in the hands' journaled info.
+
+In the host (`HostAgents`): an invocation reads the input into its type, attenuates, and creates a run of kind
+`agent` (`Invocation` is its input): a root run for a session that is no agent's, a child of the caller's run
+(`StartChild`: budget carved, depth limited) for an agent's session. The run's program has one step, `session`:
+
+1. The child session: started fresh (`agent-<id>`, titled `<name> (agent)`), forked from the caller (`shared`), or
+   the earlier session (resume). Its overrides: an explicit model (`model.role.main`), the budget's turns, tokens
+   and seconds (`codeact.budget.*`).
+2. The first prompt (`Invocation.prompt`): who it is, the instructions, the input, the checks, and how to hand
+   back: `TaskResult` agents finish `done` as usual; typed ones put the output in an evidence item of kind
+   `output`.
+3. The turn's result is read into the output type; one that does not fit is told why and asked again, at most
+   twice (`Invocation.Retries`). What the session's replies cost is charged to the step.
+4. The run completes with `{ summary, output, session }`; the binding answers with it.
+
+A session runs at most four invocations at once. Model roles resolve with the model catalog's roles (T208): until
+then an agent's `{ role }` keeps the session's model.
+
+## Mentions: `@agent` in a prompt (spec §7.3)
+
+- **The model is told.** At each step, prompts that mention an agent the session may invoke (`@name`, at the
+  start or after a space) add a note to the step's suffix (`note:agents`): the agent, its types, and to invoke it
+  before finishing. Other `@words` are text.
+- **It must.** A turn cannot finish `done` (by `finish`, or a plain reply taken as done) until every mentioned
+  agent was invoked and finished well in the turn (`AgentBindings.ensure`): the refusal says which.
+- The mention stays in the prompt as typed: the session's log holds it, so clients and replay see the same.
+- `agent/list` (viewer) gives a session's agents to clients. The TUI asks for them when a session starts; `@` in the
+  prompt suggests them (name, types, description), `Tab` completes the name, mentions are drawn in the accent, and
+  one the session does not have is a warning under the prompt before it is sent.
+
+## Handles inside data (spec §6.6, from T201b)
+
+`Value.Data(json, refs)`: data that holds references, each at its path (`Nested { Path; Value }`, a blob or a
+handle), with `null` in the JSON where it is. On the wire it is `inline` with `refs`:
+
+```json
+{"kind":"inline","value":{"a":null,"look":{"kind":"handle"}},"refs":[{"path":["a"],"value":{"kind":"handle","handle":"h-…","type":"AgentRun","preview":{…}}}]}
+```
+
+The bun-ts kernel encodes references inside data with their paths and decodes them back into place; data that
+only looks like a reference stays data (the conformance suite checks both). `Value.decode` refuses data with
+references for a declared type (references never decode into data); bindings that take them read the `refs`.
+Recall does not keep such values yet.
+
+## Left for later
+
+| What | Task |
+|---|---|
+| Model roles for agents (`model: { role }`) | T208 |
+| An agent as a session's primary agent (`/agent`) | when sessions pick one |
+| Workflow `agent:` nodes; goal evaluators | T304, T214 |
+| Instructions as functions of the input (TypeScript agents) | when an extension needs them |
+| Keeping data with references for `recall` | when a session needs it |

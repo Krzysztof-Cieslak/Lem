@@ -238,7 +238,8 @@ type Value =
   the `blobs.read` binding (T201a), or as files where the store keeps them; values that live as blobs
   in kernels wait for remote environments (T501).
 - **Inline** JSON is strict: kernels refuse (`notEncodable`) functions, cycles, big integers, non-finite
-  numbers and references inside data instead of dropping them as `JSON.stringify` would. Numbers are
+  numbers instead of dropping them as `JSON.stringify` would; references inside data travel beside it with
+  their paths (`refs`, T213), `null` in their place. Numbers are
   exact in the host's JSON; TypeScript kernels hold them as doubles (exact to 2^53).
 - **Declared-type decoding** (spec §18): the host decodes a value only into the type it expects, with
   that type's codec (`Value.decode`, `Kernel.encodeAs`); references never decode into data, and
@@ -350,8 +351,9 @@ a refused launch, a snapshot and a killed kernel).
 ## Left to later tasks
 
 - **T205:** kernel-side wrappers reporting activity. **Later:** packages (interpreters.md).
-- **T213:** handles inside data: an inline value with the paths of the references it holds, so data
-  that only looks like a reference never becomes one. **T501:** values as blobs in kernels.
+- **Done in T213:** handles inside data: an inline value with the paths of the references it holds
+  (`refs`, `Value.Data`), so data that only looks like a reference never becomes one
+  ([agents.md](agents.md#handles-inside-data-spec-66-from-t201b)). **T501:** values as blobs in kernels.
 - **Done in T201b:** bindings hand out and take back handles (interpreters.md); kept handles in the
   journal, back in a new kernel through `recall` while the host's table has them (codeact.md).
 - **Done in T201a:** output overflow (`overflowChars`, `whole`); `fx.recall(callId)` was done in T128.
