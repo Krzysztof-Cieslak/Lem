@@ -84,38 +84,31 @@ module WorkflowCatalog =
         formats
         |> List.tryFind (fun f -> path.EndsWith(f.Extension, StringComparison.OrdinalIgnoreCase))
 
-    /// The catalog of files (host files first, then the project's), each read by its format.
-    let build (formats: WorkflowFormat list) (files: WorkflowFile list) : WorkflowCatalog =
+    /// The catalog of files already read into their IR (host files first, then the project's): a
+    /// format may be an extension's, whose reading is an effect.
+    let ofRead (read: (WorkflowFile * Result<Json, string list>) list) : WorkflowCatalog =
         let issues = ResizeArray<string * string>()
 
         let entries =
-            files
-            |> List.choose (fun file ->
-                match formatOf formats file.Path with
-                | None -> None
-                | Some format ->
-                    match format.Read file.Text |> Result.bind Ir.parse with
-                    | Error problems ->
-                        for p in problems do
-                            issues.Add((file.Path, p))
+            read
+            |> List.choose (fun (file, ir) ->
+                match ir |> Result.bind (fun ir -> Ir.parse ir |> Result.map (fun w -> w, ir)) with
+                | Error problems ->
+                    for p in problems do
+                        issues.Add((file.Path, p))
 
-                        None
-                    | Ok workflow ->
-                        let ir =
-                            match format.Read file.Text with
-                            | Ok ir -> ir
-                            | Error _ -> Json.Null
-
-                        Some
-                            {
-                                Name = workflow.Name
-                                Description = workflow.Description
-                                Inputs = workflow.Inputs
-                                Command = workflow.Command
-                                Origin = file.Origin
-                                Path = file.Path
-                                Workflow = ir
-                            })
+                    None
+                | Ok(workflow, ir) ->
+                    Some
+                        {
+                            Name = workflow.Name
+                            Description = workflow.Description
+                            Inputs = workflow.Inputs
+                            Command = workflow.Command
+                            Origin = file.Origin
+                            Path = file.Path
+                            Workflow = ir
+                        })
 
         // The last of a name wins (the project's over the host's); two in one place is an issue.
         let named =
@@ -134,6 +127,14 @@ module WorkflowCatalog =
             Entries = named |> List.sortBy _.Name
             Issues = List.ofSeq issues
         }
+
+    /// The catalog of files (host files first, then the project's), each read by its format.
+    let build (formats: WorkflowFormat list) (files: WorkflowFile list) : WorkflowCatalog =
+        files
+        |> List.choose (fun file ->
+            formatOf formats file.Path
+            |> Option.map (fun format -> file, format.Read file.Text))
+        |> ofRead
 
     let tryFind (name: string) (catalog: WorkflowCatalog) : CatalogEntry option =
         catalog.Entries |> List.tryFind (fun e -> e.Name = name)

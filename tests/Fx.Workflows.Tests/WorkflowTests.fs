@@ -44,11 +44,34 @@ let private str (fields: string list) : Schema =
         Description = None
     }
 
+/// An extension's node kind, as validation sees it: `shout`, settings `{text}` and output `{loud}`.
+let private extNodes (name: string) : ExtNodeInfo option =
+    match name with
+    | "shout"
+    | "tests.workflows/shout" ->
+        Some
+            {
+                Settings =
+                    Some(
+                        Json.parse
+                            """{"type":"object","properties":{"text":{"type":"string"},"times":{"type":"integer"}},"required":["text"],"additionalProperties":false}"""
+                        |> Result.defaultValue Json.Null
+                    )
+                Output =
+                    Some(
+                        Json.parse
+                            """{"type":"object","properties":{"loud":{"type":"string"},"parts":{"type":"array","items":{"type":"string"}}},"required":["loud"]}"""
+                        |> Result.defaultValue Json.Null
+                    )
+            }
+    | _ -> None
+
 let private catalogs: Catalogs =
     {
         AgentExists = fun name -> List.contains name [ "implementer"; "reviewer"; "explorer" ]
         CopyProviderExists = fun name -> List.contains name [ "worktree"; "acme.copies/lane" ]
         WorkflowNamed = fun _ -> None
+        ExtNode = extNodes
         AgentOutput =
             fun name ->
                 match name with
@@ -243,6 +266,7 @@ let tests =
                         AgentExists = fun _ -> true
                         CopyProviderExists = fun name -> List.contains name [ "worktree"; "acme.copies/lane" ]
                         WorkflowNamed = fun _ -> None
+                        ExtNode = extNodes
                         AgentOutput =
                             fun name ->
                                 match name with
@@ -547,5 +571,60 @@ let tests =
                      | Ok _ -> [])
                     (fun p -> p.Contains "sub.inputs.who: required")
                     "its inputs are checked"
+            }
+
+            test "extension nodes: settings checked against their schema, typed edges into their output" {
+                let plan =
+                    validate
+                        """{"name":"x","inputs":{"who":"string"},"nodes":{
+                          "a":{"node":"shout","settings":{"text":"hi ${{ inputs.who }}","times":2}},
+                          "b":{"run":"echo ${{ a.loud }} ${{ a.parts[0] }}"}}}"""
+                    |> ok
+
+                Expect.equal plan.Dependencies["b"] [ "a" ] "an edge"
+
+                match plan.Workflow.Nodes[0].Kind with
+                | NodeKind.Ext(kind, settings) ->
+                    Expect.equal kind "shout" "the kind"
+                    Expect.equal (Json.tryField "times" settings) (Some(Json.int 2)) "settings"
+                | other -> failtest $"{other}"
+
+                let ps =
+                    problems
+                        """{"name":"x","nodes":{
+                          "a":{"node":"shout","settings":{"times":"two","volume":3}},
+                          "b":{"run":"echo ${{ a.quiet }}"},
+                          "c":{"node":"whisper"}}}"""
+
+                Expect.exists ps (fun p -> p.Contains "nodes.a.settings.text: required") "a required setting"
+                Expect.exists ps (fun p -> p.Contains "nodes.a.settings.times: integer") "a setting's type"
+                Expect.exists ps (fun p -> p.Contains "nodes.a.settings.volume: not a setting") "an unknown setting"
+                Expect.exists ps (fun p -> p.Contains "a.quiet" && p.Contains "no field quiet") "the output's type"
+                Expect.exists ps (fun p -> p.Contains "no extension node kind whisper") "an unknown kind"
+
+                Expect.exists
+                    (problems """{"name":"x","nodes":{"a":{"run":"x","settings":{}}}}""")
+                    (fun p -> p.Contains "only extension nodes (node) take settings")
+                    "settings belong to node"
+            }
+
+            test "JSON Schema (the subset nodes use): read for typed edges, values checked" {
+                let s =
+                    json
+                        """{"type":"object","properties":{"n":{"type":"number"},"tags":{"type":"array","items":{"type":"string","enum":["a","b"]}}},"required":["n"]}"""
+
+                Expect.isOk
+                    (Validate.checkPath (JsonSchemaLite.read s) [ Segment.Field "tags"; Segment.Index 0 ])
+                    "a path"
+
+                Expect.isError (Validate.checkPath (JsonSchemaLite.read s) [ Segment.Field "nope" ]) "no such field"
+                Expect.isEmpty (JsonSchemaLite.check "$" s (json """{"n":1,"tags":["a"]}""")) "a value that fits"
+
+                Expect.equal
+                    (JsonSchemaLite.check "$" s (json """{"n":"x","tags":["c"]}"""))
+                    [ "$.n: number, not string \"x\""; "$.tags[0]: one of \"a\", \"b\"" ]
+                    "problems"
+
+                Expect.isEmpty (JsonSchemaLite.check "$" s (json """{"n":"${{ x.y }}"}""")) "templates are known later"
             }
         ]

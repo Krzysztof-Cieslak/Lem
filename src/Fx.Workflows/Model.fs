@@ -97,6 +97,9 @@ type NodeKind =
     | Loop of Loop
     /// A workflow run as a child run (T304b): its IR and its inputs (templates).
     | Sub of workflow: Json * inputs: Json
+    /// A node kind an extension contributes (`workflow-node`, T304c): its name (`<id>` or
+    /// `<extension>/<id>`) and its settings (templates in their strings).
+    | Ext of kind: string * settings: Json
 
     member this.Name =
         match this with
@@ -106,6 +109,7 @@ type NodeKind =
         | FanOut _ -> "fanOut"
         | Loop _ -> "loop"
         | Sub _ -> "sub"
+        | Ext(kind, _) -> "node " + kind
 
     override this.ToString() = this.Name
 
@@ -203,6 +207,15 @@ type Plan =
     override this.ToString() =
         $"plan of {this.Workflow.Name} ({this.Waves.Length} waves)"
 
+/// What validation knows of an extension's node kind: JSON Schemas of its settings and its output.
+type ExtNodeInfo =
+    {
+        Settings: Json option
+        Output: Json option
+    }
+
+    override _.ToString() = "extension node"
+
 /// What a validation needs to know of the host: the agents and their output types.
 type Catalogs =
     {
@@ -213,6 +226,8 @@ type Catalogs =
         CopyProviderExists: string -> bool
         /// A workflow of the catalog by name (`sub` by name), as its IR.
         WorkflowNamed: string -> Json option
+        /// An extension's node kind by name (`node`).
+        ExtNode: string -> ExtNodeInfo option
     }
 
     override _.ToString() = "catalogs"

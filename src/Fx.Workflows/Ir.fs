@@ -36,7 +36,6 @@ module Ir =
             "wait", "wait gates (T306a)"
             "decide", "judgments (T402)"
             "script", "script nodes (T403)"
-            "node", "extension nodes (T304c)"
             "output", "safe outputs (T405)"
         ]
 
@@ -57,6 +56,8 @@ module Ir =
             "loop"
             "sub"
             "isolation"
+            "node"
+            "settings"
         ]
 
     /// Names a body's nodes cannot take: what a body's scope already holds.
@@ -168,7 +169,7 @@ module Ir =
                 | None -> problems.Add $"{at}: unknown member {k}"
 
             let kinds =
-                [ "run"; "agent"; "goal"; "fanOut"; "loop"; "sub" ]
+                [ "run"; "agent"; "goal"; "fanOut"; "loop"; "sub"; "node" ]
                 @ (laterKinds |> List.map fst)
                 |> List.filter has
                 // An agent node's `output` names its type (T304e), not a safe output.
@@ -343,16 +344,26 @@ module Ir =
                     | _ ->
                         problems.Add $"{at}.sub: {{workflow, inputs}}"
                         None
+                | [ "node" ] ->
+                    match field "node" with
+                    | Some(Json.String kind) when kind.Trim() <> "" ->
+                        Some(NodeKind.Ext(kind, field "settings" |> Option.defaultValue (Json.Object [])))
+                    | _ ->
+                        problems.Add $"{at}.node: the name of an extension's node kind (<id> or <extension>/<id>)"
+                        None
                 | [ later ] ->
                     let task = laterKinds |> List.find (fun (k, _) -> k = later) |> snd
                     problems.Add $"{at}: {task} are not built yet"
                     None
                 | [] ->
-                    problems.Add $"{at}: names no kind (run, agent, goal, fanOut, loop or sub)"
+                    problems.Add $"{at}: names no kind (run, agent, goal, fanOut, loop, sub or node)"
                     None
                 | many ->
                     problems.Add $"""{at}: names several kinds ({String.concat ", " many})"""
                     None
+
+            if has "settings" && not (has "node") then
+                problems.Add $"{at}.settings: only extension nodes (node) take settings"
 
             if has "input" && not (has "agent") then
                 problems.Add $"{at}.input: only agent nodes take an input"

@@ -194,6 +194,7 @@ module Validate =
             | NodeKind.FanOut f -> holes (at + ".fanOut.items") [ Expr.template f.Items ]
             | NodeKind.Loop _ -> ()
             | NodeKind.Sub(_, inputs) -> holes (at + ".sub.inputs") (Expr.templates inputs)
+            | NodeKind.Ext(_, settings) -> holes (at + ".settings") (Expr.templates settings)
             match node.When with
             | Some w -> at + ".when", Expr.condition w |> Result.map List.singleton
             | None -> ()
@@ -232,6 +233,11 @@ module Validate =
             | NodeKind.Run _ -> runValue
             | NodeKind.Goal _ -> goalValue
             | NodeKind.Agent(agent, _, _) -> catalogs.AgentOutput agent |> Option.defaultValue anySchema
+            | NodeKind.Ext(kind, _) ->
+                catalogs.ExtNode kind
+                |> Option.bind _.Output
+                |> Option.map JsonSchemaLite.read
+                |> Option.defaultValue anySchema
             | NodeKind.FanOut f ->
                 schema (
                     SchemaKind.Array
@@ -401,6 +407,17 @@ module Validate =
 
                 let more =
                     match node.Kind with
+                    | NodeKind.Ext(kind, settings) ->
+                        match catalogs.ExtNode kind with
+                        | None -> problems.Add $"{nat}.node: no extension node kind {kind}"
+                        | Some info ->
+                            match info.Settings with
+                            | Some settingsSchema ->
+                                for p in JsonSchemaLite.check $"{nat}.settings" settingsSchema settings do
+                                    problems.Add p
+                            | None -> ()
+
+                        []
                     | NodeKind.Agent(agent, _, context) ->
                         if not (catalogs.AgentExists agent) then
                             problems.Add $"{nat}.agent: no agent {agent}"
@@ -620,6 +637,7 @@ module Validate =
                 AgentOutput = fun _ -> None
                 CopyProviderExists = fun _ -> true
                 WorkflowNamed = fun _ -> None
+                ExtNode = fun _ -> Some { Settings = None; Output = None }
             }
 
         let problems = ResizeArray<string>()
