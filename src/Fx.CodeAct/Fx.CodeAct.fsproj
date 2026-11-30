@@ -27,6 +27,7 @@
     <Compile Include="Receipts.fs" />
     <Compile Include="Retyped.fs" />
     <Compile Include="Jobs.fs" />
+    <Compile Include="Agents.fs" />
     <Compile Include="Kernels.fs" />
     <Compile Include="Recall.fs" />
     <Compile Include="History.fs" />

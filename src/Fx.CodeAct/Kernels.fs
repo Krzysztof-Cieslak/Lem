@@ -75,6 +75,9 @@ type Hands<'K> =
         /// sessions when their jobs end; a recording journals what they answered, as the guard's
         /// decisions, and replay answers from the journal (`Jobs.none`: no jobs).
         Jobs: Jobs<'K>
+        /// The agents the session may invoke and the bindings its own agent may use (T213): an agent's
+        /// session declares only those (`Agents.none`: every binding, no agents).
+        Agents: Agents<'K>
     }
 
     override this.ToString() = $"hands ({this.Workspace})"
@@ -359,6 +362,8 @@ type SessionKernel<'K
     let mutable dir = WorkingDir.Workspace
     // The working directory the last launch dropped (the workspace if none).
     let mutable dropped = WorkingDir.Workspace
+    // The bindings the session's agent may use (T213): the kernel declares no others.
+    let mutable allowed: string list option = None
 
     // The current turn's guard: a kernel outlives the turn that started it.
     let mutable guard: HostCall -> Eff<'K, Result<Approval list, HostCallError>> =
@@ -438,7 +443,10 @@ type SessionKernel<'K
         ]
 
     let bindings (current: CoreSettings) : HostBinding<'K> list =
+        let allow = lock gate (fun () -> allowed)
+
         CoreBindings.all current @ workingDir current @ extra current
+        |> List.filter (fun binding -> Agents.allows allow binding.Decl.Path)
 
     let bridge (current: CoreSettings) : Bridge<'K> =
         Bridge.create finishing
@@ -524,6 +532,12 @@ type SessionKernel<'K
     member _.Surface(core: CoreSettings) : BindingSurface = Bridge.surface (bridge core)
 
     /// The guard the kernel's host calls pass: the running turn's (its hands'), set before each action.
+    /// The bindings the session's agent may use (T213), set at each turn from the hands: kernels started
+    /// afterwards declare only those.
+    member _.Allowed
+        with get () = lock gate (fun () -> allowed)
+        and set (value: string list option) = lock gate (fun () -> allowed <- value)
+
     member _.Guard
         with get () = lock gate (fun () -> guard)
         and set (value: HostCall -> Eff<'K, Result<Approval list, HostCallError>>) =

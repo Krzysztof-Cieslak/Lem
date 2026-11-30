@@ -143,6 +143,17 @@ type CodeAct<'R, 'K
     let jobsOf (session: string) : SessionJobs<'K> =
         jobs.GetOrAdd(session, (fun id -> SessionJobs<'K>(id, writerOf id)))
 
+    let agents = ConcurrentDictionary<string, SessionAgents<'K>>(StringComparer.Ordinal)
+
+    /// A session's agents as the hands of its turn give them (T213).
+    let agentsOf (session: string) : SessionAgents<'K> =
+        agents.GetOrAdd(session, (fun _ -> SessionAgents<'K>()))
+
+    let runs = ConcurrentDictionary<string, HandleTable<string>>(StringComparer.Ordinal)
+
+    let runsOf (session: string) =
+        AgentBindings.runKind (runs.GetOrAdd(session, (fun _ -> HandleTable<string>())))
+
     let asksOf (session: string) : HistoryAsks =
         asks.GetOrAdd(session, (fun _ -> HistoryAsks()))
 
@@ -290,7 +301,10 @@ type CodeAct<'R, 'K
                     id,
                     watchOf writer,
                     journal,
-                    HistoryBindings.groups @ ContextBindings.groups @ JobBindings.groups,
+                    HistoryBindings.groups
+                    @ ContextBindings.groups
+                    @ JobBindings.groups
+                    @ AgentBindings.groups,
                     fun settings ->
                         [
                             Recall.binding (journalOf id) config.Blobs
@@ -313,6 +327,7 @@ type CodeAct<'R, 'K
                                     | Error _ -> None))
                         ]
                         @ JobBindings.all (jobsOf id) writer settings
+                        @ AgentBindings.all id (agentsOf id) (runsOf id)
                 )
         )
 
@@ -1724,6 +1739,8 @@ type CodeAct<'R, 'K
 
                 envs[start.Session] <- hands.Env
                 (jobsOf start.Session).Hands <- hands.Jobs
+                (agentsOf start.Session).Hands <- hands.Agents
+                kernel.Allowed <- hands.Agents.Allowed
                 let! held = kernel.Enter()
                 use _ = held
                 return! turn context hands kernel settings None
@@ -1794,6 +1811,8 @@ type CodeAct<'R, 'K
                         let kernel = kernelOf session
                         envs[session] <- hands.Env
                         (jobsOf session).Hands <- hands.Jobs
+                        (agentsOf session).Hands <- hands.Agents
+                        kernel.Allowed <- hands.Agents.Allowed
                         let! held = kernel.Enter()
                         use _ = held
                         let! result = turn context hands kernel settings (Some resumed)
