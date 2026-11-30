@@ -101,14 +101,15 @@ outside stays as narrow as its declared kinds.
 ## T205a: what goals need from snapshots
 
 - envd already takes, diffs, patches and restores snapshots in a shadow git repository
-  (`src/Fx.Envd/Snapshots.fs`, `snapshot/*`); nothing in the session or run layers uses them yet.
-- A snapshot after each cell that may write (its `SnapshotRef` in the cell's receipt), so a cell's diff is
-  the diff from the previous one; the receipt says which files changed (excluded files skipped, as
-  egress.md says), and the model sees that list, not the patch.
-- `fx.diff(from?, to?)` and a step's diff for runs: a goal iteration's checkpoint is its last snapshot;
-  "empty diff" is two equal snapshots.
-- Retention: snapshots of a session are kept while the session is; old ones pruned by count (decided in
-  the lane's plan).
+  (`src/Fx.Envd/Snapshots.fs`, `snapshot/*`), and CodeAct snapshotted the workspace before each step
+  for crash recovery (`codeact.journal.snapshots`, on by default).
+- T205a adds a snapshot after every action but `read`: each receipt keeps the files its action changed
+  (`Receipt.Changed`) and ends with a line the model reads; excluded files are neither named nor
+  counted; a call's `snapshot` in the step journal is the workspace before it. codeact.md "Changed
+  files".
+- Goals (T214) build on the same `Snapshots` capability: an iteration's checkpoint is a snapshot, and
+  "empty diff" is two equal trees (`SnapshotRef.Tree`).
+- Left to T205b: `fx.diff` for the model, retention (nothing prunes the shadow repository yet), undo.
 
 ## Done when
 

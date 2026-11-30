@@ -395,8 +395,8 @@ environment, a missing runtime).
 | A session's bridge and kernel: the strategy builds the bridge (its `TurnResult` codec and `Ensure`), reads the core settings and whether type errors block (`check`) through variants, numbers cells, passes intents, restarts killed kernels and restores kept values with `recall` (done: [codeact.md](codeact.md)) | T127, T128 |
 | Brokered host-side bindings (`ledger`, `grants`, `llm`, `agents`, `runs`, `context`, `history`, …; `recall` is the CodeAct strategy's, T128) | their tasks (T201, T301, T213, …) |
 | Values as blobs in kernels, host-call arguments as blobs (remote environments) | T501 |
-| Activity wrappers around bindings and per-cell diffs | T205 |
-| Provenance from kernel-side activity (`CoreSettings.Exclusions` from the session's variants and the provenance of `fs.read` calls are T127's, done) | T205 |
+| Activity wrappers around bindings and per-cell diffs | T205b |
+| Provenance from kernel-side activity (`CoreSettings.Exclusions` from the session's variants and the provenance of `fs.read` calls are T127's, done) | T205b |
 | Killing stale kernels when envd starts (a pid file in the owned directory). Installing `Requires` in the environment is the host's ([host.md](host.md)); launching over envd's capability records is `EnvHands.ofHandle` (T127) | T128 |
 | Per-session packages through the egress proxy (`caps.packages`), `process`/`Bun` as globals (a variant), cells on a `Worker` so busy loops can be stopped without a kill | later |
 | A data form of `InterpreterProvider` for declarative interpreters | T602 |

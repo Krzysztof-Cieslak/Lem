@@ -209,7 +209,7 @@ with the issues (`code: "finishRejected"`), so the model can fix the result and 
   the cell they belong to when the kernel can tell, and are not counted in `notified`.
 - Activity (spec §6.5) is what a cell did that the host cannot see in its own calls, reported by
   kernel-side wrappers: `kind` is `read`, `refs`, `edit`, `run`, `test`, `review`, `agent`, `applies`, or
-  another word; `title` is one line for the transcript. Activity of host calls is the host's (T205).
+  another word; `title` is one line for the transcript. Activity of host calls is the host's (T205b).
 
 ## Values (spec §6.6)
 
@@ -350,7 +350,7 @@ a refused launch, a snapshot and a killed kernel).
 
 ## Left to later tasks
 
-- **T205:** kernel-side wrappers reporting activity. **Later:** packages (interpreters.md).
+- **T205b:** kernel-side wrappers reporting activity. **Later:** packages (interpreters.md).
 - **Done in T213:** handles inside data: an inline value with the paths of the references it holds
   (`refs`, `Value.Data`), so data that only looks like a reference never becomes one
   ([agents.md](agents.md#handles-inside-data-spec-66-from-t201b)). **T501:** values as blobs in kernels.

@@ -115,7 +115,7 @@ Each step:
    cost at the catalog's prices).
 9. **Actions**: every tool call in order, each journaled before it runs (`callStarted`, after a workspace
    snapshot for the step's first; "Crash recovery" below) and answered by a receipt (`Returned`) before
-   the next call, also calls that did not run (invalid arguments, an unknown tool, calls after an
+   the next call (with the files it changed: "Changed files" below), also calls that did not run (invalid arguments, an unknown tool, calls after an
    accepted `finish`).
    When the reply's prompt reached the threshold, the summary is prepared beside them (below).
 10. **Ending**: an accepted `finish` ends the turn with its result; otherwise the loop guard, the length
@@ -742,7 +742,23 @@ never regenerated), one entry at a time per session (`JournalWriter`), every ent
 - `call` is `{turn, step, index, id, attempt}`: the reply's tool call (its id is the model's) and which
   attempt at running it. `fingerprint` hashes the tool and its canonical arguments.
 - `snapshot`: with `codeact.journal.snapshots` on and hands that have workspace snapshots
-  (`Hands.Snapshots`, envd's shadow git), each step records the workspace before its first action.
+  (`Hands.Snapshots`, envd's shadow git), the workspace before the call: each step records it before its
+  first action, and each action but `read` after it (T205a), so a call's `snapshot` is the workspace
+  after the call before it. Journals before T205a have the step's snapshot on every call.
+
+### Changed files
+
+After every action but `read` (with snapshots on, as above), the strategy snapshots the workspace again
+and diffs it against the snapshot before the action (`ChangedFiles`, T205a). The receipt keeps what
+changed (`Receipt.Changed`: the first `Changed.MaxFiles` files in path order, `{path, kind}` with kind
+`added`, `modified` or `deleted`, and the total), absent when nothing did, and ends with a line the
+model reads: `Changed files: src/a.fs (modified), b.txt (added), and 3 more.` (at most
+`ChangedFiles.MaxNamed` named). Files content exclusions cover are neither named nor counted
+(egress.md). Equal trees skip the diff. A rerun after a crash shows the rerun's changes. The snapshot
+after an action is the one before the next, so each receipt shows only its own action's changes, also
+changes made by commands and the kernel that the bridge does not see; the snapshot calls are journaled
+with the hands' (replay answers them), so sessions recorded before T205a replay with a divergence at
+the first action (re-record them).
 - Bounded: arguments and results 400 characters, output as above, values as below. Events stay small.
 
 ### Recovering a turn
@@ -752,8 +768,8 @@ never regenerated), one entry at a time per session (`JournalWriter`), every ent
 1. The turn's last reply; its calls without a receipt. The first with a `callStarted` (its latest
    attempt) is in doubt; those after it never started.
 2. **Evidence**: the call (tool, cell, intent, its code or arguments), what it printed, its host calls
-   (ended or running), and the workspace's changes since the step began (a new snapshot diffed against
-   the step's; or why they are not known).
+   (ended or running), and the workspace's changes since the call began (a new snapshot diffed against
+   the call's `snapshot`; or why they are not known).
 3. **The decision** (`Recovery.request`): a request of kind `decision.outcomeUnknown`, id
    `unknown-<call name>` (`-<attempt>` after the first), origin the turn, `ToOpener`, `Lifetime.Turn`.
    Its payload is a decision card (`OutcomeUnknownDecision`: `question`, `scope: "session"` (spec §12.3),
@@ -1122,7 +1138,7 @@ fake clock, auto approvals and their decision), on all eight targets.
 | What | Task |
 |---|---|
 | The decision ledger takes over `decision.outcomeUnknown` (its cards as Session-scope decisions, anchors) | T301 |
-| Partial output of commands in doubt (`shell.run`, `bash`): they run as envd processes (spawned since T142); after a restart, resume their output logs by byte offset, and journal the process | T205 |
+| Partial output of commands in doubt (`shell.run`, `bash`): they run as envd processes (spawned since T142); after a restart, resume their output logs by byte offset, and journal the process | T205b |
 | Background jobs that survive a host restart: reattach to envd's processes and resume their output by byte offset (today a restart loses them, reported `lost`) | later |
 | Kernels with snapshots (`snapshot`/`restore`) restored instead of kept values | interpreters that have them |
 | Values in envd's blob store (remote environments); `recall` of data that holds references (T213's `Value.Data`) | T501 |
@@ -1130,7 +1146,7 @@ fake clock, auto approvals and their decision), on all eight targets.
 | Following symbolic links for workspace checks; commands in `sh -c`/`pwsh -c` strings split too | the sandbox is off by default (T137), so nothing catches them there |
 | Withdrawing grant requests a crash left pending (the call in doubt never ran; recovery knows its keys) | when recovery holds `IGrants` |
 | Exact replay of model streams and variant reads from a journal | done: T131, [replay.md](replay.md) (`Recording.codeact`) |
-| Activity events and per-cell diffs; `Read` activity as provenance | T205 |
+| Activity events; `Read` activity as provenance; `fx.diff` and undo of an action's changes | T205b |
 | A person's compaction (a session command, the TUI's `/compact`) beside the model's `fx.history.compact` | when clients ask (T130's successors) |
 | Compaction as the bundled extension `fx.compaction` (spec §16.4), a summarizer contributed by extensions | with a strategy contribution type (below) |
 | Brokered bindings (`fx.ask` for the model's own questions, `fx.llm`, agents) | T213 and their tasks |

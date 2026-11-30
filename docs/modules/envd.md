@@ -237,9 +237,11 @@ the connection ends; after a reconnect the host starts them again and rescans.
 **Limits.** The first snapshot of a large workspace hashes every file that is not ignored (git's
 speed: seconds for tens of thousands of files); later ones are incremental through the shadow index.
 Large binaries are stored whole in the shadow repository, which is never pruned yet (nothing deletes
-old snapshots; T205 decides retention). Restoring paths that are in neither the snapshot nor the
+old snapshots; T205b decides retention with undo). Restoring paths that are in neither the snapshot nor the
 workspace fails (`GitFailed`). Needs git ≥ 2.26 (`restore --pathspec-from-file`). Two-phase undo of
-agent-attributed changes (spec §5) builds on `Restore` with paths (T205).
+agent-attributed changes (spec §5) builds on `Restore` with paths (T205b). CodeAct snapshots the
+workspace before each step and after each action but `read`, and receipts name the files an action
+changed (T205a, codeact.md "Changed files").
 
 ## envd's composition root
 
@@ -289,7 +291,7 @@ agent-attributed changes (spec §5) builds on `Restore` with paths (T205).
 - **T131** (done, [replay.md](replay.md)): capability calls journaled (process output as `Read`
   results). Recording terminals, and a deterministic `ScriptedTerminal` fake, come when sessions use them.
 - **T202** (done): ripgrep's defaults for search (ignore files, hidden entries, counts); **T204a**:
-  anchored edits on `FsOps.ApplyPatch`; **T205**:
+  anchored edits on `FsOps.ApplyPatch`; **T205b**:
   per-step snapshots, retention and two-phase undo.
 - Signals other than kill and Ctrl+C (typed into a terminal), and starting pipe processes with default
   signal dispositions (pty.md, 8).
