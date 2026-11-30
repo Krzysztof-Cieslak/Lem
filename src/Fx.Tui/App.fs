@@ -146,6 +146,95 @@ type AgentChoice =
 
     override this.ToString() = "@" + this.Name
 
+/// A workflow of the catalog (`workflow/list`): what `/workflow` offers.
+type WorkflowChoice =
+    {
+        Name: string
+        Description: string
+        /// Its inputs: name, type, and whether it must be given.
+        Inputs: (string * string * bool) list
+        /// Offered as a command of its own (`/<name>`).
+        Command: bool
+    }
+
+    override this.ToString() = "workflow " + this.Name
+
+/// A workflow's run the TUI started and follows (until the runs panel, T215): its state as folded from
+/// its log, and the steps already shown.
+type FollowedRun =
+    {
+        Name: string
+        State: Fx.Runs.RunState option
+        Shown: Set<string>
+    }
+
+    override this.ToString() = "followed " + this.Name
+
+[<RequireQualifiedAccess>]
+module FollowedRun =
+    let create (name: string) : FollowedRun =
+        {
+            Name = name
+            State = None
+            Shown = Set.empty
+        }
+
+    /// Folds an item of the run's log: the run as it is now, and a line for people when a step or the
+    /// run ended.
+    let fold (item: Feed<Fx.Runs.RunState, Fx.Runs.Event>) (run: FollowedRun) : FollowedRun * string option =
+        let state =
+            match item, run.State with
+            | Feed.Reset snapshot, _ -> snapshot.State
+            | Feed.Next recorded, Some state -> Fx.Runs.Run.evolve state recorded.Event
+            | Feed.Next recorded, None -> Fx.Runs.Run.evolve Fx.Runs.Run.initial recorded.Event
+
+        let ended =
+            state.Steps
+            |> List.filter (fun s ->
+                match s.Status with
+                | Fx.Runs.StepStatus.Ended _ -> not (run.Shown.Contains(s.Id + "#" + string s.Attempt))
+                | _ -> false)
+
+        let shown =
+            ended
+            |> List.fold (fun (acc: Set<string>) s -> acc.Add(s.Id + "#" + string s.Attempt)) run.Shown
+
+        let stepLine =
+            ended
+            |> List.tryLast
+            |> Option.map (fun s ->
+                match s.Status with
+                | Fx.Runs.StepStatus.Ended(Fx.Runs.StepOutcome.Failed reason) ->
+                    $"workflow {run.Name}: ✗ {s.Label}: {reason}"
+                | Fx.Runs.StepStatus.Ended(Fx.Runs.StepOutcome.Skipped _) ->
+                    $"workflow {run.Name}: - {s.Label} skipped"
+                | _ -> $"workflow {run.Name}: ✓ {s.Label}")
+
+        let wasEnded =
+            match run.State with
+            | Some { Status = Fx.Runs.RunStatus.Ended _ } -> true
+            | _ -> false
+
+        let endLine =
+            match state.Status with
+            | Fx.Runs.RunStatus.Ended how when not wasEnded ->
+                match how with
+                | Fx.Runs.RunEnd.Complete _ -> Some $"workflow {run.Name}: complete"
+                | Fx.Runs.RunEnd.Failed reason -> Some $"workflow {run.Name}: failed: {reason}"
+                | Fx.Runs.RunEnd.Cancelled reason -> Some $"workflow {run.Name}: cancelled: {reason}"
+                | Fx.Runs.RunEnd.Impossible _ -> Some $"workflow {run.Name}: impossible"
+            | Fx.Runs.RunStatus.Stuck signal when run.State |> Option.forall (fun s -> s.Status <> state.Status) ->
+                Some $"workflow {run.Name}: stuck: {signal}"
+            | Fx.Runs.RunStatus.Blocked _ when run.State |> Option.forall (fun s -> s.Status <> state.Status) ->
+                Some $"workflow {run.Name}: blocked: it needs a person"
+            | _ -> None
+
+        { run with
+            State = Some state
+            Shown = shown
+        },
+        Option.orElse stepLine endLine
+
 /// What arrives in the TUI's loop.
 [<RequireQualifiedAccess>]
 type Msg =
@@ -173,6 +262,12 @@ type Msg =
     | Sessions of SessionInfo list
     /// The agents the session may invoke (`agent/list`).
     | Agents of AgentChoice list
+    /// The workflows of the catalog (`workflow/list`).
+    | Workflows of WorkflowChoice list
+    /// A workflow started from the TUI: its run and name (its events follow as `Run`).
+    | WorkflowStarted of run: string * name: string
+    /// An item of a followed run's log (`run/event`).
+    | Run of run: string * Feed<Fx.Runs.RunState, Fx.Runs.Event>
     /// How the session's commands are decided now (`session/approvals`), after a switch if `switched`.
     | Approvals of ApprovalsInfo * switched: bool
 
@@ -196,6 +291,9 @@ type Msg =
         | Disconnected reason -> "disconnected: " + reason
         | Sessions sessions -> $"sessions ({sessions.Length})"
         | Agents agents -> $"agents ({agents.Length})"
+        | Workflows workflows -> $"workflows ({workflows.Length})"
+        | WorkflowStarted(run, name) -> $"workflow {name} started ({run})"
+        | Run(run, _) -> "run " + run
         | Approvals(info, _) -> string info
 
 /// What the TUI asks of the host, as data: the shell sends it over the client protocol.
@@ -217,6 +315,10 @@ type Cmd =
     | StartGoal of key: string * objective: string * verify: string
     /// Ask for the agents the session may invoke (they arrive as `Msg.Agents`).
     | ListAgents of session: string
+    /// Ask for the workflows of the catalog (they arrive as `Msg.Workflows`).
+    | ListWorkflows
+    /// Start a workflow of the catalog with its inputs (`workflow/start`), then follow its run.
+    | StartWorkflow of key: string * name: string * inputs: Json
     /// Ask how the session's commands are decided (it arrives as `Msg.Approvals`).
     | Approvals of session: string
     /// A person switches the session to `ask`, `auto` or `yolo` (`session/setApprovals`).
@@ -233,6 +335,8 @@ type Cmd =
         | OpenSession id -> "open " + id
         | ListSessions -> "list sessions"
         | ListAgents session -> "list agents of " + session
+        | ListWorkflows -> "list workflows"
+        | StartWorkflow(key, name, _) -> $"start workflow {name} ({key})"
         | Approvals session -> "approvals of " + session
         | SetApprovals(session, mode) -> $"approvals {mode} for {session}"
         | Interrupt(_, key) -> $"interrupt ({key})"
@@ -349,6 +453,10 @@ type Model =
         GrantsSeq: int64
         /// The agents the session may invoke, for `@` mentions in prompts (T213).
         Agents: AgentChoice list
+        /// The workflows of the catalog: `/workflow` and their own commands.
+        Workflows: WorkflowChoice list
+        /// The runs of workflows started here, followed until they end.
+        Runs: Map<string, FollowedRun>
         Streaming: Writing option
         Editor: Editor
         /// While going through earlier prompts: which one (from the newest) and the text being typed.
@@ -414,6 +522,8 @@ module App =
             Grants = []
             GrantsSeq = 0L
             Agents = []
+            Workflows = []
+            Runs = Map.empty
             Streaming = None
             Editor = Editor.empty
             History = None
@@ -733,6 +843,82 @@ module App =
         setApprovals (if mode = "auto" || mode = "yolo" then "ask" else "auto") model
 
     /// Runs a command with what was typed after its name.
+    /// The TUI's commands and the workflows' own (`command: true`).
+    let private commandsOf (model: Model) : TuiCommand list =
+        Commands.all
+        @ Commands.forWorkflows (
+            model.Workflows
+            |> List.filter _.Command
+            |> List.map (fun w -> w.Name, w.Description)
+        )
+
+    /// Starts a workflow of the catalog with inputs written `key=value` (a value is JSON, else text);
+    /// says which inputs it needs when one is missing.
+    let private startWorkflow (name: string) (written: string) (model: Model) : Model * Cmd list =
+        match model.Workflows |> List.tryFind (fun w -> w.Name = name) with
+        | None ->
+            let known = model.Workflows |> List.map _.Name |> String.concat ", "
+            error $"no workflow {name} (known: {known})" model, [ Cmd.ListWorkflows ]
+        | Some workflow ->
+            let pairs =
+                written.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                |> Array.toList
+                |> List.map (fun pair ->
+                    match pair.IndexOf '=' with
+                    | i when i > 0 ->
+                        let value = pair.Substring(i + 1)
+
+                        Ok(
+                            pair.Substring(0, i),
+                            match Json.parse value with
+                            | Ok json -> json
+                            | Error _ -> Json.String value
+                        )
+                    | _ -> Error pair)
+
+            let bad =
+                pairs
+                |> List.choose (fun p ->
+                    match p with
+                    | Error b -> Some b
+                    | Ok _ -> None)
+
+            let given =
+                pairs
+                |> List.choose (fun p ->
+                    match p with
+                    | Ok kv -> Some kv
+                    | Error _ -> None)
+
+            let missing =
+                workflow.Inputs
+                |> List.filter (fun (input, _, required) ->
+                    required && not (given |> List.exists (fun (k, _) -> k = input)))
+
+            let usage =
+                workflow.Inputs
+                |> List.map (fun (input, kind, required) ->
+                    if required then
+                        $"{input}=<{kind}>"
+                    else
+                        $"[{input}=<{kind}>]")
+                |> String.concat " "
+
+            if not bad.IsEmpty then
+                error $"""inputs are key=value: {String.concat " " bad}; /workflow {name} {usage}""" model, []
+            elif not missing.IsEmpty then
+                let names =
+                    missing
+                    |> List.map (fun (input, kind, _) -> $"{input} ({kind})")
+                    |> String.concat ", "
+
+                error $"workflow {name} needs {names}: /workflow {name} {usage}" model, []
+            else
+                let key = $"{model.Setup.Keys}/workflow/{model.Count + 1}"
+
+                notice $"workflow {name}: starting" { model with Count = model.Count + 1 },
+                [ Cmd.StartWorkflow(key, name, Json.Object given) ]
+
     let private run (command: TuiCommand) (argument: string) (model: Model) : Model * Cmd list =
         let model = { model with Palette = None }
 
@@ -803,6 +989,31 @@ module App =
                 notice $"goal: {objective.Trim()} (checked by `{verify.Trim()}`)" { model with Count = model.Count + 1 },
                 [ Cmd.StartGoal(key, objective.Trim(), verify.Trim()) ]
             | _ -> error "type the objective and its check: /goal <objective> -- <check command>" model, []
+        | CommandAction.Workflow when argument.Trim() = "" ->
+            if model.Workflows.IsEmpty then
+                notice
+                    "no workflows yet: put them in .fx/workflows (a trusted project) or the host's workflows directory"
+                    model,
+                [ Cmd.ListWorkflows ]
+            else
+                { model with
+                    Palette =
+                        Some(
+                            Palette.create
+                                "Workflows"
+                                (model.Workflows |> List.map (fun w -> PaletteItem.Value(command, w.Name)))
+                        )
+                },
+                [ Cmd.ListWorkflows ]
+        | CommandAction.Workflow ->
+            let trimmed = argument.Trim()
+            let space = trimmed.IndexOf ' '
+
+            if space < 0 then
+                startWorkflow trimmed "" model
+            else
+                startWorkflow (trimmed.Substring(0, space)) (trimmed.Substring(space + 1)) model
+        | CommandAction.RunWorkflow name -> startWorkflow name argument model
         | CommandAction.Exit -> { model with Quitting = true }, [ Cmd.Quit ]
 
     /// The `@word` being typed at the end of the prompt, if any (an agent's name is being written).
@@ -885,13 +1096,13 @@ module App =
         let text = model.Editor.Text
 
         if text.StartsWith('/') && not (text.Contains '\n') && not (text.Contains ' ') then
-            Commands.search (text.Substring 1) Commands.all
+            Commands.search (text.Substring 1) (commandsOf model)
         else
             []
 
     /// A `/` prompt sent: its command (or the best one for what was typed), never the agent.
     let private slash (model: Model) : (Model * Cmd list) option =
-        match Commands.parse Commands.all model.Editor.Text with
+        match Commands.parse (commandsOf model) model.Editor.Text with
         | None -> None
         | Some(Ok(command, argument)) -> Some(run command argument { model with Editor = Editor.empty })
         | Some(Error name) ->
@@ -953,7 +1164,7 @@ module App =
     /// The command palette over everything.
     let openPalette (model: Model) : Model =
         { model with
-            Palette = Some(Palette.create "Commands" (Commands.all |> List.map PaletteItem.Command))
+            Palette = Some(Palette.create "Commands" (commandsOf model |> List.map PaletteItem.Command))
         }
 
     // ---- keys -----------------------------------------------------------------------------------
@@ -1380,8 +1591,30 @@ module App =
                 Session = Some info
                 Phase = Phase.Ready
             },
-            [ Cmd.ListAgents info.Id ]
+            [ Cmd.ListAgents info.Id; Cmd.ListWorkflows ]
         | Msg.Agents agents -> { model with Agents = agents }, []
+        | Msg.Workflows workflows -> { model with Workflows = workflows }, []
+        | Msg.WorkflowStarted(run, name) ->
+            notice
+                $"workflow {name}: started"
+                { model with
+                    Runs = model.Runs.Add(run, FollowedRun.create name)
+                },
+            []
+        | Msg.Run(run, item) ->
+            match model.Runs.TryFind run with
+            | None -> model, []
+            | Some followed ->
+                let next, line = FollowedRun.fold item followed
+
+                let model =
+                    { model with
+                        Runs = model.Runs.Add(run, next)
+                    }
+
+                match line with
+                | Some text -> notice text model, []
+                | None -> model, []
         | Msg.StartFailed reason ->
             { model with
                 Phase = Phase.Stopped reason

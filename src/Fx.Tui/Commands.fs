@@ -23,6 +23,10 @@ type CommandAction =
     | Context
     /// Start a goal (spec §8.2): an objective and the command that verifies it.
     | Goal
+    /// Run a workflow of the catalog: pick one, or name it with its inputs (`name key=value…`).
+    | Workflow
+    /// Run this workflow of the catalog, with its inputs (`key=value…`).
+    | RunWorkflow of name: string
     | Exit
 
     override this.ToString() =
@@ -36,6 +40,8 @@ type CommandAction =
         | Yolo -> "yolo"
         | Context -> "context"
         | Goal -> "goal"
+        | Workflow -> "workflow"
+        | RunWorkflow name -> "workflow " + name
         | Exit -> "exit"
 
 /// A command of the palette (`Ctrl+P`) and of the prompt (`/name`): values, so later screens add
@@ -79,6 +85,13 @@ module Commands =
                 Keys = None
                 Argument = Some "objective -- check command"
                 Action = CommandAction.Goal
+            }
+            {
+                Name = "workflow"
+                Title = "Run a workflow"
+                Keys = None
+                Argument = Some "name key=value…"
+                Action = CommandAction.Workflow
             }
             {
                 Name = "sessions"
@@ -130,6 +143,24 @@ module Commands =
                 Action = CommandAction.Exit
             }
         ]
+
+    /// The commands of workflows that ask for one (`command: true`): `/<name>`, unless a command of the
+    /// TUI has the name.
+    let forWorkflows (workflows: (string * string) list) : TuiCommand list =
+        workflows
+        |> List.filter (fun (name, _) -> not (all |> List.exists (fun c -> c.Name = name)))
+        |> List.map (fun (name, description) ->
+            {
+                Name = name
+                Title =
+                    (if description = "" then
+                         "Run the workflow " + name
+                     else
+                         description)
+                Keys = None
+                Argument = Some "key=value…"
+                Action = CommandAction.RunWorkflow name
+            })
 
     /// How well `query` matches `text`: its characters in order (case ignored), better when they
     /// are together and early; `None` when they are not all there.

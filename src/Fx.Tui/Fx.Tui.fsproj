@@ -36,6 +36,7 @@
     <ProjectReference Include="..\Fx.Models\Fx.Models.fsproj" />
     <ProjectReference Include="..\Fx.Prompt\Fx.Prompt.fsproj" />
     <ProjectReference Include="..\Fx.Sessions\Fx.Sessions.fsproj" />
+    <ProjectReference Include="..\Fx.Runs\Fx.Runs.fsproj" />
     <ProjectReference Include="..\Fx.Grants\Fx.Grants.fsproj" />
     <ProjectReference Include="..\Fx.Variants\Fx.Variants.fsproj" />
   </ItemGroup>

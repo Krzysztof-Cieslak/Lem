@@ -234,7 +234,7 @@ let tests =
                             }
 
                         let _, cmds = App.update (Msg.Started info) (App.init setup 80 24 start)
-                        Expect.equal cmds [ Cmd.ListAgents "s9" ] "agent/list"
+                        Expect.equal cmds [ Cmd.ListAgents "s9"; Cmd.ListWorkflows ] "agent/list"
                     }
 
                     test "Enter steers what was typed; Tab queues it" {
@@ -1109,6 +1109,108 @@ let tests =
                         Expect.isTrue (Editor.isEmpty model.Editor) "the prompt is cleared"
                     }
 
+                    test "/workflow lists the catalog, starts one by name with its inputs, and says what is missing" {
+                        let _, model = ready ()
+
+                        let greet: WorkflowChoice =
+                            {
+                                Name = "greet"
+                                Description = "Says hello"
+                                Inputs = [ "who", "string", true; "times", "integer", false ]
+                                Command = true
+                            }
+
+                        let model, _ = App.update (Msg.Workflows [ greet ]) model
+                        let picked, _ = play model (typing "/workflow" @ [ key KeyCode.Enter ])
+                        Expect.isSome picked.Palette "a picker of workflows"
+
+                        let model, cmds =
+                            play model (typing "/workflow greet who=world times=2" @ [ key KeyCode.Enter ])
+
+                        Expect.equal
+                            cmds
+                            [
+                                Cmd.StartWorkflow(
+                                    "tui/run1/workflow/1",
+                                    "greet",
+                                    Fx.Contracts.Json.Object
+                                        [ "who", Fx.Contracts.Json.String "world"; "times", Fx.Contracts.Json.int 2 ]
+                                )
+                            ]
+                            "started by name, inputs as JSON or text"
+
+                        let _, cmds = play model (typing "/workflow greet" @ [ key KeyCode.Enter ])
+                        Expect.equal cmds [] "nothing started without its required input"
+
+                        // Its own command (`command: true`).
+                        let _, cmds = play model (typing "/greet who=you" @ [ key KeyCode.Enter ])
+
+                        Expect.equal
+                            cmds
+                            [
+                                Cmd.StartWorkflow(
+                                    "tui/run1/workflow/2",
+                                    "greet",
+                                    Fx.Contracts.Json.Object [ "who", Fx.Contracts.Json.String "you" ]
+                                )
+                            ]
+                            "/greet"
+                    }
+
+                    test "a started workflow's steps and end show as it runs" {
+                        let _, model = ready ()
+                        let model, _ = App.update (Msg.WorkflowStarted("run-1", "greet")) model
+
+                        let spec: Fx.Runs.RunSpec =
+                            {
+                                Id = "run-1"
+                                Kind = "workflow"
+                                Title = "greet"
+                                Input = Fx.Contracts.Json.Null
+                                Budget =
+                                    {
+                                        Usd = None
+                                        Tokens = None
+                                        Steps = None
+                                        WallSeconds = None
+                                    }
+                                Parent = None
+                                Depth = 0
+                                MaxDepth = 4
+                            }
+
+                        let at = Fx.Machines.Attribution.system "tests"
+
+                        let events =
+                            [
+                                Fx.Runs.Event.Created(spec, at, 1L)
+                                Fx.Runs.Event.StepStarted(
+                                    {
+                                        Id = "say"
+                                        Parent = None
+                                        Kind = "run"
+                                        Label = "say"
+                                        Input = ""
+                                        Reserve = Fx.Runs.Spend.zero
+                                    },
+                                    1,
+                                    2L
+                                )
+                                Fx.Runs.Event.StepEnded("say", Fx.Runs.StepOutcome.Done Fx.Contracts.Json.Null, 3L)
+                            ]
+
+                        let folded =
+                            events
+                            |> List.scan Fx.Runs.Run.evolve Fx.Runs.Run.initial
+                            |> List.tail
+                            |> List.mapi (fun i state -> Fx.Store.Feed.Reset { Seq = int64 (i + 1); State = state })
+                            |> List.fold (fun (m: Model) item -> fst (App.update (Msg.Run("run-1", item)) m)) model
+
+                        match folded.Notice with
+                        | Some n -> Expect.stringContains (string n) "workflow greet: ✓ say" "the step"
+                        | None -> failtest "no notice"
+                    }
+
                     test "/goal starts a goal with its check; without one it says how" {
                         let _, model = ready ()
 
@@ -1337,8 +1439,8 @@ let tests =
 
                         Expect.equal
                             cmds
-                            [ Cmd.ListAgents s.Id; Cmd.Approvals s.Id ]
-                            "the session's agents, and the mode with the environment"
+                            [ Cmd.ListAgents s.Id; Cmd.ListWorkflows; Cmd.Approvals s.Id ]
+                            "the session's agents and the workflows, and the mode with the environment"
 
                         let granted: Grant =
                             {

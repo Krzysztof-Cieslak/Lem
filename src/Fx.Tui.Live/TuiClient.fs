@@ -117,6 +117,8 @@ module TuiClient =
                             inbox.Post(Msg.Streaming(notice.Turn, notice.Fresh, notice.Text, notice.Tool))
                     ))
                 Handler.notification GrantsProtocol.event (fun _ notice -> Eff.ret (inbox.Post(Msg.Grant notice)))
+                Handler.notification ClientProtocol.runEventNotice (fun _ notice ->
+                    Eff.ret (inbox.Post(Msg.Run(notice.Run, notice.Item))))
             ]
 
     let private env (environment: EnvSummary) : EnvInfo =
@@ -312,6 +314,51 @@ module TuiClient =
 
                 let! result = Rpc.call peer ClientProtocol.goalStart { Key = key; Goal = goal }
                 sent inbox "goal" result
+            | Cmd.ListWorkflows ->
+                match! Rpc.call peer ClientProtocol.workflowList () with
+                | Ok catalog ->
+                    inbox.Post(
+                        Msg.Workflows(
+                            catalog.Workflows
+                            |> List.map (fun w ->
+                                {
+                                    Name = w.Name
+                                    Description = w.Description |> Option.defaultValue ""
+                                    Inputs = w.Inputs |> List.map (fun i -> i.Name, i.Type, i.Default.IsNone)
+                                    Command = w.Command
+                                })
+                        )
+                    )
+                | Error e -> inbox.Post(Msg.Sent("workflow/list", Error(string e)))
+            | Cmd.StartWorkflow(key, name, inputs) ->
+                match!
+                    Rpc.call
+                        peer
+                        ClientProtocol.workflowStart
+                        {
+                            Key = key
+                            Workflow = Json.String name
+                            Inputs = inputs
+                        }
+                with
+                | Error e -> inbox.Post(Msg.Sent("workflow " + name, Error(string e)))
+                | Ok entry ->
+                    inbox.Post(Msg.WorkflowStarted(entry.Run, name))
+
+                    // Its events arrive as `run/event` notifications for as long as the subscription
+                    // lasts: it runs beside the commands that follow, until the TUI's scope ends.
+                    let follow =
+                        Rpc.call peer ClientProtocol.runSubscribe { Run = entry.Run; After = 0L }
+                        |> Eff.ignore
+
+                    do!
+                        fun env ->
+                            let running = follow env
+
+                            running.ContinueWith(fun (t: Threading.Tasks.Task) -> t.Exception |> ignore)
+                            |> ignore
+
+                            Threading.Tasks.Task.FromResult()
             | Cmd.ListAgents session ->
                 match! Rpc.call peer ClientProtocol.agentList { Session = session } with
                 | Ok agents ->

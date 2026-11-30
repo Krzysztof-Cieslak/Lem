@@ -8,11 +8,11 @@
   ┃  /new        Start a new session
   ┃  /context    How full the context is, and the pins
   ┃  /goal       Work toward an objective until its check passes
+  ┃  /workflow   Run a workflow
   ┃  /sessions   Switch to another session
   ┃  /model      Use another model from the next turn on
   ┃  /detail     Show more or less of each turn
   ┃  /theme      Change the colours
-  ┃  /approvals  Ask for commands, or auto-approve workspace ones
   ┃ ›
   ┃ anthropic/claude-sonnet-5-5 · env: default (local) · sandbox: off
 
