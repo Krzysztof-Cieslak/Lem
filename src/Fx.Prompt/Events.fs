@@ -93,6 +93,42 @@ type StartedJob =
 
     override this.ToString() = $"job {this.Id} ({this.Name})"
 
+/// How an action changed a file of the workspace (T205a).
+[<RequireQualifiedAccess>]
+type ChangedKind =
+    | Added
+    | Modified
+    | Deleted
+
+    override this.ToString() =
+        match this with
+        | Added -> "added"
+        | Modified -> "modified"
+        | Deleted -> "deleted"
+
+/// A file an action changed: its path relative to the workspace, with `/`.
+type ChangedFile =
+    {
+        Path: string
+        Kind: ChangedKind
+    }
+
+    override this.ToString() = $"{this.Kind} {this.Path}"
+
+/// The files an action changed (T205a), from the workspace's snapshots before and after it: the first
+/// `Changed.MaxFiles` in path order, and how many there were. Files content exclusions cover are left
+/// out of both.
+type Changed =
+    {
+        Files: ChangedFile list
+        Total: int
+    }
+
+    /// The most changed files a receipt keeps.
+    static member MaxFiles = 64
+
+    override this.ToString() = $"changed {this.Total} files"
+
 /// A stable receipt: the result of a tool call or cell, as the model will see it from now on (NOOA).
 /// It is recorded once, bounded, with large values by reference, so later events never change it.
 type Receipt =
@@ -118,6 +154,9 @@ type Receipt =
         /// out a later notice of their end (`Render.deliveredText`). Empty in receipts recorded before
         /// they were kept.
         JobsEnded: string list
+        /// The workspace's files the action changed, from snapshots around it (T205a; absent when it
+        /// changed none, when snapshots are off, or in receipts recorded before they were kept).
+        Changed: Changed option
     }
 
     /// The most approvals a receipt keeps (a cell may run many commands; the step journal has each).
@@ -375,6 +414,31 @@ module ContextCodecs =
         |> Codec.describe "A background job an action started: its id, name and command."
         |> Codec.named "StartedJob"
 
+    let changedKind: Codec<ChangedKind> =
+        Codec.enum
+            [
+                ChangedKind.Added, "added"
+                ChangedKind.Modified, "modified"
+                ChangedKind.Deleted, "deleted"
+            ]
+
+    let changedCodec: Codec<Changed> =
+        let file: Codec<ChangedFile> =
+            Codec.record {
+                let! path = Codec.field "path" (fun (f: ChangedFile) -> f.Path) Codec.string
+                and! kind = Codec.field "kind" (fun f -> f.Kind) changedKind
+                return { Path = path; Kind = kind }
+            }
+            |> Codec.named "ChangedFile"
+
+        Codec.record {
+            let! files = Codec.field "files" (fun (c: Changed) -> c.Files) (Codec.list file)
+            and! total = Codec.field "total" (fun c -> c.Total) (Codec.int |> Codec.atLeast 0)
+            return { Files = files; Total = total }
+        }
+        |> Codec.describe "The workspace's files an action changed: the first ones in path order, and how many."
+        |> Codec.named "Changed"
+
     let receipt: Codec<Receipt> =
         Codec.record {
             let! turn = Codec.field "turn" (fun (r: Receipt) -> r.Turn) count
@@ -407,6 +471,10 @@ module ContextCodecs =
                     (Codec.list Codec.string
                      |> Codec.describe "The background jobs whose end the action's host calls showed, by id.")
 
+            // Added with per-cell changes (T205a): absent when none, so earlier receipts re-encode the same.
+            and! changed =
+                Codec.optionalField "changed" (fun (r: Receipt) -> r.Changed) changedCodec
+
             return
                 {
                     Turn = turn
@@ -419,6 +487,7 @@ module ContextCodecs =
                     Approvals = approved |> Option.defaultValue []
                     Jobs = jobs |> Option.defaultValue []
                     JobsEnded = jobsEnded |> Option.defaultValue []
+                    Changed = changed
                 }
         }
         |> Codec.named "Receipt"

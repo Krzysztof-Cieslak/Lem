@@ -96,6 +96,18 @@ export interface BudgetState {
 
 export type CacheTtl = "short" | "long";
 
+/** The workspace's files an action changed: the first ones in path order, and how many. */
+export interface Changed {
+  files: ChangedFile[];
+  /** Integer, at least 0. */
+  total: number;
+}
+
+export interface ChangedFile {
+  path: string;
+  kind: "added" | "modified" | "deleted";
+}
+
 /** A child run a step started, with the budget carved for it. */
 export interface ChildRun {
   spec: ChildSpec;
@@ -180,6 +192,7 @@ export type ContextEvent =
       jobs?: StartedJob[];
       /** The background jobs whose end the action's host calls showed, by id. */
       jobsEnded?: string[];
+      changed?: Changed;
     }
   | {
       kind: "pinned";

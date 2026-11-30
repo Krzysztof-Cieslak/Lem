@@ -362,6 +362,7 @@ let tests =
                                     Approvals = []
                                     Jobs = []
                                     JobsEnded = []
+                                    Changed = None
                                 }
 
                         let restart =
@@ -410,6 +411,7 @@ let tests =
                                             }
                                         ]
                                     JobsEnded = []
+                                    Changed = None
                                 }
 
                         Expect.equal

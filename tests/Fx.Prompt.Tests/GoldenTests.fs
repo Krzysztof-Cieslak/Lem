@@ -52,6 +52,7 @@ let coding: Sim =
                 Approvals = []
                 Jobs = []
                 JobsEnded = []
+                Changed = None
             }
     )
     |> steer "Keep the old API too."
@@ -168,6 +169,7 @@ let private everyKind: Sim =
                 Approvals = []
                 Jobs = []
                 JobsEnded = []
+                Changed = None
             }
     )
 
@@ -240,6 +242,7 @@ let tests =
                         Approvals = []
                         Jobs = []
                         JobsEnded = []
+                        Changed = None
                     }
 
                 let encoded = Json.serializeCanonical (ContextCodecs.receipt.Encode receipt)
@@ -287,6 +290,7 @@ let tests =
                 let saw =
                     { receipt with
                         JobsEnded = [ "j1"; "j3" ]
+                        Changed = None
                     }
 
                 let json = ContextCodecs.receipt.Encode saw

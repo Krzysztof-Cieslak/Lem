@@ -157,6 +157,7 @@ let private returns (cfg: RenderConfig) (id: string) (pieces: Piece list) (log: 
                 Approvals = []
                 Jobs = []
                 JobsEnded = []
+                Changed = None
             })
         log
 
