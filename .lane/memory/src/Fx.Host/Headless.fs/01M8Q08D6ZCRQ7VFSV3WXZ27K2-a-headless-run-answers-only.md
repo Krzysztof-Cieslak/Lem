@@ -3,6 +3,10 @@ id: 01M8Q08D6ZCRQ7VFSV3WXZ27K2
 anchor: '@file'
 created: 2026-11-30T19:52:37Z
 norm: '1'
+sig: aea2e01ee52e4c76
+body_hash: f3e1945177681c00
+raw_hash: 74f8b0fac35a62ce
+lines: 1-656
 supersedes: 01M8PV3TC4GCFF7554Z6BSEE0M
 ---
 
