@@ -434,7 +434,8 @@
           "Fx.Runs.Host": "[0.0.0, )",
           "Fx.Store.Live": "[0.0.0, )",
           "Fx.Transport.Http": "[0.0.0, )",
-          "Fx.Tui": "[0.0.0, )"
+          "Fx.Tui": "[0.0.0, )",
+          "Fx.Workflows": "[0.0.0, )"
         }
       },
       "fx.identity": {
@@ -668,6 +669,15 @@
           "FSharp.Core": "[11.0.101, )",
           "Fx.Contracts": "[0.0.0, )",
           "Fx.Effects": "[0.0.0, )"
+        }
+      },
+      "fx.workflows": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Fx.Contracts": "[0.0.0, )",
+          "Fx.Goals": "[0.0.0, )",
+          "Fx.Runs": "[0.0.0, )"
         }
       }
     }
