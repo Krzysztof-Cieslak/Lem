@@ -286,23 +286,23 @@ let private workflow (args: Cli.WorkflowArgs) : int =
     // A file (by its path), or a workflow of the catalog (by its name).
     let path = IO.Path.GetFullPath(args.File, facts.CurrentDirectory)
 
+    // A file is read by its format once the host runs (an extension's format needs its extension).
     let target =
         if args.List then
-            Ok Json.Null
+            Ok None
         elif IO.File.Exists path then
             try
-                Json.parse (IO.File.ReadAllText path)
-                |> Result.mapError (fun e -> $"{args.File} is not JSON: {e}")
+                Ok(Some(path, IO.File.ReadAllText path))
             with e ->
                 Error $"cannot read {args.File}: {e.Message}"
-        elif args.File.EndsWith(".json", StringComparison.OrdinalIgnoreCase) then
+        elif args.File.Contains '.' || args.File.Contains '/' then
             Error $"no file {args.File}"
         else
-            Ok(Json.String args.File)
+            Ok None
 
     match target with
     | Error e -> fail [ e ]
-    | Ok json ->
+    | Ok file ->
         match hostOptions facts args.Selections with
         | Error e -> fail [ e ]
         | Ok options ->
@@ -318,73 +318,97 @@ let private workflow (args: Cli.WorkflowArgs) : int =
                         (Fx.Effects.Eff.run
                             (Host.within host CancellationToken.None)
                             (HostWorkflows.load
+                                (HostWorkflows.tools host.Agents.Catalog host.Extensions)
                                 host.Options.Paths.Data
                                 host.Options.Workspace
                                 host.Config.ProjectTrusted))
                             .GetAwaiter()
                             .GetResult()
 
-                    if args.List then
-                        for entry: Fx.Workflows.CatalogEntry in workflows.Entries do
-                            let inputs =
-                                entry.Inputs
-                                |> List.map (fun (i: Fx.Workflows.InputSpec) ->
-                                    if i.Default.IsSome then $"[{i.Name}]" else i.Name)
-                                |> String.concat " "
+                    let read: Result<Json, string list> =
+                        match file with
+                        | Some(path, text) ->
+                            (Fx.Effects.Eff.run
+                                (Host.within host CancellationToken.None)
+                                (HostWorkflows.readFile
+                                    (HostWorkflows.tools host.Agents.Catalog host.Extensions)
+                                    path
+                                    text))
+                                .GetAwaiter()
+                                .GetResult()
+                        | None -> Ok(Json.String args.File)
 
-                            let description =
-                                entry.Description |> Option.map (fun d -> "  " + d) |> Option.defaultValue ""
+                    match read with
+                    | Error problems -> fail problems
+                    | Ok json ->
 
-                            stdout.WriteLine $"{entry.Name} {inputs}{description}"
+                        if args.List then
+                            for entry: Fx.Workflows.CatalogEntry in workflows.Entries do
+                                let inputs =
+                                    entry.Inputs
+                                    |> List.map (fun (i: Fx.Workflows.InputSpec) ->
+                                        if i.Default.IsSome then $"[{i.Name}]" else i.Name)
+                                    |> String.concat " "
 
-                        for path, message in workflows.Issues do
-                            show $"warning: {path}: {message}"
+                                let description =
+                                    entry.Description |> Option.map (fun d -> "  " + d) |> Option.defaultValue ""
 
-                        0
-                    elif args.Validate then
-                        match HostWorkflows.check host.Agents.Catalog workflows json inputs with
-                        | Ok(plan, _, _) ->
-                            stdout.WriteLine(
-                                $"{plan.Workflow.Name}: {plan.Workflow.Nodes.Length} nodes in {plan.Waves.Length} waves"
-                            )
+                                stdout.WriteLine $"{entry.Name} {inputs}{description}"
+
+                            for path, message in workflows.Issues do
+                                show $"warning: {path}: {message}"
 
                             0
-                        | Error problems -> fail problems
-                    else
-                        for warning in host.Warnings do
-                            show $"warning: {warning}"
-
-                        let io: RunIo =
-                            {
-                                Show = show
-                                Answer = answer
-                                Decide = decide
-                                Interrupt = interrupt.Token
-                            }
-
-                        match
-                            (Headless.workflow host json inputs io CancellationToken.None).GetAwaiter().GetResult()
-                        with
-                        | Error e -> fail [ e ]
-                        | Ok outcome ->
-                            if args.Json then
+                        elif args.Validate then
+                            match
+                                HostWorkflows.check
+                                    (HostWorkflows.tools host.Agents.Catalog host.Extensions)
+                                    workflows
+                                    json
+                                    inputs
+                            with
+                            | Ok(plan, _, _) ->
                                 stdout.WriteLine(
-                                    Json.serialize (
-                                        Json.Object
-                                            [
-                                                "run", Json.String outcome.Run
-                                                "status", Fx.Runs.Codecs.status.Encode outcome.Status
-                                            ]
-                                    )
+                                    $"{plan.Workflow.Name}: {plan.Workflow.Nodes.Length} nodes in {plan.Waves.Length} waves"
                                 )
-                            else
-                                match outcome.Status with
-                                | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete(output, _)) ->
-                                    stdout.WriteLine(Json.serializeIndented output)
-                                | Fx.Runs.RunStatus.Ended other -> stdout.WriteLine $"Workflow ended: {other}"
-                                | other -> stdout.WriteLine $"Workflow stopped: {other}"
 
-                            Headless.goalExitCode outcome
+                                0
+                            | Error problems -> fail problems
+                        else
+                            for warning in host.Warnings do
+                                show $"warning: {warning}"
+
+                            let io: RunIo =
+                                {
+                                    Show = show
+                                    Answer = answer
+                                    Decide = decide
+                                    Interrupt = interrupt.Token
+                                }
+
+                            match
+                                (Headless.workflow host json inputs io CancellationToken.None).GetAwaiter().GetResult()
+                            with
+                            | Error e -> fail [ e ]
+                            | Ok outcome ->
+                                if args.Json then
+                                    stdout.WriteLine(
+                                        Json.serialize (
+                                            Json.Object
+                                                [
+                                                    "run", Json.String outcome.Run
+                                                    "status", Fx.Runs.Codecs.status.Encode outcome.Status
+                                                ]
+                                        )
+                                    )
+                                else
+                                    match outcome.Status with
+                                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete(output, _)) ->
+                                        stdout.WriteLine(Json.serializeIndented output)
+                                    | Fx.Runs.RunStatus.Ended other -> stdout.WriteLine $"Workflow ended: {other}"
+                                    | other -> stdout.WriteLine $"Workflow stopped: {other}"
+
+                                Headless.goalExitCode outcome
                 finally
                     (Host.stop host).Wait(TimeSpan.FromSeconds 60.0) |> ignore
 

@@ -219,6 +219,7 @@ let private workflowReplays (h: Host) (run: string) =
         {
             Workspace = Eff.ret (Error "replay runs no work")
             Agents = h.Agents.Catalog
+            Nodes = (HostWorkflows.tools h.Agents.Catalog h.Extensions).Nodes
             Open = fun _ -> Eff.ret (Error "replay runs no work")
             // Replay answers every step from the log: the providers' work never runs.
             Copies =
@@ -3190,6 +3191,206 @@ let tests =
                     with
                     | Some(Json.Object _) -> ()
                     | other -> failtest $"the run's input holds the named workflow inline, not {other}"
+
+                    workflowReplays h entry.Run
+                    c.Close()
+                finally
+                    stop h
+
+            testCase "workflows: an extension's node kind and workflow format: in the catalog, checked, run, replayed"
+            <| fun () ->
+                let shout: WorkflowNodeKind =
+                    {
+                        Description = "Upper-cases a text"
+                        Settings =
+                            Some(
+                                Json.parse
+                                    """{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}"""
+                                |> Result.defaultValue Json.Null
+                            )
+                        Output =
+                            Some(
+                                Json.parse
+                                    """{"type":"object","properties":{"loud":{"type":"string"}},"required":["loud"]}"""
+                                |> Result.defaultValue Json.Null
+                            )
+                        Run =
+                            fun call ->
+                                match Json.tryField "text" call.Settings with
+                                | Some(Json.String "fail") -> Eff.ret (Error "asked to fail")
+                                | Some(Json.String text) ->
+                                    Eff.ret (
+                                        Ok(
+                                            Json.Object
+                                                [
+                                                    "loud", Json.String(text.ToUpperInvariant())
+                                                    "where", Json.String(IO.Path.GetFileName call.Workspace)
+                                                ]
+                                        )
+                                    )
+                                | _ -> Eff.ret (Error "text: a string")
+                    }
+
+                // One command per line, each after the one before.
+                let lines: WorkflowFormatter =
+                    {
+                        Description = "One command per line"
+                        Extensions = [ ".lines" ]
+                        Compile =
+                            fun source ->
+                                let commands =
+                                    source.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries) |> List.ofArray
+
+                                if commands.IsEmpty then
+                                    Eff.ret (Error [ source.Path + ": no commands" ])
+                                else
+                                    Eff.ret (
+                                        Ok(
+                                            Json.Object
+                                                [
+                                                    "name", Json.String(IO.Path.GetFileNameWithoutExtension source.Path)
+                                                    "nodes",
+                                                    Json.Object(
+                                                        commands
+                                                        |> List.mapi (fun i run ->
+                                                            $"step{i}",
+                                                            Json.Object(
+                                                                [ "run", Json.String run ]
+                                                                @ (if i > 0 then
+                                                                       [ "needs", Json.String $"step{i - 1}" ]
+                                                                   else
+                                                                       [])
+                                                            ))
+                                                    )
+                                                ]
+                                        )
+                                    )
+                    }
+
+                let extension: Extension =
+                    {
+                        Manifest =
+                            { Manifest.create "tests.workflows" "1.0.0" Runtimes.Native with
+                                Contributions =
+                                    [
+                                        Declare.contribution WorkflowNodes.contributionType "shout"
+                                        Declare.contribution WorkflowFormats.contributionType "lines"
+                                    ]
+                            }
+                        Activate =
+                            Eff.ret (
+                                Activation.create
+                                    [
+                                        Contribution.create WorkflowNodes.contributionType "shout" shout
+                                        Contribution.create WorkflowFormats.contributionType "lines" lines
+                                    ]
+                                    []
+                            )
+                    }
+
+                let p = place "protocol-workflows-extensions"
+                withoutKernel p
+                let dir = IO.Path.Combine(p.Data, "workflows")
+                IO.Directory.CreateDirectory dir |> ignore
+                IO.File.WriteAllText(IO.Path.Combine(dir, "build.lines"), "echo one > one.txt\ncat one.txt\n")
+                IO.File.WriteAllText(IO.Path.Combine(dir, "empty.lines"), "")
+
+                let h =
+                    start
+                        { options p (Model()) [ "model.role.main", Json.String modelId ] with
+                            Extensions = [ Candidate.create Source.Builtin (Package.Native extension) ]
+                        }
+
+                try
+                    let c = embedded h
+                    let catalog = c.Call(ClientProtocol.workflowList, ())
+
+                    Expect.contains
+                        (catalog.Workflows |> List.map _.Name)
+                        "build"
+                        "a workflow in the extension's format"
+
+                    Expect.exists
+                        catalog.Issues
+                        (fun i -> i.Path.EndsWith "empty.lines" && i.Message.Contains "no commands")
+                        "its problems"
+
+                    let built =
+                        c.Call(
+                            ClientProtocol.workflowStart,
+                            {
+                                Key = "w0"
+                                Workflow = Json.String "build"
+                                Inputs = Json.Object []
+                            }
+                        )
+
+                    match (settle c built.Run).Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete(output, _)) ->
+                        Expect.equal
+                            (Json.tryField "step1" output |> Option.bind (Json.tryField "stdout"))
+                            (Some(Json.String "one"))
+                            "its commands ran in order"
+                    | other -> failtest $"{other}"
+
+                    let workflow =
+                        match
+                            Json.parse
+                                """{"name":"ext","inputs":{"who":"string"},"nodes":{
+  "loud":{"node":"shout","settings":{"text":"hello ${{ inputs.who }}"}},
+  "bad":{"node":"tests.workflows/shout","settings":{"text":"fail"},"continueOnError":true},
+  "say":{"run":"echo ${{ loud.loud }}"}},
+  "result":{"said":"${{ say.stdout }}","bad":"${{ bad.error }}"}}"""
+                        with
+                        | Ok json -> json
+                        | Error e -> failtest $"{e}"
+
+                    let wrong =
+                        match
+                            Json.parse
+                                """{"name":"wrong","nodes":{"loud":{"node":"shout","settings":{}},"say":{"run":"echo ${{ loud.quiet }}"}}}"""
+                        with
+                        | Ok json -> json
+                        | Error e -> failtest $"{e}"
+
+                    let problems =
+                        c.Call(ClientProtocol.workflowValidate, { Workflow = wrong; Inputs = None })
+
+                    Expect.exists
+                        problems.Problems
+                        (fun p -> p.Contains "settings.text: required")
+                        "settings are checked"
+
+                    Expect.exists problems.Problems (fun p -> p.Contains "loud.quiet") "the output's type"
+
+                    let entry =
+                        c.Call(
+                            ClientProtocol.workflowStart,
+                            {
+                                Key = "w1"
+                                Workflow = workflow
+                                Inputs = Json.Object [ "who", Json.String "fx" ]
+                            }
+                        )
+
+                    let state = settle c entry.Run
+
+                    match state.Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete(output, _)) ->
+                        Expect.equal
+                            (Json.tryField "said" output)
+                            (Some(Json.String "HELLO FX"))
+                            "the node's value, read by the next"
+
+                        Expect.equal
+                            (Json.tryField "bad" output)
+                            (Some(Json.String "asked to fail"))
+                            "its failure, continued"
+                    | other -> failtest $"{other}"
+
+                    match state.Steps |> List.tryFind (fun s -> s.Id = "loud") with
+                    | Some step -> Expect.equal step.Kind "node" "a step of kind node"
+                    | None -> failtest "no step"
 
                     workflowReplays h entry.Run
                     c.Close()

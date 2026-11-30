@@ -14,6 +14,20 @@ open Fx.Goals
 open Fx.Workflows
 open Fx.Sdk
 
+/// What workflows use of the host beyond runs (T304c): the agents, and extensions' node kinds and
+/// workflow formats.
+[<NoEquality; NoComparison>]
+type WorkflowTools =
+    {
+        Agents: Catalog
+        /// Extensions' node kinds by name (`<id>` or `<extension>/<id>`).
+        Nodes: string -> Contributed<WorkflowNodeKind> option
+        /// Extensions' workflow formats.
+        Formats: Contributed<WorkflowFormatter> list
+    }
+
+    override _.ToString() = "workflow tools"
+
 /// What the workflow program needs from the host.
 [<NoEquality; NoComparison>]
 type WorkflowServices =
@@ -22,6 +36,8 @@ type WorkflowServices =
         Workspace: Eff<HostEnv, Result<EnvHandle, string>>
         /// The agents' catalog: agent nodes, and the types validation checks paths against.
         Agents: Catalog
+        /// Extensions' node kinds by name (`node`).
+        Nodes: string -> Contributed<WorkflowNodeKind> option
         /// An environment by id (an isolated node's worktree); `None`: `Workspace`.
         Open: string option -> Eff<HostEnv, Result<EnvHandle, string>>
         /// Workspace-copy providers by name (`worktree`, extensions'): how isolated nodes get their copies.
@@ -77,23 +93,42 @@ module HostWorkflows =
             WallSeconds = None
         }
 
-    /// What validation knows of the host's agents.
-    /// What validation knows of the host: its agents, and (in a run) its workspace-copy providers.
-    let catalogsWith (agents: Catalog) (copies: string -> bool) : Catalogs =
+    /// The tools of a host: its agents, and its extensions' node kinds and formats.
+    let tools (agents: Catalog) (extensions: Fx.Extensions.Host) : WorkflowTools =
+        let nodes =
+            Fx.Extensions.ExtensionHost.contributions WorkflowNodes.contributionType extensions
+
         {
-            AgentExists = fun name -> (Catalog.tryFind name agents).IsSome
+            Agents = agents
+            Nodes = fun name -> nodes |> List.tryFind (fun c -> c.Id = name || c.Extension + "/" + c.Id = name)
+            Formats = Fx.Extensions.ExtensionHost.contributions WorkflowFormats.contributionType extensions
+        }
+
+    /// What validation knows of the host: its agents and extension node kinds, and (in a run) its
+    /// workspace-copy providers.
+    let catalogsWith (tools: WorkflowTools) (copies: string -> bool) : Catalogs =
+        {
+            AgentExists = fun name -> (Catalog.tryFind name tools.Agents).IsSome
             CopyProviderExists = copies
             // A run's workflow has its subs by name inlined when it starts (`resolve`).
             WorkflowNamed = fun _ -> None
             AgentOutput =
                 fun name ->
-                    Catalog.tryFind name agents
-                    |> Option.bind (Catalog.outputOf agents)
+                    Catalog.tryFind name tools.Agents
+                    |> Option.bind (Catalog.outputOf tools.Agents)
                     |> Option.map _.Schema
+            ExtNode =
+                fun name ->
+                    tools.Nodes name
+                    |> Option.map (fun c ->
+                        {
+                            Settings = c.Value.Settings
+                            Output = c.Value.Output
+                        })
         }
 
     /// What validation knows before a run: workspace-copy providers are checked when the run starts.
-    let catalogs (agents: Catalog) : Catalogs = catalogsWith agents (fun _ -> true)
+    let catalogs (tools: WorkflowTools) : Catalogs = catalogsWith tools (fun _ -> true)
 
     /// A run's input: the workflow and its inputs (checked, defaults filled in).
     let input (workflow: Json) (inputs: Json) : Json =
@@ -1023,7 +1058,7 @@ module HostWorkflows =
                         |> Eff.map (fun r -> r, None)
                     | NodeKind.Sub(inner, inputs) ->
                         eff {
-                            match checkWith services.Agents inner (Expr.interpolate scope inputs) with
+                            match checkWith services inner (Expr.interpolate scope inputs) with
                             | Error problems -> return Error("sub: " + String.concat "; " problems), None
                             | Ok(plan, resolved) ->
                                 let! ended =
@@ -1042,6 +1077,41 @@ module HostWorkflows =
                                 | RunEnd.Failed reason -> return Error("the workflow failed: " + reason), None
                                 | other -> return Error(string other), None
                         }
+                    | NodeKind.Ext(kind, settings) ->
+                        let settings = Expr.interpolate scope settings
+
+                        context.Step (step stepId "node" label kind) (fun _ ->
+                            eff {
+                                match services.Nodes kind with
+                                | None -> return Error $"no extension node kind {kind}"
+                                | Some contributed ->
+                                    let! workspace = services.Workspace
+
+                                    let call: WorkflowNodeCall =
+                                        {
+                                            Run = run
+                                            Node = stepId
+                                            Workspace =
+                                                match workspace with
+                                                | Ok handle -> handle.Layout.Workspace
+                                                | Error _ -> ""
+                                            Settings = settings
+                                        }
+
+                                    match!
+                                        Eff.catch (
+                                            Eff.delay (fun () ->
+                                                ExtensionEnv.within contributed.Env (contributed.Value.Run call))
+                                        )
+                                    with
+                                    | Ok(Ok value) -> return Ok(Json.canonicalize value)
+                                    | Ok(Error reason) -> return Error reason
+                                    | Error e ->
+                                        return
+                                            Error
+                                                $"{contributed.Extension}/{contributed.Id} failed: {e.GetType().Name}"
+                            })
+                        |> Eff.map (fun r -> r, None)
 
                 // An isolated node (not a fan-out: its items are) works in its own worktree; its patch is
                 // merged by its graph, after its wave, in node order.
@@ -1142,8 +1212,19 @@ module HostWorkflows =
         }
 
     /// Checks a workflow and its inputs (for `sub` nodes, before `check` below is defined).
-    and private checkWith (agents: Catalog) (workflow: Json) (inputs: Json) : Result<Plan * Json, string list> =
-        match Validate.json (catalogs agents) workflow with
+    and private checkWith
+        (services: WorkflowServices)
+        (workflow: Json)
+        (inputs: Json)
+        : Result<Plan * Json, string list> =
+        let tools =
+            {
+                Agents = services.Agents
+                Nodes = services.Nodes
+                Formats = []
+            }
+
+        match Validate.json (catalogs tools) workflow with
         | Error problems -> Error problems
         | Ok plan -> Ir.inputs plan.Workflow inputs |> Result.map (fun inputs -> plan, inputs)
 
@@ -1176,7 +1257,15 @@ module HostWorkflows =
                 let parsed =
                     match Json.tryField "workflow" input with
                     | Some workflow ->
-                        Validate.json (catalogsWith services.Agents (services.Copies >> Option.isSome)) workflow
+                        Validate.json
+                            (catalogsWith
+                                {
+                                    Agents = services.Agents
+                                    Nodes = services.Nodes
+                                    Formats = []
+                                }
+                                (services.Copies >> Option.isSome))
+                            workflow
                     | None -> Error [ "the run's input has no workflow" ]
 
                 match parsed with
@@ -1220,51 +1309,92 @@ module HostWorkflows =
                             return ProgramEnd.Complete(Json.canonicalize output, evidence plan ended.Ends)
             })
 
-    /// The formats the catalog reads (JSON; T304c: extensions' formats, T305b: Markdown).
+    /// The built-in format: a file holding the IR as JSON.
     let formats: WorkflowFormat list = [ WorkflowCatalog.json ]
 
-    /// The workflow files of a directory, with their texts (none when it does not exist).
-    let private filesIn (origin: WorkflowOrigin) (dir: string) : Eff<HostEnv, WorkflowFile list> =
+    /// How a file is read into the IR: the built-in JSON, or an extension's format by its file extension.
+    let private readerOf
+        (tools: WorkflowTools)
+        (name: string)
+        : (WorkflowFile -> Eff<HostEnv, Result<Json, string list>>) option =
+        match WorkflowCatalog.formatOf formats name with
+        | Some format -> Some(fun file -> Eff.ret (format.Read file.Text))
+        | None ->
+            tools.Formats
+            |> List.tryFind (fun c ->
+                c.Value.Extensions
+                |> List.exists (fun ext -> name.EndsWith(ext, StringComparison.OrdinalIgnoreCase)))
+            |> Option.map (fun c file ->
+                eff {
+                    let source: WorkflowSource = { Path = file.Path; Text = file.Text }
+
+                    match! Eff.catch (Eff.delay (fun () -> ExtensionEnv.within c.Env (c.Value.Compile source))) with
+                    | Ok result -> return result
+                    | Error e -> return Error [ $"the format {c.Extension}/{c.Id} failed: {e.GetType().Name}" ]
+                })
+
+    /// A workflow file's IR, read by its format (JSON, or an extension's by its file extension).
+    let readFile (tools: WorkflowTools) (path: string) (text: string) : Eff<HostEnv, Result<Json, string list>> =
+        match readerOf tools (IO.Path.GetFileName path) with
+        | Some read ->
+            read
+                {
+                    Origin = WorkflowOrigin.Host
+                    Path = path
+                    Text = text
+                }
+        | None -> Eff.ret (Error [ $"no workflow format reads {IO.Path.GetFileName path}" ])
+
+    /// The workflow files of a directory read into their IR (none when it does not exist).
+    let private filesIn
+        (tools: WorkflowTools)
+        (origin: WorkflowOrigin)
+        (dir: string)
+        : Eff<HostEnv, (WorkflowFile * Result<Json, string list>) list> =
         eff {
             match! Fs.list dir with
             | Error _ -> return []
             | Ok entries ->
                 let files =
                     entries
-                    |> List.filter (fun e ->
-                        e.Kind = EntryKind.File && (WorkflowCatalog.formatOf formats e.Name).IsSome)
-                    |> List.sortBy _.Name
+                    |> List.filter (fun e -> e.Kind = EntryKind.File)
+                    |> List.choose (fun e -> readerOf tools e.Name |> Option.map (fun read -> e, read))
+                    |> List.sortBy (fun (e, _) -> e.Name)
 
                 let! read =
                     files
-                    |> Eff.traverse (fun e ->
-                        Fs.readText e.Path
-                        |> Eff.map (fun r ->
-                            r
-                            |> Result.toOption
-                            |> Option.map (fun text ->
-                                {
-                                    Origin = origin
-                                    Path = e.Path
-                                    Text = text
-                                })))
+                    |> Eff.traverse (fun (e, reader) ->
+                        eff {
+                            match! Fs.readText e.Path with
+                            | Error _ -> return None
+                            | Ok text ->
+                                let file =
+                                    {
+                                        Origin = origin
+                                        Path = e.Path
+                                        Text = text
+                                    }
+
+                                let! ir = reader file
+                                return Some(file, ir)
+                        })
 
                 return read |> List.choose id
         }
 
-    /// The catalog (T305a): the host's `<data>/workflows` and, in a trusted project, `.fx/workflows`,
-    /// read afresh each time (a new file shows without a restart).
-    let load (data: string) (workspace: string) (trusted: bool) : Eff<HostEnv, WorkflowCatalog> =
+    /// The catalog (T305a): the host's `<data>/workflows` and, in a trusted project, `.fx/workflows`, in
+    /// any format the host reads (JSON, extensions' formats), read afresh each time.
+    let load (tools: WorkflowTools) (data: string) (workspace: string) (trusted: bool) : Eff<HostEnv, WorkflowCatalog> =
         eff {
-            let! host = filesIn WorkflowOrigin.Host (IO.Path.Combine(data, "workflows"))
+            let! host = filesIn tools WorkflowOrigin.Host (IO.Path.Combine(data, "workflows"))
 
             let! project =
                 if trusted then
-                    filesIn WorkflowOrigin.Project (IO.Path.Combine(workspace, ".fx", "workflows"))
+                    filesIn tools WorkflowOrigin.Project (IO.Path.Combine(workspace, ".fx", "workflows"))
                 else
                     Eff.ret []
 
-            return WorkflowCatalog.build formats (host @ project)
+            return WorkflowCatalog.ofRead (host @ project)
         }
 
     /// A workflow given by name (a JSON string: the catalog's) or as its IR, with its `sub`s by name
@@ -1280,31 +1410,35 @@ module HostWorkflows =
         | ir -> WorkflowCatalog.inlineSubs workflows ir
 
     /// What validation knows before a run, with the catalog's workflows by name.
-    let catalogsFor (agents: Catalog) (workflows: WorkflowCatalog) : Catalogs =
-        { catalogs agents with
+    let catalogsFor (tools: WorkflowTools) (workflows: WorkflowCatalog) : Catalogs =
+        { catalogs tools with
             WorkflowNamed = fun name -> WorkflowCatalog.tryFind name workflows |> Option.map _.Workflow
         }
 
     /// Checks a workflow (by name or IR, subs inlined) without inputs: its plan, or every problem.
-    let validate (agents: Catalog) (workflows: WorkflowCatalog) (workflow: Json) : Result<Plan * Json, string list> =
+    let validate
+        (tools: WorkflowTools)
+        (workflows: WorkflowCatalog)
+        (workflow: Json)
+        : Result<Plan * Json, string list> =
         resolve workflows workflow
         |> Result.bind (fun ir ->
-            Validate.json (catalogsFor agents workflows) ir
+            Validate.json (catalogsFor tools workflows) ir
             |> Result.map (fun plan -> plan, ir))
 
     /// Checks a workflow and its inputs: the plan, the inputs with defaults, and the IR to run.
     let check
-        (agents: Catalog)
+        (tools: WorkflowTools)
         (workflows: WorkflowCatalog)
         (workflow: Json)
         (inputs: Json)
         : Result<Plan * Json * Json, string list> =
-        validate agents workflows workflow
+        validate tools workflows workflow
         |> Result.bind (fun (plan, ir) -> Ir.inputs plan.Workflow inputs |> Result.map (fun inputs -> plan, inputs, ir))
 
     /// Starts a workflow: checks it and its inputs and creates its run (a root run of kind `workflow`).
     let start
-        (agents: Catalog)
+        (tools: WorkflowTools)
         (workflows: WorkflowCatalog)
         (create: Attribution -> RunSpec -> Eff<HostEnv, Outcome>)
         (by: Attribution)
@@ -1313,7 +1447,7 @@ module HostWorkflows =
         (inputs: Json)
         : Eff<HostEnv, Result<string, string>> =
         eff {
-            match check agents workflows workflow inputs with
+            match check tools workflows workflow inputs with
             | Error problems -> return Error(String.concat "; " problems)
             | Ok(plan, inputs, workflow) ->
                 let run: RunSpec =

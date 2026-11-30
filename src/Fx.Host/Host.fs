@@ -1208,6 +1208,7 @@ module Host =
                                 {
                                     Workspace = workspaceHandle
                                     Agents = agentCatalog
+                                    Nodes = (HostWorkflows.tools agentCatalog extensions).Nodes
                                     Open = openEnvironment
                                     Copies = copyProviders
                                     CreateEnvironment = copyEnvironment

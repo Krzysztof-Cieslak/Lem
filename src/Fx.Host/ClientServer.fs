@@ -612,12 +612,16 @@ module ClientServer =
                         "workflow-" + (Convert.ToHexString hash).Substring(0, 20).ToLowerInvariant()
 
                     let! workflows =
-                        HostWorkflows.load host.Options.Paths.Data host.Options.Workspace host.Config.ProjectTrusted
+                        HostWorkflows.load
+                            (HostWorkflows.tools host.Agents.Catalog host.Extensions)
+                            host.Options.Paths.Data
+                            host.Options.Workspace
+                            host.Config.ProjectTrusted
                         |> Eff.map Ok
 
                     match!
                         HostWorkflows.start
-                            host.Agents.Catalog
+                            (HostWorkflows.tools host.Agents.Catalog host.Extensions)
                             workflows
                             (HostRuns.create host key)
                             by
@@ -638,17 +642,32 @@ module ClientServer =
                     let! _ = caller host client ClientProtocol.workflowValidate.Name
 
                     let! workflows =
-                        HostWorkflows.load host.Options.Paths.Data host.Options.Workspace host.Config.ProjectTrusted
+                        HostWorkflows.load
+                            (HostWorkflows.tools host.Agents.Catalog host.Extensions)
+                            host.Options.Paths.Data
+                            host.Options.Workspace
+                            host.Config.ProjectTrusted
                         |> Eff.map Ok
 
                     let problems =
                         match p.Inputs with
                         | Some inputs ->
-                            match HostWorkflows.check host.Agents.Catalog workflows p.Workflow inputs with
+                            match
+                                HostWorkflows.check
+                                    (HostWorkflows.tools host.Agents.Catalog host.Extensions)
+                                    workflows
+                                    p.Workflow
+                                    inputs
+                            with
                             | Ok _ -> []
                             | Error problems -> problems
                         | None ->
-                            match HostWorkflows.validate host.Agents.Catalog workflows p.Workflow with
+                            match
+                                HostWorkflows.validate
+                                    (HostWorkflows.tools host.Agents.Catalog host.Extensions)
+                                    workflows
+                                    p.Workflow
+                            with
                             | Ok _ -> []
                             | Error problems -> problems
 
@@ -660,7 +679,11 @@ module ClientServer =
                     let! _ = caller host client ClientProtocol.workflowList.Name
 
                     let! workflows =
-                        HostWorkflows.load host.Options.Paths.Data host.Options.Workspace host.Config.ProjectTrusted
+                        HostWorkflows.load
+                            (HostWorkflows.tools host.Agents.Catalog host.Extensions)
+                            host.Options.Paths.Data
+                            host.Options.Workspace
+                            host.Config.ProjectTrusted
                         |> Eff.map Ok
 
                     return

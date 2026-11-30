@@ -633,7 +633,8 @@ module Headless =
                 || match node.Kind with
                    | Fx.Workflows.NodeKind.Agent _
                    | Fx.Workflows.NodeKind.Goal _ -> true
-                   | Fx.Workflows.NodeKind.Run _ -> false
+                   | Fx.Workflows.NodeKind.Run _
+                   | Fx.Workflows.NodeKind.Ext _ -> false
                    | Fx.Workflows.NodeKind.FanOut f -> inNodes f.Body.Nodes
                    | Fx.Workflows.NodeKind.Loop l -> inNodes l.Body.Nodes
                    | Fx.Workflows.NodeKind.Sub(inner, _) -> needsModel inner)
@@ -658,9 +659,25 @@ module Headless =
                 let by = ClientSession.attribution signedIn
                 let env = Host.within host cancellation
 
-                // A workflow of commands only needs no model.
+                let tools = HostWorkflows.tools host.Agents.Catalog host.Extensions
+
+                let! workflows =
+                    Eff.run
+                        env
+                        (HostWorkflows.load
+                            tools
+                            host.Options.Paths.Data
+                            host.Options.Workspace
+                            host.Config.ProjectTrusted)
+
+                // A workflow of commands only needs no model (one by name is looked up first).
+                let needs =
+                    match HostWorkflows.resolve workflows workflow with
+                    | Ok ir -> needsModel ir
+                    | Error _ -> false
+
                 let! ready =
-                    if needsModel workflow then
+                    if needs then
                         Eff.run env (modelReady host)
                     else
                         Task.FromResult(Ok())
@@ -671,19 +688,11 @@ module Headless =
                     let id = "workflow-" + string (host.Options.Ids.NewId())
                     let key = IdempotencyKey("workflow/" + id)
 
-                    let! workflows =
-                        Eff.run
-                            env
-                            (HostWorkflows.load
-                                host.Options.Paths.Data
-                                host.Options.Workspace
-                                host.Config.ProjectTrusted)
-
                     match!
                         Eff.run
                             env
                             (HostWorkflows.start
-                                host.Agents.Catalog
+                                (HostWorkflows.tools host.Agents.Catalog host.Extensions)
                                 workflows
                                 (HostRuns.create host key)
                                 by
