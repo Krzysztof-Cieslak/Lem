@@ -288,6 +288,30 @@ module TuiClient =
                         }
 
                 sent inbox "override" result
+            | Cmd.StartGoal(key, objective, verify) ->
+                let noLimits: Fx.Runs.Budget =
+                    {
+                        Usd = None
+                        Tokens = None
+                        Steps = None
+                        WallSeconds = None
+                    }
+
+                let goal: Fx.Goals.GoalSpec =
+                    {
+                        Objective = objective
+                        Verify = [ Fx.Goals.Check.Command("verify", verify, 0) ]
+                        Protect = []
+                        Notes = []
+                        Agent = "implementer"
+                        Context = Fx.Goals.GoalContext.FreshHandoff
+                        Stop = Fx.Goals.StopRules.Defaults
+                        Budget = noLimits
+                        Iteration = noLimits
+                    }
+
+                let! result = Rpc.call peer ClientProtocol.goalStart { Key = key; Goal = goal }
+                sent inbox "goal" result
             | Cmd.ListAgents session ->
                 match! Rpc.call peer ClientProtocol.agentList { Session = session } with
                 | Ok agents ->

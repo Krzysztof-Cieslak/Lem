@@ -1109,6 +1109,22 @@ let tests =
                         Expect.isTrue (Editor.isEmpty model.Editor) "the prompt is cleared"
                     }
 
+                    test "/goal starts a goal with its check; without one it says how" {
+                        let _, model = ready ()
+
+                        let model, cmds =
+                            play model (typing "/goal make the tests pass -- dotnet test" @ [ key KeyCode.Enter ])
+
+                        Expect.equal
+                            cmds
+                            [ Cmd.StartGoal("tui/run1/goal/1", "make the tests pass", "dotnet test") ]
+                            "the goal"
+
+                        Expect.isTrue (Editor.isEmpty model.Editor) "the prompt is cleared"
+                        let _, cmds = play model (typing "/goal no check" @ [ key KeyCode.Enter ])
+                        Expect.equal cmds [] "nothing sent"
+                    }
+
                     test "pins show as activity lines, and /context lists them with their cost (T201c)" {
                         let s, model = ready ()
 

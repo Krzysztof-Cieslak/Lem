@@ -21,6 +21,8 @@ type CommandAction =
     | Yolo
     /// What the context holds: how full it is, and what is pinned with what each pin costs (T201c).
     | Context
+    /// Start a goal (spec §8.2): an objective and the command that verifies it.
+    | Goal
     | Exit
 
     override this.ToString() =
@@ -33,6 +35,7 @@ type CommandAction =
         | Approvals -> "approvals"
         | Yolo -> "yolo"
         | Context -> "context"
+        | Goal -> "goal"
         | Exit -> "exit"
 
 /// A command of the palette (`Ctrl+P`) and of the prompt (`/name`): values, so later screens add
@@ -69,6 +72,13 @@ module Commands =
                 Keys = None
                 Argument = None
                 Action = CommandAction.Context
+            }
+            {
+                Name = "goal"
+                Title = "Work toward an objective until its check passes"
+                Keys = None
+                Argument = Some "objective -- check command"
+                Action = CommandAction.Goal
             }
             {
                 Name = "sessions"

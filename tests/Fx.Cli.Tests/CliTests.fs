@@ -18,6 +18,61 @@ let tests =
     testList
         "Cli"
         [
+            test "goal: an objective with its checks, protected paths, notes and limits; or a run to resume" {
+                match
+                    Cli.parse
+                        [
+                            "goal"
+                            "make"
+                            "the tests pass"
+                            "--verify"
+                            "dotnet test"
+                            "--hidden"
+                            "./check.sh"
+                            "--review"
+                            "no hacks"
+                            "--protect"
+                            "tests/**"
+                            "--note"
+                            "keep it small"
+                            "--usd"
+                            "5"
+                            "--max-iterations"
+                            "4"
+                            "--continue"
+                            "--model"
+                            "anthropic/claude-sonnet-5-5"
+                        ]
+                with
+                | Cli.Goal args ->
+                    let spec = args.Goal.Value
+                    Expect.equal spec.Objective "make the tests pass" "the objective"
+
+                    Expect.equal
+                        spec.Verify
+                        [
+                            Fx.Goals.Check.Command("verify", "dotnet test", 0)
+                            Fx.Goals.Check.Hidden("hidden-2", "./check.sh", 0)
+                            Fx.Goals.Check.Evaluator("review-3", "reviewer", "no hacks")
+                        ]
+                        "checks"
+
+                    Expect.equal spec.Protect [ "tests/**" ] "protected"
+                    Expect.equal spec.Notes [ "keep it small" ] "notes"
+                    Expect.equal spec.Budget.Usd (Some 5m) "budget"
+                    Expect.equal spec.Stop.MaxIterations 4 "iterations"
+                    Expect.equal spec.Context Fx.Goals.GoalContext.Continue "context"
+                    Expect.equal args.Selections.Length 1 "the model"
+                | other -> failtest $"{other}"
+
+                match Cli.parse [ "goal"; "--resume"; "goal-1" ] with
+                | Cli.Goal args -> Expect.equal args.Resume (Some "goal-1") "resume"
+                | other -> failtest $"{other}"
+
+                Expect.equal (printed [ "goal"; "no checks" ]).ExitCode 2 "a goal needs a check"
+                Expect.stringContains Cli.usage "goal <objective> --verify <command>" "the usage"
+            }
+
             test "no arguments is the TUI; the usage names it and attach" {
                 match Cli.parse [] with
                 | Cli.Tui(args, []) -> Expect.equal args Fx.Tui.Live.TuiArgs.defaults "defaults"

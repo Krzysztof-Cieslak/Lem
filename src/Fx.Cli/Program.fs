@@ -226,6 +226,60 @@ let private run (args: Cli.RunArgs) : int =
             finally
                 (Host.stop host).Wait(TimeSpan.FromSeconds 60.0) |> ignore
 
+let private goal (args: Cli.GoalArgs) : int =
+    let facts = facts ()
+
+    match hostOptions facts args.Selections with
+    | Error e -> fail [ e ]
+    | Ok options ->
+        use interrupt = interrupts ()
+
+        match (Host.start options).GetAwaiter().GetResult() with
+        | Error errors -> fail errors
+        | Ok host ->
+            try
+                for warning in host.Warnings do
+                    show $"warning: {warning}"
+
+                let io: RunIo =
+                    {
+                        Show = show
+                        Answer = answer
+                        Decide = decide
+                        Interrupt = interrupt.Token
+                    }
+
+                match (Headless.goal host args.Goal args.Resume io CancellationToken.None).GetAwaiter().GetResult() with
+                | Error e -> fail [ e ]
+                | Ok outcome ->
+                    if args.Json then
+                        stdout.WriteLine(
+                            Json.serialize (
+                                Json.Object
+                                    [
+                                        "run", Json.String outcome.Run
+                                        "status", Fx.Runs.Codecs.status.Encode outcome.Status
+                                    ]
+                            )
+                        )
+                    else
+                        stdout.WriteLine(
+                            match outcome.Status with
+                            | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete(_, evidence)) ->
+                                "Goal complete: " + (evidence |> List.map _.Summary |> String.concat "; ")
+                            | Fx.Runs.RunStatus.Ended other -> $"Goal ended: {other}"
+                            | Fx.Runs.RunStatus.Stuck signal -> $"Goal stuck: {signal}"
+                            | Fx.Runs.RunStatus.Blocked questions -> "Goal blocked: " + String.concat "; " questions
+                            | other -> $"Goal stopped: {other}"
+                        )
+
+                        if Headless.goalExitCode outcome = 3 then
+                            show $"resume it with `{Product.binaryName} goal --resume {outcome.Run}`"
+
+                    Headless.goalExitCode outcome
+            finally
+                (Host.stop host).Wait(TimeSpan.FromSeconds 60.0) |> ignore
+
 let private printed (result: Result<string, string>) : int =
     match result with
     | Ok text ->
@@ -394,6 +448,7 @@ let main argv =
         EnvdMain.runStdio options (Console.OpenStandardInput()) (Console.OpenStandardOutput()) (fun line ->
             stderr.WriteLine line)
     | Cli.Run args -> run args
+    | Cli.Goal args -> goal args
     | Cli.Trust args -> trust args
     | Cli.Variants view -> variants view
     | Cli.Auth command -> auth command

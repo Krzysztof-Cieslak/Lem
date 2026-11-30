@@ -213,6 +213,8 @@ type Cmd =
     | OpenSession of id: string
     /// Ask for the host's sessions (they arrive as `Msg.Sessions`).
     | ListSessions
+    /// Start a goal (`goal/start`): its objective and the command that verifies it.
+    | StartGoal of key: string * objective: string * verify: string
     /// Ask for the agents the session may invoke (they arrive as `Msg.Agents`).
     | ListAgents of session: string
     /// Ask how the session's commands are decided (it arrives as `Msg.Approvals`).
@@ -236,6 +238,7 @@ type Cmd =
         | Interrupt(_, key) -> $"interrupt ({key})"
         | Answer(_, key, request, _) -> $"answer {request} ({key})"
         | AnswerGrant(request, answer) -> $"grant {request.Value}: {answer}"
+        | StartGoal(key, _, _) -> $"start a goal ({key})"
         | Redraw -> "redraw"
         | Quit -> "quit"
 
@@ -792,6 +795,14 @@ module App =
             | other -> error $"no approval mode {other}: ask, auto or yolo" model, []
         | CommandAction.Yolo -> setApprovals "yolo" model
         | CommandAction.Context -> notice (Timeline.contextLine model.Timeline) model, []
+        | CommandAction.Goal ->
+            match argument.Split(" -- ", 2) with
+            | [| objective; verify |] when objective.Trim() <> "" && verify.Trim() <> "" ->
+                let key = $"{model.Setup.Keys}/goal/{model.Count + 1}"
+
+                notice $"goal: {objective.Trim()} (checked by `{verify.Trim()}`)" { model with Count = model.Count + 1 },
+                [ Cmd.StartGoal(key, objective.Trim(), verify.Trim()) ]
+            | _ -> error "type the objective and its check: /goal <objective> -- <check command>" model, []
         | CommandAction.Exit -> { model with Quitting = true }, [ Cmd.Quit ]
 
     /// The `@word` being typed at the end of the prompt, if any (an agent's name is being written).
