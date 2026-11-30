@@ -101,9 +101,17 @@ let tests =
                 | Cli.Workflow args -> Expect.isTrue args.Validate "validate"
                 | other -> failtest $"{other}"
 
-                Expect.equal (printed [ "workflow"; "run" ]).ExitCode 2 "a file is needed"
+                match Cli.parse [ "workflow"; "run"; "fix-ci"; "--input"; "run_id=1" ] with
+                | Cli.Workflow args -> Expect.equal args.File "fix-ci" "a workflow of the catalog, by name"
+                | other -> failtest $"{other}"
+
+                match Cli.parse [ "workflow"; "list" ] with
+                | Cli.Workflow args -> Expect.isTrue args.List "list"
+                | other -> failtest $"{other}"
+
+                Expect.equal (printed [ "workflow"; "run" ]).ExitCode 2 "a file or a name is needed"
                 Expect.equal (printed [ "workflow"; "go"; "w.json" ]).ExitCode 2 "run or validate"
-                Expect.stringContains Cli.usage "workflow run <file.json>" "the usage"
+                Expect.stringContains Cli.usage "workflow run <file.json | name>" "the usage"
             }
 
             test "no arguments is the TUI; the usage names it and attach" {

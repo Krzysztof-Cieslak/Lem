@@ -3109,6 +3109,93 @@ let tests =
                 finally
                     stop h
 
+            testCase "workflows: the catalog over the protocol; started by name, with a sub workflow by name"
+            <| fun () ->
+                let p = place "protocol-workflows-catalog"
+                withoutKernel p
+                let dir = IO.Path.Combine(p.Data, "workflows")
+                IO.Directory.CreateDirectory dir |> ignore
+
+                IO.File.WriteAllText(
+                    IO.Path.Combine(dir, "greet.json"),
+                    """{"name":"greet","description":"Says hello","command":true,"inputs":{"who":"string","times":{"type":"integer","default":1}},
+  "nodes":{"say":{"run":"echo hello ${{ inputs.who }}"}},"result":"${{ say.stdout }}"}"""
+                )
+
+                IO.File.WriteAllText(
+                    IO.Path.Combine(dir, "twice.json"),
+                    """{"name":"twice","nodes":{"one":{"sub":{"workflow":"greet","inputs":{"who":"one"}}},"two":{"sub":{"workflow":"greet","inputs":{"who":"${{ one }}"}}}},
+  "result":"${{ two }}"}"""
+                )
+
+                IO.File.WriteAllText(IO.Path.Combine(dir, "broken.json"), """{"name":"broken","nodes":{}}""")
+
+                let h = start (options p (Model()) [ "model.role.main", Json.String modelId ])
+
+                try
+                    let c = embedded h
+                    let catalog = c.Call(ClientProtocol.workflowList, ())
+
+                    Expect.equal (catalog.Workflows |> List.map _.Name) [ "greet"; "twice" ] "the host's workflows"
+
+                    match catalog.Workflows with
+                    | greet :: _ ->
+                        Expect.equal greet.Description (Some "Says hello") "its description"
+                        Expect.isTrue greet.Command "its own command"
+
+                        Expect.equal
+                            (greet.Inputs |> List.map (fun i -> i.Name, i.Type, i.Default.IsSome))
+                            [ "who", "string", false; "times", "integer", true ]
+                            "its inputs"
+                    | [] -> failtest "no workflows"
+
+                    Expect.exists catalog.Issues (fun i -> i.Path.EndsWith "broken.json") "a file that does not read"
+
+                    let problems =
+                        c.Call(
+                            ClientProtocol.workflowValidate,
+                            {
+                                Workflow = Json.String "nope"
+                                Inputs = None
+                            }
+                        )
+
+                    Expect.exists problems.Problems (fun p -> p.Contains "no workflow nope") "an unknown name"
+
+                    let entry =
+                        c.Call(
+                            ClientProtocol.workflowStart,
+                            {
+                                Key = "w1"
+                                Workflow = Json.String "twice"
+                                Inputs = Json.Object []
+                            }
+                        )
+
+                    let state = settle c entry.Run
+
+                    match state.Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete(output, _)) ->
+                        Expect.equal output (Json.String "hello hello one") "the sub workflows by name ran"
+                    | other -> failtest $"{other}"
+
+                    Expect.equal entry.Title "twice" "the run is the workflow's"
+
+                    match
+                        Json.tryField "workflow" state.Input
+                        |> Option.bind (Json.tryField "nodes")
+                        |> Option.bind (Json.tryField "one")
+                        |> Option.bind (Json.tryField "sub")
+                        |> Option.bind (Json.tryField "workflow")
+                    with
+                    | Some(Json.Object _) -> ()
+                    | other -> failtest $"the run's input holds the named workflow inline, not {other}"
+
+                    workflowReplays h entry.Run
+                    c.Close()
+                finally
+                    stop h
+
             test "the client protocol's types are generated from the codecs" {
                 let file: DeclarationFile =
                     {

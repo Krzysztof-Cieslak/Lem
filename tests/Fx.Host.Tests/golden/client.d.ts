@@ -1442,7 +1442,7 @@ export interface StartGoal {
   goal: GoalSpec;
 }
 
-/** A workflow to start: its IR (docs/modules/workflows.md) and its inputs by name. */
+/** A workflow to start: its IR (docs/modules/workflows.md), or the name of a workflow of the catalog, and its inputs by name. */
 export interface StartWorkflow {
   /** Non-empty. */
   key: string;
@@ -1608,6 +1608,35 @@ export interface Usage {
 export interface ValidateWorkflow {
   workflow: unknown;
   inputs?: unknown;
+}
+
+export interface WorkflowCatalog {
+  workflows: WorkflowEntry[];
+  /** @default [] */
+  issues?: WorkflowIssue[];
+}
+
+/** A workflow of the catalog: its name, description and inputs, and where it is. */
+export interface WorkflowEntry {
+  name: string;
+  description?: string;
+  inputs: WorkflowInput[];
+  /** @default false */
+  command?: boolean;
+  origin: string;
+  path: string;
+}
+
+export interface WorkflowInput {
+  name: string;
+  type: string;
+  description?: string;
+  default?: unknown;
+}
+
+export interface WorkflowIssue {
+  path: string;
+  message: string;
 }
 
 export interface WorkflowProblems {

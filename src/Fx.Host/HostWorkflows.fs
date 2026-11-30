@@ -83,6 +83,8 @@ module HostWorkflows =
         {
             AgentExists = fun name -> (Catalog.tryFind name agents).IsSome
             CopyProviderExists = copies
+            // A run's workflow has its subs by name inlined when it starts (`resolve`).
+            WorkflowNamed = fun _ -> None
             AgentOutput =
                 fun name ->
                     Catalog.tryFind name agents
@@ -1218,15 +1220,92 @@ module HostWorkflows =
                             return ProgramEnd.Complete(Json.canonicalize output, evidence plan ended.Ends)
             })
 
-    /// Checks a workflow and its inputs: the plan and the inputs with defaults, or every problem.
-    let check (agents: Catalog) (workflow: Json) (inputs: Json) : Result<Plan * Json, string list> =
-        match Validate.json (catalogs agents) workflow with
-        | Error problems -> Error problems
-        | Ok plan -> Ir.inputs plan.Workflow inputs |> Result.map (fun inputs -> plan, inputs)
+    /// The formats the catalog reads (JSON; T304c: extensions' formats, T305b: Markdown).
+    let formats: WorkflowFormat list = [ WorkflowCatalog.json ]
+
+    /// The workflow files of a directory, with their texts (none when it does not exist).
+    let private filesIn (origin: WorkflowOrigin) (dir: string) : Eff<HostEnv, WorkflowFile list> =
+        eff {
+            match! Fs.list dir with
+            | Error _ -> return []
+            | Ok entries ->
+                let files =
+                    entries
+                    |> List.filter (fun e ->
+                        e.Kind = EntryKind.File && (WorkflowCatalog.formatOf formats e.Name).IsSome)
+                    |> List.sortBy _.Name
+
+                let! read =
+                    files
+                    |> Eff.traverse (fun e ->
+                        Fs.readText e.Path
+                        |> Eff.map (fun r ->
+                            r
+                            |> Result.toOption
+                            |> Option.map (fun text ->
+                                {
+                                    Origin = origin
+                                    Path = e.Path
+                                    Text = text
+                                })))
+
+                return read |> List.choose id
+        }
+
+    /// The catalog (T305a): the host's `<data>/workflows` and, in a trusted project, `.fx/workflows`,
+    /// read afresh each time (a new file shows without a restart).
+    let load (data: string) (workspace: string) (trusted: bool) : Eff<HostEnv, WorkflowCatalog> =
+        eff {
+            let! host = filesIn WorkflowOrigin.Host (IO.Path.Combine(data, "workflows"))
+
+            let! project =
+                if trusted then
+                    filesIn WorkflowOrigin.Project (IO.Path.Combine(workspace, ".fx", "workflows"))
+                else
+                    Eff.ret []
+
+            return WorkflowCatalog.build formats (host @ project)
+        }
+
+    /// A workflow given by name (a JSON string: the catalog's) or as its IR, with its `sub`s by name
+    /// inlined: what a run's input holds.
+    let resolve (workflows: WorkflowCatalog) (workflow: Json) : Result<Json, string list> =
+        match workflow with
+        | Json.String name ->
+            match WorkflowCatalog.tryFind name workflows with
+            | Some entry -> WorkflowCatalog.inlineSubs workflows entry.Workflow
+            | None ->
+                let known = workflows.Entries |> List.map _.Name |> String.concat ", "
+                Error [ $"no workflow {name} in the catalog (known: {known})" ]
+        | ir -> WorkflowCatalog.inlineSubs workflows ir
+
+    /// What validation knows before a run, with the catalog's workflows by name.
+    let catalogsFor (agents: Catalog) (workflows: WorkflowCatalog) : Catalogs =
+        { catalogs agents with
+            WorkflowNamed = fun name -> WorkflowCatalog.tryFind name workflows |> Option.map _.Workflow
+        }
+
+    /// Checks a workflow (by name or IR, subs inlined) without inputs: its plan, or every problem.
+    let validate (agents: Catalog) (workflows: WorkflowCatalog) (workflow: Json) : Result<Plan * Json, string list> =
+        resolve workflows workflow
+        |> Result.bind (fun ir ->
+            Validate.json (catalogsFor agents workflows) ir
+            |> Result.map (fun plan -> plan, ir))
+
+    /// Checks a workflow and its inputs: the plan, the inputs with defaults, and the IR to run.
+    let check
+        (agents: Catalog)
+        (workflows: WorkflowCatalog)
+        (workflow: Json)
+        (inputs: Json)
+        : Result<Plan * Json * Json, string list> =
+        validate agents workflows workflow
+        |> Result.bind (fun (plan, ir) -> Ir.inputs plan.Workflow inputs |> Result.map (fun inputs -> plan, inputs, ir))
 
     /// Starts a workflow: checks it and its inputs and creates its run (a root run of kind `workflow`).
     let start
         (agents: Catalog)
+        (workflows: WorkflowCatalog)
         (create: Attribution -> RunSpec -> Eff<HostEnv, Outcome>)
         (by: Attribution)
         (id: string)
@@ -1234,9 +1313,9 @@ module HostWorkflows =
         (inputs: Json)
         : Eff<HostEnv, Result<string, string>> =
         eff {
-            match check agents workflow inputs with
+            match check agents workflows workflow inputs with
             | Error problems -> return Error(String.concat "; " problems)
-            | Ok(plan, inputs) ->
+            | Ok(plan, inputs, workflow) ->
                 let run: RunSpec =
                     {
                         Id = id

@@ -57,6 +57,8 @@ type WorkflowArgs =
         File: string
         /// `validate`: check it and its inputs, run nothing.
         Validate: bool
+        /// `list`: print the catalog.
+        List: bool
         Inputs: (string * Json) list
         Json: bool
         Selections: (string * Json) list
@@ -151,9 +153,9 @@ let usage =
     + "      [--protect <glob>]... [--note <text>]... [--usd <amount>] [--max-iterations <n>] [--continue]\n"
     + "      [--agent <name>] [--model <provider/model>] [--variant <slot>=<value>]... | goal --resume <run>\n"
     + "      Works toward an objective until the checks pass, headless, and prints how the goal ended.\n"
-    + $"  {bin} workflow run <file.json> [--input <name>=<value>]... [--json] [--model <provider/model>] [--variant <slot>=<value>]...\n"
-    + "      Runs a workflow (its JSON IR) headless and prints how it ended.\n"
-    + $"  {bin} workflow validate <file.json> [--input <name>=<value>]...\n"
+    + $"  {bin} workflow run <file.json | name> [--input <name>=<value>]... [--json] [--model <provider/model>] [--variant <slot>=<value>]...\n"
+    + "      Runs a workflow (a file, or one of the catalog by name) headless and prints how it ended.\n"
+    + $"  {bin} workflow list | validate <file.json | name> [--input <name>=<value>]...\n"
     + "      Checks a workflow: its graph, its expressions and the types of what they read.\n"
     + $"  {bin} trust [<dir>] | --remove [<dir>] | --list\n"
     + "      Trusts a project: its config, extensions and setup may run.\n"
@@ -570,6 +572,7 @@ let private parseWorkflow (validate: bool) (args: string list) : Command =
         {
             File = ""
             Validate = validate
+            List = false
             Inputs = []
             Json = false
             Selections = []
@@ -649,7 +652,17 @@ let parse (args: string list) : Command =
     | "goal" :: rest -> parseGoal rest
     | "workflow" :: "run" :: rest -> parseWorkflow false rest
     | "workflow" :: "validate" :: rest -> parseWorkflow true rest
-    | "workflow" :: _ -> failure "workflow takes run or validate" workflowUsage
+    | [ "workflow"; "list" ] ->
+        Workflow
+            {
+                File = ""
+                Validate = false
+                List = true
+                Inputs = []
+                Json = false
+                Selections = []
+            }
+    | "workflow" :: _ -> failure "workflow takes run, validate or list" workflowUsage
     | [ "trust" ] -> Trust(TrustArgs.Add None)
     | [ "trust"; "--list" ] -> Trust TrustArgs.List
     | [ "trust"; "--remove" ] -> Trust(TrustArgs.Remove None)

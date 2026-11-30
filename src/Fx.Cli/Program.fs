@@ -283,16 +283,24 @@ let private goal (args: Cli.GoalArgs) : int =
 let private workflow (args: Cli.WorkflowArgs) : int =
     let facts = facts ()
 
-    let text =
-        try
-            Ok(IO.File.ReadAllText(IO.Path.GetFullPath(args.File, facts.CurrentDirectory)))
-        with e ->
-            Error $"cannot read {args.File}: {e.Message}"
+    // A file (by its path), or a workflow of the catalog (by its name).
+    let path = IO.Path.GetFullPath(args.File, facts.CurrentDirectory)
 
-    match
-        text
-        |> Result.bind (fun t -> Json.parse t |> Result.mapError (fun e -> $"{args.File} is not JSON: {e}"))
-    with
+    let target =
+        if args.List then
+            Ok Json.Null
+        elif IO.File.Exists path then
+            try
+                Json.parse (IO.File.ReadAllText path)
+                |> Result.mapError (fun e -> $"{args.File} is not JSON: {e}")
+            with e ->
+                Error $"cannot read {args.File}: {e.Message}"
+        elif args.File.EndsWith(".json", StringComparison.OrdinalIgnoreCase) then
+            Error $"no file {args.File}"
+        else
+            Ok(Json.String args.File)
+
+    match target with
     | Error e -> fail [ e ]
     | Ok json ->
         match hostOptions facts args.Selections with
@@ -306,9 +314,36 @@ let private workflow (args: Cli.WorkflowArgs) : int =
                 try
                     let inputs = Json.Object args.Inputs
 
-                    if args.Validate then
-                        match HostWorkflows.check host.Agents.Catalog json inputs with
-                        | Ok(plan, _) ->
+                    let workflows: Fx.Workflows.WorkflowCatalog =
+                        (Fx.Effects.Eff.run
+                            (Host.within host CancellationToken.None)
+                            (HostWorkflows.load
+                                host.Options.Paths.Data
+                                host.Options.Workspace
+                                host.Config.ProjectTrusted))
+                            .GetAwaiter()
+                            .GetResult()
+
+                    if args.List then
+                        for entry: Fx.Workflows.CatalogEntry in workflows.Entries do
+                            let inputs =
+                                entry.Inputs
+                                |> List.map (fun (i: Fx.Workflows.InputSpec) ->
+                                    if i.Default.IsSome then $"[{i.Name}]" else i.Name)
+                                |> String.concat " "
+
+                            let description =
+                                entry.Description |> Option.map (fun d -> "  " + d) |> Option.defaultValue ""
+
+                            stdout.WriteLine $"{entry.Name} {inputs}{description}"
+
+                        for path, message in workflows.Issues do
+                            show $"warning: {path}: {message}"
+
+                        0
+                    elif args.Validate then
+                        match HostWorkflows.check host.Agents.Catalog workflows json inputs with
+                        | Ok(plan, _, _) ->
                             stdout.WriteLine(
                                 $"{plan.Workflow.Name}: {plan.Workflow.Nodes.Length} nodes in {plan.Waves.Length} waves"
                             )

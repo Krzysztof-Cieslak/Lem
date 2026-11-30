@@ -228,6 +228,40 @@ type StartWorkflow =
 
     override this.ToString() = $"workflow [{this.Key}]"
 
+/// An input of a workflow of the catalog.
+type WorkflowInputInfo =
+    {
+        Name: string
+        /// `string`, `number`, `integer`, `boolean`, `object`, `array` or `any`.
+        Type: string
+        Description: string option
+        /// Its value when none is given; an input without one is required.
+        Default: Json option
+    }
+
+/// A workflow of the catalog (T305a).
+type WorkflowEntry =
+    {
+        Name: string
+        Description: string option
+        Inputs: WorkflowInputInfo list
+        /// Offered as a command of its own (`/<name>`).
+        Command: bool
+        /// `host` or `project`.
+        Origin: string
+        Path: string
+    }
+
+/// A workflow file that did not read.
+type WorkflowIssue = { Path: string; Message: string }
+
+/// `workflow/list`: the catalog.
+type WorkflowCatalogView =
+    {
+        Workflows: WorkflowEntry list
+        Issues: WorkflowIssue list
+    }
+
 /// `workflow/validate` params and result.
 type ValidateWorkflow = { Workflow: Json; Inputs: Json option }
 
@@ -819,8 +853,77 @@ module ClientProtocol =
                     Inputs = inputs
                 }
         }
-        |> Codec.describe "A workflow to start: its IR (docs/modules/workflows.md) and its inputs by name."
+        |> Codec.describe
+            "A workflow to start: its IR (docs/modules/workflows.md), or the name of a workflow of the catalog, and its inputs by name."
         |> Codec.named "StartWorkflow"
+
+    let workflowInput: Codec<WorkflowInputInfo> =
+        Codec.record {
+            let! name = Codec.field "name" (fun (i: WorkflowInputInfo) -> i.Name) Codec.string
+            and! t = Codec.field "type" (fun i -> i.Type) Codec.string
+
+            and! description =
+                Codec.optionalField "description" (fun i -> i.Description) Codec.string
+
+            and! dflt = Codec.optionalField "default" (fun i -> i.Default) Codec.json
+
+            return
+                {
+                    Name = name
+                    Type = t
+                    Description = description
+                    Default = dflt
+                }
+        }
+        |> Codec.named "WorkflowInput"
+
+    let workflowEntry: Codec<WorkflowEntry> =
+        Codec.record {
+            let! name = Codec.field "name" (fun (e: WorkflowEntry) -> e.Name) Codec.string
+
+            and! description =
+                Codec.optionalField "description" (fun e -> e.Description) Codec.string
+
+            and! inputs = Codec.field "inputs" (fun e -> e.Inputs) (Codec.list workflowInput)
+            and! command = Codec.defaultField "command" (fun e -> e.Command) false Codec.bool
+            and! origin = Codec.field "origin" (fun e -> e.Origin) Codec.string
+            and! path = Codec.field "path" (fun e -> e.Path) Codec.string
+
+            return
+                {
+                    Name = name
+                    Description = description
+                    Inputs = inputs
+                    Command = command
+                    Origin = origin
+                    Path = path
+                }
+        }
+        |> Codec.describe "A workflow of the catalog: its name, description and inputs, and where it is."
+        |> Codec.named "WorkflowEntry"
+
+    let workflowCatalog: Codec<WorkflowCatalogView> =
+        let issue: Codec<WorkflowIssue> =
+            Codec.record {
+                let! path = Codec.field "path" (fun (i: WorkflowIssue) -> i.Path) Codec.string
+                and! message = Codec.field "message" (fun i -> i.Message) Codec.string
+                return { Path = path; Message = message }
+            }
+            |> Codec.named "WorkflowIssue"
+
+        Codec.record {
+            let! workflows =
+                Codec.field "workflows" (fun (c: WorkflowCatalogView) -> c.Workflows) (Codec.list workflowEntry)
+
+            and! issues = Codec.defaultField "issues" (fun c -> c.Issues) [] (Codec.list issue)
+
+            return
+                {
+                    Workflows = workflows
+                    Issues = issues
+                }
+        }
+        |> Codec.named "WorkflowCatalog"
 
     let validateWorkflow: Codec<ValidateWorkflow> =
         Codec.record {
@@ -1075,6 +1178,11 @@ module ClientProtocol =
         Method.define "workflow/start" startWorkflow runEntry
         |> Method.withErrors clientError
 
+    /// The workflows of the catalog (T305a): the host's and, in a trusted project, the project's.
+    let workflowList =
+        Method.define "workflow/list" Codec.unit workflowCatalog
+        |> Method.withErrors clientError
+
     /// Checks a workflow (and its inputs, if given) without starting it.
     let workflowValidate =
         Method.define "workflow/validate" validateWorkflow workflowProblems
@@ -1144,6 +1252,7 @@ module ClientProtocol =
         | "run/list"
         | "run/get"
         | "run/subscribe"
+        | "workflow/list"
         | "workflow/validate" -> Role.Viewer
         | "identity/sessions"
         | "identity/revoke"
@@ -1182,6 +1291,7 @@ module ClientProtocol =
             startWorkflow.Schema
             validateWorkflow.Schema
             workflowProblems.Schema
+            workflowCatalog.Schema
             extendRun.Schema
             budgetRaised.Schema
             subscribeRun.Schema

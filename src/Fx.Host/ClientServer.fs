@@ -611,8 +611,19 @@ module ClientServer =
 
                         "workflow-" + (Convert.ToHexString hash).Substring(0, 20).ToLowerInvariant()
 
+                    let! workflows =
+                        HostWorkflows.load host.Options.Paths.Data host.Options.Workspace host.Config.ProjectTrusted
+                        |> Eff.map Ok
+
                     match!
-                        HostWorkflows.start host.Agents.Catalog (HostRuns.create host key) by id p.Workflow p.Inputs
+                        HostWorkflows.start
+                            host.Agents.Catalog
+                            workflows
+                            (HostRuns.create host key)
+                            by
+                            id
+                            p.Workflow
+                            p.Inputs
                         |> Eff.map Ok
                     with
                     | Error reason -> return! EffResult.error (ClientError.Invalid [ reason ])
@@ -626,20 +637,58 @@ module ClientServer =
                 effResult {
                     let! _ = caller host client ClientProtocol.workflowValidate.Name
 
+                    let! workflows =
+                        HostWorkflows.load host.Options.Paths.Data host.Options.Workspace host.Config.ProjectTrusted
+                        |> Eff.map Ok
+
                     let problems =
                         match p.Inputs with
                         | Some inputs ->
-                            match HostWorkflows.check host.Agents.Catalog p.Workflow inputs with
+                            match HostWorkflows.check host.Agents.Catalog workflows p.Workflow inputs with
                             | Ok _ -> []
                             | Error problems -> problems
                         | None ->
-                            match
-                                Fx.Workflows.Validate.json (HostWorkflows.catalogs host.Agents.Catalog) p.Workflow
-                            with
+                            match HostWorkflows.validate host.Agents.Catalog workflows p.Workflow with
                             | Ok _ -> []
                             | Error problems -> problems
 
                     return { Problems = problems }
+                })
+
+            Handler.request ClientProtocol.workflowList (fun _ () ->
+                effResult {
+                    let! _ = caller host client ClientProtocol.workflowList.Name
+
+                    let! workflows =
+                        HostWorkflows.load host.Options.Paths.Data host.Options.Workspace host.Config.ProjectTrusted
+                        |> Eff.map Ok
+
+                    return
+                        {
+                            Workflows =
+                                workflows.Entries
+                                |> List.map (fun e ->
+                                    {
+                                        Name = e.Name
+                                        Description = e.Description
+                                        Inputs =
+                                            e.Inputs
+                                            |> List.map (fun i ->
+                                                {
+                                                    Name = i.Name
+                                                    Type = string i.Type
+                                                    Description = i.Description
+                                                    Default = i.Default
+                                                })
+                                        Command = e.Command
+                                        Origin = string e.Origin
+                                        Path = e.Path
+                                    }
+                                    : WorkflowEntry)
+                            Issues =
+                                workflows.Issues
+                                |> List.map (fun (path, message) -> { Path = path; Message = message })
+                        }
                 })
 
             Handler.request ClientProtocol.runPause (fun _ p ->

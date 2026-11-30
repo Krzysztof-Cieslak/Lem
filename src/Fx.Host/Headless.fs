@@ -671,10 +671,25 @@ module Headless =
                     let id = "workflow-" + string (host.Options.Ids.NewId())
                     let key = IdempotencyKey("workflow/" + id)
 
+                    let! workflows =
+                        Eff.run
+                            env
+                            (HostWorkflows.load
+                                host.Options.Paths.Data
+                                host.Options.Workspace
+                                host.Config.ProjectTrusted)
+
                     match!
                         Eff.run
                             env
-                            (HostWorkflows.start host.Agents.Catalog (HostRuns.create host key) by id workflow inputs)
+                            (HostWorkflows.start
+                                host.Agents.Catalog
+                                workflows
+                                (HostRuns.create host key)
+                                by
+                                id
+                                workflow
+                                inputs)
                     with
                     | Error e -> return Error e
                     | Ok run ->
