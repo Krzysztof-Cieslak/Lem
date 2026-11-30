@@ -179,12 +179,80 @@ type IdRef =
 
 /// Why the host refused a client's request: the expected failures of every method of the client
 /// protocol besides `grants/*` (which has its own).
+/// `run/get` params.
+type RunRef =
+    {
+        Run: string
+    }
+
+    override this.ToString() = this.Run
+
+/// A run's state and the sequence number of its last event.
+type RunView =
+    {
+        Seq: int64
+        State: Fx.Runs.RunState
+    }
+
+    override this.ToString() = $"{this.State} at {this.Seq}"
+
+/// `run/pause`, `run/resume`, `run/cancel` params: the client's key, and a reason for people.
+type ControlRun =
+    {
+        Run: string
+        Key: string
+        Reason: string option
+    }
+
+    override this.ToString() = $"{this.Run} [{this.Key}]"
+
+/// `run/extendBudget` params: the amounts to add to the run's limits.
+type ExtendRun =
+    {
+        Run: string
+        Key: string
+        Increase: Fx.Runs.Budget
+        Reason: string option
+    }
+
+    override this.ToString() =
+        $"{this.Run} +{this.Increase} [{this.Key}]"
+
+/// What `run/extendBudget` did: the grant that allowed the raise, and what the run appended.
+type BudgetRaised =
+    {
+        Grant: string
+        After: int64
+        Count: int
+    }
+
+    override this.ToString() = $"raised by grant {this.Grant}"
+
+/// `run/subscribe` params.
+type SubscribeRun =
+    {
+        Run: string
+        After: int64
+    }
+
+    override this.ToString() = $"{this.Run} after {this.After}"
+
+/// One item of a `run/subscribe` subscription.
+type RunNotice =
+    {
+        Run: string
+        Item: Fx.Store.Feed<Fx.Runs.RunState, Fx.Runs.Event>
+    }
+
+    override this.ToString() = $"{this.Run}: {this.Item}"
+
 [<RequireQualifiedAccess>]
 type ClientError =
     /// Not signed in, a revoked token, or not the role the method needs.
     | Forbidden of IdentityFailure
     | UnknownSession of session: string
     | UnknownEnvironment of id: string
+    | UnknownRun of run: string
     /// The session refused the command (`Rejection.Code`: `session.busy`, `session.closed`, …).
     | Rejected of code: string * message: string
     /// The request is open but this client did not offer a capability that answers it.
@@ -199,6 +267,7 @@ type ClientError =
         | Forbidden failure -> "forbidden: " + string failure
         | UnknownSession session -> "no session " + session
         | UnknownEnvironment id -> "no environment " + id
+        | UnknownRun run -> "no run " + run
         | Rejected(code, message) -> code + ": " + message
         | CannotAnswer request -> $"this client cannot answer {request}"
         | Invalid reasons -> "invalid: " + String.concat "; " reasons
@@ -572,6 +641,9 @@ module ClientProtocol =
             and! unknownEnvironment =
                 Codec.case1 "unknownEnvironment" ClientError.UnknownEnvironment (Field.required "id" Codec.string)
 
+            and! unknownRun =
+                Codec.case1 "unknownRun" ClientError.UnknownRun (Field.required "run" Codec.string)
+
             and! rejected =
                 Codec.case2
                     "rejected"
@@ -594,6 +666,7 @@ module ClientProtocol =
                     | ClientError.Forbidden failure -> forbidden failure
                     | ClientError.UnknownSession session -> unknownSession session
                     | ClientError.UnknownEnvironment id -> unknownEnvironment id
+                    | ClientError.UnknownRun run -> unknownRun run
                     | ClientError.Rejected(code, message) -> rejected code message
                     | ClientError.CannotAnswer request -> cannotAnswer request
                     | ClientError.Invalid reasons -> invalid reasons
@@ -655,6 +728,108 @@ module ClientProtocol =
         }
         |> Codec.describe "Why an extension's method failed."
         |> Codec.named "ExtCallError"
+
+    // ---- run/* codecs ------------------------------------------------------------------------------
+
+    let private runId: Codec<string> =
+        Codec.string |> Codec.nonEmpty |> Codec.describe "A run's id."
+
+    let runRef: Codec<RunRef> =
+        Codec.record {
+            let! run = Codec.field "run" (fun (p: RunRef) -> p.Run) runId
+            return { Run = run }
+        }
+        |> Codec.named "RunRef"
+
+    let runEntry: Codec<RunEntry> = RunIndex.entry
+
+    let runView: Codec<RunView> =
+        Codec.record {
+            let! seq = Codec.field "seq" (fun (v: RunView) -> v.Seq) Codec.int64
+            and! state = Codec.field "state" (fun (v: RunView) -> v.State) Fx.Runs.Codecs.state
+            return { Seq = seq; State = state }
+        }
+        |> Codec.named "RunView"
+
+    let controlRun: Codec<ControlRun> =
+        Codec.record {
+            let! run = Codec.field "run" (fun (p: ControlRun) -> p.Run) runId
+
+            and! key =
+                Codec.field "key" (fun (p: ControlRun) -> p.Key) (Codec.string |> Codec.nonEmpty)
+
+            and! reason =
+                Codec.optionalField "reason" (fun (p: ControlRun) -> p.Reason) Codec.string
+
+            return
+                {
+                    Run = run
+                    Key = key
+                    Reason = reason
+                }
+        }
+        |> Codec.named "ControlRun"
+
+    let extendRun: Codec<ExtendRun> =
+        Codec.record {
+            let! run = Codec.field "run" (fun (p: ExtendRun) -> p.Run) runId
+
+            and! key =
+                Codec.field "key" (fun (p: ExtendRun) -> p.Key) (Codec.string |> Codec.nonEmpty)
+
+            and! increase =
+                Codec.field "increase" (fun (p: ExtendRun) -> p.Increase) Fx.Runs.Codecs.budget
+
+            and! reason =
+                Codec.optionalField "reason" (fun (p: ExtendRun) -> p.Reason) Codec.string
+
+            return
+                {
+                    Run = run
+                    Key = key
+                    Increase = increase
+                    Reason = reason
+                }
+        }
+        |> Codec.named "ExtendRun"
+
+    let budgetRaised: Codec<BudgetRaised> =
+        Codec.record {
+            let! grant = Codec.field "grant" (fun (r: BudgetRaised) -> r.Grant) Codec.string
+            and! after = Codec.field "after" (fun (r: BudgetRaised) -> r.After) Codec.int64
+            and! count = Codec.field "count" (fun (r: BudgetRaised) -> r.Count) Codec.int
+
+            return
+                {
+                    Grant = grant
+                    After = after
+                    Count = count
+                }
+        }
+        |> Codec.describe "The grant that allowed a raise, and what the run appended."
+        |> Codec.named "BudgetRaised"
+
+    let subscribeRun: Codec<SubscribeRun> =
+        Codec.record {
+            let! run = Codec.field "run" (fun (p: SubscribeRun) -> p.Run) runId
+
+            and! after =
+                Codec.defaultField "after" (fun (p: SubscribeRun) -> p.After) 0L (Codec.int64 |> Codec.atLeast 0L)
+
+            return { Run = run; After = after }
+        }
+        |> Codec.named "SubscribeRun"
+
+    let runEvent: Codec<RunNotice> =
+        Codec.record {
+            let! run = Codec.field "run" (fun (e: RunNotice) -> e.Run) Codec.string
+
+            and! item =
+                Codec.field "item" (fun (e: RunNotice) -> e.Item) Fx.Runs.Host.RunLog.feed
+
+            return { Run = run; Item = item }
+        }
+        |> Codec.named "RunNotice"
 
     // ---- session/* ---------------------------------------------------------------------------------
 
@@ -737,6 +912,42 @@ module ClientProtocol =
     /// subscription runs.
     let streamingNotice = Notification.define "session/streaming" streaming
 
+    // ---- run/* -------------------------------------------------------------------------------------
+
+    /// The runs the host created (root runs; children are in their parent's state).
+    let runList =
+        Method.define "run/list" Codec.unit (Codec.list runEntry)
+        |> Method.withErrors clientError
+
+    let runGet = Method.define "run/get" runRef runView |> Method.withErrors clientError
+
+    /// Follows a run's log after a sequence number, then live, as `run/event` notifications, until
+    /// cancelled; answers the last sequence number sent if it ends.
+    let runSubscribe =
+        Method.define "run/subscribe" subscribeRun Codec.int64
+        |> Method.withErrors clientError
+
+    /// One item of a `run/subscribe` subscription.
+    let runEventNotice = Notification.define "run/event" runEvent
+
+    /// Pauses a run: it starts no new steps until resumed.
+    let runPause =
+        Method.define "run/pause" controlRun committed |> Method.withErrors clientError
+
+    /// Resumes a paused, stuck or blocked run: its program is driven again.
+    let runResume =
+        Method.define "run/resume" controlRun committed |> Method.withErrors clientError
+
+    /// Cancels a run (the control path): its work, its live steps and its child runs.
+    let runCancel =
+        Method.define "run/cancel" controlRun committed |> Method.withErrors clientError
+
+    /// A person (owner) raises a run's budget: the raise is a `budget.raise` grant (spec §8.2), recorded
+    /// in the grants log and named by the run's event.
+    let runExtendBudget =
+        Method.define "run/extendBudget" extendRun budgetRaised
+        |> Method.withErrors clientError
+
     // ---- identity/* --------------------------------------------------------------------------------
 
     /// Who this connection is (no token).
@@ -796,11 +1007,15 @@ module ClientProtocol =
         | "identity/whoami"
         | "identity/signOut"
         | "env/list"
-        | "env/get" -> Role.Viewer
+        | "env/get"
+        | "run/list"
+        | "run/get"
+        | "run/subscribe" -> Role.Viewer
         | "identity/sessions"
         | "identity/revoke"
         | "session/setApprovals"
-        | "env/destroy" -> Role.Owner
+        | "env/destroy"
+        | "run/extendBudget" -> Role.Owner
         | _ -> Role.Collaborator
 
     /// The protocol's types, for clients' declarations (`client.d.ts`).
@@ -824,6 +1039,14 @@ module ClientProtocol =
             approvalsView.Schema
             setApprovalsParams.Schema
             idRef.Schema
+            runRef.Schema
+            runEntry.Schema
+            runView.Schema
+            controlRun.Schema
+            extendRun.Schema
+            budgetRaised.Schema
+            subscribeRun.Schema
+            runEvent.Schema
             clientError.Schema
             extCallError.Schema
         ]
