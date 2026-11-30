@@ -35,6 +35,7 @@
     <Project Path="src/Fx.Interpreters/Fx.Interpreters.fsproj" />
     <Project Path="src/Fx.Sessions/Fx.Sessions.fsproj" />
     <Project Path="src/Fx.Sessions.Host/Fx.Sessions.Host.fsproj" />
+    <Project Path="src/Fx.Runs/Fx.Runs.fsproj" />
     <Project Path="src/Fx.Prompt/Fx.Prompt.fsproj" />
     <Project Path="src/Fx.Grants/Fx.Grants.fsproj" />
     <Project Path="src/Fx.Grants.Host/Fx.Grants.Host.fsproj" />
@@ -105,6 +106,7 @@
     <Project Path="tests/Fx.Envd.Live.Tests/Fx.Envd.Live.Tests.fsproj" />
     <Project Path="tests/Fx.Sessions.Tests/Fx.Sessions.Tests.fsproj" />
     <Project Path="tests/Fx.Sessions.Host.Tests/Fx.Sessions.Host.Tests.fsproj" />
+    <Project Path="tests/Fx.Runs.Tests/Fx.Runs.Tests.fsproj" />
     <Project Path="tests/Fx.Prompt.Tests/Fx.Prompt.Tests.fsproj" />
     <Project Path="tests/Fx.Environments.Tests/Fx.Environments.Tests.fsproj" />
     <Project Path="tests/Fx.Keyring.Tests/Fx.Keyring.Tests.fsproj" />
