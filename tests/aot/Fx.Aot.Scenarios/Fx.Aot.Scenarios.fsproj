@@ -97,7 +97,7 @@
     <ProjectReference Include="..\..\..\src\Fx.Kernel\Fx.Kernel.fsproj" />
     <ProjectReference Include="..\..\..\src\Fx.Envd.Live\Fx.Envd.Live.fsproj" />
     <ProjectReference Include="..\..\..\src\Fx.Sessions.Host\Fx.Sessions.Host.fsproj" />
-    <ProjectReference Include="..\..\..\src\Fx.Runs\Fx.Runs.fsproj" />
+    <ProjectReference Include="..\..\..\src\Fx.Runs.Host\Fx.Runs.Host.fsproj" />
     <ProjectReference Include="..\..\..\src\Fx.Grants.Host\Fx.Grants.Host.fsproj" />
     <ProjectReference Include="..\..\..\extensions\Fx.Ext.Sample\Fx.Ext.Sample.fsproj" />
     <ProjectReference Include="..\..\..\extensions\Fx.Ext.RuntimeBun\Fx.Ext.RuntimeBun.fsproj" />
