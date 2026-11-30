@@ -139,7 +139,10 @@ program validates again, then runs the waves in order, a wave's nodes at once (`
   enclosing workspace (`<key>/resolve`); `merge: "none"` leaves the changes in the copy (a lane's branch
   to review) and keeps it.
 
-  The built-in **`worktree`** provider: a git worktree detached at a commit of the workspace's current
+  Providers are extensions' contributions; two are bundled (`extensions/`), and like any built-in they
+  can be turned off in host config (`extensions.disabled`).
+
+  **`worktree`** (the bundled `fx.copy.worktree`): a git worktree detached at a commit of the workspace's current
   state (uncommitted and untracked files included, made through an index of its own: the user's index
   and branch stay as they are) under the host's data directory (`worktrees/<run>/`); changes come back
   as a binary patch applied with `git apply` (`--check` first; a conflict keeps the worktree). Settings:
@@ -147,7 +150,7 @@ program validates again, then runs the waves in order, a wave's nodes at once (`
   repository in a local directory. Extensions' providers are named `<id>` or `<extension>/<id>`; remote
   machines need T304f.
 
-  The built-in **`lane`** provider (T304g) makes each copy a lane (`lane new`, so `lane ls` shows them
+  **`lane`** (the bundled `fx.copy.lane`, T304g) makes each copy a lane (`lane new`, so `lane ls` shows them
   and the repository's lane notes travel with the work), commits its work on the lane's branch
   (`fx: <key>`), and brings it back by `land`:
   - **`patch`** (the default): the lane branches from a commit of the workspace's current state, made
@@ -164,7 +167,7 @@ program validates again, then runs the waves in order, a wave's nodes at once (`
   Settings: `land`, `prefix` (lanes' names: `<prefix>-<key>-<hash>`, `fx` by default). A lane whose
   changes did not come back (a conflict, `merge: "none"`) is kept, its branch ready to review, push or
   merge by hand; the others are removed (`lane rm`). It needs `lane` installed and set up in the
-  repository (`lane init`). The host runs one lane-provider operation at a time (`lane new` writes the
+  repository (`lane init`). It runs one lane operation at a time (`lane new` writes the
   repository's config, `lane ls` refreshes every lane's index): lanes are made and merged one by one,
   their work runs at once.
 
