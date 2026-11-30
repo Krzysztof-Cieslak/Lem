@@ -62,10 +62,11 @@ authoring form compiles to one IR, JSON, which a run of kind `workflow` executes
   it), its own nodes, and `item` and `index` (from 0) in a fan-out, `iteration` (from 1) and `previous`
   (the last iteration's result, `null` first) in a loop; `until` also sees `result`. Its result is
   `result` (templates), else its only node's value, else every node's value by id. Body nodes cannot be
-  named `inputs`, `item`, `index`, `iteration`, `previous` or `result`; `node` gives the body one node
+  named `inputs`, `item`, `index`, `iteration`, `previous`, `result`, `isolate`, `patch`, `merge`,
+  `cleanup` or `resolve`; `node` gives the body one node
   named `body`.
-- **Refused at load, naming the task**: `wait` (T306a), `decide` (T402), `script` (T403), `node` (T304c), `output` and top-level `outputs` (T405), `env` and
-  `isolation` (T304d), an agent node's `output` type and `types` (T304e), `on`/`triggers` (T404).
+- **Refused at load, naming the task**: `wait` (T306a), `decide` (T402), `script` (T403), `node` (T304c), `output` and top-level `outputs` (T405), `env`
+  (T304f), an agent node's `output` type and `types` (T304e), `on`/`triggers` (T404).
 
 ## Expressions
 
@@ -114,8 +115,22 @@ program validates again, then runs the waves in order, a wave's nodes at once (`
 - The end is `Complete(result, evidence)`: the result canonicalized (the event store keeps JSON
   canonical, and replay compares it), and one `node` evidence per node (`fix: done`,
   `never: skipped: when: …`).
-- **Fan-outs of agents that write** run in one working directory until T304d gives each item its own
-  worktree: give them disjoint files, or keep the writing in a goal or agent after the fan-out.
+- **Isolation** (`isolation: "worktree"`, or `{ worktree: true, resolver: "<agent>" }`; T304d): the
+  node's work (each item's, on a fan-out) happens in its own git worktree, detached at a commit made from
+  the workspace's current state (uncommitted and untracked files included, through an index of its own:
+  the user's index and branch stay as they are), under the host's data directory (`worktrees/<run>/`),
+  with an environment of its own on it, so commands, agents' sessions (and the agents they invoke), and
+  goals' workers and checks all work there. When it ends, its changes are a patch (`git add -A`, `git
+  diff --cached --binary <base>`, the step `<key>/patch`), applied to the enclosing workspace with `git
+  apply` in a fixed order: an isolated node's after its wave, in the order the nodes are written; a
+  fan-out's items' in item order before its join decides (a failed item's changes are dropped). A patch
+  that does not apply (`git apply --check`) fails the node (an item, in a fan-out) naming the files and
+  keeping the worktree for inspection, or goes to the `resolver`: an agent run in the enclosing
+  workspace (`<key>/resolve`) told the patch and git's message. Then the worktree and its environment
+  go (`<key>/cleanup`). Steps: `<key>/isolate` (`{base, environment, path}`), `/patch`, `/merge`,
+  `/resolve`, `/cleanup`, where the key is the node's step id (an item's, `<node>/<index>`); bodies'
+  nodes cannot take those names. The workspace must be a git repository in a local directory (else
+  the node fails saying so; other environments: T304f).
 - **Nested steps**: a fan-out's or a loop's step does its body's steps inside its work, so they are its
   children in the step tree; done, it answers from the log; driven again before (a restart), its body's
   steps that ended answer from the log and only the rest run.
@@ -152,7 +167,7 @@ program validates again, then runs the waves in order, a wave's nodes at once (`
 
 | What | Task |
 |---|---|
-| Isolation for parallel writers (a worktree per node or fan-out item, then a merge) | T304d |
+| Per-node environments (`env:`), isolation in environments that are not local directories | T304f |
 | `sub` workflows by name | T305 |
 | `workflow-node`, `workflow-format` (F# and TypeScript) | T304c |
 | Per-node environments, isolation (worktrees) | T304d |

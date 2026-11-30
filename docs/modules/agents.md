@@ -11,6 +11,9 @@ JIT-vs-native diff.
 An agent is a value: instructions, typed input and output, what it may use, its sandbox, its model, its
 context policy, its budget and its checks. A session invokes one from a cell; the work happens in a child
 session under a run of kind `agent`, whose budget comes out of the caller's run when the caller is an agent
+
+An invocation may name the environment its session works in (`environment`, T304d): an isolated workflow
+node's worktree. The session's hands are that environment's, and agents it invokes in turn inherit it.
 itself.
 
 ## Definitions
