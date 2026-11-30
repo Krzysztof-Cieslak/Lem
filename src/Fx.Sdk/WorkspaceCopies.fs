@@ -1,5 +1,8 @@
 namespace Fx.Sdk
 
+open System
+open System.Text
+open System.Threading.Tasks
 open Fx.Contracts
 open Fx.Effects
 
@@ -82,18 +85,74 @@ type CopyMerged =
         | Applied -> "applied"
         | Conflict(message, _, _) -> "conflict: " + message
 
+/// The environment a workspace-copy provider runs in: its extension's environment, and the shell of the
+/// enclosing workspace's environment (unsandboxed: providers are privileged contributions), so it can
+/// run git, lane or anything it needs there.
+type ICopyEnv =
+    inherit IExtensionEnv
+    inherit IShell
+
+/// The environment a provider runs in, built by the host for one call.
+type CopyEnv =
+    {
+        Extension: IExtensionEnv
+        Shell: Shell
+    }
+
+    interface ICopyEnv
+
+    interface IExtensionEnv with
+        member env.Extension = env.Extension.Extension
+        member env.Capabilities = env.Extension.Capabilities
+
+    interface IClock with
+        member env.Clock = env.Extension.Clock
+
+    interface Fx.Variants.IVariants with
+        member env.Variants = env.Extension.Variants
+
+    interface IPackages with
+        member env.Packages = env.Extension.Packages
+
+    interface IGrants with
+        member env.Grants = env.Extension.Grants
+
+    interface IScopeWith<IExtensionEnv> with
+        member env.Scope = env.Extension.Scope
+
+        member env.WithScope scope =
+            { env with
+                Extension = env.Extension.WithScope scope
+            }
+            :> IExtensionEnv
+
+    interface IShell with
+        member env.Shell = env.Shell
+
+    override env.ToString() = $"CopyEnv({env.Extension.Extension})"
+
+[<RequireQualifiedAccess>]
+module CopyEnv =
+    /// Runs provider code in its copy environment with the caller's scope.
+    let within (copyEnv: CopyEnv) (effect: Eff<ICopyEnv, 'T>) : Eff<#IScope, 'T> =
+        fun caller ->
+            effect
+                { copyEnv with
+                    Extension = copyEnv.Extension.WithScope caller.Scope
+                }
+
 /// A provider of workspace copies (`workspace-copy`, T304d): how an isolated workflow node (or each
 /// item of an isolated fan-out) gets its own copy of the workspace, and how its changes come back. The
 /// host orders merges, calls the resolver on a conflict, and records every call as a durable step.
 type WorkspaceCopy =
     {
         Description: string
-        Prepare: CopySource -> Eff<IExtensionEnv, CopyMade>
-        Collect: CopyHeld -> Eff<IExtensionEnv, CopyChanges>
-        Merge: CopyMerge -> Eff<IExtensionEnv, CopyMerged>
+        Prepare: CopySource -> Eff<ICopyEnv, Result<CopyMade, string>>
+        Collect: CopyHeld -> Eff<ICopyEnv, Result<CopyChanges, string>>
+        Merge: CopyMerge -> Eff<ICopyEnv, Result<CopyMerged, string>>
         /// Removes the copy; `kept`: its changes were not merged (a conflict, or `merge: none`), so a
         /// provider may keep it for people to look at.
-        Discard: CopyHeld -> bool -> Eff<IExtensionEnv, unit>
+        Discard: CopyHeld -> bool -> Eff<ICopyEnv, Result<unit, string>>
     }
 
     override this.ToString() = "workspace copy: " + this.Description
@@ -243,7 +302,9 @@ module WorkspaceCopies =
             Description =
                 "How an isolated workflow node gets its own copy of the workspace (a worktree, a lane, a sandbox, a remote machine) and how its changes come back."
             Kind = ContributionKind.Code
-            Privileged = false
+            // Providers run commands in the user's workspace with the host's rights: from the binary, host
+            // config or policy only.
+            Privileged = true
             Schema = Some settings.Schema
             ToJson = fun copy -> Some(settings.Encode copy.Description)
             OfJson =
@@ -259,27 +320,146 @@ module WorkspaceCopies =
 
                             {
                                 Description = description
-                                Prepare = fun s -> invoke "prepare" (source.Encode s) made
-                                Collect = fun h -> invoke "collect" (held.Encode h) changes
-                                Merge = fun m -> invoke "merge" (merge.Encode m) merged
+                                Prepare = fun s -> invoke "prepare" (source.Encode s) made |> Eff.map Ok
+                                Collect = fun h -> invoke "collect" (held.Encode h) changes |> Eff.map Ok
+                                Merge = fun m -> invoke "merge" (merge.Encode m) merged |> Eff.map Ok
                                 Discard =
                                     fun h kept ->
-                                        Remote.invoke remote (call "discard" (discard.Encode(h, kept))) |> Eff.ignore
+                                        Remote.invoke remote (call "discard" (discard.Encode(h, kept)))
+                                        |> Eff.map (fun _ -> Ok())
                             })
             Serve =
                 Some(fun copy json ->
                     let input = Json.tryField "input" json |> Option.defaultValue Json.Null
 
-                    let run (codec: Codec<'I>) (f: 'I -> Eff<IExtensionEnv, Json>) =
-                        match codec.Decode input with
-                        | Error issues -> Eff.ret (Error issues)
-                        | Ok value -> f value |> Eff.map Ok
+                    // The host serves its copy environment (the workspace's shell) to in-process providers;
+                    // a process extension that serves one runs its commands itself.
+                    let run
+                        (codec: Codec<'I>)
+                        (f: 'I -> Eff<ICopyEnv, Result<Json, string>>)
+                        : Eff<IExtensionEnv, Result<Json, Issue list>> =
+                        fun env ->
+                            match codec.Decode input, box env with
+                            | Error issues, _ -> Task.FromResult(Error issues)
+                            | Ok value, (:? ICopyEnv as copyEnv) ->
+                                (f value |> Eff.map (Result.mapError (fun e -> [ Issue.create e ]))) copyEnv
+                            | Ok _, _ ->
+                                Task.FromResult(
+                                    Error [ Issue.create "a workspace-copy provider runs in a copy environment" ]
+                                )
 
                     match Json.tryField "op" json with
-                    | Some(Json.String "prepare") -> run source (copy.Prepare >> Eff.map made.Encode)
-                    | Some(Json.String "collect") -> run held (copy.Collect >> Eff.map changes.Encode)
-                    | Some(Json.String "merge") -> run merge (copy.Merge >> Eff.map merged.Encode)
+                    | Some(Json.String "prepare") -> run source (copy.Prepare >> Eff.map (Result.map made.Encode))
+                    | Some(Json.String "collect") -> run held (copy.Collect >> Eff.map (Result.map changes.Encode))
+                    | Some(Json.String "merge") -> run merge (copy.Merge >> Eff.map (Result.map merged.Encode))
                     | Some(Json.String "discard") ->
-                        run discard (fun (h, kept) -> copy.Discard h kept |> Eff.map (fun () -> Json.Null))
+                        run discard (fun (h, kept) ->
+                            copy.Discard h kept |> Eff.map (Result.map (fun () -> Json.Null)))
                     | _ -> Eff.ret (Error [ Issue.create "op: one of prepare, collect, merge, discard" ]))
         }
+
+/// Commands for providers built on git (the built-in `worktree` and `lane` providers use them): run in
+/// the copy environment's shell, their failures values.
+[<RequireQualifiedAccess>]
+module CopyCommands =
+    let private utf8 = UTF8Encoding(false)
+
+    /// An author and committer for the commits providers make (the user's identity may be unset).
+    let identity =
+        [
+            "GIT_AUTHOR_NAME", Some "fx"
+            "GIT_AUTHOR_EMAIL", Some "fx@localhost"
+            "GIT_COMMITTER_NAME", Some "fx"
+            "GIT_COMMITTER_EMAIL", Some "fx@localhost"
+        ]
+
+    /// Runs a program in a directory: its exit code, output and errors.
+    let run
+        (dir: string)
+        (env: (string * string option) list)
+        (stdin: string)
+        (program: string)
+        (args: string list)
+        : Eff<ICopyEnv, Result<int * string * string, string>> =
+        let command: Command =
+            {
+                Spec =
+                    {
+                        Program = Program.Exec(program, args)
+                        Cwd = Some dir
+                        Env = Inherit env
+                    }
+                Stdin = utf8.GetBytes stdin
+            }
+
+        Shell.run command
+        |> Eff.map (fun result ->
+            match result with
+            | Ok output -> Ok(output.ExitCode, utf8.GetString output.Stdout, utf8.GetString output.Stderr)
+            | Error e -> Error(string e))
+
+    /// Runs git in a directory.
+    let git dir env stdin args = run dir env stdin "git" args
+
+    /// Runs git and gives its output, or why it failed.
+    let gitOk dir env stdin (args: string list) : Eff<ICopyEnv, Result<string, string>> =
+        git dir env stdin args
+        |> Eff.map (fun result ->
+            match result with
+            | Ok(0, out, _) -> Ok(out.Trim())
+            | Ok(code, out, err) ->
+                let words = String.concat " " args
+                Error $"git {words} exited {code}: {(err + out).Trim()}"
+            | Error e -> Error e)
+
+    /// A commit of a workspace's current state (tracked changes and untracked files that are not
+    /// ignored) under the repository at `top`, made through an index of its own (`name` names it): the
+    /// user's index and branch stay as they are.
+    let snapshot (top: string) (name: string) (label: string) : Eff<ICopyEnv, Result<string, string>> =
+        eff {
+            match! gitOk top [] "" [ "rev-parse"; "--git-path"; $"fx-{name}.index" ] with
+            | Error e -> return Error e
+            | Ok index ->
+                let index =
+                    if IO.Path.IsPathRooted index then
+                        index
+                    else
+                        IO.Path.Combine(top, index)
+
+                let withIndex = ("GIT_INDEX_FILE", Some index) :: identity
+
+                match! gitOk top withIndex "" [ "add"; "-A"; "--"; "." ] with
+                | Error e -> return Error e
+                | Ok _ ->
+                    match! gitOk top withIndex "" [ "write-tree" ] with
+                    | Error e -> return Error e
+                    | Ok tree ->
+                        let! head = git top [] "" [ "rev-parse"; "-q"; "--verify"; "HEAD" ]
+
+                        let parent =
+                            match head with
+                            | Ok(0, out, _) -> [ "-p"; out.Trim() ]
+                            | _ -> []
+
+                        return!
+                            gitOk top identity "" ([ "commit-tree"; tree ] @ parent @ [ "-m"; $"fx: base of {label}" ])
+        }
+
+    /// A provider's work whose failures are `InvalidOperationException`s (`CopyCommands.fail`) as a result.
+    let caught (work: Eff<ICopyEnv, 'T>) : Eff<ICopyEnv, Result<'T, string>> =
+        Eff.catch work
+        |> Eff.map (fun result ->
+            match result with
+            | Ok value -> Ok value
+            | Error(:? InvalidOperationException as e) -> Error e.Message
+            | Error e -> raise e)
+
+    /// Fails a provider's work with a message (`caught` turns it into an error).
+    let fail (message: string) : Eff<ICopyEnv, 'T> =
+        fun _ -> raise (InvalidOperationException message)
+
+    /// A string member of provider state, `""` when absent.
+    let field (name: string) (json: Json) : string =
+        match Json.tryField name json with
+        | Some(Json.String s) -> s
+        | _ -> ""

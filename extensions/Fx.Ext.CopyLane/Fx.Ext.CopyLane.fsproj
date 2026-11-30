@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The bundled fx.copy.lane package (spec §8.3, T304g): the `lane` workspace-copy provider, a lane
+    per isolated workflow node, its changes back as a patch or with lane merge.
+    A native extension: like every package under extensions/, it references the public SDK (src/Fx.Sdk) and
+    nothing else. See README.md and docs/modules/workflows.md (Isolation).
+  -->
+  <ItemGroup>
+    <Compile Include="CopyLane.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="README.md" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Fx.Sdk\Fx.Sdk.fsproj" />
+  </ItemGroup>
+</Project>

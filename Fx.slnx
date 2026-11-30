@@ -74,6 +74,8 @@
     <Project Path="extensions/Fx.Ext.StoreFile/Fx.Ext.StoreFile.fsproj" />
     <Project Path="extensions/Fx.Ext.StoreEphemeral/Fx.Ext.StoreEphemeral.fsproj" />
     <Project Path="extensions/Fx.Ext.SandboxNone/Fx.Ext.SandboxNone.fsproj" />
+    <Project Path="extensions/Fx.Ext.CopyWorktree/Fx.Ext.CopyWorktree.fsproj" />
+    <Project Path="extensions/Fx.Ext.CopyLane/Fx.Ext.CopyLane.fsproj" />
     <Project Path="extensions/Fx.Ext.SandboxBubblewrap/Fx.Ext.SandboxBubblewrap.fsproj" />
     <Project Path="extensions/Fx.Ext.SandboxSeatbelt/Fx.Ext.SandboxSeatbelt.fsproj" />
   </Folder>
