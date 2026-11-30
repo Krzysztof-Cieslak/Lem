@@ -181,9 +181,27 @@ program validates again, then runs the waves in order, a wave's nodes at once (`
   waits for the goal (resume the goal's run). `RunReplay.check (HostWorkflows.program …)` over a
   workflow's final state asks the same steps and ends the same way (the host tests check it).
 
+## The catalog (T305a)
+
+Workflows by name: the host's `<data>/workflows` and, in a trusted project, `.fx/workflows` (the
+project's replaces the host's of the same name; two of one name in one place is an issue). Each file is
+read by the format its extension names (`HostWorkflows.formats`: `.json` now; Markdown is T305b,
+extensions' formats T304c) into the IR; its `name` is its name in the catalog. Files that do not read
+are listed as issues. The catalog is read afresh when asked (`HostWorkflows.load`), so a new file shows
+without a restart.
+
+- `workflow/list` (viewer): `{workflows: [{name, description?, inputs: [{name, type, description?,
+  default?}], command, origin, path}], issues: [{path, message}]}`.
+- A workflow can be given by **name** wherever it is given: `workflow/start` and `workflow/validate`
+  (`workflow` a JSON string), `fx workflow run|validate <name>`, and `sub: {workflow: "<name>"}`.
+- `sub`s by name are **inlined** when a run starts (`WorkflowCatalog.inlineSubs`, recursively; unknown
+  names and cycles are problems), so a run's input holds all it runs and replays without the catalog.
+- `command: true` (a top-level member) offers the workflow as a TUI command of its own, `/<name>`,
+  unless a command of the TUI has that name.
+
 ## Starting workflows
 
-- `workflow/start {key, workflow, inputs}` (collaborator) checks the workflow and its inputs and
+- `workflow/start {key, workflow, inputs}` (collaborator; `workflow` is the IR or a catalog name) checks the workflow and its inputs and
   creates a root run (its id from the client's key: starting again with the key starts nothing new);
   `workflow/validate {workflow, inputs?}` (viewer) answers `{problems}`.
 - `fx workflow run <file.json> [--input name=value]... [--json]` runs one headless (a model is needed
@@ -191,7 +209,9 @@ program validates again, then runs the waves in order, a wave's nodes at once (`
   else text), putting its agents' grant requests to the person, printing each step's end and the
   result; exit 0 complete, 3 stuck, blocked or out of budget, 1 failed, 130 interrupted.
   `fx workflow validate <file.json>` checks one.
-- Markdown workflows as `/commands` are T305; the Runs panel shows workflows (T215, T307).
+- In the TUI: `/workflow` (a picker of the catalog), `/workflow <name> key=value…`, and `/<name>` for
+  workflows with `command: true`; the run's steps and end show as notices until the runs panel (T215,
+  T307). Markdown workflows are T305b.
 
 ## Testing
 
@@ -209,7 +229,6 @@ program validates again, then runs the waves in order, a wave's nodes at once (`
 | What | Task |
 |---|---|
 | Per-node environments (`env:`), isolation in environments that are not local directories | T304f |
-| `sub` workflows by name | T305 |
 | `workflow-node`, `workflow-format` (F# and TypeScript) | T304c |
 | Per-node environments, isolation (worktrees) | T304d |
 | Custom output types for agent nodes | T304e |
