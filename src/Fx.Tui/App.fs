@@ -135,6 +135,17 @@ type Card =
 
     override this.ToString() = this.Id
 
+/// An agent the session may invoke (`agent/list`): what `@` completes in the prompt.
+type AgentChoice =
+    {
+        Name: string
+        Description: string
+        Input: string
+        Output: string
+    }
+
+    override this.ToString() = "@" + this.Name
+
 /// What arrives in the TUI's loop.
 [<RequireQualifiedAccess>]
 type Msg =
@@ -160,6 +171,8 @@ type Msg =
     | Disconnected of reason: string
     /// The host's sessions (`session/list`), for the session picker.
     | Sessions of SessionInfo list
+    /// The agents the session may invoke (`agent/list`).
+    | Agents of AgentChoice list
     /// How the session's commands are decided now (`session/approvals`), after a switch if `switched`.
     | Approvals of ApprovalsInfo * switched: bool
 
@@ -182,6 +195,7 @@ type Msg =
         | AnswerFailed(card, reason) -> card + " not answered: " + reason
         | Disconnected reason -> "disconnected: " + reason
         | Sessions sessions -> $"sessions ({sessions.Length})"
+        | Agents agents -> $"agents ({agents.Length})"
         | Approvals(info, _) -> string info
 
 /// What the TUI asks of the host, as data: the shell sends it over the client protocol.
@@ -199,6 +213,8 @@ type Cmd =
     | OpenSession of id: string
     /// Ask for the host's sessions (they arrive as `Msg.Sessions`).
     | ListSessions
+    /// Ask for the agents the session may invoke (they arrive as `Msg.Agents`).
+    | ListAgents of session: string
     /// Ask how the session's commands are decided (it arrives as `Msg.Approvals`).
     | Approvals of session: string
     /// A person switches the session to `ask`, `auto` or `yolo` (`session/setApprovals`).
@@ -214,6 +230,7 @@ type Cmd =
         | NewSession -> "new session"
         | OpenSession id -> "open " + id
         | ListSessions -> "list sessions"
+        | ListAgents session -> "list agents of " + session
         | Approvals session -> "approvals of " + session
         | SetApprovals(session, mode) -> $"approvals {mode} for {session}"
         | Interrupt(_, key) -> $"interrupt ({key})"
@@ -327,6 +344,8 @@ type Model =
         /// Pending grant requests, oldest first (cards show this session's and the host's).
         Grants: GrantRequest list
         GrantsSeq: int64
+        /// The agents the session may invoke, for `@` mentions in prompts (T213).
+        Agents: AgentChoice list
         Streaming: Writing option
         Editor: Editor
         /// While going through earlier prompts: which one (from the newest) and the text being typed.
@@ -391,6 +410,7 @@ module App =
             Timeline = Timeline.empty
             Grants = []
             GrantsSeq = 0L
+            Agents = []
             Streaming = None
             Editor = Editor.empty
             History = None
@@ -773,6 +793,81 @@ module App =
         | CommandAction.Yolo -> setApprovals "yolo" model
         | CommandAction.Context -> notice (Timeline.contextLine model.Timeline) model, []
         | CommandAction.Exit -> { model with Quitting = true }, [ Cmd.Quit ]
+
+    /// The `@word` being typed at the end of the prompt, if any (an agent's name is being written).
+    let private mentionAtEnd (text: string) : string option =
+        let start = text.LastIndexOfAny [| ' '; '\n'; '\t'; '(' |] + 1
+        let word = text.Substring start
+
+        if
+            word.StartsWith '@'
+            && (word.Length = 1
+                || word.Substring 1
+                   |> Seq.forall (fun c -> Char.IsAsciiLetterLower c || Char.IsAsciiDigit c || c = '-'))
+        then
+            Some(word.Substring 1)
+        else
+            None
+
+    /// The agents an `@` being typed may name, best first: names that start with what was typed, then
+    /// names that contain it.
+    let mentioning (model: Model) : AgentChoice list =
+        match mentionAtEnd model.Editor.Text with
+        | None -> []
+        | Some typed ->
+            let starts = model.Agents |> List.filter (fun a -> a.Name.StartsWith typed)
+
+            let contains =
+                model.Agents
+                |> List.filter (fun a -> not (a.Name.StartsWith typed) && a.Name.Contains typed)
+
+            starts @ contains
+
+    /// Completes the `@` being typed with the best agent's name.
+    let completeMention (model: Model) : Model =
+        match mentioning model, mentionAtEnd model.Editor.Text with
+        | agent :: _, Some typed ->
+            let text = model.Editor.Text
+            let kept = text.Substring(0, text.Length - typed.Length)
+
+            { model with
+                Editor = Editor.ofText (kept + agent.Name + " ")
+            }
+        | _ -> model
+
+    /// The `@name`s of the prompt that name no agent of the session (shown as a warning before sending).
+    let unknownMentions (model: Model) : string list =
+        if model.Agents.IsEmpty then
+            []
+        else
+            let text = model.Editor.Text
+            let typing = mentionAtEnd text
+
+            [
+                let mutable i = 0
+
+                while i < text.Length do
+                    if text[i] = '@' && (i = 0 || Char.IsWhiteSpace text[i - 1] || text[i - 1] = '(') then
+                        let mutable j = i + 1
+
+                        while j < text.Length
+                              && (Char.IsAsciiLetterLower text[j] || Char.IsAsciiDigit text[j] || text[j] = '-') do
+                            j <- j + 1
+
+                        let name = text.Substring(i + 1, j - i - 1).TrimEnd('-')
+
+                        if
+                            name <> ""
+                            && not (model.Agents |> List.exists (fun a -> a.Name = name))
+                            && not (j = text.Length && typing.IsSome)
+                        then
+                            yield name
+
+                        i <- j
+                    else
+                        i <- i + 1
+            ]
+            |> List.distinct
 
     /// The commands a `/` prompt being typed may name, best first.
     let slashes (model: Model) : TuiCommand list =
@@ -1180,6 +1275,9 @@ module App =
                         | Some result -> result
                         | None -> send PromptMode.Steer model
                     | KeyCode.Tab, false, false, true -> switchApprovals model
+                    | KeyCode.Tab, false, false, false when not (mentioning model).IsEmpty ->
+                        // After `@`, Tab completes the agent's name.
+                        completeMention model, []
                     | KeyCode.Tab, false, false, false ->
                         // On a `/` prompt, Tab completes the command's name.
                         match slashes model with
@@ -1271,7 +1369,8 @@ module App =
                 Session = Some info
                 Phase = Phase.Ready
             },
-            []
+            [ Cmd.ListAgents info.Id ]
+        | Msg.Agents agents -> { model with Agents = agents }, []
         | Msg.StartFailed reason ->
             { model with
                 Phase = Phase.Stopped reason

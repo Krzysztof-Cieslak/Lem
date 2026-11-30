@@ -181,6 +181,62 @@ let tests =
             testList
                 "keys"
                 [
+                    test "@ completes the session's agents, marks mentions, and warns of agents it does not have" {
+                        let _, model = ready ()
+
+                        let agents: AgentChoice list =
+                            [
+                                {
+                                    Name = "reviewer"
+                                    Description = "Reviews a change."
+                                    Input = "ReviewRequest"
+                                    Output = "Review"
+                                }
+                                {
+                                    Name = "explorer"
+                                    Description = "Answers questions."
+                                    Input = "ExploreRequest"
+                                    Output = "Exploration"
+                                }
+                            ]
+
+                        let model, _ = play model [ Msg.Agents agents ]
+                        let typed, _ = play model (typing "ask @rev")
+                        Expect.equal (App.mentioning typed |> List.map _.Name) [ "reviewer" ] "what @rev may name"
+                        Expect.stringContains (screen typed) "@reviewer" "suggested under the prompt"
+                        Expect.stringContains (screen typed) "ReviewRequest -> Review" "with its types"
+                        let completed, _ = play typed [ key KeyCode.Tab ]
+                        Expect.equal completed.Editor.Text "ask @reviewer " "Tab completes the name"
+                        Expect.isEmpty (App.mentioning completed) "nothing more to complete"
+
+                        let mistyped, _ = play completed (typing "and @nope too")
+                        Expect.equal (App.unknownMentions mistyped) [ "nope" ] "an agent it does not have"
+
+                        Expect.stringContains
+                            (screen mistyped)
+                            "@nope: this session has no such agent"
+                            "warned before sending"
+
+                        let _, cmds = play completed [ key KeyCode.Enter ]
+
+                        match cmds with
+                        | [ Cmd.Prompt(_, _, text, _) ] -> Expect.equal text "ask @reviewer" "the mention goes as typed"
+                        | other -> failtest $"{other}"
+                    }
+
+                    test "a session's agents are asked for when it starts" {
+                        let info: SessionInfo =
+                            {
+                                Id = "s9"
+                                Title = None
+                                Environment = "env-1"
+                                Workspace = setup.Workspace
+                            }
+
+                        let _, cmds = App.update (Msg.Started info) (App.init setup 80 24 start)
+                        Expect.equal cmds [ Cmd.ListAgents "s9" ] "agent/list"
+                    }
+
                     test "Enter steers what was typed; Tab queues it" {
                         let s, model = ready ()
                         let model, cmds = play model (typing "fix it" @ [ key KeyCode.Enter ])
@@ -1263,7 +1319,10 @@ let tests =
                         let model, cmds =
                             play (App.init setup 80 24 start) [ Msg.Started info; Msg.Env confined ]
 
-                        Expect.equal cmds [ Cmd.Approvals s.Id ] "with the environment"
+                        Expect.equal
+                            cmds
+                            [ Cmd.ListAgents s.Id; Cmd.Approvals s.Id ]
+                            "the session's agents, and the mode with the environment"
 
                         let granted: Grant =
                             {

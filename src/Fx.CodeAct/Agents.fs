@@ -5,6 +5,8 @@ open Fx.Contracts
 open Fx.Effects
 open Fx.Kernel
 open Fx.Interpreters
+open Fx.Sessions
+open Fx.Prompt
 
 /// An agent a session may invoke (spec §7.3), as its cells see it: `fx.agents.<Binding>(input, options?)`.
 type AgentInfo =
@@ -105,7 +107,30 @@ module Agents =
 /// A session's agents as the strategy knows them: the hands' of the current turn.
 [<Sealed>]
 type SessionAgents<'K>() =
+    let gate = obj ()
+    let mutable mentioned: string list = []
+    let mutable invoked: Set<string> = Set.empty
+
     member val Hands: Agents<'K> = Agents.none with get, set
+
+    /// The agents the person asked for in this turn's prompts (`@name`), in order.
+    member _.Mentioned = lock gate (fun () -> mentioned)
+
+    /// The agents this turn invoked and that finished well.
+    member _.Invoked = lock gate (fun () -> invoked)
+
+    /// A turn starts: nothing mentioned or invoked yet.
+    member _.Begin() =
+        lock gate (fun () ->
+            mentioned <- []
+            invoked <- Set.empty)
+
+    member _.Mention(names: string list) =
+        lock gate (fun () -> mentioned <- mentioned @ (names |> List.filter (fun n -> not (List.contains n mentioned))))
+
+    member _.Done(name: string) =
+        lock gate (fun () -> invoked <- invoked.Add name)
+
     override _.ToString() = "session agents"
 
 /// The JSON of agents' values: what recording journals and hands' info keeps.
@@ -350,6 +375,8 @@ module AgentBindings =
                             with
                             | Error reason -> return Error(HostCallError.Failed("agentFailed", reason, None))
                             | Ok answer ->
+                                agents.Done agent.Name
+
                                 let preview: Preview =
                                     Preview.text Limits.defaults $"{answer.Agent} run {answer.Run}: {answer.Summary}"
 
@@ -375,6 +402,83 @@ module AgentBindings =
                                     )
                         }
         }
+
+    let private camel (name: string) =
+        let parts = name.Split('-', StringSplitOptions.RemoveEmptyEntries)
+
+        parts
+        |> Array.mapi (fun i p ->
+            if i = 0 then
+                p
+            else
+                string (Char.ToUpperInvariant p[0]) + p.Substring 1)
+        |> String.concat ""
+
+    /// What the model is told of the agents the person asked for (`@name`): to invoke each before it finishes.
+    let note (agents: AgentInfo list) : Block =
+        let lines =
+            agents
+            |> List.map (fun agent ->
+                $"`{agent.Name}` ({agent.InputType} -> {agent.OutputType}): call `fx.agents.{agent.Binding}(...)` with the input it needs")
+
+        {
+            Id = "note:agents"
+            Version = None
+            Pieces =
+                [
+                    Piece.Text(
+                        "[The person asked for "
+                        + (if agents.Length = 1 then "this agent" else "these agents")
+                        + ": "
+                        + String.concat "; " lines
+                        + ". Invoke "
+                        + (if agents.Length = 1 then "it" else "each")
+                        + " before you finish, and use what it returns.]"
+                    )
+                ]
+        }
+
+    /// The agents a text mentions (`@name`, at the start or after a space, a name the session's agents
+    /// have), in order, once each.
+    let mentioned (listed: AgentInfo list) (text: string) : AgentInfo list =
+        let isNameChar (c: char) =
+            Char.IsAsciiLetterLower c || Char.IsAsciiDigit c || c = '-'
+
+        let found = ResizeArray<string>()
+        let mutable i = 0
+
+        while i < text.Length do
+            if text[i] = '@' && (i = 0 || Char.IsWhiteSpace text[i - 1] || text[i - 1] = '(') then
+                let mutable j = i + 1
+
+                while j < text.Length && isNameChar text[j] do
+                    j <- j + 1
+
+                let name = text.Substring(i + 1, j - i - 1).TrimEnd('-')
+
+                if name <> "" && not (found.Contains name) then
+                    found.Add name
+
+                i <- j
+            else
+                i <- i + 1
+
+        found
+        |> Seq.choose (fun name -> listed |> List.tryFind (fun agent -> agent.Name = name))
+        |> List.ofSeq
+
+    /// `done` comes after every agent the person asked for was invoked (T213: `@name` in a prompt).
+    let ensure (agents: SessionAgents<'K>) (result: TurnResult) : Issue list =
+        match result with
+        | TurnResult.Done _ ->
+            let invoked = agents.Invoked
+
+            agents.Mentioned
+            |> List.filter (fun name -> not (invoked.Contains name))
+            |> List.map (fun name ->
+                Issue.create
+                    $"the person asked for the {name} agent: invoke it with fx.agents.{camel name}(...) before you finish")
+        | _ -> []
 
     /// `fx.agents.list()`.
     let list<'K> (agents: SessionAgents<'K>) : HostBinding<'K> =

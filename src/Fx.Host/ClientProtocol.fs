@@ -179,6 +179,18 @@ type IdRef =
 
 /// Why the host refused a client's request: the expected failures of every method of the client
 /// protocol besides `grants/*` (which has its own).
+/// An agent a session may invoke, as clients list it (`@` completion in a prompt).
+type AgentEntry =
+    {
+        Name: string
+        Description: string
+        Input: string
+        Output: string
+    }
+
+    override this.ToString() =
+        $"{this.Name}({this.Input}) -> {this.Output}"
+
 /// `run/get` params.
 type RunRef =
     {
@@ -912,6 +924,31 @@ module ClientProtocol =
     /// subscription runs.
     let streamingNotice = Notification.define "session/streaming" streaming
 
+    // ---- agent/* -----------------------------------------------------------------------------------
+
+    let agentEntry: Codec<AgentEntry> =
+        Codec.record {
+            let! name = Codec.field "name" (fun (a: AgentEntry) -> a.Name) Codec.string
+            and! description = Codec.field "description" (fun a -> a.Description) Codec.string
+            and! input = Codec.field "input" (fun a -> a.Input) Codec.string
+            and! output = Codec.field "output" (fun a -> a.Output) Codec.string
+
+            return
+                {
+                    Name = name
+                    Description = description
+                    Input = input
+                    Output = output
+                }
+        }
+        |> Codec.describe "An agent a session may invoke: mention it as @name in a prompt."
+        |> Codec.named "AgentEntry"
+
+    /// The agents a session may invoke (spec §7.3), for `@` mentions in its prompts.
+    let agentList =
+        Method.define "agent/list" sessionRef (Codec.list agentEntry)
+        |> Method.withErrors clientError
+
     // ---- run/* -------------------------------------------------------------------------------------
 
     /// The runs the host created (root runs; children are in their parent's state).
@@ -1008,6 +1045,7 @@ module ClientProtocol =
         | "identity/signOut"
         | "env/list"
         | "env/get"
+        | "agent/list"
         | "run/list"
         | "run/get"
         | "run/subscribe" -> Role.Viewer
@@ -1039,6 +1077,7 @@ module ClientProtocol =
             approvalsView.Schema
             setApprovalsParams.Schema
             idRef.Schema
+            agentEntry.Schema
             runRef.Schema
             runEntry.Schema
             runView.Schema

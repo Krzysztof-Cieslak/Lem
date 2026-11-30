@@ -526,6 +526,23 @@ module ClientServer =
 
     let private runHandlers (host: Host) (client: ClientState) : Handler<HostEnv> list =
         [
+            Handler.request ClientProtocol.agentList (fun _ p ->
+                effResult {
+                    let! _ = caller host client ClientProtocol.agentList.Name
+                    do! known host p.Session
+
+                    return
+                        host.Agents.Listed p.Session
+                        |> List.map (fun agent ->
+                            {
+                                Name = agent.Name
+                                Description = agent.Description
+                                Input = agent.InputType
+                                Output = agent.OutputType
+                            }
+                            : AgentEntry)
+                })
+
             Handler.request ClientProtocol.runList (fun _ () ->
                 effResult {
                     let! _ = caller host client ClientProtocol.runList.Name
