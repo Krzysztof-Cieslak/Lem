@@ -513,6 +513,21 @@ module Validate =
 
                         bodyReads (Set.union reads untilReads)
                     | NodeKind.Sub(workflow, subInputs) ->
+                        let workflow =
+                            match workflow with
+                            | Json.String name ->
+                                match catalogs.WorkflowNamed name with
+                                | Some named -> named
+                                | None ->
+                                    problems.Add $"{nat}.sub.workflow: no workflow {name} in the catalog"
+
+                                    Json.Object
+                                        [
+                                            "name", Json.String name
+                                            "nodes", Json.Object [ "none", Json.Object [ "run", Json.String "true" ] ]
+                                        ]
+                            | given -> given
+
                         match Ir.parse workflow with
                         | Error es ->
                             for e in es do
@@ -604,6 +619,7 @@ module Validate =
                 AgentExists = fun _ -> true
                 AgentOutput = fun _ -> None
                 CopyProviderExists = fun _ -> true
+                WorkflowNamed = fun _ -> None
             }
 
         let problems = ResizeArray<string>()

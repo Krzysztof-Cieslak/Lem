@@ -19,7 +19,16 @@ module Ir =
         ]
 
     let private top =
-        [ "name"; "description"; "inputs"; "budget"; "instructions"; "nodes"; "result" ]
+        [
+            "name"
+            "description"
+            "inputs"
+            "budget"
+            "instructions"
+            "nodes"
+            "result"
+            "command"
+        ]
 
     /// Node kinds of later tasks.
     let private laterKinds =
@@ -320,11 +329,14 @@ module Ir =
                         match Json.tryField "workflow" s with
                         | Some(Json.Object _ as w) ->
                             Some(NodeKind.Sub(w, Json.tryField "inputs" s |> Option.defaultValue (Json.Object [])))
-                        | Some(Json.String name) ->
-                            problems.Add
-                                $"{at}.sub.workflow: workflows by name ({name}) come with T305; give the workflow inline"
-
-                            None
+                        // A workflow of the catalog, by name (T305a).
+                        | Some(Json.String name) when name.Trim() <> "" ->
+                            Some(
+                                NodeKind.Sub(
+                                    Json.String name,
+                                    Json.tryField "inputs" s |> Option.defaultValue (Json.Object [])
+                                )
+                            )
                         | _ ->
                             problems.Add $"{at}.sub.workflow: a workflow"
                             None
@@ -612,6 +624,10 @@ module Ir =
                         Instructions = text "instructions"
                         Nodes = nodes
                         Result = Json.tryField "result" json
+                        Command =
+                            match Json.tryField "command" json with
+                            | Some(Json.Bool b) -> b
+                            | _ -> false
                     }
         | _ -> Error [ "a workflow is a JSON object" ]
 

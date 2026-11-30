@@ -180,6 +180,8 @@ type Workflow =
         Nodes: Node list
         /// The run's output (templates in its strings); `None`: every node's value by id.
         Result: Json option
+        /// Offered as a command of its own (`/<name>` in the TUI) when it is in the catalog.
+        Command: bool
     }
 
     override this.ToString() =
@@ -209,6 +211,8 @@ type Catalogs =
         AgentOutput: string -> Schema option
         /// Whether a workspace-copy provider is installed.
         CopyProviderExists: string -> bool
+        /// A workflow of the catalog by name (`sub` by name), as its IR.
+        WorkflowNamed: string -> Json option
     }
 
     override _.ToString() = "catalogs"

@@ -48,6 +48,7 @@ let private catalogs: Catalogs =
     {
         AgentExists = fun name -> List.contains name [ "implementer"; "reviewer"; "explorer" ]
         CopyProviderExists = fun name -> List.contains name [ "worktree"; "acme.copies/lane" ]
+        WorkflowNamed = fun _ -> None
         AgentOutput =
             fun name ->
                 match name with
@@ -241,6 +242,7 @@ let tests =
                     {
                         AgentExists = fun _ -> true
                         CopyProviderExists = fun name -> List.contains name [ "worktree"; "acme.copies/lane" ]
+                        WorkflowNamed = fun _ -> None
                         AgentOutput =
                             fun name ->
                                 match name with
@@ -389,7 +391,11 @@ let tests =
 
                 Expect.exists ps (fun p -> p.Contains "sub.inputs.other") "unknown input"
                 Expect.exists ps (fun p -> p.Contains "sub.inputs.msg: required") "required input"
-                Expect.exists named (fun p -> p.Contains "T305") "by name later"
+
+                Expect.exists
+                    named
+                    (fun p -> p.Contains "no workflow fix-ci in the catalog")
+                    "a name not in the catalog"
             }
 
             test "isolation: a workspace-copy provider per node or fan-out item, its settings, a resolver, merge or not" {
@@ -442,5 +448,104 @@ let tests =
 
                 Expect.exists unknown (fun p -> p.Contains "no workspace-copy provider docker") "the provider exists"
                 Expect.exists unknown (fun p -> p.Contains "isolation.resolver: no agent nobody") "the resolver exists"
+            }
+
+            test "the catalog: files by format, the project's over the host's, issues, subs by name inlined" {
+                let file (origin: WorkflowOrigin) (path: string) (text: string) : WorkflowFile =
+                    {
+                        Origin = origin
+                        Path = path
+                        Text = text
+                    }
+
+                let catalog =
+                    WorkflowCatalog.build
+                        [ WorkflowCatalog.json ]
+                        [
+                            file
+                                WorkflowOrigin.Host
+                                "h/hello.json"
+                                """{"name":"hello","description":"host's","nodes":{"a":{"run":"echo host"}}}"""
+                            file WorkflowOrigin.Host "h/twice.json" """{"name":"hello","nodes":{"a":{"run":"x"}}}"""
+                            file WorkflowOrigin.Host "h/notes.txt" "not a workflow"
+                            file WorkflowOrigin.Host "h/broken.json" """{"name":"broken"""
+                            file
+                                WorkflowOrigin.Project
+                                "p/hello.json"
+                                """{"name":"hello","description":"project's","command":true,"inputs":{"who":"string"},"nodes":{"a":{"run":"echo ${{ inputs.who }}"}}}"""
+                            file
+                                WorkflowOrigin.Project
+                                "p/outer.json"
+                                """{"name":"outer","nodes":{"b":{"sub":{"workflow":"hello","inputs":{"who":"x"}}}}}"""
+                            file
+                                WorkflowOrigin.Project
+                                "p/loop.json"
+                                """{"name":"loop","nodes":{"b":{"sub":{"workflow":"loop"}}}}"""
+                        ]
+
+                Expect.equal (catalog.Entries |> List.map _.Name) [ "hello"; "loop"; "outer" ] "by name"
+                let hello = (WorkflowCatalog.tryFind "hello" catalog).Value
+                Expect.equal hello.Description (Some "project's") "the project's replaces the host's"
+                Expect.isTrue hello.Command "command"
+                Expect.equal (hello.Inputs |> List.map _.Name) [ "who" ] "inputs"
+
+                Expect.exists
+                    catalog.Issues
+                    (fun (path, m) -> path = "h/twice.json" && m.Contains "another workflow is named hello")
+                    "twice in one place"
+
+                Expect.exists catalog.Issues (fun (path, _) -> path = "h/broken.json") "a file that does not read"
+
+                Expect.isFalse
+                    (catalog.Issues |> List.exists (fun (path, _) -> path = "h/notes.txt"))
+                    "other files are not workflows"
+
+                match WorkflowCatalog.inlineSubs catalog (WorkflowCatalog.tryFind "outer" catalog).Value.Workflow with
+                | Ok inlined ->
+                    let sub =
+                        Json.tryField "nodes" inlined
+                        |> Option.bind (Json.tryField "b")
+                        |> Option.bind (Json.tryField "sub")
+
+                    Expect.equal
+                        (sub
+                         |> Option.bind (Json.tryField "workflow")
+                         |> Option.bind (Json.tryField "name"))
+                        (Some(Json.String "hello"))
+                        "the named workflow is inlined"
+
+                    Expect.isOk (Validate.json catalogs inlined) "and validates"
+                | Error e -> failtest $"{e}"
+
+                match WorkflowCatalog.inlineSubs catalog (WorkflowCatalog.tryFind "loop" catalog).Value.Workflow with
+                | Error problems -> Expect.exists problems (fun p -> p.Contains "cycle") "a cycle"
+                | Ok _ -> failtest "a cycle was inlined"
+
+                match
+                    WorkflowCatalog.inlineSubs
+                        catalog
+                        (json """{"name":"x","nodes":{"b":{"sub":{"workflow":"nope"}}}}""")
+                with
+                | Error problems -> Expect.exists problems (fun p -> p.Contains "no workflow nope") "unknown"
+                | Ok _ -> failtest "an unknown name was inlined"
+
+                // Validation sees named workflows through the catalogs.
+                let named =
+                    { catalogs with
+                        WorkflowNamed = fun n -> WorkflowCatalog.tryFind n catalog |> Option.map _.Workflow
+                    }
+
+                Expect.isOk
+                    (Validate.json
+                        named
+                        (json """{"name":"y","nodes":{"b":{"sub":{"workflow":"hello","inputs":{"who":"z"}}}}}"""))
+                    "by name"
+
+                Expect.exists
+                    (match Validate.json named (json """{"name":"y","nodes":{"b":{"sub":{"workflow":"hello"}}}}""") with
+                     | Error ps -> ps
+                     | Ok _ -> [])
+                    (fun p -> p.Contains "sub.inputs.who: required")
+                    "its inputs are checked"
             }
         ]
