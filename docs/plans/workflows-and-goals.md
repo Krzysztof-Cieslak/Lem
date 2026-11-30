@@ -82,6 +82,10 @@ Bundled: the kinds `create-pull-request`, `create-issue`, `add-comment`, `push-b
 `fx.outputs.github` (on the public SDK only). Tests: a TypeScript test applier (an in-memory forge)
 passes the same suite, so GitLab or Jira is an extension, not a change to fx.
 
+No generic outputs: there is no bundled `webhook` or `http-request` kind that posts to a configured URL.
+Every system gets a kind with a schema and an applier that validates it, so what a workflow can do
+outside stays as narrow as its declared kinds.
+
 ### The other points
 
 | Type | Task | What a contribution adds |
