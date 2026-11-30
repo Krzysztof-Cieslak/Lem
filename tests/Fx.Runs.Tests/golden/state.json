@@ -1,0 +1,232 @@
+{
+  "id": "r1",
+  "seq": 31,
+  "kind": "workflow",
+  "title": "fix CI",
+  "input": {
+    "runId": 42
+  },
+  "status": {
+    "kind": "ended",
+    "end": {
+      "kind": "cancelled",
+      "reason": "superseded"
+    }
+  },
+  "budget": {
+    "limits": {
+      "usd": 15,
+      "tokens": 1500,
+      "wallSeconds": 3600
+    },
+    "spent": {
+      "usd": 10.00,
+      "tokens": 780,
+      "steps": 8
+    },
+    "reserved": {
+      "usd": 0,
+      "tokens": 0,
+      "steps": 0
+    },
+    "deadline": 1767229201000000
+  },
+  "depth": 0,
+  "maxDepth": 4,
+  "steps": [
+    {
+      "id": "logs",
+      "kind": "run",
+      "label": "step logs",
+      "input": "sha256:logs",
+      "attempt": 1,
+      "status": {
+        "kind": "ended",
+        "outcome": {
+          "kind": "done",
+          "output": {
+            "failing": 3
+          }
+        }
+      },
+      "spent": {
+        "usd": 0.25,
+        "tokens": 80,
+        "steps": 1
+      },
+      "reserved": {
+        "usd": 0,
+        "tokens": 0,
+        "steps": 0
+      },
+      "startedAt": 1767225602000000,
+      "endedAt": 1767225604000000,
+      "seq": 2
+    },
+    {
+      "id": "fix",
+      "kind": "sub",
+      "label": "step fix",
+      "input": "sha256:fix",
+      "attempt": 1,
+      "status": {
+        "kind": "ended",
+        "outcome": {
+          "kind": "done",
+          "output": "fixed"
+        }
+      },
+      "spent": {
+        "usd": 3,
+        "tokens": 400,
+        "steps": 3
+      },
+      "reserved": {
+        "usd": 0,
+        "tokens": 0,
+        "steps": 0
+      },
+      "child": {
+        "spec": {
+          "run": "r2",
+          "kind": "goal",
+          "title": "child r2",
+          "input": null,
+          "budget": {
+            "usd": 4,
+            "steps": 2,
+            "wallSeconds": 600
+          }
+        },
+        "allotment": {
+          "usd": 4,
+          "tokens": 920,
+          "steps": 2,
+          "wallSeconds": 600
+        },
+        "end": {
+          "kind": "complete",
+          "output": "fixed",
+          "evidence": []
+        }
+      },
+      "startedAt": 1767225605000000,
+      "endedAt": 1767225606000000,
+      "seq": 5
+    },
+    {
+      "id": "approve",
+      "kind": "run",
+      "label": "step approve",
+      "input": "sha256:approve",
+      "attempt": 1,
+      "status": {
+        "kind": "ended",
+        "outcome": {
+          "kind": "skipped",
+          "reason": "approved elsewhere"
+        }
+      },
+      "spent": {
+        "usd": 0,
+        "tokens": 0,
+        "steps": 1
+      },
+      "reserved": {
+        "usd": 0,
+        "tokens": 0,
+        "steps": 0
+      },
+      "startedAt": 1767225607000000,
+      "endedAt": 1767225612000000,
+      "seq": 10
+    },
+    {
+      "id": "probe",
+      "kind": "run",
+      "label": "step probe",
+      "input": "sha256:probe",
+      "attempt": 1,
+      "status": {
+        "kind": "inDoubt"
+      },
+      "spent": {
+        "usd": 0,
+        "tokens": 0,
+        "steps": 1
+      },
+      "reserved": {
+        "usd": 0,
+        "tokens": 0,
+        "steps": 0
+      },
+      "startedAt": 1767225613000000,
+      "seq": 16
+    },
+    {
+      "id": "verify",
+      "kind": "run",
+      "label": "step verify",
+      "input": "sha256:verify",
+      "attempt": 1,
+      "status": {
+        "kind": "ended",
+        "outcome": {
+          "kind": "failed",
+          "reason": "2 failing"
+        }
+      },
+      "spent": {
+        "usd": 6.75,
+        "tokens": 300,
+        "steps": 1
+      },
+      "reserved": {
+        "usd": 0,
+        "tokens": 0,
+        "steps": 0
+      },
+      "startedAt": 1767225619000000,
+      "endedAt": 1767225622000000,
+      "seq": 22
+    },
+    {
+      "id": "retry",
+      "kind": "sub",
+      "label": "step retry",
+      "input": "sha256:retry",
+      "attempt": 1,
+      "status": {
+        "kind": "cancelled"
+      },
+      "spent": {
+        "usd": 0,
+        "tokens": 0,
+        "steps": 1
+      },
+      "reserved": {
+        "usd": 0,
+        "tokens": 0,
+        "steps": 0
+      },
+      "child": {
+        "spec": {
+          "run": "r3",
+          "kind": "goal",
+          "title": "child r3",
+          "input": null,
+          "budget": {}
+        },
+        "allotment": {
+          "usd": 5.00,
+          "tokens": 720,
+          "wallSeconds": 3578
+        }
+      },
+      "startedAt": 1767225623000000,
+      "seq": 28
+    }
+  ],
+  "createdAt": 1767225601000000,
+  "endedAt": 1767225624000000
+}

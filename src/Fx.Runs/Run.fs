@@ -107,7 +107,9 @@ module Run =
     /// The recorded output of a step that is done: what answers it when the program runs again.
     let output (id: string) (state: RunState) : Json option =
         match tryStep id state with
-        | Some { Status = StepStatus.Ended(StepOutcome.Done output) } -> Some output
+        | Some {
+                   Status = StepStatus.Ended(StepOutcome.Done output)
+               } -> Some output
         | _ -> None
 
     /// The status clients show (spec §19.3): an active run whose live steps all wait is `waiting`.
@@ -126,14 +128,19 @@ module Run =
         }
 
     let private withBudget (update: BudgetState -> BudgetState) (state: RunState) : RunState =
-        { state with Budget = update state.Budget }
+        { state with
+            Budget = update state.Budget
+        }
 
     /// Releases what a step still reserves, from the step and from the run.
     let private release (id: string) (state: RunState) : RunState =
         match tryStep id state with
         | Some step ->
             state
-            |> withBudget (fun budget -> { budget with Reserved = Spend.less budget.Reserved step.Reserved })
+            |> withBudget (fun budget ->
+                { budget with
+                    Reserved = Spend.less budget.Reserved step.Reserved
+                })
             |> updateStep id (fun step -> { step with Reserved = Spend.zero })
         | None -> state
 
@@ -198,7 +205,10 @@ module Run =
                             }
                     Reserved = Spend.add step.Reserved reserved
                 })
-            |> withBudget (fun budget -> { budget with Reserved = Spend.add budget.Reserved reserved })
+            |> withBudget (fun budget ->
+                { budget with
+                    Reserved = Spend.add budget.Reserved reserved
+                })
         | Event.Charged(id, spend) ->
             match tryStep id state with
             | Some step ->
@@ -218,8 +228,17 @@ module Run =
                     })
             | None -> state
         | Event.StepWaiting(id, reason) ->
-            state |> updateStep id (fun step -> { step with Status = StepStatus.Waiting reason })
-        | Event.StepResumed id -> state |> updateStep id (fun step -> { step with Status = StepStatus.Running })
+            state
+            |> updateStep id (fun step ->
+                { step with
+                    Status = StepStatus.Waiting reason
+                })
+        | Event.StepResumed id ->
+            state
+            |> updateStep id (fun step ->
+                { step with
+                    Status = StepStatus.Running
+                })
         | Event.StepEnded(id, outcome, at) ->
             state
             |> release id
@@ -234,12 +253,24 @@ module Run =
                 { step with
                     Child = step.Child |> Option.map (fun child -> { child with End = Some ended })
                 })
-        | Event.StepInDoubt id -> state |> release id |> updateStep id (fun step -> { step with Status = StepStatus.InDoubt })
+        | Event.StepInDoubt id ->
+            state
+            |> release id
+            |> updateStep id (fun step ->
+                { step with
+                    Status = StepStatus.InDoubt
+                })
         | Event.StepCancelled id ->
             state
             |> release id
-            |> updateStep id (fun step -> { step with Status = StepStatus.Cancelled })
-        | Event.BudgetExhausted dimensions -> { state with Status = RunStatus.BudgetLimited dimensions }
+            |> updateStep id (fun step ->
+                { step with
+                    Status = StepStatus.Cancelled
+                })
+        | Event.BudgetExhausted dimensions ->
+            { state with
+                Status = RunStatus.BudgetLimited dimensions
+            }
         | Event.BudgetExtended(increase, _, _) ->
             state
             |> withBudget (fun budget ->
@@ -250,10 +281,19 @@ module Run =
                         | Some deadline, Some seconds -> Some(deadline + seconds * Budget.microsPerSecond)
                         | deadline, _ -> deadline
                 })
-        | Event.Paused(reason, _) -> { state with Status = RunStatus.Paused reason }
+        | Event.Paused(reason, _) ->
+            { state with
+                Status = RunStatus.Paused reason
+            }
         | Event.Resumed _ -> { state with Status = RunStatus.Active }
-        | Event.Stuck signal -> { state with Status = RunStatus.Stuck signal }
-        | Event.Blocked decisions -> { state with Status = RunStatus.Blocked decisions }
+        | Event.Stuck signal ->
+            { state with
+                Status = RunStatus.Stuck signal
+            }
+        | Event.Blocked decisions ->
+            { state with
+                Status = RunStatus.Blocked decisions
+            }
         | Event.Ended(ended, _, at) ->
             { state with
                 Status = RunStatus.Ended ended
@@ -262,7 +302,9 @@ module Run =
 
     /// Applies one event (pure and total: it accepts every event `handle` ever decided).
     let evolve (state: RunState) (event: Event) : RunState =
-        { evolveStep state event with Seq = state.Seq + 1L }
+        { evolveStep state event with
+            Seq = state.Seq + 1L
+        }
 
     /// The events decided so far (newest first) and the state after them.
     type private Draft =
@@ -303,7 +345,9 @@ module Run =
         match draft.State.Status with
         | RunStatus.Active when not ran.IsEmpty -> emit (Event.BudgetExhausted ran) draft
         | RunStatus.BudgetLimited limited ->
-            let all = limited @ (ran |> List.filter (fun dimension -> not (List.contains dimension limited)))
+            let all =
+                limited
+                @ (ran |> List.filter (fun dimension -> not (List.contains dimension limited)))
 
             if all.Length > limited.Length then
                 emit (Event.BudgetExhausted all) draft
@@ -332,9 +376,12 @@ module Run =
                 | _ ->
                     match tryStep start.Id state with
                     | Some step when isLive step -> fail Rejections.StepRunning ("Step " + start.Id + " is running.")
-                    | Some { Status = StepStatus.Ended(StepOutcome.Done _) }
-                    | Some { Status = StepStatus.Ended(StepOutcome.Skipped _) } ->
-                        fail Rejections.StepDone ("Step " + start.Id + " is done: read its recorded output.")
+                    | Some {
+                               Status = StepStatus.Ended(StepOutcome.Done _)
+                           }
+                    | Some {
+                               Status = StepStatus.Ended(StepOutcome.Skipped _)
+                           } -> fail Rejections.StepDone ("Step " + start.Id + " is done: read its recorded output.")
                     | Some step -> Ok(step.Attempt + 1)
                     | None -> Ok 1
 
@@ -453,7 +500,11 @@ module Run =
             elif state.Depth + 1 > state.MaxDepth then
                 reject
                     Rejections.TooDeep
-                    ("Runs nest at most " + string state.MaxDepth + " deep; this one is at depth " + string state.Depth + ".")
+                    ("Runs nest at most "
+                     + string state.MaxDepth
+                     + " deep; this one is at depth "
+                     + string state.Depth
+                     + ".")
             else
                 match canStart state start with
                 | Error rejection -> Error rejection
@@ -471,8 +522,7 @@ module Run =
         | _, Command.WaitStep(id, reason) ->
             match liveStep id state with
             | Error rejection -> Error rejection
-            | Ok step when step.Status = StepStatus.Running ->
-                draft |> emit (Event.StepWaiting(id, reason)) |> finish
+            | Ok step when step.Status = StepStatus.Running -> draft |> emit (Event.StepWaiting(id, reason)) |> finish
             | Ok _ -> reject Rejections.StepNotRunning ("Step " + id + " waits already.")
         | _, Command.ResumeStep id ->
             match liveStep id state with
@@ -524,7 +574,9 @@ module Run =
             match state.Budget.Deadline, state.Status with
             | Some deadline, RunStatus.Active when at >= deadline ->
                 draft |> emit (Event.BudgetExhausted [ Dimension.Wall ]) |> finish
-            | Some deadline, RunStatus.BudgetLimited limited when at >= deadline && not (List.contains Dimension.Wall limited) ->
+            | Some deadline, RunStatus.BudgetLimited limited when
+                at >= deadline && not (List.contains Dimension.Wall limited)
+                ->
                 draft |> emit (Event.BudgetExhausted(limited @ [ Dimension.Wall ])) |> finish
             | _ -> finish draft
         | _, Command.Complete(output, evidence) ->
@@ -534,14 +586,24 @@ module Run =
                 reject Rejections.Busy "Steps are still running or waiting."
             else
                 draft |> emit (Event.Ended(RunEnd.Complete(output, evidence), by, at)) |> finish
-        | _, Command.Fail reason -> draft |> cancelLive |> emit (Event.Ended(RunEnd.Failed reason, by, at)) |> finish
+        | _, Command.Fail reason ->
+            draft
+            |> cancelLive
+            |> emit (Event.Ended(RunEnd.Failed reason, by, at))
+            |> finish
         | _, Command.Impossible evidence ->
             if evidence.IsEmpty || not (validEvidence evidence) then
                 reject Rejections.Invalid "An impossible run says why, with evidence."
             else
-                draft |> cancelLive |> emit (Event.Ended(RunEnd.Impossible evidence, by, at)) |> finish
+                draft
+                |> cancelLive
+                |> emit (Event.Ended(RunEnd.Impossible evidence, by, at))
+                |> finish
         | _, Command.Cancel reason ->
-            draft |> cancelLive |> emit (Event.Ended(RunEnd.Cancelled reason, by, at)) |> finish
+            draft
+            |> cancelLive
+            |> emit (Event.Ended(RunEnd.Cancelled reason, by, at))
+            |> finish
 
     /// Decides what a command means in a state (pure): the events to append, or a rejection.
     let handle (state: RunState) (sent: RunCommand) : Result<Event list, Rejection> =
@@ -550,7 +612,11 @@ module Run =
         | Ok command -> decide state { sent with Command = command }
 
     let private drive (state: RunState) (recovering: string list) : Intent =
-        Intent.Drive { Run = state.Id; Recovering = recovering }
+        Intent.Drive
+            {
+                Run = state.Id
+                Recovering = recovering
+            }
 
     /// The children still going: their steps' child runs that have not reported an end.
     let private goingChildren (state: RunState) : (Step * ChildRun) list =
@@ -579,7 +645,8 @@ module Run =
             | _ ->
                 Intent.CancelWork
                 :: (goingChildren state
-                    |> List.map (fun (_, child) -> Intent.CancelChild(child.Run, "the parent run ended: " + string ended)))
+                    |> List.map (fun (_, child) ->
+                        Intent.CancelChild(child.Run, "the parent run ended: " + string ended)))
 
         let report =
             match state.Parent with
@@ -629,7 +696,8 @@ module Run =
                 |> List.map (fun (step, child) ->
                     Intent.CreateChild(childSpec state step.Id child.Spec child.Allotment))
 
-            (drive state recovering :: (state.Budget.Deadline |> Option.map Intent.ArmWall |> Option.toList))
+            (drive state recovering
+             :: (state.Budget.Deadline |> Option.map Intent.ArmWall |> Option.toList))
             @ children
 
     /// The run machine.

@@ -64,7 +64,13 @@ type Spend =
     }
 
     override this.ToString() =
-        "$" + string this.Usd + ", " + string this.Tokens + " tokens, " + string this.Steps + " steps"
+        "$"
+        + string this.Usd
+        + ", "
+        + string this.Tokens
+        + " tokens, "
+        + string this.Steps
+        + " steps"
 
 /// A run's budget as it stands: its limits, what it spent, and what running steps and child runs have
 /// reserved and not spent yet. What is available is `limit - spent - reserved`.
@@ -78,7 +84,12 @@ type BudgetState =
     }
 
     override this.ToString() =
-        string this.Limits + " (spent " + string this.Spent + ", reserved " + string this.Reserved + ")"
+        string this.Limits
+        + " (spent "
+        + string this.Spent
+        + ", reserved "
+        + string this.Reserved
+        + ")"
 
 /// Amounts spent or reserved.
 [<RequireQualifiedAccess>]
@@ -333,7 +344,8 @@ type StepStart =
         Reserve: Spend
     }
 
-    override this.ToString() = this.Id + " (" + this.Kind + ") " + Json.quote this.Label
+    override this.ToString() =
+        this.Id + " (" + this.Kind + ") " + Json.quote this.Label
 
 /// What a parent asks for when a step starts a child run.
 type ChildSpec =
@@ -347,7 +359,8 @@ type ChildSpec =
         Budget: Budget
     }
 
-    override this.ToString() = this.Kind + " " + this.Run + " " + Json.quote this.Title
+    override this.ToString() =
+        this.Kind + " " + this.Run + " " + Json.quote this.Title
 
 /// A child run a step started (spec §8.1: nesting with carved budgets).
 type ChildRun =
@@ -362,7 +375,8 @@ type ChildRun =
 
     member this.Run = this.Spec.Run
 
-    override this.ToString() = "run " + this.Spec.Run + " (" + string this.Allotment + ")"
+    override this.ToString() =
+        "run " + this.Spec.Run + " (" + string this.Allotment + ")"
 
 type Step =
     {
@@ -414,7 +428,8 @@ type RunSpec =
         MaxDepth: int
     }
 
-    override this.ToString() = this.Kind + " " + this.Id + " " + Json.quote this.Title
+    override this.ToString() =
+        this.Kind + " " + this.Id + " " + Json.quote this.Title
 
 /// What one can tell a run.
 [<RequireQualifiedAccess>]
@@ -476,7 +491,8 @@ type RunCommand =
         At: int64
     }
 
-    override this.ToString() = string this.Command + " by " + this.By.Principal
+    override this.ToString() =
+        string this.Command + " by " + this.By.Principal
 
 /// What happened to a run.
 [<RequireQualifiedAccess>]
@@ -543,7 +559,14 @@ type RunState =
     }
 
     override this.ToString() =
-        this.Kind + " " + this.Id + " " + string this.Status + " (" + string this.Steps.Length + " steps)"
+        this.Kind
+        + " "
+        + this.Id
+        + " "
+        + string this.Status
+        + " ("
+        + string this.Steps.Length
+        + " steps)"
 
 /// What the program of a run is told when it is started or woken.
 type RunDrive =
@@ -555,7 +578,12 @@ type RunDrive =
     }
 
     override this.ToString() =
-        "drive " + this.Run + (if this.Recovering.IsEmpty then "" else " recovering " + String.concat ", " this.Recovering)
+        "drive "
+        + this.Run
+        + (if this.Recovering.IsEmpty then
+               ""
+           else
+               " recovering " + String.concat ", " this.Recovering)
 
 /// What a run reports to the step of its parent when it ends.
 type ChildEnd =
@@ -566,7 +594,8 @@ type ChildEnd =
         Spent: Spend
     }
 
-    override this.ToString() = this.Run + " " + string this.End + " to " + string this.Parent
+    override this.ToString() =
+        this.Run + " " + string this.End + " to " + string this.Parent
 
 /// Defaults of runs.
 [<RequireQualifiedAccess>]

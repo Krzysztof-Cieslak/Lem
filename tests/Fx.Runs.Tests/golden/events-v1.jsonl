@@ -1,0 +1,31 @@
+{"at":1767225601000000,"by":{"principal":"user:alice","via":"tui"},"kind":"created","run":{"budget":{"tokens":1000,"usd":10,"wallSeconds":3600},"depth":0,"id":"r1","input":{"runId":42},"kind":"workflow","maxDepth":4,"title":"fix CI"}}
+{"at":1767225602000000,"attempt":1,"kind":"stepStarted","step":{"id":"logs","input":"sha256:logs","kind":"run","label":"step logs","reserve":{"steps":0,"tokens":100,"usd":0.5}}}
+{"kind":"charged","spend":{"steps":0,"tokens":80,"usd":0.25},"step":"logs"}
+{"at":1767225604000000,"kind":"stepEnded","outcome":{"kind":"done","output":{"failing":3}},"step":"logs"}
+{"at":1767225605000000,"attempt":1,"kind":"stepStarted","step":{"id":"fix","input":"sha256:fix","kind":"sub","label":"step fix","reserve":{"steps":0,"tokens":0,"usd":0}}}
+{"allotment":{"steps":2,"tokens":920,"usd":4,"wallSeconds":600},"child":{"budget":{"steps":2,"usd":4,"wallSeconds":600},"input":null,"kind":"goal","run":"r2","title":"child r2"},"kind":"childCarved","step":"fix"}
+{"end":{"evidence":[],"kind":"complete","output":"fixed"},"kind":"childReported","run":"r2","spent":{"steps":2,"tokens":400,"usd":3},"step":"fix"}
+{"kind":"charged","spend":{"steps":2,"tokens":400,"usd":3},"step":"fix"}
+{"at":1767225606000000,"kind":"stepEnded","outcome":{"kind":"done","output":"fixed"},"step":"fix"}
+{"at":1767225607000000,"attempt":1,"kind":"stepStarted","step":{"id":"approve","input":"sha256:approve","kind":"run","label":"step approve","reserve":{"steps":0,"tokens":0,"usd":0}}}
+{"kind":"stepWaiting","reason":"Open PR with this fix?","step":"approve"}
+{"by":{"principal":"user:alice","via":"tui"},"kind":"paused","reason":"reviewing"}
+{"by":{"principal":"user:alice","via":"tui"},"kind":"resumed"}
+{"kind":"stepResumed","step":"approve"}
+{"at":1767225612000000,"kind":"stepEnded","outcome":{"kind":"skipped","reason":"approved elsewhere"},"step":"approve"}
+{"at":1767225613000000,"attempt":1,"kind":"stepStarted","step":{"id":"probe","input":"sha256:probe","kind":"run","label":"step probe","reserve":{"steps":0,"tokens":0,"usd":0}}}
+{"kind":"stepInDoubt","step":"probe"}
+{"kind":"stuck","signal":"same failing checks"}
+{"by":{"principal":"user:bob","via":"web"},"kind":"resumed"}
+{"decisions":["d1"],"kind":"blocked"}
+{"by":{"principal":"user:bob","via":"web"},"kind":"resumed"}
+{"at":1767225619000000,"attempt":1,"kind":"stepStarted","step":{"id":"verify","input":"sha256:verify","kind":"run","label":"step verify","reserve":{"steps":0,"tokens":0,"usd":0}}}
+{"kind":"charged","spend":{"steps":0,"tokens":300,"usd":6.75},"step":"verify"}
+{"dimensions":["usd"],"kind":"budgetExhausted"}
+{"by":{"principal":"user:bob","via":"web"},"grant":"grant-1","increase":{"tokens":500,"usd":5},"kind":"budgetExtended"}
+{"by":{"principal":"user:bob","via":"web"},"kind":"resumed"}
+{"at":1767225622000000,"kind":"stepEnded","outcome":{"kind":"failed","reason":"2 failing"},"step":"verify"}
+{"at":1767225623000000,"attempt":1,"kind":"stepStarted","step":{"id":"retry","input":"sha256:retry","kind":"sub","label":"step retry","reserve":{"steps":0,"tokens":0,"usd":0}}}
+{"allotment":{"tokens":720,"usd":5,"wallSeconds":3578},"child":{"budget":{},"input":null,"kind":"goal","run":"r3","title":"child r3"},"kind":"childCarved","step":"retry"}
+{"kind":"stepCancelled","step":"retry"}
+{"at":1767225624000000,"by":{"principal":"user:bob","via":"web"},"end":{"kind":"cancelled","reason":"superseded"},"kind":"ended"}

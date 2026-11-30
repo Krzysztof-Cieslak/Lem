@@ -19,7 +19,9 @@ module Codecs =
     /// The same JSON and schema as `Fx.Store.Codecs.attribution`: `{"principal", "via"}`.
     let attribution: Codec<Attribution> =
         Codec.record {
-            let! principal = Codec.field "principal" (fun (a: Attribution) -> a.Principal) Codec.string
+            let! principal =
+                Codec.field "principal" (fun (a: Attribution) -> a.Principal) Codec.string
+
             and! via = Codec.field "via" (fun a -> a.Via) Codec.string
             return Attribution.create principal via
         }
@@ -114,12 +116,14 @@ module Codecs =
                     (Field.withDefault "output" Json.Null Codec.json)
                     (Field.withDefault "evidence" [] (Codec.list evidence))
 
-            and! failed = Codec.case1 "failed" RunEnd.Failed (Field.required "reason" Codec.string)
+            and! failed =
+                Codec.case1 "failed" RunEnd.Failed (Field.required "reason" Codec.string)
 
             and! impossible =
                 Codec.case1 "impossible" RunEnd.Impossible (Field.required "evidence" (Codec.list evidence))
 
-            and! cancelled = Codec.case1 "cancelled" RunEnd.Cancelled (Field.required "reason" Codec.string)
+            and! cancelled =
+                Codec.case1 "cancelled" RunEnd.Cancelled (Field.required "reason" Codec.string)
 
             return
                 fun value ->
@@ -136,11 +140,17 @@ module Codecs =
         Codec.union "kind" {
             let! fresh = Codec.case0 "new" RunStatus.New
             and! active = Codec.case0 "active" RunStatus.Active
-            and! paused = Codec.case1 "paused" RunStatus.Paused (Field.required "reason" Codec.string)
+
+            and! paused =
+                Codec.case1 "paused" RunStatus.Paused (Field.required "reason" Codec.string)
+
             and! stuck = Codec.case1 "stuck" RunStatus.Stuck (Field.required "signal" text)
 
             and! blocked =
-                Codec.case1 "blocked" RunStatus.Blocked (Field.required "decisions" (Codec.list text |> Codec.minItems 1))
+                Codec.case1
+                    "blocked"
+                    RunStatus.Blocked
+                    (Field.required "decisions" (Codec.list text |> Codec.minItems 1))
 
             and! limited =
                 Codec.case1
@@ -166,9 +176,14 @@ module Codecs =
 
     let stepOutcome: Codec<StepOutcome> =
         Codec.union "kind" {
-            let! fine = Codec.case1 "done" StepOutcome.Done (Field.withDefault "output" Json.Null Codec.json)
-            and! failed = Codec.case1 "failed" StepOutcome.Failed (Field.required "reason" Codec.string)
-            and! skipped = Codec.case1 "skipped" StepOutcome.Skipped (Field.required "reason" Codec.string)
+            let! fine =
+                Codec.case1 "done" StepOutcome.Done (Field.withDefault "output" Json.Null Codec.json)
+
+            and! failed =
+                Codec.case1 "failed" StepOutcome.Failed (Field.required "reason" Codec.string)
+
+            and! skipped =
+                Codec.case1 "skipped" StepOutcome.Skipped (Field.required "reason" Codec.string)
 
             return
                 fun value ->
@@ -183,8 +198,13 @@ module Codecs =
     let stepStatus: Codec<StepStatus> =
         Codec.union "kind" {
             let! running = Codec.case0 "running" StepStatus.Running
-            and! waiting = Codec.case1 "waiting" StepStatus.Waiting (Field.required "reason" Codec.string)
-            and! ended = Codec.case1 "ended" StepStatus.Ended (Field.required "outcome" stepOutcome)
+
+            and! waiting =
+                Codec.case1 "waiting" StepStatus.Waiting (Field.required "reason" Codec.string)
+
+            and! ended =
+                Codec.case1 "ended" StepStatus.Ended (Field.required "outcome" stepOutcome)
+
             and! cancelled = Codec.case0 "cancelled" StepStatus.Cancelled
             and! doubt = Codec.case0 "inDoubt" StepStatus.InDoubt
 
@@ -265,7 +285,10 @@ module Codecs =
             and! kind = Codec.field "kind" (fun s -> s.Kind) text
             and! label = Codec.field "label" (fun s -> s.Label) Codec.string
             and! input = Codec.field "input" (fun s -> s.Input) Codec.string
-            and! attempt = Codec.field "attempt" (fun s -> s.Attempt) (Codec.int |> Codec.atLeast 1)
+
+            and! attempt =
+                Codec.field "attempt" (fun s -> s.Attempt) (Codec.int |> Codec.atLeast 1)
+
             and! status = Codec.field "status" (fun s -> s.Status) stepStatus
             and! spent = Codec.field "spent" (fun s -> s.Spent) spend
             and! reserved = Codec.field "reserved" (fun s -> s.Reserved) spend
@@ -312,7 +335,9 @@ module Codecs =
             and! budget = Codec.defaultField "budget" (fun s -> s.Budget) Budget.unlimited budget
             and! parent = Codec.optionalField "parent" (fun s -> s.Parent) parentRef
             and! depth = Codec.defaultField "depth" (fun s -> s.Depth) 0 count
-            and! maxDepth = Codec.defaultField "maxDepth" (fun s -> s.MaxDepth) RunDefaults.MaxDepth count
+
+            and! maxDepth =
+                Codec.defaultField "maxDepth" (fun s -> s.MaxDepth) RunDefaults.MaxDepth count
 
             return
                 {
@@ -332,7 +357,9 @@ module Codecs =
     let command: Codec<Command> =
         Codec.union "kind" {
             let! create = Codec.case1 "create" Command.Create (Field.required "run" spec)
-            and! startStep = Codec.case1 "startStep" Command.StartStep (Field.required "step" stepStart)
+
+            and! startStep =
+                Codec.case1 "startStep" Command.StartStep (Field.required "step" stepStart)
 
             and! startChild =
                 Codec.case2
@@ -355,7 +382,8 @@ module Codecs =
                     (Field.required "step" text)
                     (Field.required "reason" Codec.string)
 
-            and! resumeStep = Codec.case1 "resumeStep" Command.ResumeStep (Field.required "step" text)
+            and! resumeStep =
+                Codec.case1 "resumeStep" Command.ResumeStep (Field.required "step" text)
 
             and! endStep =
                 Codec.case2
@@ -374,10 +402,15 @@ module Codecs =
                     (Field.withDefault "spent" Spend.zero spend)
 
             and! recover = Codec.case0 "recover" Command.Recover
-            and! pause = Codec.case1 "pause" Command.Pause (Field.withDefault "reason" "" Codec.string)
+
+            and! pause =
+                Codec.case1 "pause" Command.Pause (Field.withDefault "reason" "" Codec.string)
+
             and! resume = Codec.case0 "resume" Command.Resume
             and! stick = Codec.case1 "stick" Command.Stick (Field.required "signal" Codec.string)
-            and! block = Codec.case1 "block" Command.Block (Field.required "decisions" (Codec.list Codec.string))
+
+            and! block =
+                Codec.case1 "block" Command.Block (Field.required "decisions" (Codec.list Codec.string))
 
             and! extend =
                 Codec.case2
@@ -396,8 +429,12 @@ module Codecs =
                     (Field.withDefault "evidence" [] (Codec.list evidence))
 
             and! fail = Codec.case1 "fail" Command.Fail (Field.required "reason" Codec.string)
-            and! impossible = Codec.case1 "impossible" Command.Impossible (Field.required "evidence" (Codec.list evidence))
-            and! cancel = Codec.case1 "cancel" Command.Cancel (Field.withDefault "reason" "" Codec.string)
+
+            and! impossible =
+                Codec.case1 "impossible" Command.Impossible (Field.required "evidence" (Codec.list evidence))
+
+            and! cancel =
+                Codec.case1 "cancel" Command.Cancel (Field.withDefault "reason" "" Codec.string)
 
             return
                 fun value ->
@@ -465,7 +502,8 @@ module Codecs =
                     (Field.required "step" text)
                     (Field.required "reason" Codec.string)
 
-            and! stepResumed = Codec.case1 "stepResumed" Event.StepResumed (Field.required "step" text)
+            and! stepResumed =
+                Codec.case1 "stepResumed" Event.StepResumed (Field.required "step" text)
 
             and! stepEnded =
                 Codec.case3
@@ -484,8 +522,11 @@ module Codecs =
                     (Field.required "end" runEnd)
                     (Field.required "spent" spend)
 
-            and! inDoubt = Codec.case1 "stepInDoubt" Event.StepInDoubt (Field.required "step" text)
-            and! stepCancelled = Codec.case1 "stepCancelled" Event.StepCancelled (Field.required "step" text)
+            and! inDoubt =
+                Codec.case1 "stepInDoubt" Event.StepInDoubt (Field.required "step" text)
+
+            and! stepCancelled =
+                Codec.case1 "stepCancelled" Event.StepCancelled (Field.required "step" text)
 
             and! exhausted =
                 Codec.case1
@@ -585,7 +626,10 @@ module Codecs =
     let drive: Codec<RunDrive> =
         Codec.record {
             let! run = Codec.field "run" (fun (d: RunDrive) -> d.Run) text
-            and! recovering = Codec.defaultField "recovering" (fun d -> d.Recovering) [] (Codec.list text)
+
+            and! recovering =
+                Codec.defaultField "recovering" (fun d -> d.Recovering) [] (Codec.list text)
+
             return { Run = run; Recovering = recovering }
         }
         |> Codec.describe "What a run's program is told when it is started or woken."
@@ -613,7 +657,10 @@ module Codecs =
         Codec.union "kind" {
             let! driveIt = Codec.caseOf "drive" Intent.Drive drive
             and! armWall = Codec.case1 "armWall" Intent.ArmWall (Field.required "at" time)
-            and! createChild = Codec.case1 "createChild" Intent.CreateChild (Field.required "run" spec)
+
+            and! createChild =
+                Codec.case1 "createChild" Intent.CreateChild (Field.required "run" spec)
+
             and! cancelWork = Codec.case0 "cancelWork" Intent.CancelWork
 
             and! cancelChild =
