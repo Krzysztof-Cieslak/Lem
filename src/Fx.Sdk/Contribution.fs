@@ -237,3 +237,14 @@ module ContributionTypes =
             "contribution-type"
             "Defines a contribution type that later extensions can contribute to."
             ContributionKind.Code
+
+/// Agents extensions contribute (spec §7.2: Markdown, TypeScript or F# authoring, one value): each an
+/// agent's definition as JSON (`@fx/sdk`'s `agent()`, the frontmatter's members with the instructions),
+/// read and checked by the host's agent catalog.
+[<RequireQualifiedAccess>]
+module AgentContributions =
+    let contributionType: ContributionType<Json> =
+        ContributionType.data
+            "agent"
+            "An agent (spec §7): name, description, input and output types, capabilities, sandbox, context, budget, ensure, instructions."
+            Codec.json

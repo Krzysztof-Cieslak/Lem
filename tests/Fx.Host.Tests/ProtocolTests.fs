@@ -1306,6 +1306,116 @@ let tests =
                 finally
                     stop h
 
+            testCase
+                "agents: a cell invokes the explorer; it works in a child session under an agent run and hands back typed output"
+            <| fun () ->
+                match waitFor 600.0 (Fx.Kernel.Tests.PinnedBun.executable ()) with
+                | Ok _ -> ()
+                | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
+                    failtest $"Bun is not available: {reason}"
+                | Error reason -> skiptest $"Bun is not available: {reason}"
+
+                let p = place "protocol-agents"
+                p.Write("notes.md", "# Notes\nThe answer is 42.\n")
+                let model = Model()
+
+                model.AddAll
+                    [
+                        $"// intent: ask the explorer\nconst r = await {g}.agents.explorer({{ question: \"What is the answer?\" }})\nr.output.answer"
+                        $"// intent: answer from the notes\nconst notes = await {g}.fs.read(\"notes.md\")\nawait {g}.finish({{ kind: \"done\", summary: \"found it\", evidence: [{{ kind: \"output\", summary: \"Exploration\", detail: {{ answer: \"42\", findings: [{{ file: \"notes.md\", line: 2, note: \"the answer\" }}] }} }}] }})"
+                        $"// intent: finish\nawait {g}.finish({{ kind: \"done\", summary: \"The explorer says 42\" }})"
+                    ]
+
+                let h = start (options p model [ "model.role.main", Json.String modelId ])
+
+                try
+                    let c = embedded h
+
+                    let creating =
+                        Task.Run(fun () ->
+                            c.Try(
+                                ClientProtocol.create,
+                                {
+                                    Session = Some "s1"
+                                    Title = Some "agents"
+                                }
+                            ))
+
+                    let deadline = DateTime.UtcNow.AddSeconds 120.0
+                    let mutable answered = false
+
+                    while not answered && not creating.IsCompleted do
+                        match (c.Call(GrantsProtocol.pending, ())).Requests with
+                        | request :: _ ->
+                            c.Call(
+                                GrantsProtocol.answer,
+                                {
+                                    Request = request.Id
+                                    Answer =
+                                        {
+                                            Effect = GrantEffect.Allow
+                                            Scope = ScopeChoice.Host
+                                            Resource = None
+                                            Expires = None
+                                            Reason = None
+                                        }
+                                }
+                            )
+                            |> ignore
+
+                            answered <- true
+                        | [] when DateTime.UtcNow > deadline -> failtest "no grant request"
+                        | [] -> Thread.Sleep 20
+
+                    match waitFor 300.0 creating with
+                    | Ok entry -> Expect.equal entry.Session "s1" "created"
+                    | other -> failtest $"{other}"
+
+                    c.Subscribe("s1", 0L)
+
+                    c.Call(
+                        ClientProtocol.prompt,
+                        {
+                            Session = "s1"
+                            Key = "p1"
+                            Text = "Ask the explorer"
+                            Mode = PromptMode.Steer
+                        }
+                    )
+                    |> ignore
+
+                    let ended = c.WaitFor isTurnEnded
+
+                    match ended.Item with
+                    | Feed.Next recorded ->
+                        match recorded.Event with
+                        | Event.TurnEnded(1, TurnEnd.Completed(TurnResult.Done("The explorer says 42", _, _)), _) -> ()
+                        | other -> failtest $"{other}"
+                    | other -> failtest $"{other}"
+
+                    let agentRuns =
+                        c.Call(ClientProtocol.runList, ()) |> List.filter (fun r -> r.Kind = "agent")
+
+                    match agentRuns with
+                    | [ run ] ->
+                        let view = c.Call(ClientProtocol.runGet, { Run = run.Run })
+
+                        match view.State.Status with
+                        | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete(output, _)) ->
+                            Expect.equal
+                                (Json.tryField "output" output |> Option.bind (Json.tryField "answer"))
+                                (Some(Json.String "42"))
+                                "the typed output"
+                        | other -> failtest $"the agent's run: {other}"
+
+                        let child = c.Call(ClientProtocol.get, { Session = run.Run })
+                        Expect.equal child.State.Title (Some "explorer (agent)") "its child session"
+                    | other -> failtest $"agent runs: {other}"
+
+                    c.Close()
+                finally
+                    stop h
+
             test "the client protocol's types are generated from the codecs" {
                 let file: DeclarationFile =
                     {
