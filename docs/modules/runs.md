@@ -3,8 +3,9 @@
 Spec: §8.1 (with §8.2–8.3, §17 and §19.3). Tasks: T212a (this machine), T212b (the run host), T212c
 (`run/*`); plan: [t212-run-kernel.md](../plans/t212-run-kernel.md). Builds on [machines.md](machines.md) and
 [contracts.md](contracts.md).
-Code: [`src/Fx.Runs`](../../src/Fx.Runs) (the machine and its JSON; shared with clients).
-Tests: `tests/Fx.Runs.Tests`.
+Code: [`src/Fx.Runs`](../../src/Fx.Runs) (the machine and its JSON; shared with clients) and
+[`src/Fx.Runs.Host`](../../src/Fx.Runs.Host) (actors, programs, `IRuns`, replay).
+Tests: `tests/Fx.Runs.Tests`, `tests/Fx.Runs.Host.Tests`.
 
 A run is a goal, a workflow or an ad-hoc run: a program that does its work in steps. The run machine
 records the steps, what they produced and what they spent, and keeps the run within its budget. Goals
@@ -106,6 +107,57 @@ allowed for dollars).
 | `CancelWork`, `CancelChild(run, reason)` | an end other than `complete` |
 | `ReportEnd { Parent; Run; End; Spent }` | any end of a child run; recovery of an ended child (keys make it harmless) |
 
+## The host (`Fx.Runs.Host`)
+
+```fsharp
+let! host = RunHost.create (RunLog.typed store.Log) store.Snapshots [ goalProgram; workflowProgram ] RunSettings.defaults
+let! outcome = RunHost.createRun host (IdempotencyKey "k1") alice spec
+let! ended = RunHost.awaitEnd host spec.Id
+```
+
+| Piece | Where |
+|---|---|
+| Event and snapshot schemas, projection, feed JSON, `awaitEvent`, `awaitEnd` | `RunLog.fs` |
+| The boundary to programs: `RunProgram`, `RunContext`, `StepHandle`, `ProgramEnd`, `RunSuspended` | `RunProgram.fs` |
+| Actors and intents; `RunHost` (`create`, `send`, `createRun`, `state`, `awaitEnd`, `subscribe`, `capability`, `stop`); `IRuns` and `Runs` | `RunHost.fs` |
+| Replaying a run from its log | `RunReplay.fs` (`RunReplay.check`) |
+
+- **One actor per run stream** in an `ActorRegistry`, started from the latest snapshot, as sessions are.
+  `Cancel` goes on the control path (`Actor.interrupt`): it cancels the program and its steps' work at once.
+- **Programs by kind.** `RunProgram { Kind; Drive }`: goals (T214), workflows (T304) and extensions register
+  theirs. A run of a kind with no program is driven from outside (its commands come from a session or a
+  client). The host drives a run's program on `Drive` (creation, `Resumed`, recovery), **one drive at a
+  time per run**: a `Drive` that comes while one is in progress makes it drive again once it ends.
+- **Durable steps, resumed by replay** (`RunContext`):
+  - `Step start work`: a step that is done answers with its recorded output (`Ok`), a skipped one with
+    `Error`; a waiting step is waited for; otherwise the step starts (a new attempt of a failed, cancelled or
+    in-doubt one), the work runs with a `StepHandle` (`Charge`), and the step ends with what it returned.
+  - `Child start spec`: a step whose work is a child run; answers with how the child ended (recorded, or
+    waited for in the log).
+  - So a program driven again (after a restart, a pause, a raise) runs from the top and only the steps that
+    are not done do work. Its path must depend only on its steps' outputs (see replay below).
+  - When the run cannot start a step (paused, stuck, blocked, budget-limited, ended) the context raises
+    `RunSuspended`; the host reports nothing and the program is driven again when the run resumes.
+  - The program's end (`ProgramEnd`: `Complete`, `Fail`, `Impossible`, or `Suspend`) ends the run; a program
+    that throws fails it with the exception's type, never its message.
+- **Keys** derive from the run and what is asked, never from the clock: `run/<id>/step/<step>/<attempt>/start@<head>`
+  (the head, so a start the budget refused can be asked again after a raise), `/charge/<n>`, `/end`, the
+  run's end `run/<id>/end/<head>`, recovery `run/<id>#<head>/recover`, a child's creation
+  `run/<parent>/child/<child>`, its cancellation `/cancel/<child>`, its report `run/<child>/report`.
+- **Recovery.** Intents are not durable. An actor that starts on a log recovers (`Run.recover`): the drive
+  first sends `Recover` (the steps that were running are in doubt), then drives the program with them in
+  `Recovering`; a step in doubt runs again as a new attempt when the program asks for it, unless the
+  program decides otherwise first. Waiting steps and children are durable and not in doubt. The wall timer
+  is armed again, children not yet created are created (`run.created` means done), and an ended child
+  reports again (the parent deduplicates by key).
+- **The wall timer** sleeps on the clock until the deadline (looping, as delays run on the monotonic
+  clock) and sends `ExpireWall`.
+- **`IRuns`** (`Runs.send`, `create`, `state`, `awaitEnd`) is the capability strategies and agents use;
+  `RunHost.capability host` gives one over a host.
+- **Replay** (`RunReplay.check program state`): drives the program once over a run's final state, every step
+  answered from the log and no work run, and checks each step it asks for (recorded, same kind and input
+  digest, finished) and its end against the run's. The first `Divergence` names the step.
+
 ## Testing
 
 `tests/Fx.Runs.Tests`: one test per rule (`MachineTests`); properties over random scripts (the state is
@@ -120,7 +172,7 @@ state on the JIT and as a native binary on every target.
 
 | What | Task |
 |---|---|
-| Run actors on the event store, durable steps that resume by replay (`IRuns`), child runs, the timer, recovery | T212b |
+| Run streams on SQLite in the host's composition root; runs started from sessions (`IRuns` in strategies) | T212c, T213 |
 | `run/*`: get, list, subscribe, pause, resume, cancel, extendBudget (a `budget.raise` grant) | T212c |
 | `RunView` and the Runs panel | T215 |
 | Goals' stop rules and checks, workflows' nodes | T214, T304 |
