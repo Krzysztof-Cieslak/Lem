@@ -501,6 +501,7 @@ export default agent({
 
 - Session turns, goal runs and workflow runs are `Machine`s on one event log, sharing journaling/replay, budgets, checkpoints, triggers, environments, safe outputs and observability.
 - **A goal is a workflow with one loop node; any node can be a goal.** Nesting with carved budgets and depth limits.
+- **Steps** of a run are a tree named by the program's structure; a done step's output is recorded and answers it whenever the program runs again (resume by replay). **Budgets are atomic:** USD, tokens, steps and wall-clock time; a step reserves before it spends, checked with the append, so concurrent steps never overspend together; spending is charged as it happens and a limit reached makes the run `BudgetLimited` until a raise (a grant). A child run's allotment is carved out of its parent's available budget and reserved there until the child reports what it spent. Module spec: `docs/modules/runs.md`.
 
 ### 8.2 Goals (loop style)
 
