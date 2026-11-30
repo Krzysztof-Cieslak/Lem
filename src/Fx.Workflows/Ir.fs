@@ -47,13 +47,27 @@ module Ir =
             "fanOut"
             "loop"
             "sub"
+            "isolation"
         ]
 
     /// Names a body's nodes cannot take: what a body's scope already holds.
-    let reserved = [ "inputs"; "item"; "index"; "iteration"; "previous"; "result" ]
+    let reserved =
+        [
+            "inputs"
+            "item"
+            "index"
+            "iteration"
+            "previous"
+            "result"
+            // An isolated fan-out item's own steps (T304d).
+            "isolate"
+            "patch"
+            "merge"
+            "cleanup"
+            "resolve"
+        ]
 
-    let private laterNodeFields =
-        [ "env", "per-node environments (T304d)"; "isolation", "isolation (T304d)" ]
+    let private laterNodeFields = [ "env", "per-node environments (T304f)" ]
 
     let private idPattern =
         Regex("^[A-Za-z_][A-Za-z0-9_-]*$", RegexOptions.CultureInvariant)
@@ -385,6 +399,22 @@ module Ir =
                         problems.AddRange es
                         None
 
+            let isolation =
+                match field "isolation" with
+                | None -> None
+                | Some(Json.String "worktree") -> Some { Resolver = None }
+                | Some(Json.Object _ as i) ->
+                    match Json.tryField "worktree" i, Json.tryField "resolver" i with
+                    | Some(Json.Bool true), None -> Some { Resolver = None }
+                    | Some(Json.Bool true), Some(Json.String agent) when agent.Trim() <> "" ->
+                        Some { Resolver = Some agent }
+                    | _ ->
+                        problems.Add $"{at}.isolation: \"worktree\" or {{worktree: true, resolver: <agent>}}"
+                        None
+                | Some _ ->
+                    problems.Add $"{at}.isolation: \"worktree\" or {{worktree: true, resolver: <agent>}}"
+                    None
+
             match kind with
             | Some kind when problems.Count = 0 ->
                 Ok
@@ -397,6 +427,7 @@ module Ir =
                         Budget = nodeBudget
                         Retry = retry
                         ContinueOnError = continueOnError
+                        Isolation = isolation
                     }
             | _ -> Error(List.ofSeq problems)
         | _ -> Error [ $"nodes.{id}: an object" ]

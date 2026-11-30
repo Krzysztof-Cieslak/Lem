@@ -388,6 +388,11 @@ module Validate =
                     expressions nat node
                     |> List.collect (fun (where, parsed) -> readsOf where (Some node.Id) Map.empty parsed)
 
+                match node.Isolation with
+                | Some { Resolver = Some agent } when not (catalogs.AgentExists agent) ->
+                    problems.Add $"{nat}.isolation.resolver: no agent {agent}"
+                | _ -> ()
+
                 let more =
                     match node.Kind with
                     | NodeKind.Agent(agent, _, context) ->

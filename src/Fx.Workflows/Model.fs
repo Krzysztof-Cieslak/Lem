@@ -49,6 +49,19 @@ type AgentContext =
         | Fresh -> "fresh"
         | Resume node -> "resume " + node
 
+/// A node's isolation (T304d): its work happens in its own git worktree, its changes come back as a
+/// patch.
+type Isolation =
+    {
+        /// The agent that integrates a patch that does not apply; `None`: a conflict fails the node.
+        Resolver: string option
+    }
+
+    override this.ToString() =
+        match this.Resolver with
+        | Some agent -> "worktree (resolver " + agent + ")"
+        | None -> "worktree"
+
 /// How a fan-out's items decide its end.
 [<RequireQualifiedAccess>]
 type Join =
@@ -142,6 +155,8 @@ and Node =
         Retry: int
         /// Its failure does not fail the workflow: its value is `{error}`.
         ContinueOnError: bool
+        /// Its work happens in its own worktree (each item's, on a fan-out).
+        Isolation: Isolation option
     }
 
     member this.Label = this.Title |> Option.defaultValue this.Id

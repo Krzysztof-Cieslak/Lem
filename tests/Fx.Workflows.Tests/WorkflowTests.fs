@@ -196,7 +196,7 @@ let tests =
                           "c":{"agent":"explorer","output":"FailureKind"},
                           "e":{"run":"x","env":"cloud"}}}"""
 
-                for task in [ "T404"; "T405"; "T306a"; "T304e"; "T304d" ] do
+                for task in [ "T404"; "T405"; "T306a"; "T304e"; "T304f" ] do
                     Expect.exists ps (fun p -> p.Contains task) task
             }
 
@@ -388,5 +388,33 @@ let tests =
                 Expect.exists ps (fun p -> p.Contains "sub.inputs.other") "unknown input"
                 Expect.exists ps (fun p -> p.Contains "sub.inputs.msg: required") "required input"
                 Expect.exists named (fun p -> p.Contains "T305") "by name later"
+            }
+
+            test "isolation: a worktree per node or fan-out item, with an optional resolver" {
+                let plan =
+                    validate
+                        """{"name":"iso","inputs":{"items":"array"},"nodes":{
+                          "a":{"run":"x","isolation":"worktree"},
+                          "b":{"isolation":{"worktree":true,"resolver":"implementer"},"fanOut":{"items":"${{ inputs.items }}","node":{"run":"y"}}}}}"""
+                    |> ok
+
+                Expect.equal plan.Workflow.Nodes[0].Isolation (Some { Resolver = None }) "a worktree"
+                Expect.equal plan.Workflow.Nodes[1].Isolation (Some { Resolver = Some "implementer" }) "with a resolver"
+
+                let ps =
+                    problems
+                        """{"name":"iso","nodes":{
+                          "a":{"run":"x","isolation":"container"},
+                          "b":{"run":"x","isolation":{"worktree":true,"resolver":"nobody"}},
+                          "c":{"fanOut":{"items":"x","nodes":{"merge":{"run":"x"}}}}}}"""
+
+                Expect.exists ps (fun p -> p.Contains "nodes.a.isolation") "an unknown kind"
+                Expect.exists ps (fun p -> p.Contains "cannot be named merge") "an item's own step names are reserved"
+
+                Expect.exists
+                    (problems
+                        """{"name":"iso","nodes":{"b":{"run":"x","isolation":{"worktree":true,"resolver":"nobody"}}}}""")
+                    (fun p -> p.Contains "isolation.resolver: no agent nobody")
+                    "the resolver exists"
             }
         ]
