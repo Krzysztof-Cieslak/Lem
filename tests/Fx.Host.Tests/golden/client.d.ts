@@ -1,5 +1,13 @@
 // Generated from F# codecs by Fx.Contracts.TypeScript. Do not edit: change the codecs and regenerate.
 
+/** An agent a session may invoke: mention it as @name in a prompt. */
+export interface AgentEntry {
+  name: string;
+  description: string;
+  input: string;
+  output: string;
+}
+
 export interface AnswerSession {
   /** From 1 to 128 characters. */
   session: string;

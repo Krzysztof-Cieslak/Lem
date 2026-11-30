@@ -1371,6 +1371,13 @@ let tests =
                     | Ok entry -> Expect.equal entry.Session "s1" "created"
                     | other -> failtest $"{other}"
 
+                    let listed = c.Call(ClientProtocol.agentList, { Session = "s1" })
+
+                    Expect.equal
+                        (listed |> List.map _.Name)
+                        [ "explorer"; "implementer"; "planner"; "qa"; "reviewer" ]
+                        "the built-ins, for @ completion"
+
                     c.Subscribe("s1", 0L)
 
                     c.Call(
@@ -1442,6 +1449,7 @@ let tests =
                         ClientProtocol.signOut.Name
                         ClientProtocol.envList.Name
                         ClientProtocol.envGet.Name
+                        ClientProtocol.agentList.Name
                         ClientProtocol.runList.Name
                         ClientProtocol.runGet.Name
                         ClientProtocol.runSubscribe.Name
