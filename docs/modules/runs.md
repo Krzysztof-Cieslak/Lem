@@ -158,6 +158,26 @@ let! ended = RunHost.awaitEnd host spec.Id
   answered from the log and no work run, and checks each step it asks for (recorded, same kind and input
   digest, finished) and its end against the run's. The first `Divergence` names the step.
 
+## The client protocol (`run/*`, spec §17)
+
+Served by the host (`src/Fx.Host`: `ClientProtocol`, `ClientServer`); the host runs one `RunHost` over its event
+store (`host.Runs`) and indexes the runs it creates in `host/runs` (`RunIndex`, `HostRuns.create`), waking
+those with work in flight when it starts (children still going too).
+
+| Method | Least role | What |
+|---|---|---|
+| `run/list` | viewer | the runs the host created (`RunEntry`: run, kind, title); children are in their parent's state |
+| `run/get` | viewer | `{ seq, state }` |
+| `run/subscribe` | viewer | the run's log after `after`, then live, as `run/event` (`{ run, item }`, `RunLog.feed`), until cancelled |
+| `run/pause`, `run/resume` | collaborator | `Pause` (with the reason) and `Resume`, keyed by the client's key |
+| `run/cancel` | collaborator | `Cancel` on the control path |
+| `run/extendBudget` | owner | the raise is a grant: a `budget.raise` request for `<run>/budget` (scope once) that the caller answers, then `ExtendBudget(increase, grant)`; answers `{ grant, after, count }` |
+
+- A run that does not exist is `unknownRun`; a run's refusal is `rejected` with its code (`run.paused`, …).
+- Keys are the client's (`client/<client>/<key>`), so a retried call gets its first outcome.
+- Programs: the host registers none yet; goals (T214) and workflows (T304) bring theirs, and until then runs
+  are driven from outside.
+
 ## Testing
 
 `tests/Fx.Runs.Tests`: one test per rule (`MachineTests`); properties over random scripts (the state is
@@ -172,8 +192,8 @@ state on the JIT and as a native binary on every target.
 
 | What | Task |
 |---|---|
-| Run streams on SQLite in the host's composition root; runs started from sessions (`IRuns` in strategies) | T212c, T213 |
-| `run/*`: get, list, subscribe, pause, resume, cancel, extendBudget (a `budget.raise` grant) | T212c |
+| Runs started from sessions (`IRuns` in strategies) and programs registered in the host | T213, T214, T304 |
+| `run/answer`, `attach`, `fork`, `relaunch` | T306, T213, later |
 | `RunView` and the Runs panel | T215 |
 | Goals' stop rules and checks, workflows' nodes | T214, T304 |
 | Spending a child reports beyond its allotment (it cannot, unless charges were late) is charged as is; whether a parent's raise flows to its children | when goals need it |
