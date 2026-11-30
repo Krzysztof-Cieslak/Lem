@@ -115,22 +115,38 @@ program validates again, then runs the waves in order, a wave's nodes at once (`
 - The end is `Complete(result, evidence)`: the result canonicalized (the event store keeps JSON
   canonical, and replay compares it), and one `node` evidence per node (`fix: done`,
   `never: skipped: when: …`).
-- **Isolation** (`isolation: "worktree"`, or `{ worktree: true, resolver: "<agent>" }`; T304d): the
-  node's work (each item's, on a fan-out) happens in its own git worktree, detached at a commit made from
-  the workspace's current state (uncommitted and untracked files included, through an index of its own:
-  the user's index and branch stay as they are), under the host's data directory (`worktrees/<run>/`),
-  with an environment of its own on it, so commands, agents' sessions (and the agents they invoke), and
-  goals' workers and checks all work there. When it ends, its changes are a patch (`git add -A`, `git
-  diff --cached --binary <base>`, the step `<key>/patch`), applied to the enclosing workspace with `git
-  apply` in a fixed order: an isolated node's after its wave, in the order the nodes are written; a
-  fan-out's items' in item order before its join decides (a failed item's changes are dropped). A patch
-  that does not apply (`git apply --check`) fails the node (an item, in a fan-out) naming the files and
-  keeping the worktree for inspection, or goes to the `resolver`: an agent run in the enclosing
-  workspace (`<key>/resolve`) told the patch and git's message. Then the worktree and its environment
-  go (`<key>/cleanup`). Steps: `<key>/isolate` (`{base, environment, path}`), `/patch`, `/merge`,
-  `/resolve`, `/cleanup`, where the key is the node's step id (an item's, `<node>/<index>`); bodies'
-  nodes cannot take those names. The workspace must be a git repository in a local directory (else
-  the node fails saying so; other environments: T304f).
+- **Isolation** (`isolation: "<provider>"`, or `{ provider, settings, resolver, merge: "apply" | "none" }`;
+  T304d): the node's work (each item's, on a fan-out) happens in its own **copy of the workspace**, made
+  by a **workspace-copy provider** (`workspace-copy`, an extension point in F# and TypeScript:
+  `Fx.Sdk.WorkspaceCopies`, `WorkspaceCopies` in `@fx/sdk`). A provider:
+  - **prepares** a copy from the enclosing workspace (`CopySource`: key, run, workspace directory, the
+    workflow's `settings`): a local `directory`, and/or `environment` spec members laid over the
+    workspace's spec (a sandbox driver, a network policy, another provider: a remote machine), and
+    `state` it wants back. The host makes an environment of it, so commands, agents' sessions (and
+    the agents they invoke), and goals' workers and checks all work in the copy;
+  - **collects** what the work changed, in its own terms (`changes`: a patch, a branch, a file list),
+    with the `files` and a summary;
+  - **merges** them into a workspace its own way: `applied`, or a `conflict` with a message, the files
+    and what to tell a resolver;
+  - **discards** the copy (`kept`: its changes did not come back, so it may keep it for people).
+
+  The host keeps what holds whatever the provider: each call is a durable step (`<key>/isolate`
+  (`{directory, environment, state}`), `/collect`, `/merge`, `/resolve`, `/cleanup`, the key being the
+  node's step id or an item's `<node>/<index>`; bodies' nodes cannot take those names); merges happen
+  in a **fixed order** (an isolated node's after its wave, in the order nodes are written; a fan-out's
+  items' in item order before its join decides; a failed item's changes are dropped); a conflict fails
+  the node (an item, in a fan-out) naming the files, or goes to the `resolver`, an agent run in the
+  enclosing workspace (`<key>/resolve`); `merge: "none"` leaves the changes in the copy (a lane's branch
+  to review) and keeps it.
+
+  The built-in **`worktree`** provider: a git worktree detached at a commit of the workspace's current
+  state (uncommitted and untracked files included, made through an index of its own: the user's index
+  and branch stay as they are) under the host's data directory (`worktrees/<run>/`); changes come back
+  as a binary patch applied with `git apply` (`--check` first; a conflict keeps the worktree). Settings:
+  `sandbox` (a driver: the copy's environment is confined) and `network` (a policy). It needs a git
+  repository in a local directory. Extensions' providers are named `<id>` or `<extension>/<id>`; a
+  `lane` provider is T304g, remote machines need T304f.
+
 - **Nested steps**: a fan-out's or a loop's step does its body's steps inside its work, so they are its
   children in the step tree; done, it answers from the log; driven again before (a restart), its body's
   steps that ended answer from the log and only the rest run.

@@ -35,6 +35,15 @@ their changes need to come back one by one.
 7. **Nesting**: places carry their workspace (environment and directory), so isolation inside isolation
    works from the enclosing worktree; sub workflows and goals get the environment in their run's input.
 
+## Providers (after review)
+
+How a copy is made is an extension point, not a fixed worktree: `workspace-copy` providers (F# and
+TypeScript) prepare a copy (a local directory and/or environment spec members: a sandbox, a remote
+machine), collect its changes in their own terms, merge them their own way, and discard it. The
+worktree above is the built-in `worktree` provider. The host keeps what must hold whatever the provider:
+the merge order, the resolver, durable steps. `merge: none` leaves the changes in the copy (a lane's
+branch for a person to review). A `lane` provider is T304g; remote machines need T304f's environments.
+
 ## Tests
 
 - `tests/Fx.Workflows.Tests`: the syntax, refused combinations.

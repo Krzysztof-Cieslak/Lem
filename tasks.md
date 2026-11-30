@@ -36,7 +36,7 @@ Earliest wave in which each task can start (longest dependency chain). Tasks in 
 - **Wave 13:** T132 Milestone: fx builds fx, T133a TUI: ask once, T133d TUI: colours and themes, T134 Approval modes, T146a Kernel-first prompting, T147 A cell's working directory, T152 Edit guard: text the model typed, T154 Retyped-text hint: not for an edit's old text, T214b Goals: progress plan and commits, T214c Goals: protected paths in the sandbox, T215 Runs panel (timeline), T303 Decisions panel, T304a Workflow IR + executor, T508 Web client
 - **Wave 14:** T133c TUI: Markdown, T134b Yolo approvals, T146c Prompting: values by name, T304b Workflow control flow, T304c Workflow extension points, T304e Workflow types, T306a Wait gates: approval and timer, T307 Runs panel (graph), T403 TS workflow worker, T404 Triggers, T405 Safe outputs, T609 Desktop
 - **Wave 15:** T133b TUI: transcript layout, T148 Command output whole in the kernel, T304d Workflow isolation: worktrees and merge, T305 Markdown workflows, T306b Wait gates: choice
-- **Wave 16:** T133e TUI: usage and sidebar, T133f TUI: commands, T133h TUI: scrolling, T133i TUI: full width, T133j TUI: expand one item, T149 Bindings: where the model points, T304f Workflow nodes' environments, T406 Templates
+- **Wave 16:** T133e TUI: usage and sidebar, T133f TUI: commands, T133h TUI: scrolling, T133i TUI: full width, T133j TUI: expand one item, T149 Bindings: where the model points, T304g Workspace-copy providers: lane, T304f Workflow nodes' environments, T406 Templates
 - **Wave 17:** T133g TUI: start screen
 
 **Critical path to dogfooding (T132):** T001 → T003 → T004 → T107 → T108 → T110 → T114 → T117 → T127 → T128 → T129a → T129b → T130 → T132
@@ -176,6 +176,7 @@ flowchart LR
     T304b["T304b Workflow control flow"]
     T304c["T304c Workflow extension points"]
     T304d["T304d Workflow isolation: worktrees and merge"]
+    T304g["T304g Workspace-copy providers: lane"]
     T304f["T304f Workflow nodes' environments"]
     T304e["T304e Workflow types"]
     T305["T305 Markdown workflows"]
@@ -449,6 +450,8 @@ flowchart LR
   T304a --> T304c
   T115b --> T304c
   T304b --> T304d
+  T304d --> T304g
+  T115b --> T304g
   T304d --> T304f
   T304a --> T304e
   T304a --> T305
@@ -661,7 +664,8 @@ flowchart LR
 | T304a | Workflow IR + executor | T212b, T213, T214 | §8.3 | done | The workflow IR as JSON (inputs, budget, instructions, nodes, outputs), `${{ }}` expressions and `when` predicates, load-time validation (unknown nodes, cycles, references only to upstream nodes, typed edges against inputs' types and nodes' output schemas), the executor (runs of kind `workflow`: ready nodes in waves, each a durable step or child run; `run`, `agent` and `goal` nodes; `needs`, `when`, `retry`, `continueOnError`, per-node budgets; outputs), resume by replay; `workflow/start`, `fx workflow run|validate`; kinds of later tasks rejected at load naming them. `workflow/validate`; docs/modules/workflows.md. Plan: [docs/plans/t304-workflows.md](docs/plans/t304-workflows.md). Left: T304b-e, T213b (agent runs after a restart). |
 | T304b | Workflow control flow | T304a | §8.3 | done | `fanOut` with a number of items decided at run time (`items: ${{ plan.steps }}`, checked at load against the list's type): a body (a node, or nodes) run per item with `item` and `index` in scope, `concurrency`, `join` (`all`, `any`, or `{ atLeast }`), a list value; each item its own steps and child runs, so a restart resumes only unfinished items. `loop` (a body run until `until` holds, at most `max` times, with `iteration` and `previous` in scope) and `sub` (a workflow as a child run with a carved budget). Plan: [docs/plans/t304b-control-flow.md](docs/plans/t304b-control-flow.md). |
 | T304c | Workflow extension points | T304a, T115b | §8.3, §8.4, §16 | todo | `workflow-node` (extension node kinds: settings, input and output schemas, run as a step) and `workflow-format` (a file format compiled to the IR, chosen by file extension in `fx workflow`) contribution types in F# and TypeScript, tested with a TypeScript extension. |
-| T304d | Workflow isolation: worktrees and merge | T304b | §8.3, §9 | done | `isolation: "worktree"` on a node, and per item on a fan-out: each gets its own git worktree (and environment) from the workspace's current state, so parallel coding agents never write over each other; its changes come back as a patch applied in a deterministic order (item order), stopping on a conflict with evidence or handing it to a resolver agent (`isolation: { worktree: true, resolver: "implementer" }`). Run, agent, goal and sub nodes, and bodies, work in the worktree. Plan: [docs/plans/t304d-isolation.md](docs/plans/t304d-isolation.md). |
+| T304d | Workflow isolation: worktrees and merge | T304b | §8.3, §9 | done | `isolation` on a node, and per item on a fan-out: its work happens in a copy of the workspace from a `workspace-copy` provider (an extension point in F# and TypeScript: prepare, collect, merge, discard; the built-in `worktree` with `sandbox` and `network` settings), with an environment on the copy; the host fixes the merge order (node order after a wave, item order before a join), calls a resolver agent on a conflict, and records each call as a step; `merge: none` keeps the copy. Plan: [docs/plans/t304d-isolation.md](docs/plans/t304d-isolation.md). |
+| T304g | Workspace-copy providers: lane | T304d, T115b | §8.3, §16 | todo | A `lane` provider as an example extension in TypeScript (`lane new <key> --base <ref>`, changes as the lane's branch, merged its own way), run end to end through the Bun extension host in the host tests. |
 | T304f | Workflow nodes' environments | T304d | §8.3, §9 | todo | Per-node environments (`env: "<name>"`, a spec from host or project config): a node's commands, agents and goals run in that environment (a container, a remote machine), its changes brought back like an isolated node's. |
 | T304e | Workflow types | T304a | §8.3, §7.3 | todo | Custom output types for agent nodes (`output:` a named type the workflow declares, or a schema), so branches test typed fields (`classify.kind == 'flaky'`); declared types checked at load. |
 | T305 | Markdown workflows | T304a, T304c | §8.4 | todo | `.fx/workflows/*.md` front-end compiling to the IR; exposed as `/commands`. |
