@@ -47,6 +47,7 @@ let private str (fields: string list) : Schema =
 let private catalogs: Catalogs =
     {
         AgentExists = fun name -> List.contains name [ "implementer"; "reviewer"; "explorer" ]
+        CopyProviderExists = fun name -> List.contains name [ "worktree"; "acme.copies/lane" ]
         AgentOutput =
             fun name ->
                 match name with
@@ -239,6 +240,7 @@ let tests =
                 let catalogs: Catalogs =
                     {
                         AgentExists = fun _ -> true
+                        CopyProviderExists = fun name -> List.contains name [ "worktree"; "acme.copies/lane" ]
                         AgentOutput =
                             fun name ->
                                 match name with
@@ -390,31 +392,55 @@ let tests =
                 Expect.exists named (fun p -> p.Contains "T305") "by name later"
             }
 
-            test "isolation: a worktree per node or fan-out item, with an optional resolver" {
+            test "isolation: a workspace-copy provider per node or fan-out item, its settings, a resolver, merge or not" {
                 let plan =
                     validate
                         """{"name":"iso","inputs":{"items":"array"},"nodes":{
                           "a":{"run":"x","isolation":"worktree"},
-                          "b":{"isolation":{"worktree":true,"resolver":"implementer"},"fanOut":{"items":"${{ inputs.items }}","node":{"run":"y"}}}}}"""
+                          "b":{"isolation":{"provider":"acme.copies/lane","settings":{"base":"main"},"resolver":"implementer","merge":"none"},
+                               "fanOut":{"items":"${{ inputs.items }}","node":{"run":"y"}}}}}"""
                     |> ok
 
-                Expect.equal plan.Workflow.Nodes[0].Isolation (Some { Resolver = None }) "a worktree"
-                Expect.equal plan.Workflow.Nodes[1].Isolation (Some { Resolver = Some "implementer" }) "with a resolver"
+                Expect.equal
+                    plan.Workflow.Nodes[0].Isolation
+                    (Some
+                        {
+                            Provider = "worktree"
+                            Settings = Json.Null
+                            Resolver = None
+                            Merge = true
+                        })
+                    "a provider's name"
+
+                Expect.equal
+                    plan.Workflow.Nodes[1].Isolation
+                    (Some
+                        {
+                            Provider = "acme.copies/lane"
+                            Settings = json """{"base":"main"}"""
+                            Resolver = Some "implementer"
+                            Merge = false
+                        })
+                    "an extension's provider, settings, a resolver, no merge"
 
                 let ps =
                     problems
                         """{"name":"iso","nodes":{
-                          "a":{"run":"x","isolation":"container"},
-                          "b":{"run":"x","isolation":{"worktree":true,"resolver":"nobody"}},
+                          "a":{"run":"x","isolation":{"settings":{}}},
+                          "b":{"run":"x","isolation":{"provider":"worktree","merge":"later"}},
                           "c":{"fanOut":{"items":"x","nodes":{"merge":{"run":"x"}}}}}}"""
 
-                Expect.exists ps (fun p -> p.Contains "nodes.a.isolation") "an unknown kind"
+                Expect.exists ps (fun p -> p.Contains "nodes.a.isolation.provider") "a provider is needed"
+                Expect.exists ps (fun p -> p.Contains "nodes.b.isolation.merge") "apply or none"
                 Expect.exists ps (fun p -> p.Contains "cannot be named merge") "an item's own step names are reserved"
 
-                Expect.exists
-                    (problems
-                        """{"name":"iso","nodes":{"b":{"run":"x","isolation":{"worktree":true,"resolver":"nobody"}}}}""")
-                    (fun p -> p.Contains "isolation.resolver: no agent nobody")
-                    "the resolver exists"
+                let unknown =
+                    problems
+                        """{"name":"iso","nodes":{
+                          "a":{"run":"x","isolation":"docker"},
+                          "b":{"run":"x","isolation":{"provider":"worktree","resolver":"nobody"}}}}"""
+
+                Expect.exists unknown (fun p -> p.Contains "no workspace-copy provider docker") "the provider exists"
+                Expect.exists unknown (fun p -> p.Contains "isolation.resolver: no agent nobody") "the resolver exists"
             }
         ]

@@ -53,14 +53,18 @@ type AgentContext =
 /// patch.
 type Isolation =
     {
-        /// The agent that integrates a patch that does not apply; `None`: a conflict fails the node.
+        /// The workspace-copy provider: `worktree` (built in), or an extension's (`<extension>/<id>` or
+        /// `<id>`).
+        Provider: string
+        /// The provider's settings, as the workflow gives them.
+        Settings: Json
+        /// The agent that integrates changes that do not merge; `None`: a conflict fails the node.
         Resolver: string option
+        /// Whether the copy's changes are merged back (`apply`, the default) or left in the copy (`none`).
+        Merge: bool
     }
 
-    override this.ToString() =
-        match this.Resolver with
-        | Some agent -> "worktree (resolver " + agent + ")"
-        | None -> "worktree"
+    override this.ToString() = "isolation: " + this.Provider
 
 /// How a fan-out's items decide its end.
 [<RequireQualifiedAccess>]
@@ -203,6 +207,8 @@ type Catalogs =
         AgentExists: string -> bool
         /// The schema of an agent's output, if known.
         AgentOutput: string -> Schema option
+        /// Whether a workspace-copy provider is installed.
+        CopyProviderExists: string -> bool
     }
 
     override _.ToString() = "catalogs"

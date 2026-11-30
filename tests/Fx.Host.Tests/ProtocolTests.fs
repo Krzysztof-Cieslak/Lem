@@ -220,8 +220,9 @@ let private workflowReplays (h: Host) (run: string) =
             Workspace = Eff.ret (Error "replay runs no work")
             Agents = h.Agents.Catalog
             Open = fun _ -> Eff.ret (Error "replay runs no work")
-            Worktrees = ""
-            CreateEnvironment = fun _ _ -> Eff.ret (Error "replay runs no work")
+            // Replay answers every step from the log: the providers' work never runs.
+            Copies = fun _ -> Some(WorkspaceCopy.worktree (Eff.ret (Error "replay runs no work")) "")
+            CreateEnvironment = fun _ _ _ -> Eff.ret (Error "replay runs no work")
             DestroyEnvironment = fun _ -> Eff.ret ()
         }
 
@@ -2512,7 +2513,7 @@ let tests =
                     for id in
                         [
                             "each/0/isolate"
-                            "each/2/patch"
+                            "each/2/collect"
                             "each/1/merge"
                             "each/0/cleanup"
                             "single/isolate"
@@ -2545,7 +2546,7 @@ let tests =
 
                     match (settle c clashed.Run).Status with
                     | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Failed reason) ->
-                        Expect.stringContains reason "do not apply (same.txt)" "the conflict names the file"
+                        Expect.stringContains reason "do not merge (same.txt)" "the conflict names the file"
                         Expect.stringContains reason "worktree is kept at" "and where to look"
                     | other -> failtest $"{other}"
 
@@ -2554,6 +2555,193 @@ let tests =
                     c.Close()
                 finally
                     stop h
+
+            testCase
+                "workflows: isolation through an extension's workspace-copy provider, with its own merge; merge none keeps the copy"
+            <| fun () ->
+                // A provider that copies the workspace's files into a directory (no git), remembers what
+                // they were, and brings changed files back itself.
+                let copies = Collections.Concurrent.ConcurrentDictionary<string, string>()
+
+                let root =
+                    IO.Path.Combine(IO.Path.GetTempPath(), "fx-copies-" + string (Guid.NewGuid()))
+
+                let files (dir: string) =
+                    if IO.Directory.Exists dir then
+                        IO.Directory.GetFiles(dir, "*", IO.SearchOption.AllDirectories)
+                        |> Array.map (fun f -> IO.Path.GetRelativePath(dir, f), IO.File.ReadAllText f)
+                        |> Map.ofArray
+                    else
+                        Map.empty
+
+                let text (name: string) (json: Json) =
+                    match Json.tryField name json with
+                    | Some(Json.String s) -> s
+                    | _ -> ""
+
+                let provider: WorkspaceCopy =
+                    {
+                        Description = "a plain copy of the files"
+                        Prepare =
+                            fun source ->
+                                Eff.delay (fun () ->
+                                    let dest = IO.Path.Combine(root, source.Key.Replace('/', '-'))
+                                    IO.Directory.CreateDirectory dest |> ignore
+
+                                    for KeyValue(name, content) in files source.Workspace do
+                                        let path = IO.Path.Combine(dest, name)
+
+                                        IO.Directory.CreateDirectory(IO.Path.GetDirectoryName path |> nonNull)
+                                        |> ignore
+
+                                        IO.File.WriteAllText(path, content)
+
+                                    copies[source.Key] <- dest
+
+                                    Eff.ret
+                                        {
+                                            Directory = Some dest
+                                            Environment = None
+                                            State =
+                                                Json.Object
+                                                    [
+                                                        "dest", Json.String dest
+                                                        "was",
+                                                        Json.Object(
+                                                            files source.Workspace
+                                                            |> Map.toList
+                                                            |> List.map (fun (k, v) -> k, Json.String v)
+                                                        )
+                                                    ]
+                                        })
+                        Collect =
+                            fun held ->
+                                Eff.delay (fun () ->
+                                    let was =
+                                        match Json.tryField "was" held.State with
+                                        | Some(Json.Object fields) -> fields |> List.map fst |> Set.ofList
+                                        | _ -> Set.empty
+
+                                    let now = files (text "dest" held.State)
+
+                                    let changed =
+                                        now
+                                        |> Map.toList
+                                        |> List.filter (fun (k, v) ->
+                                            not (was.Contains k)
+                                            || Json.tryField "was" held.State |> Option.bind (Json.tryField k)
+                                               <> Some(Json.String v))
+                                        |> List.map fst
+
+                                    Eff.ret
+                                        {
+                                            Changes = Json.Array(changed |> List.map Json.String)
+                                            Files = changed
+                                            Summary = $"{changed.Length} files"
+                                        })
+                        Merge =
+                            fun merge ->
+                                Eff.delay (fun () ->
+                                    let dest = text "dest" merge.Copy.State
+
+                                    match merge.Changes with
+                                    | Json.Array names ->
+                                        for n in names do
+                                            match n with
+                                            | Json.String name ->
+                                                IO.File.Copy(
+                                                    IO.Path.Combine(dest, name),
+                                                    IO.Path.Combine(merge.Workspace, name),
+                                                    true
+                                                )
+                                            | _ -> ()
+                                    | _ -> ()
+
+                                    Eff.ret CopyMerged.Applied)
+                        Discard =
+                            fun held kept ->
+                                Eff.delay (fun () ->
+                                    if not kept then
+                                        IO.Directory.Delete(text "dest" held.State, true)
+
+                                    Eff.ret ())
+                    }
+
+                let extension: Extension =
+                    {
+                        Manifest =
+                            { Manifest.create "tests.copies" "1.0.0" Runtimes.Native with
+                                Contributions = [ Declare.contribution WorkspaceCopies.contributionType "dir" ]
+                            }
+                        Activate =
+                            Eff.ret (
+                                Activation.create
+                                    [ Contribution.create WorkspaceCopies.contributionType "dir" provider ]
+                                    []
+                            )
+                    }
+
+                // Not a git repository: the provider does not need one.
+                let p = place "protocol-workflows-copies"
+                withoutKernel p
+                p.Write("base.txt", "base\n")
+
+                let workflow =
+                    match
+                        Json.parse
+                            """{"name":"copies","inputs":{"items":"array"},"nodes":{
+  "each":{"isolation":{"provider":"tests.copies/dir"},"fanOut":{"items":"${{ inputs.items }}",
+    "node":{"run":"cat base.txt > out-${{ item }}.txt"}}},
+  "aside":{"isolation":{"provider":"dir","merge":"none"},"run":"echo kept > kept.txt"}}}"""
+                    with
+                    | Ok json -> json
+                    | Error e -> failtest $"{e}"
+
+                let h =
+                    start
+                        { options p (Model()) [ "model.role.main", Json.String modelId ] with
+                            Extensions = [ Candidate.create Source.Builtin (Package.Native extension) ]
+                        }
+
+                try
+                    let c = embedded h
+
+                    let entry =
+                        c.Call(
+                            ClientProtocol.workflowStart,
+                            {
+                                Key = "w1"
+                                Workflow = workflow
+                                Inputs = Json.Object [ "items", Json.Array [ Json.String "a"; Json.String "b" ] ]
+                            }
+                        )
+
+                    let state = settle c entry.Run
+
+                    match state.Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete _) -> ()
+                    | other -> failtest $"{other}"
+
+                    Expect.equal (p.Read "out-a.txt") "base\n" "item a's change, merged by the provider"
+                    Expect.equal (p.Read "out-b.txt") "base\n" "item b's"
+                    Expect.isFalse (IO.File.Exists(p.File "kept.txt")) "merge none: not brought back"
+
+                    match copies.TryGetValue "aside" with
+                    | true, dest ->
+                        Expect.equal
+                            (IO.File.ReadAllText(IO.Path.Combine(dest, "kept.txt")))
+                            "kept\n"
+                            "the copy is kept"
+                    | _ -> failtest "no copy for aside"
+
+                    Expect.isFalse (IO.Directory.Exists copies["each/0"]) "merged copies are discarded"
+                    workflowReplays h entry.Run
+                    c.Close()
+                finally
+                    stop h
+
+                    if IO.Directory.Exists root then
+                        IO.Directory.Delete(root, true)
 
             testCase "workflows: an isolated agent works in its worktree; a resolver integrates a conflicting change"
             <| fun () ->
@@ -2579,7 +2767,7 @@ let tests =
                         Json.parse
                             """{"name":"agents","inputs":{"items":"array"},"nodes":{
   "plan":{"agent":"implementer","input":"Write plan.txt","isolation":"worktree"},
-  "each":{"needs":"plan","isolation":{"worktree":true,"resolver":"implementer"},"fanOut":{"items":"${{ inputs.items }}","concurrency":1,
+  "each":{"needs":"plan","isolation":{"provider":"worktree","resolver":"implementer"},"fanOut":{"items":"${{ inputs.items }}","concurrency":1,
     "node":{"run":"echo ${{ item }} > same.txt"}}}}}"""
                     with
                     | Ok json -> json

@@ -389,9 +389,15 @@ module Validate =
                     |> List.collect (fun (where, parsed) -> readsOf where (Some node.Id) Map.empty parsed)
 
                 match node.Isolation with
-                | Some { Resolver = Some agent } when not (catalogs.AgentExists agent) ->
-                    problems.Add $"{nat}.isolation.resolver: no agent {agent}"
-                | _ -> ()
+                | Some isolation ->
+                    if not (catalogs.CopyProviderExists isolation.Provider) then
+                        problems.Add $"{nat}.isolation.provider: no workspace-copy provider {isolation.Provider}"
+
+                    match isolation.Resolver with
+                    | Some agent when not (catalogs.AgentExists agent) ->
+                        problems.Add $"{nat}.isolation.resolver: no agent {agent}"
+                    | _ -> ()
+                | None -> ()
 
                 let more =
                     match node.Kind with
@@ -597,6 +603,7 @@ module Validate =
             {
                 AgentExists = fun _ -> true
                 AgentOutput = fun _ -> None
+                CopyProviderExists = fun _ -> true
             }
 
         let problems = ResizeArray<string>()

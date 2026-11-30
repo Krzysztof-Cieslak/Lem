@@ -23,6 +23,7 @@
     <Compile Include="EnvConsent.fs" />
     <Compile Include="HostAgents.fs" />
     <Compile Include="HostGoals.fs" />
+    <Compile Include="WorkspaceCopy.fs" />
     <Compile Include="HostWorkflows.fs" />
     <Compile Include="Host.fs" />
     <Compile Include="Activity.fs" />

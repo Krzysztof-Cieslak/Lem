@@ -400,19 +400,58 @@ module Ir =
                         None
 
             let isolation =
+                let shape =
+                    "a provider's name (\"worktree\"), or {provider, settings, resolver, merge: \"apply\" | \"none\"}"
+
                 match field "isolation" with
                 | None -> None
-                | Some(Json.String "worktree") -> Some { Resolver = None }
-                | Some(Json.Object _ as i) ->
-                    match Json.tryField "worktree" i, Json.tryField "resolver" i with
-                    | Some(Json.Bool true), None -> Some { Resolver = None }
-                    | Some(Json.Bool true), Some(Json.String agent) when agent.Trim() <> "" ->
-                        Some { Resolver = Some agent }
-                    | _ ->
-                        problems.Add $"{at}.isolation: \"worktree\" or {{worktree: true, resolver: <agent>}}"
-                        None
+                | Some(Json.String provider) when provider.Trim() <> "" ->
+                    Some
+                        {
+                            Provider = provider
+                            Settings = Json.Null
+                            Resolver = None
+                            Merge = true
+                        }
+                | Some(Json.Object members as i) ->
+                    for k, _ in members do
+                        if not (List.contains k [ "provider"; "settings"; "resolver"; "merge" ]) then
+                            problems.Add $"{at}.isolation: unknown member {k}"
+
+                    let provider =
+                        match Json.tryField "provider" i with
+                        | Some(Json.String p) when p.Trim() <> "" -> Some p
+                        | _ ->
+                            problems.Add $"{at}.isolation.provider: a workspace-copy provider's name (\"worktree\")"
+                            None
+
+                    let resolver =
+                        match Json.tryField "resolver" i with
+                        | None -> None
+                        | Some(Json.String agent) when agent.Trim() <> "" -> Some agent
+                        | Some _ ->
+                            problems.Add $"{at}.isolation.resolver: an agent's name"
+                            None
+
+                    let merge =
+                        match Json.tryField "merge" i with
+                        | None
+                        | Some(Json.String "apply") -> true
+                        | Some(Json.String "none") -> false
+                        | Some _ ->
+                            problems.Add $"{at}.isolation.merge: apply or none"
+                            true
+
+                    provider
+                    |> Option.map (fun provider ->
+                        {
+                            Provider = provider
+                            Settings = Json.tryField "settings" i |> Option.defaultValue Json.Null
+                            Resolver = resolver
+                            Merge = merge
+                        })
                 | Some _ ->
-                    problems.Add $"{at}.isolation: \"worktree\" or {{worktree: true, resolver: <agent>}}"
+                    problems.Add $"{at}.isolation: {shape}"
                     None
 
             match kind with

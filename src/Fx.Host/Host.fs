@@ -1134,37 +1134,73 @@ module Host =
                 | None -> workspaceHandle
                 | Some id -> Envs.openEnv id |> EffResult.mapError string
 
-            // A worktree's environment: the workspace's spec on the worktree's directory.
-            let worktreeEnvironment (name: string) (path: string) : Eff<HostEnv, Result<string, string>> =
+            // A copy's environment (T304d): the workspace's spec, on the copy's directory if it has one, with
+            // the members the provider gives laid over it (a sandbox, a network policy, a remote provider).
+            let copyEnvironment
+                (name: string)
+                (directory: string option)
+                (overrides: Json option)
+                : Eff<HostEnv, Result<string, string>> =
                 eff {
-                    match spec.Workspace.Source with
-                    | MaterializeKind.Existing ->
-                        let worktree =
+                    let onDirectory =
+                        match directory with
+                        | Some path ->
                             { spec with
                                 Name = name
                                 Workspace = { spec.Workspace with Path = Some path }
                             }
+                        | None -> { spec with Name = name }
 
+                    let laid =
+                        match overrides, EnvSpec.codec.Encode onDirectory with
+                        | Some(Json.Object extra), Json.Object fields ->
+                            let keys = extra |> List.map fst
+
+                            Json.Object((fields |> List.filter (fun (k, _) -> not (List.contains k keys))) @ extra)
+                            |> EnvSpec.codec.Decode
+                            |> Result.mapError (fun issues -> "the copy's environment: " + Issue.render issues)
+                        | Some other, _ ->
+                            Error $"the copy's environment: an object of spec members, not {Json.describe other}"
+                        | None, _ -> Ok onDirectory
+
+                    match laid with
+                    | Error e -> return Error e
+                    | Ok copySpec ->
                         let! records = Envs.list
 
                         match
                             records
                             |> List.tryFindBack (fun r ->
-                                r.Spec.Name = name && r.Spec.Workspace.Path = Some path && not r.Terminal)
+                                r.Spec.Name = name
+                                && r.Spec.Workspace.Path = copySpec.Workspace.Path
+                                && not r.Terminal)
                         with
                         | Some record -> return Ok record.Id
                         | None ->
-                            match! Envs.create worktree with
+                            match! Envs.create copySpec with
                             | Ok record -> return Ok record.Id
                             | Error(EnvError.NotReady record) ->
                                 let! _ = Envs.destroy record.Id
                                 return Error(string (EnvError.NotReady record))
                             | Error e -> return Error(string e)
-                    | other ->
-                        return
-                            Error
-                                $"isolation needs a workspace that is a local directory; this environment's is {other} (T304f)"
                 }
+
+            // Workspace-copy providers by name: the built-in `worktree`, and extensions' (`<id>` or
+            // `<extension>/<id>`).
+            let copyProviders: string -> CopyProvider option =
+                let builtIn =
+                    WorkspaceCopy.worktree workspaceHandle (IO.Path.Combine(paths.Data, "worktrees"))
+
+                let contributed =
+                    ExtensionHost.contributions WorkspaceCopies.contributionType extensions
+
+                fun name ->
+                    if name = "worktree" then
+                        Some builtIn
+                    else
+                        contributed
+                        |> List.tryFind (fun c -> c.Id = name || c.Extension + "/" + c.Id = name)
+                        |> Option.map WorkspaceCopy.ofContribution
 
             let! runs =
                 Eff.provide
@@ -1179,8 +1215,8 @@ module Host =
                                     Workspace = workspaceHandle
                                     Agents = agentCatalog
                                     Open = openEnvironment
-                                    Worktrees = IO.Path.Combine(paths.Data, "worktrees")
-                                    CreateEnvironment = worktreeEnvironment
+                                    Copies = copyProviders
+                                    CreateEnvironment = copyEnvironment
                                     DestroyEnvironment = fun id -> Envs.destroy id |> Eff.map ignore
                                 }
                             HostGoals.program

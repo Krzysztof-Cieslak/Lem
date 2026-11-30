@@ -12,6 +12,7 @@ open Fx.Runs.Host
 open Fx.Agents
 open Fx.Goals
 open Fx.Workflows
+open Fx.Sdk
 
 /// What the workflow program needs from the host.
 [<NoEquality; NoComparison>]
@@ -23,10 +24,11 @@ type WorkflowServices =
         Agents: Catalog
         /// An environment by id (an isolated node's worktree); `None`: `Workspace`.
         Open: string option -> Eff<HostEnv, Result<EnvHandle, string>>
-        /// Where worktrees of isolated nodes go (the host's data directory).
-        Worktrees: string
-        /// Creates (or finds) the environment of a worktree: its name and directory; its id.
-        CreateEnvironment: string -> string -> Eff<HostEnv, Result<string, string>>
+        /// Workspace-copy providers by name (`worktree`, extensions'): how isolated nodes get their copies.
+        Copies: string -> CopyProvider option
+        /// Creates (or finds) the environment of a copy: its name, its directory (on the workspace's spec),
+        /// and spec members laid over it; its id.
+        CreateEnvironment: string -> string option -> Json option -> Eff<HostEnv, Result<string, string>>
         DestroyEnvironment: string -> Eff<HostEnv, unit>
     }
 
@@ -76,15 +78,20 @@ module HostWorkflows =
         }
 
     /// What validation knows of the host's agents.
-    let catalogs (agents: Catalog) : Catalogs =
+    /// What validation knows of the host: its agents, and (in a run) its workspace-copy providers.
+    let catalogsWith (agents: Catalog) (copies: string -> bool) : Catalogs =
         {
             AgentExists = fun name -> (Catalog.tryFind name agents).IsSome
+            CopyProviderExists = copies
             AgentOutput =
                 fun name ->
                     Catalog.tryFind name agents
                     |> Option.bind (Catalog.outputOf agents)
                     |> Option.map _.Schema
         }
+
+    /// What validation knows before a run: workspace-copy providers are checked when the run starts.
+    let catalogs (agents: Catalog) : Catalogs = catalogsWith agents (fun _ -> true)
 
     /// A run's input: the workflow and its inputs (checked, defaults filled in).
     let input (workflow: Json) (inputs: Json) : Json =
@@ -319,75 +326,39 @@ module HostWorkflows =
         | "" -> node.Label
         | prefix -> prefix.TrimEnd('/') + " " + node.Label
 
-    /// An isolated piece of work (T304d): its worktree, the commit it started from, and its environment.
+    /// An isolated piece of work (T304d): the provider's copy, and the environment made on it.
     type private Isolated =
         {
-            /// The step-id prefix of its steps (`<key>/isolate`, `/patch`, `/merge`, `/cleanup`).
+            /// The step-id prefix of its steps (`<key>/isolate`, `/collect`, `/merge`, `/cleanup`).
             Key: string
-            /// The worktree's top directory.
-            Path: string
-            /// The base commit (the enclosing workspace's state when it began).
-            Base: string
+            Provider: string
+            Settings: Json
+            /// What the provider keeps of the copy (opaque).
+            State: Json
+            Directory: string option
             Environment: string
         }
 
-    /// An isolated piece of work that ended, waiting for its patch to be applied.
+    /// An isolated piece of work that ended, waiting for its changes to come back.
     type private Pending =
         {
             Isolated: Isolated
-            Patch: string
+            Changes: Json
             Files: string list
-            Resolver: string option
+            Isolation: Isolation
             Label: string
         }
 
-    let private gitIdentity =
-        [
-            "GIT_AUTHOR_NAME", Some "fx"
-            "GIT_AUTHOR_EMAIL", Some "fx@localhost"
-            "GIT_COMMITTER_NAME", Some "fx"
-            "GIT_COMMITTER_EMAIL", Some "fx@localhost"
-        ]
-
-    /// Runs git in a directory of an environment: its exit code, standard output and error.
-    let private git
-        (handle: EnvHandle)
-        (dir: string)
-        (env: (string * string option) list)
-        (stdin: string)
-        (args: string list)
-        : Eff<HostEnv, Result<int * string * string, string>> =
-        eff {
-            let! token = Eff.cancellation
-
-            let command: Fx.Effects.Command =
-                {
-                    Spec =
-                        {
-                            Program = Program.Exec("git", args)
-                            Cwd = Some dir
-                            Env = Inherit env
-                        }
-                    Stdin = utf8.GetBytes stdin
-                }
-
-            match! Eff.ofTask (fun () -> handle.Client.Shell.Run command token) with
-            | Error e -> return Error(string e)
-            | Ok output -> return Ok(output.ExitCode, utf8.GetString output.Stdout, utf8.GetString output.Stderr)
+    let private held (run: string) (iso: Isolated) : CopyHeld =
+        {
+            Key = iso.Key
+            Run = run
+            State = iso.State
+            Settings = iso.Settings
+            Directory = iso.Directory
         }
 
-    /// Runs git and gives its output, or why it failed.
-    let private gitOk handle dir env stdin args : Eff<HostEnv, Result<string, string>> =
-        git handle dir env stdin args
-        |> Eff.map (fun result ->
-            match result with
-            | Ok(0, out, _) -> Ok(out.Trim())
-            | Ok(code, out, err) ->
-                let words = String.concat " " args
-                Error $"git {words} exited {code}: {(err + out).Trim()}"
-            | Error e -> Error e)
-
-    /// The name of a key in paths and environment names.
+    /// The name of a copy in paths and environment names.
     let private flat (run: string) (key: string) =
         let hash =
             System.Security.Cryptography.SHA256.HashData(utf8.GetBytes(run + "/" + key))
@@ -395,13 +366,19 @@ module HostWorkflows =
 
         "wt-" + hash.Substring(0, 16).ToLowerInvariant()
 
-    /// Makes a worktree from the workspace's current state (`<key>/isolate`), with its environment.
+    let private providerOf (services: WorkflowServices) (name: string) : Result<CopyProvider, string> =
+        match services.Copies name with
+        | Some provider -> Ok provider
+        | None -> Error $"no workspace-copy provider {name}"
+
+    /// Makes a copy of the place's workspace (`<key>/isolate`), and an environment on it.
     let private isolate
         (services: WorkflowServices)
         (context: RunContext<HostEnv>)
         (place: Place)
         (key: string)
         (label: string)
+        (isolation: Isolation)
         : Eff<HostEnv, Result<Isolated, string>> =
         eff {
             let run = context.Run.Id
@@ -409,197 +386,116 @@ module HostWorkflows =
 
             let! recorded =
                 context.Step
-                    { step (key + "/isolate") "isolate" $"a worktree for {label}" key with
+                    { step (key + "/isolate") "isolate" $"a copy ({isolation.Provider}) for {label}" key with
                         Parent = place.Parent
                     }
                     (fun _ ->
                         effResult {
+                            let! provider = providerOf services isolation.Provider |> Eff.ret
                             let! handle = services.Open place.Env
-                            let dir = handle.Layout.Workspace
 
-                            let! top =
-                                gitOk handle dir [] "" [ "rev-parse"; "--show-toplevel" ]
-                                |> EffResult.mapError (fun e ->
-                                    "isolation needs the workspace to be a git repository: " + e)
+                            let! made =
+                                provider.Prepare
+                                    {
+                                        Key = key
+                                        Label = label
+                                        Run = run
+                                        Workspace = handle.Layout.Workspace
+                                        Settings = isolation.Settings
+                                    }
 
-                            // The workspace's state as a commit, through an index of its own: the user's index
-                            // and branch stay as they are.
-                            let! index = gitOk handle top [] "" [ "rev-parse"; "--git-path"; $"fx-{name}.index" ]
-
-                            let index =
-                                if IO.Path.IsPathRooted index then
-                                    index
-                                else
-                                    IO.Path.Combine(top, index)
-
-                            let withIndex = ("GIT_INDEX_FILE", Some index) :: gitIdentity
-                            let! _ = gitOk handle top withIndex "" [ "add"; "-A"; "--"; "." ]
-                            let! tree = gitOk handle top withIndex "" [ "write-tree" ]
-
-                            let! head =
-                                git handle top [] "" [ "rev-parse"; "-q"; "--verify"; "HEAD" ] |> Eff.map Ok
-
-                            let parent =
-                                match head with
-                                | Ok(0, out, _) -> [ "-p"; out.Trim() ]
-                                | _ -> []
-
-                            let! baseCommit =
-                                gitOk
-                                    handle
-                                    top
-                                    gitIdentity
-                                    ""
-                                    ([ "commit-tree"; tree ] @ parent @ [ "-m"; $"fx: base of {label}" ])
-
-                            let path = IO.Path.Combine(services.Worktrees, run, name)
-                            // A half-made worktree of an attempt cut short is replaced.
-                            let! _ = git handle top [] "" [ "worktree"; "remove"; "--force"; path ] |> Eff.map Ok
-                            let! _ = git handle top [] "" [ "worktree"; "prune" ] |> Eff.map Ok
-                            let! _ = gitOk handle top [] "" [ "worktree"; "add"; "--detach"; path; baseCommit ]
-
-                            // The enclosing workspace's place in its repository, in the worktree.
-                            let relative = IO.Path.GetRelativePath(top, dir)
-
-                            let workspace =
-                                if relative = "." then
-                                    path
-                                else
-                                    IO.Path.Combine(path, relative)
-
-                            let! environment = services.CreateEnvironment name workspace
+                            let! environment = services.CreateEnvironment name made.Directory made.Environment
 
                             return
                                 Json.Object
                                     [
-                                        "base", Json.String baseCommit
+                                        match made.Directory with
+                                        | Some d -> "directory", Json.String d
+                                        | None -> ()
                                         "environment", Json.String environment
-                                        "path", Json.String path
+                                        "state", made.State
                                     ]
                         })
 
             match recorded with
             | Error e -> return Error e
             | Ok json ->
-                let field name =
-                    match Json.tryField name json with
-                    | Some(Json.String s) -> s
-                    | _ -> ""
-
                 return
                     Ok
                         {
                             Key = key
-                            Path = field "path"
-                            Base = field "base"
-                            Environment = field "environment"
+                            Provider = isolation.Provider
+                            Settings = isolation.Settings
+                            State = Json.tryField "state" json |> Option.defaultValue Json.Null
+                            Directory =
+                                match Json.tryField "directory" json with
+                                | Some(Json.String d) -> Some d
+                                | _ -> None
+                            Environment =
+                                match Json.tryField "environment" json with
+                                | Some(Json.String e) -> e
+                                | _ -> ""
                         }
         }
 
-    /// The most bytes of a patch a step keeps.
-    [<Literal>]
-    let private PatchChars = 4000000
-
-    /// What the isolated work changed (`<key>/patch`): every change in its worktree since the base.
+    /// What the isolated work changed (`<key>/collect`), in the provider's terms.
     let private collect
         (services: WorkflowServices)
         (context: RunContext<HostEnv>)
         (place: Place)
         (iso: Isolated)
-        : Eff<HostEnv, Result<string * string list, string>> =
+        : Eff<HostEnv, Result<CopyChanges, string>> =
         eff {
             let! recorded =
                 context.Step
-                    { step (iso.Key + "/patch") "patch" $"what {iso.Key} changed" iso.Key with
+                    { step (iso.Key + "/collect") "collect" $"what {iso.Key} changed" iso.Key with
                         Parent = place.Parent
                     }
                     (fun _ ->
                         effResult {
-                            let! handle = services.Open place.Env
-                            let! _ = gitOk handle iso.Path [] "" [ "add"; "-A"; "--"; "." ]
-
-                            let! patch =
-                                git handle iso.Path [] "" [ "diff"; "--cached"; "--binary"; "--full-index"; iso.Base ]
-                                |> Eff.map (fun r ->
-                                    match r with
-                                    | Ok(0, out, _) -> Ok out
-                                    | Ok(code, _, err) -> Error $"git diff exited {code}: {err.Trim()}"
-                                    | Error e -> Error e)
-
-                            if patch.Length > PatchChars then
-                                return!
-                                    EffResult.error $"the changes of {iso.Key} are larger than {PatchChars} characters"
-                            else
-                                let! names =
-                                    gitOk handle iso.Path [] "" [ "diff"; "--cached"; "--name-only"; iso.Base ]
-
-                                let files =
-                                    names.Split('\n', StringSplitOptions.RemoveEmptyEntries)
-                                    |> Array.map (fun f -> Json.String(f.Trim()))
-                                    |> List.ofArray
-
-                                return Json.Object [ "files", Json.Array files; "patch", Json.String patch ]
+                            let! provider = providerOf services iso.Provider |> Eff.ret
+                            let! changes = provider.Collect(held context.Run.Id iso)
+                            return WorkspaceCopies.changes.Encode changes
                         })
 
-            match recorded with
-            | Error e -> return Error e
-            | Ok json ->
-                let patch =
-                    match Json.tryField "patch" json with
-                    | Some(Json.String p) -> p
-                    | _ -> ""
-
-                let files =
-                    match Json.tryField "files" json with
-                    | Some(Json.Array items) ->
-                        items
-                        |> List.choose (fun f ->
-                            match f with
-                            | Json.String s -> Some s
-                            | _ -> None)
-                    | _ -> []
-
-                return Ok(patch, files)
+            return
+                recorded
+                |> Result.bind (fun json -> WorkspaceCopies.changes.Decode json |> Result.mapError Issue.render)
         }
 
-    /// Removes a worktree and its environment (`<key>/cleanup`).
+    /// Removes a copy and its environment (`<key>/cleanup`); `kept`: its changes were not merged.
     let private cleanup
         (services: WorkflowServices)
         (context: RunContext<HostEnv>)
         (place: Place)
         (iso: Isolated)
+        (kept: bool)
         : Eff<HostEnv, unit> =
         eff {
             let! _ =
                 context.Step
-                    { step (iso.Key + "/cleanup") "cleanup" $"remove the worktree of {iso.Key}" iso.Key with
+                    { step (iso.Key + "/cleanup") "cleanup" $"remove the copy of {iso.Key}" iso.Key with
                         Parent = place.Parent
                     }
                     (fun _ ->
                         eff {
                             do! services.DestroyEnvironment iso.Environment
 
-                            match! services.Open place.Env with
-                            | Ok handle ->
-                                let! _ =
-                                    git
-                                        handle
-                                        handle.Layout.Workspace
-                                        []
-                                        ""
-                                        [ "worktree"; "remove"; "--force"; iso.Path ]
-
+                            match providerOf services iso.Provider with
+                            | Ok provider ->
+                                let! _ = provider.Discard (held context.Run.Id iso) kept
                                 ()
                             | Error _ -> ()
 
-                            return Ok Json.Null
+                            return Ok(Json.Object [ "kept", Json.Bool kept ])
                         })
 
             ()
         }
 
-    /// Applies a pending patch to the enclosing workspace (`<key>/merge`); a patch that does not apply
-    /// goes to the resolver agent, if there is one (`<key>/resolve`), else fails with what git said.
+    /// Brings a pending copy's changes into the place's workspace (`<key>/merge`, through its provider);
+    /// changes that do not merge go to the resolver agent, if there is one (`<key>/resolve`), else fail
+    /// with what the provider said. With `merge: none` the copy stays, unmerged.
     let private merge
         (services: WorkflowServices)
         (context: RunContext<HostEnv>)
@@ -608,54 +504,61 @@ module HostWorkflows =
         : Eff<HostEnv, Result<unit, string>> =
         eff {
             let iso = pending.Isolated
+            let files = String.concat ", " pending.Files
 
-            if pending.Patch = "" then
-                do! cleanup services context place iso
+            if not pending.Isolation.Merge then
+                do! cleanup services context place iso true
+                return Ok()
+            elif pending.Files.IsEmpty && pending.Changes = Json.Null then
+                do! cleanup services context place iso false
                 return Ok()
             else
                 let! recorded =
                     context.Step
-                        { step (iso.Key + "/merge") "merge" $"apply what {pending.Label} changed" iso.Key with
+                        { step (iso.Key + "/merge") "merge" $"bring back what {pending.Label} changed" iso.Key with
                             Parent = place.Parent
                         }
                         (fun _ ->
                             effResult {
+                                let! provider = providerOf services iso.Provider |> Eff.ret
                                 let! handle = services.Open place.Env
 
-                                let! top =
-                                    gitOk handle handle.Layout.Workspace [] "" [ "rev-parse"; "--show-toplevel" ]
+                                let! merged =
+                                    provider.Merge
+                                        {
+                                            Copy = held context.Run.Id iso
+                                            Changes = pending.Changes
+                                            Workspace = handle.Layout.Workspace
+                                        }
 
-                                match!
-                                    git handle top [] pending.Patch [ "apply"; "--check"; "--binary"; "-" ]
-                                    |> Eff.map Ok
-                                with
-                                | Ok(0, _, _) ->
-                                    let! _ = gitOk handle top [] pending.Patch [ "apply"; "--binary"; "-" ]
-                                    return Json.Object [ "applied", Json.Bool true ]
-                                | Ok(_, out, err) -> return Json.Object [ "conflict", Json.String((err + out).Trim()) ]
-                                | Error e -> return! EffResult.error e
+                                return WorkspaceCopies.merged.Encode merged
                             })
 
-                let files = String.concat ", " pending.Files
-
-                match recorded with
+                match
+                    recorded
+                    |> Result.bind (WorkspaceCopies.merged.Decode >> Result.mapError Issue.render)
+                with
                 | Error e -> return Error e
-                | Ok json ->
-                    match Json.tryField "conflict" json, pending.Resolver with
-                    | None, _ ->
-                        do! cleanup services context place iso
-                        return Ok()
-                    | Some conflict, Some resolver ->
-                        let message =
-                            match conflict with
-                            | Json.String m -> m
-                            | other -> Json.serialize other
+                | Ok CopyMerged.Applied ->
+                    do! cleanup services context place iso false
+                    return Ok()
+                | Ok(CopyMerged.Conflict(message, conflictFiles, forResolver)) ->
+                    let files =
+                        if conflictFiles.IsEmpty then
+                            files
+                        else
+                            String.concat ", " conflictFiles
 
+                    match pending.Isolation.Resolver with
+                    | None ->
+                        do! cleanup services context place iso true
+                        return Error $"the changes of {pending.Label} do not merge ({files}): {message}"
+                    | Some resolver ->
                         match Catalog.tryFind resolver services.Agents with
                         | None -> return Error $"no agent {resolver}"
                         | Some agent ->
                             let task =
-                                $"The changes of {pending.Label} were made in a separate copy of this workspace and do not apply cleanly here any more (other changes were applied first). Integrate them into this workspace by hand: keep what is here, and add what they change, so both hold. Files: {files}.\n\ngit apply said:\n{message}\n\nThe changes, as a patch:\n```diff\n{Goal.tail DiffChars pending.Patch}\n```"
+                                $"The changes of {pending.Label} were made in a separate copy of this workspace and do not merge cleanly here any more (other changes came back first). Integrate them into this workspace by hand: keep what is here, and add what they change, so both hold. Files: {files}.\n\nWhat the merge said:\n{message}\n\n{Goal.tail DiffChars forResolver}"
 
                             let child =
                                 $"agent-{context.Run.Id}-{place.Dashed}{iso.Key.Replace('/', '-')}-resolve"
@@ -688,36 +591,29 @@ module HostWorkflows =
 
                             match ended with
                             | RunEnd.Complete _ ->
-                                do! cleanup services context place iso
+                                do! cleanup services context place iso false
                                 return Ok()
                             | other ->
+                                do! cleanup services context place iso true
+
                                 return
                                     Error
-                                        $"the resolver did not integrate the changes of {pending.Label} ({files}): {other}; its worktree is kept at {iso.Path}"
-                    | Some conflict, None ->
-                        let message =
-                            match conflict with
-                            | Json.String m -> m
-                            | other -> Json.serialize other
-
-                        return
-                            Error
-                                $"the changes of {pending.Label} do not apply ({files}): {message}; its worktree is kept at {iso.Path}"
+                                        $"the resolver did not integrate the changes of {pending.Label} ({files}): {other}"
         }
 
-    /// Runs isolated work: a worktree, the work in it, and its patch (merged later, in order). Work that
-    /// fails leaves nothing: its worktree goes.
+    /// Runs isolated work: a copy, the work in it, and what it changed (merged later, in order). Work that
+    /// fails leaves nothing: its copy goes.
     let private isolated
         (services: WorkflowServices)
         (context: RunContext<HostEnv>)
         (place: Place)
         (key: string)
         (label: string)
-        (resolver: string option)
+        (isolation: Isolation)
         (work: Place -> Eff<HostEnv, Result<Json, string> * string option>)
         : Eff<HostEnv, Result<Json, string> * string option * Pending option> =
         eff {
-            match! isolate services context place key label with
+            match! isolate services context place key label isolation with
             | Error e -> return Error e, None, None
             | Ok iso ->
                 let! outcome, session =
@@ -728,23 +624,23 @@ module HostWorkflows =
 
                 match outcome with
                 | Error _ ->
-                    do! cleanup services context place iso
+                    do! cleanup services context place iso false
                     return outcome, session, None
                 | Ok _ ->
                     match! collect services context place iso with
                     | Error e ->
-                        do! cleanup services context place iso
+                        do! cleanup services context place iso false
                         return Error e, session, None
-                    | Ok(patch, files) ->
+                    | Ok changes ->
                         return
                             outcome,
                             session,
                             Some
                                 {
                                     Isolated = iso
-                                    Patch = patch
-                                    Files = files
-                                    Resolver = resolver
+                                    Changes = changes.Changes
+                                    Files = changes.Files
+                                    Isolation = isolation
                                     Label = label
                                 }
         }
@@ -1001,7 +897,7 @@ module HostWorkflows =
                                                             fanPlace
                                                             $"{stepId}/{index}"
                                                             $"{label} item {index}"
-                                                            isolation.Resolver
+                                                            isolation
                                                             (fun where ->
                                                                 runItem index item where
                                                                 |> Eff.map (fun (r, s) ->
@@ -1152,8 +1048,7 @@ module HostWorkflows =
                     | Some isolation, kind when kind.Name <> "fanOut" ->
                         let id = if k = 1 then node.Id else $"{node.Id}/retry/{k}"
 
-                        isolated services context place (place.Prefix + id) label isolation.Resolver (fun p ->
-                            attemptIn p k)
+                        isolated services context place (place.Prefix + id) label isolation (fun p -> attemptIn p k)
                     | _ -> attemptIn place k |> Eff.map (fun (outcome, session) -> outcome, session, None)
 
                 let mutable k = 1
@@ -1278,7 +1173,8 @@ module HostWorkflows =
 
                 let parsed =
                     match Json.tryField "workflow" input with
-                    | Some workflow -> Validate.json (catalogs services.Agents) workflow
+                    | Some workflow ->
+                        Validate.json (catalogsWith services.Agents (services.Copies >> Option.isSome)) workflow
                     | None -> Error [ "the run's input has no workflow" ]
 
                 match parsed with
