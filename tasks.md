@@ -483,8 +483,8 @@ flowchart LR
   classDef done fill:#c8e6c9,stroke:#2e7d32
   classDef inprogress fill:#fff3c4,stroke:#f9a825
   classDef blocked fill:#ffcdd2,stroke:#c62828
-  class T001,T002,T003,T004,T005,T006,T007,T008,T009,T101,T101b,T102,T103,T104,T105,T106,T107,T108,T109,T109b,T110,T111,T112,T113,T113b,T114,T115,T115b,T116,T117,T118,T119,T120,T121,T122,T123,T124,T125,T126,T127,T127b,T128,T129a,T129b,T130,T131,T132a,T133a,T133d,T133c,T133b,T133e,T133f,T133g,T133h,T133i,T133j,T134,T134b,T135,T137,T138,T139,T140,T141,T142,T143,T144,T145,T146a,T146b,T146c,T148,T147,T149,T150,T151,T152,T153,T154,T155,T201a,T201b,T201c,T202,T203a,T203b,T204a,T204b,T206,T212a,T212b,T212c,T213 done
-  class T132,T216a inprogress
+  class T001,T002,T003,T004,T005,T006,T007,T008,T009,T101,T101b,T102,T103,T104,T105,T106,T107,T108,T109,T109b,T110,T111,T112,T113,T113b,T114,T115,T115b,T116,T117,T118,T119,T120,T121,T122,T123,T124,T125,T126,T127,T127b,T128,T129a,T129b,T130,T131,T132a,T132,T133a,T133d,T133c,T133b,T133e,T133f,T133g,T133h,T133i,T133j,T134,T134b,T135,T137,T138,T139,T140,T141,T142,T143,T144,T145,T146a,T146b,T146c,T148,T147,T149,T150,T151,T152,T153,T154,T155,T201a,T201b,T201c,T202,T203a,T203b,T204a,T204b,T206,T212a,T212b,T212c,T213 done
+  class T216a inprogress
 ```
 
 <!-- /tasks:generated -->
@@ -548,7 +548,7 @@ flowchart LR
 | T130 | Minimal TUI | T129b | §19.2 | done | Elm-style F# TUI: chat, streaming activity lines, result card, steer/queue/interrupt keys, grant prompts, Windows unsandboxed banner. |
 | T131 | Record + replay | T105, T106, T127 | §15 | done | Journal by blob hash, `ReplayEnv`, exact replay of recorded sessions; replay test harness. |
 | T132a | Headless approvals | T127b, T129b | §13, §19 | done | A grant request nobody could answer (no terminal) never becomes a final answer for a later run that asks again (installs and the CodeAct guard alike); `fx grants list\|allow\|revoke` lets the local OS user grant beforehand, and the headless message names the exact command; `fx run` checks the model's credentials before installing components; install prompts show human sizes; host.md documents running unattended. Host tests with a scripted model in both orders; e2e with the native binary. |
-| T132 | Milestone: fx builds fx | T113, T121, T127b, T128, T130, T131, T132a | §21 | in-progress | fx is used to develop fx (Anthropic + OpenAI APIs); dogfooding notes captured as follow-up tasks. |
+| T132 | Milestone: fx builds fx | T113, T121, T127b, T128, T130, T131, T132a | §21 | done | fx is used to develop fx (Anthropic + OpenAI APIs); dogfooding notes captured as follow-up tasks. |
 | T133a | TUI: ask once | T130 | §19.2, §19.4 | done | A question shows once: the agent's own reply is not repeated by the request line, the result card and the question card; replies a text-only nudge superseded are hidden at normal detail (verbose shows them); the agent's questions show as their text, never the generic request title. Golden renders. |
 | T133d | TUI: colours and themes | T130 | §19.6 | done | 256-colour and true-colour styles lowered to what the terminal supports (detected from the process's variables, `NO_COLOR` honoured); a pure `Theme` of colour roles; `tui.theme` (`auto`, `dark`, `light`, `ansi16`) read through `IVariants`; golden renders per depth. |
 | T133c | TUI: Markdown | T133d | §19.2 | done | A pure Markdown renderer for the TUI (headings, emphasis, lists, quotes, inline code, fenced blocks with keyword highlighting for F#, TS/JS, JSON and shell, links, tables as text) over `Text` widths, themed; replies rendered with it; golden renders at narrow widths. |
