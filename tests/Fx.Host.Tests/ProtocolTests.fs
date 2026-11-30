@@ -333,6 +333,110 @@ let private repository (name: string) : Place =
     gitIn p [ "commit"; "-q"; "-m"; "base" ] |> ignore
     p
 
+/// Whether `lane` is installed; its tests are skipped without it, unless LANE_TESTS=1 requires it.
+let private requireLane () =
+    let found =
+        (Environment.GetEnvironmentVariable "PATH"
+         |> Option.ofObj
+         |> Option.defaultValue "")
+            .Split(IO.Path.PathSeparator)
+        |> Array.exists (fun dir -> IO.File.Exists(IO.Path.Combine(dir, "lane")))
+
+    if not found then
+        if Environment.GetEnvironmentVariable "LANE_TESTS" = "1" then
+            failtest "lane is not installed"
+        else
+            skiptest "lane is not installed"
+
+/// Runs a program in a directory, failing the test if it fails; its output.
+let private runIn (dir: string) (program: string) (args: string list) : string =
+    let start = Diagnostics.ProcessStartInfo(program, args)
+    start.WorkingDirectory <- dir
+    start.RedirectStandardOutput <- true
+    start.RedirectStandardError <- true
+
+    for name, value in
+        [
+            "GIT_AUTHOR_NAME", "test"
+            "GIT_AUTHOR_EMAIL", "test@localhost"
+            "GIT_COMMITTER_NAME", "test"
+            "GIT_COMMITTER_EMAIL", "test@localhost"
+        ] do
+        start.Environment[name] <- value
+
+    use proc = Diagnostics.Process.Start start |> nonNull
+    let out = proc.StandardOutput.ReadToEnd()
+    let err = proc.StandardError.ReadToEnd()
+    proc.WaitForExit()
+
+    if proc.ExitCode <> 0 then
+        failtest $"""{program} {String.concat " " args}: {err}{out}"""
+
+    out
+
+/// A git repository set up for lane, with one commit.
+let private laneRepository (name: string) : Place =
+    let p = repository name
+    runIn p.Workspace "lane" [ "init" ] |> ignore
+    runIn p.Workspace "git" [ "add"; "-A" ] |> ignore
+    runIn p.Workspace "git" [ "commit"; "-q"; "-m"; "lane init" ] |> ignore
+    p
+
+/// The lanes `lane ls --json` lists: name, branch and path.
+let private lanes (dir: string) : (string * string * string) list =
+    match Json.parse (runIn dir "lane" [ "ls"; "--json" ]) with
+    | Ok(Json.Array items) ->
+        items
+        |> List.map (fun l ->
+            let f name =
+                match Json.tryField name l with
+                | Some(Json.String s) -> s
+                | _ -> ""
+
+            f "name", f "branch", f "path")
+    | other -> failtest $"lane ls: {other}"
+
+/// A workflow fanning out over `inputs.items` in lanes, each running `command` (with `item`).
+let private laneFan (isolation: string) (command: string) : Json =
+    match
+        Json.parse (
+            """{"name":"lanes","inputs":{"items":"array"},"nodes":{"each":{"isolation":"""
+            + isolation
+            + ""","fanOut":{"items":"${{ inputs.items }}","concurrency":3,"node":{"run":"""
+            + Json.quote command
+            + """}}}}}"""
+        )
+    with
+    | Ok json -> json
+    | Error e -> failtest $"{e}"
+
+/// Starts a workflow on a host for a workspace and settles it: the run's state.
+let private runWorkflowIn
+    (p: Place)
+    (workspace: string)
+    (workflow: Json)
+    (items: string list)
+    : Host * Client * Fx.Runs.RunState =
+    let h =
+        start
+            { options p (Model()) [ "model.role.main", Json.String modelId ] with
+                Workspace = workspace
+            }
+
+    let c = embedded h
+
+    let entry =
+        c.Call(
+            ClientProtocol.workflowStart,
+            {
+                Key = "w1"
+                Workflow = workflow
+                Inputs = Json.Object [ "items", Json.Array(items |> List.map Json.String) ]
+            }
+        )
+
+    h, c, settle c entry.Run
+
 let private isTurnEnded (event: SessionNotice) =
     match event.Item with
     | Feed.Next recorded ->
@@ -2798,6 +2902,188 @@ let tests =
                     Expect.equal (p.Read "same.txt") "x\ny\n" "the resolver integrated the second item's change"
 
                     Expect.contains (state.Steps |> List.map _.Id) "each/1/resolve" "the resolver's step"
+                    workflowReplays h entry.Run
+                    c.Close()
+                finally
+                    stop h
+
+            testCase
+                "workflows: lane copies from a dirty main checkout: each item in its own lane, patches back, lanes removed"
+            <| fun () ->
+                requireLane ()
+                let p = laneRepository "protocol-lanes-main"
+                withoutKernel p
+                // Work not committed yet, tracked and untracked: every lane starts from it.
+                p.Write("base.txt", "base\nedited\n")
+                p.Write("pre.txt", "pre\n")
+                let commits = runIn p.Workspace "git" [ "rev-list"; "--count"; "HEAD" ]
+
+                let workflow =
+                    laneFan
+                        """{"provider":"lane"}"""
+                        "echo ${{ item }} > mark.txt && sleep 0.3 && cat mark.txt && rm mark.txt && cat pre.txt base.txt > out-${{ item }}.txt"
+
+                let h, c, state = runWorkflowIn p p.Workspace workflow [ "a"; "b"; "c" ]
+
+                try
+                    match state.Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete(output, _)) ->
+                        match Json.tryField "each" output with
+                        | Some(Json.Array items) ->
+                            let marks = items |> List.map (fun i -> Json.tryField "stdout" i)
+
+                            Expect.equal
+                                marks
+                                [ Some(Json.String "a"); Some(Json.String "b"); Some(Json.String "c") ]
+                                "each lane on its own"
+                        | other -> failtest $"{other}"
+                    | other -> failtest $"{other}"
+
+                    for item in [ "a"; "b"; "c" ] do
+                        Expect.equal
+                            (p.Read $"out-{item}.txt")
+                            "pre\nbase\nedited\n"
+                            $"item {item} saw the uncommitted work"
+
+                    Expect.equal (p.Read "pre.txt") "pre\n" "the uncommitted work is still here"
+
+                    Expect.equal
+                        (runIn p.Workspace "git" [ "rev-list"; "--count"; "HEAD" ])
+                        commits
+                        "no commits on the branch"
+
+                    Expect.isEmpty (lanes p.Workspace) "the lanes are removed"
+                    workflowReplays h (state.Id)
+                    c.Close()
+                finally
+                    stop h
+
+            testCase
+                "workflows: lane copies from inside a lane: they branch from its uncommitted state and come back into it"
+            <| fun () ->
+                requireLane ()
+                let p = laneRepository "protocol-lanes-nested"
+                withoutKernel p
+
+                let dev =
+                    (runIn p.Workspace "lane" [ "new"; "dev" ]).Trim().Split('\n') |> Array.last
+
+                IO.File.WriteAllText(IO.Path.Combine(dev, "dev.txt"), "in dev\n")
+
+                let workflow =
+                    laneFan """{"provider":"lane","settings":{"prefix":"wf"}}""" "cat dev.txt > out-${{ item }}.txt"
+
+                let h, c, state = runWorkflowIn p dev workflow [ "a"; "b" ]
+
+                try
+                    match state.Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete _) -> ()
+                    | other -> failtest $"{other}"
+
+                    for item in [ "a"; "b" ] do
+                        Expect.equal
+                            (IO.File.ReadAllText(IO.Path.Combine(dev, $"out-{item}.txt")))
+                            "in dev\n"
+                            $"item {item} came back into the lane it ran from"
+
+                    Expect.isFalse
+                        (IO.File.Exists(IO.Path.Combine(p.Workspace, "out-a.txt")))
+                        "not into the main checkout"
+
+                    Expect.equal (lanes p.Workspace |> List.map (fun (n, _, _) -> n)) [ "dev" ] "only dev is left"
+                    workflowReplays h state.Id
+                    c.Close()
+                finally
+                    stop h
+
+            testCase "workflows: land: lane brings lanes back with lane merge; the lane they came from follows"
+            <| fun () ->
+                requireLane ()
+                let p = laneRepository "protocol-lanes-land"
+                withoutKernel p
+
+                let dev =
+                    (runIn p.Workspace "lane" [ "new"; "dev" ]).Trim().Split('\n') |> Array.last
+
+                let before = (runIn dev "git" [ "rev-list"; "--count"; "HEAD" ]).Trim()
+
+                let workflow =
+                    laneFan
+                        """{"provider":"lane","settings":{"land":"lane"}}"""
+                        "echo ${{ item }} > out-${{ item }}.txt"
+
+                let h, c, state = runWorkflowIn p dev workflow [ "a"; "b" ]
+
+                try
+                    match state.Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete _) -> ()
+                    | other -> failtest $"{other}"
+
+                    let after = (runIn dev "git" [ "rev-list"; "--count"; "HEAD" ]).Trim()
+                    Expect.equal after (string (int before + 2)) "each lane landed a commit on dev"
+                    Expect.equal (runIn dev "git" [ "status"; "--porcelain" ]) "" "dev's checkout follows its branch"
+                    Expect.equal (IO.File.ReadAllText(IO.Path.Combine(dev, "out-b.txt"))) "b\n" "the files are there"
+
+                    Expect.equal
+                        (lanes p.Workspace |> List.map (fun (n, _, _) -> n))
+                        [ "dev" ]
+                        "the landed lanes are removed"
+
+                    workflowReplays h state.Id
+                    c.Close()
+                finally
+                    stop h
+
+            testCase
+                "workflows: lane copies: a conflict keeps the lane; merge none keeps the lane and its branch for review"
+            <| fun () ->
+                requireLane ()
+                let p = laneRepository "protocol-lanes-kept"
+                withoutKernel p
+
+                let clash = laneFan """{"provider":"lane"}""" "echo ${{ item }} > same.txt"
+                let h, c, state = runWorkflowIn p p.Workspace clash [ "x"; "y" ]
+
+                try
+                    match state.Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Failed reason) ->
+                        Expect.stringContains reason "do not merge (same.txt)" "the file"
+                        Expect.stringContains reason "is kept (branch" "the lane is named"
+                    | other -> failtest $"{other}"
+
+                    Expect.equal (p.Read "same.txt") "x\n" "the first item came back"
+                    Expect.equal (lanes p.Workspace).Length 1 "the conflicting lane is kept"
+
+                    let review =
+                        match
+                            Json.parse
+                                """{"name":"review","nodes":{"draft":{"isolation":{"provider":"lane","merge":"none","settings":{"prefix":"draft"}},"run":"echo kept > kept.txt"}}}"""
+                        with
+                        | Ok json -> json
+                        | Error e -> failtest $"{e}"
+
+                    let entry =
+                        c.Call(
+                            ClientProtocol.workflowStart,
+                            {
+                                Key = "w2"
+                                Workflow = review
+                                Inputs = Json.Object []
+                            }
+                        )
+
+                    match (settle c entry.Run).Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete _) -> ()
+                    | other -> failtest $"{other}"
+
+                    Expect.isFalse (IO.File.Exists(p.File "kept.txt")) "not brought back"
+
+                    match lanes p.Workspace |> List.filter (fun (n, _, _) -> n.StartsWith "draft-") with
+                    | [ _, branch, _ ] ->
+                        let shown = runIn p.Workspace "git" [ "show"; $"{branch}:kept.txt" ]
+                        Expect.equal shown "kept\n" "the work is committed on the lane's branch"
+                    | other -> failtest $"lanes: {other}"
+
                     workflowReplays h entry.Run
                     c.Close()
                 finally

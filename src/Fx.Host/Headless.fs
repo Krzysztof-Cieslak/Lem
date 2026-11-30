@@ -623,6 +623,26 @@ module Headless =
                     return! follow host by io run cancellation
         }
 
+    /// Whether a workflow has agents anywhere (agent and goal nodes, resolvers, in bodies and sub
+    /// workflows): only then does it need a model.
+    let rec private needsModel (workflow: Json) : bool =
+        let rec inNodes (nodes: Fx.Workflows.Node list) =
+            nodes
+            |> List.exists (fun node ->
+                (node.Isolation |> Option.exists (fun i -> i.Resolver.IsSome))
+                || match node.Kind with
+                   | Fx.Workflows.NodeKind.Agent _
+                   | Fx.Workflows.NodeKind.Goal _ -> true
+                   | Fx.Workflows.NodeKind.Run _ -> false
+                   | Fx.Workflows.NodeKind.FanOut f -> inNodes f.Body.Nodes
+                   | Fx.Workflows.NodeKind.Loop l -> inNodes l.Body.Nodes
+                   | Fx.Workflows.NodeKind.Sub(inner, _) -> needsModel inner)
+
+        match Fx.Workflows.Ir.parse workflow with
+        | Ok parsed -> inNodes parsed.Nodes
+        // It fails its validation later, saying why.
+        | Error _ -> false
+
     /// Starts a workflow (`fx workflow run`) and follows it until it ends or stops for a person.
     let workflow
         (host: Host)
@@ -638,7 +658,14 @@ module Headless =
                 let by = ClientSession.attribution signedIn
                 let env = Host.within host cancellation
 
-                match! Eff.run env (modelReady host) with
+                // A workflow of commands only needs no model.
+                let! ready =
+                    if needsModel workflow then
+                        Eff.run env (modelReady host)
+                    else
+                        Task.FromResult(Ok())
+
+                match ready with
                 | Error e -> return Error e
                 | Ok() ->
                     let id = "workflow-" + string (host.Options.Ids.NewId())

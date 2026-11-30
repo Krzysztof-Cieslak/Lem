@@ -1194,9 +1194,13 @@ module Host =
                 let contributed =
                     ExtensionHost.contributions WorkspaceCopies.contributionType extensions
 
+                let lane = WorkspaceCopy.lane workspaceHandle
+
                 fun name ->
                     if name = "worktree" then
                         Some builtIn
+                    elif name = "lane" then
+                        Some lane
                     else
                         contributed
                         |> List.tryFind (fun c -> c.Id = name || c.Extension + "/" + c.Id = name)
