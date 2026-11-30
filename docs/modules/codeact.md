@@ -1125,7 +1125,7 @@ fake clock, auto approvals and their decision), on all eight targets.
 | Partial output of commands in doubt (`shell.run`, `bash`): they run as envd processes (spawned since T142); after a restart, resume their output logs by byte offset, and journal the process | T205 |
 | Background jobs that survive a host restart: reattach to envd's processes and resume their output by byte offset (today a restart loses them, reported `lost`) | later |
 | Kernels with snapshots (`snapshot`/`restore`) restored instead of kept values | interpreters that have them |
-| Values in envd's blob store (remote environments) | T501 |
+| Values in envd's blob store (remote environments); `recall` of data that holds references (T213's `Value.Data`) | T501 |
 | Network bindings (`fx.http`, …) and their `net.connect` rules; the egress proxy for commands' own connections | T113 and the bindings' tasks |
 | Following symbolic links for workspace checks; commands in `sh -c`/`pwsh -c` strings split too | the sandbox is off by default (T137), so nothing catches them there |
 | Withdrawing grant requests a crash left pending (the call in doubt never ran; recovery knows its keys) | when recovery holds `IGrants` |
