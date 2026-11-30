@@ -537,10 +537,16 @@ module Headless =
 
                 // Each event of the run (its log replayed, then live): the steps that ended since, until
                 // it settles.
-                let handle (_: Fx.Store.Feed<Fx.Runs.RunState, Fx.Runs.Event>) : Eff<HostEnv, bool> =
+                let mutable state = Fx.Runs.Run.initial
+
+                let handle (item: Fx.Store.Feed<Fx.Runs.RunState, Fx.Runs.Event>) : Eff<HostEnv, bool> =
                     eff {
-                        let! snapshot = Fx.Runs.Host.RunHost.state host.Runs run
-                        let state: Fx.Runs.RunState = snapshot.State
+                        // The feed carries the state: folding it never asks the run's actor from inside its
+                        // own subscription.
+                        state <-
+                            match item with
+                            | Fx.Store.Feed.Reset snapshot -> snapshot.State
+                            | Fx.Store.Feed.Next recorded -> Fx.Runs.Run.evolve state recorded.Event
 
                         for step: Fx.Runs.Step in state.Steps do
                             match step.Status with

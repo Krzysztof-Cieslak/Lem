@@ -103,8 +103,9 @@ program validates again, then runs the waves in order, a wave's nodes at once (`
   canonical, and replay compares it), and one `node` evidence per node (`fix: done`,
   `never: skipped: when: …`).
 - **Resume by replay**: every node is a durable step, so a workflow driven again (a host restart, a
-  resume) answers done nodes from the log and runs only the rest; an agent node cut short by a restart
-  fails its child run and is run again when it has `retry`. A goal node whose goal is stuck or blocked
+  resume) answers done nodes from the log and runs only the rest; a command cut short runs again as a
+  new attempt of its step, and an agent or goal node waits for its child run, which recovers on its own
+  (agent runs cut short by a restart: T213b). A goal node whose goal is stuck or blocked
   waits for the goal (resume the goal's run). `RunReplay.check (HostWorkflows.program …)` over a
   workflow's final state asks the same steps and ends the same way (the host tests check it).
 
@@ -126,7 +127,8 @@ program validates again, then runs the waves in order, a wave's nodes at once (`
 - `tests/Fx.Host.Tests` (`workflows:`): commands, an agent reading a command's value and the
   instructions, a skipped branch, a goal and its diff, a failure continued, the result, replay; a failing
   node retried and failing the workflow; `workflow/start` twice with one key; `workflow/validate`; a
-  host restart mid-workflow: done nodes stay done, the agent node cut short is retried.
+  host restart mid-workflow: done nodes stay done, the command cut short runs again; `fx workflow run`'s
+  path (`Headless.workflow`).
 - `tests/Fx.Cli.Tests`: `fx workflow` arguments.
 
 ## Left for later

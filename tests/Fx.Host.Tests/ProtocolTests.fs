@@ -230,7 +230,9 @@ let private workflowReplays (h: Host) (run: string) =
     | Error divergence -> failtest $"the workflow does not replay: {divergence}"
 
 /// Answers every pending grant request until a run settles; its state then.
-let private settle (c: Client) (run: string) : Fx.Runs.RunState =
+let private settle (conn: Client) (run: string) : Fx.Runs.RunState =
+    let c = conn
+
     let deadline = DateTime.UtcNow.AddSeconds 300.0
     let mutable found = None
 
@@ -258,7 +260,33 @@ let private settle (c: Client) (run: string) : Fx.Runs.RunState =
         | Fx.Runs.RunStatus.Ended _
         | Fx.Runs.RunStatus.Stuck _
         | Fx.Runs.RunStatus.Blocked _ -> found <- Some view.State
-        | _ when DateTime.UtcNow > deadline -> failtest $"the run did not settle: {view.State.Status}"
+        | _ when DateTime.UtcNow > deadline ->
+            let steps =
+                view.State.Steps
+                |> List.map (fun s ->
+                    let child =
+                        match s.Child with
+                        | Some c ->
+                            let inner =
+                                try
+                                    let v = conn.Call(ClientProtocol.runGet, { Run = c.Spec.Run })
+
+                                    string v.State.Status
+                                    + " ["
+                                    + (v.State.Steps
+                                       |> List.map (fun s -> $"{s.Id} #{s.Attempt} {s.Status}")
+                                       |> String.concat ", ")
+                                    + "]"
+                                with e ->
+                                    e.Message
+
+                            " child " + c.Spec.Run + " " + inner
+                        | None -> ""
+
+                    $"{s.Id} #{s.Attempt} {s.Status}{child}")
+                |> String.concat "; "
+
+            failtest $"the run did not settle: {view.State.Status}; steps: {steps}"
         | _ -> Thread.Sleep 50
 
     found.Value
@@ -1997,30 +2025,22 @@ let tests =
                 finally
                     stop h
 
-            testCase "workflows: after a restart, done nodes stay done; an agent node cut short is retried"
+            testCase "workflows: after a restart, done nodes stay done and a command cut short runs again"
             <| fun () ->
-                match waitFor 600.0 (Fx.Kernel.Tests.PinnedBun.executable ()) with
-                | Ok _ -> ()
-                | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
-                    failtest $"Bun is not available: {reason}"
-                | Error reason -> skiptest $"Bun is not available: {reason}"
-
                 let p = place "protocol-workflows-restart"
-                let first = Model()
-                // The agent's first model call is held: the host stops while it waits.
-                let held = first.Hold 1
+                withoutKernel p
 
                 let workflow =
                     match
                         Json.parse
                             """{"name":"restart","nodes":{
   "count":{"run":"echo once >> count.txt"},
-  "ask":{"agent":"implementer","input":"Write notes.txt","needs":"count","retry":1}}}"""
+  "slow":{"run":"if [ -f started ]; then echo again >> slow.txt; else touch started; sleep 120; fi","needs":"count"}}}"""
                     with
                     | Ok json -> json
                     | Error e -> failtest $"{e}"
 
-                let h = start (options p first [ "model.role.main", Json.String modelId ])
+                let h = start (options p (Model()) [ "model.role.main", Json.String modelId ])
 
                 let run =
                     try
@@ -2036,29 +2056,11 @@ let tests =
                                 }
                             )
 
-                        let asked = first.Asked 1
                         let deadline = DateTime.UtcNow.AddSeconds 120.0
 
-                        while not asked.IsCompleted do
+                        while not (IO.File.Exists(p.File "started")) do
                             if DateTime.UtcNow > deadline then
-                                failtest "the agent never called the model"
-
-                            for request in (c.Call(GrantsProtocol.pending, ())).Requests do
-                                c.Call(
-                                    GrantsProtocol.answer,
-                                    {
-                                        Request = request.Id
-                                        Answer =
-                                            {
-                                                Effect = GrantEffect.Allow
-                                                Scope = ScopeChoice.Host
-                                                Resource = None
-                                                Expires = None
-                                                Reason = None
-                                            }
-                                    }
-                                )
-                                |> ignore
+                                failtest "the slow command never started"
 
                             Thread.Sleep 20
 
@@ -2066,16 +2068,8 @@ let tests =
                         entry.Run
                     finally
                         stop h
-                        held.TrySetResult() |> ignore
 
-                let second = Model()
-
-                second.AddAll
-                    [
-                        $"// intent: write the notes\nawait {g}.fs.write(\"notes.txt\", \"noted\\n\")\nawait {g}.finish({{ kind: \"done\", summary: \"wrote notes\" }})"
-                    ]
-
-                let h = start (options p second [ "model.role.main", Json.String modelId ])
+                let h = start (options p (Model()) [ "model.role.main", Json.String modelId ])
 
                 try
                     let c = embedded h
@@ -2085,8 +2079,13 @@ let tests =
                     | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete _) -> ()
                     | other -> failtest $"{other}"
 
-                    Expect.equal (p.Read "count.txt") "once\n" "the command ran once"
-                    Expect.equal (p.Read "notes.txt") "noted\n" "the agent node finished after the restart"
+                    Expect.equal (p.Read "count.txt") "once\n" "the done command did not run again"
+                    Expect.equal (p.Read "slow.txt") "again\n" "the command cut short ran again"
+
+                    match state.Steps |> List.tryFind (fun s -> s.Id = "slow") with
+                    | Some step -> Expect.equal step.Attempt 2 "as a new attempt of its step"
+                    | None -> failtest "no slow step"
+
                     workflowReplays h run
                     c.Close()
                 finally
