@@ -42,9 +42,12 @@ type WorkflowServices =
         Open: string option -> Eff<HostEnv, Result<EnvHandle, string>>
         /// Workspace-copy providers by name (`worktree`, extensions'): how isolated nodes get their copies.
         Copies: string -> CopyProvider option
-        /// Creates (or finds) the environment of a copy: its name, its directory (on the workspace's spec),
-        /// and spec members laid over it; its id.
-        CreateEnvironment: string -> string option -> Json option -> Eff<HostEnv, Result<string, string>>
+        /// Creates (or finds) an environment: on a spec of config by name (T304f) or the workspace's
+        /// (`None`), with its name, its directory (a copy's) and spec members laid over it; its id.
+        CreateEnvironment:
+            string option -> string -> string option -> Json option -> Eff<HostEnv, Result<string, string>>
+        /// Whether config has an environment spec of this name (T304f).
+        EnvExists: string -> bool
         DestroyEnvironment: string -> Eff<HostEnv, unit>
     }
 
@@ -106,8 +109,9 @@ module HostWorkflows =
 
     /// What validation knows of the host: its agents and extension node kinds, and (in a run) its
     /// workspace-copy providers.
-    let catalogsWith (tools: WorkflowTools) (copies: string -> bool) : Catalogs =
+    let catalogsWith (tools: WorkflowTools) (copies: string -> bool) (envs: string -> bool) : Catalogs =
         {
+            EnvExists = envs
             AgentExists = fun name -> (Catalog.tryFind name tools.Agents).IsSome
             CopyProviderExists = copies
             // A run's workflow has its subs by name inlined when it starts (`resolve`).
@@ -128,7 +132,8 @@ module HostWorkflows =
         }
 
     /// What validation knows before a run: workspace-copy providers are checked when the run starts.
-    let catalogs (tools: WorkflowTools) : Catalogs = catalogsWith tools (fun _ -> true)
+    let catalogs (tools: WorkflowTools) : Catalogs =
+        catalogsWith tools (fun _ -> true) (fun _ -> true)
 
     /// A run's input: the workflow and its inputs (checked, defaults filled in).
     let input (workflow: Json) (inputs: Json) : Json =
@@ -327,6 +332,9 @@ module HostWorkflows =
             Parent: string option
             /// The environment it works in (an isolated node's worktree); `None`: the host's workspace.
             Env: string option
+            /// The spec of config its environment is made from (a node's `env`, T304f); `None`: the
+            /// workspace's. Copies made here are laid over it.
+            Spec: string option
         }
 
     let private top (environment: string option) =
@@ -335,6 +343,7 @@ module HostWorkflows =
             Dashed = ""
             Parent = None
             Env = environment
+            Spec = None
         }
 
     let private inside (place: Place) (id: string) : Place =
@@ -343,6 +352,7 @@ module HostWorkflows =
             Dashed = place.Dashed + id.Replace('/', '-') + "-"
             Parent = place.Parent
             Env = place.Env
+            Spec = place.Spec
         }
 
     /// What a graph ended with: each node's end, the values in scope after it, and the first failure.
@@ -447,7 +457,8 @@ module HostWorkflows =
                                         Settings = isolation.Settings
                                     }
 
-                            let! environment = services.CreateEnvironment name made.Directory made.Environment
+                            let! environment =
+                                services.CreateEnvironment place.Spec name made.Directory made.Environment
 
                             return
                                 Json.Object
@@ -1122,13 +1133,60 @@ module HostWorkflows =
 
                 // An isolated node (not a fan-out: its items are) works in its own worktree; its patch is
                 // merged by its graph, after its wave, in node order.
-                let attempt (k: int) : Eff<HostEnv, Result<Json, string> * string option * Pending option> =
-                    match node.Isolation, node.Kind with
-                    | Some isolation, kind when kind.Name <> "fanOut" ->
-                        let id = if k = 1 then node.Id else $"{node.Id}/retry/{k}"
+                // A node with an environment of its own (T304f) works there: an environment made from the
+                // named spec of config (`<node>/env`, recorded, so replay finds it), the workspace's directory
+                // unless the spec names another. Copies its work makes are laid over that spec.
+                let placed: Eff<HostEnv, Result<Place, string>> =
+                    match node.Env with
+                    | None -> Eff.ret (Ok place)
+                    | Some specName ->
+                        eff {
+                            let! recorded =
+                                context.Step
+                                    { step
+                                          (place.Prefix + node.Id + "/env")
+                                          "env"
+                                          $"the {specName} environment for {label}"
+                                          (place.Prefix + node.Id) with
+                                        Parent = place.Parent
+                                    }
+                                    (fun _ ->
+                                        effResult {
+                                            let! id = services.CreateEnvironment (Some specName) specName None None
+                                            return Json.Object [ "environment", Json.String id ]
+                                        })
 
-                        isolated services context place (place.Prefix + id) label isolation (fun p -> attemptIn p k)
-                    | _ -> attemptIn place k |> Eff.map (fun (outcome, session) -> outcome, session, None)
+                            match recorded with
+                            | Ok json ->
+                                match Json.tryField "environment" json with
+                                | Some(Json.String id) ->
+                                    return
+                                        Ok
+                                            { place with
+                                                Env = Some id
+                                                Spec = Some specName
+                                            }
+                                | _ -> return Error $"the {specName} environment gave no id"
+                            | Error e -> return Error e
+                        }
+
+                // An isolated node (not a fan-out: its items are) works in its own worktree; its patch is
+                // merged by its graph, after its wave, in node order.
+                let attempt (k: int) : Eff<HostEnv, Result<Json, string> * string option * Pending option> =
+                    eff {
+                        match! placed with
+                        | Error e -> return Error e, None, None
+                        | Ok place ->
+                            match node.Isolation, node.Kind with
+                            | Some isolation, kind when kind.Name <> "fanOut" ->
+                                let id = if k = 1 then node.Id else $"{node.Id}/retry/{k}"
+
+                                return!
+                                    isolated services context place (place.Prefix + id) label isolation (fun p ->
+                                        attemptIn p k)
+                            | _ ->
+                                return! attemptIn place k |> Eff.map (fun (outcome, session) -> outcome, session, None)
+                    }
 
                 let mutable k = 1
                 let mutable result = None
@@ -1271,7 +1329,8 @@ module HostWorkflows =
                                     Nodes = services.Nodes
                                     Formats = []
                                 }
-                                (services.Copies >> Option.isSome))
+                                (services.Copies >> Option.isSome)
+                                services.EnvExists)
                             workflow
                     | None -> Error [ "the run's input has no workflow" ]
 

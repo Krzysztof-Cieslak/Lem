@@ -1134,14 +1134,45 @@ module Host =
                 | None -> workspaceHandle
                 | Some id -> Envs.openEnv id |> EffResult.mapError string
 
-            // A copy's environment (T304d): the workspace's spec, on the copy's directory if it has one, with
-            // the members the provider gives laid over it (a sandbox, a network policy, a remote provider).
+            // Environment specs of config by name (T304f): host config's, then a trusted project's; one
+            // without a directory works on the project's.
+            let namedSpecs: EnvSpec list =
+                EnvSpecs.merge
+                    [
+                        config.Host.Environments
+                        match config.Project with
+                        | Some project -> project.Environments
+                        | None -> []
+                    ]
+                |> List.map (fun named ->
+                    match named.Workspace.Path with
+                    | None ->
+                        { named with
+                            Workspace =
+                                { named.Workspace with
+                                    Path = Some options.Workspace
+                                }
+                        }
+                    | Some _ -> named)
+
+            // An environment of a workflow node (T304d, T304f): the workspace's spec or a named one of config,
+            // on a copy's directory if it has one, with the members a copy provider gives laid over it (a
+            // sandbox, a network policy, a remote provider).
             let copyEnvironment
+                (specName: string option)
                 (name: string)
                 (directory: string option)
                 (overrides: Json option)
                 : Eff<HostEnv, Result<string, string>> =
                 eff {
+                    let spec =
+                        match specName with
+                        | Some wanted ->
+                            namedSpecs
+                            |> List.tryFind (fun s -> s.Name = wanted)
+                            |> Option.defaultValue spec
+                        | None -> spec
+
                     let onDirectory =
                         match directory with
                         | Some path ->
@@ -1212,6 +1243,7 @@ module Host =
                                     Open = openEnvironment
                                     Copies = copyProviders
                                     CreateEnvironment = copyEnvironment
+                                    EnvExists = fun name -> namedSpecs |> List.exists (fun s -> s.Name = name)
                                     DestroyEnvironment = fun id -> Envs.destroy id |> Eff.map ignore
                                 }
                             HostGoals.program

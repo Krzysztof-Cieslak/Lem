@@ -233,8 +233,9 @@ let private workflowReplays (h: Host) (run: string) =
                             Merge = none
                             Discard = fun _ _ -> Eff.ret (Error "replay runs no work")
                         }
-            CreateEnvironment = fun _ _ _ -> Eff.ret (Error "replay runs no work")
+            CreateEnvironment = fun _ _ _ _ -> Eff.ret (Error "replay runs no work")
             DestroyEnvironment = fun _ -> Eff.ret ()
+            EnvExists = fun _ -> true
         }
 
     match
@@ -4027,6 +4028,132 @@ let twice =
                     Expect.stringContains prompts "Classification" "the type's name in the prompt"
                     Expect.stringContains prompts "flaky" "its schema"
                     Expect.stringContains prompts "weird" "why the first did not fit"
+                    workflowReplays h entry.Run
+                    c.Close()
+                finally
+                    stop h
+
+            testCase "workflows: nodes in environments of config, isolated ones laid over them (T304f)"
+            <| fun () ->
+                let p = repository "protocol-workflows-env"
+                withoutKernel p
+
+                let elsewhere =
+                    IO.Path.Combine(IO.Path.GetDirectoryName p.Data |> nonNull, "elsewhere")
+
+                IO.Directory.CreateDirectory elsewhere |> ignore
+                IO.Directory.CreateDirectory p.Data |> ignore
+
+                // Two specs: `box` (the project's directory, a variable of its own), `far` (another directory).
+                let config =
+                    Json.Object
+                        [
+                            "extensions", Json.Object [ "disabled", Json.Array [ Json.String "fx.interpreter.bun-ts" ] ]
+                            "environments",
+                            Json.Object
+                                [
+                                    "box",
+                                    Json.Object
+                                        [
+                                            "provider", Json.String "local"
+                                            "transport", Json.String "in-process"
+                                            "variables", Json.Object [ "FX_BOX", Json.String "in-the-box" ]
+                                        ]
+                                    "far",
+                                    Json.Object
+                                        [
+                                            "provider", Json.String "local"
+                                            "transport", Json.String "in-process"
+                                            "workspace", Json.Object [ "path", Json.String elsewhere ]
+                                        ]
+                                ]
+                        ]
+
+                // Two specs: `box` (the project's directory, a variable of its own), `far` (another directory).
+                IO.File.WriteAllText((HostPaths.under p.Data).Config, Json.serialize config)
+
+                let workflow =
+                    match
+                        Json.parse
+                            """{"name":"envs","inputs":{"names":{"type":"array","default":["a","b"]}},"nodes":{
+  "plain":{"run":"echo ${FX_BOX:-none}"},
+  "boxed":{"run":"echo $FX_BOX","env":"box"},
+  "far":{"run":"pwd && echo far > far.txt","env":"far"},
+  "copy":{"run":"echo $FX_BOX > boxed.txt","env":"box","isolation":"worktree"},
+  "each":{"env":"box","fanOut":{"items":"${{ inputs.names }}","node":{"run":"echo ${{ item }} $FX_BOX"},"result":"${{ body.stdout }}"}}},
+  "result":{"plain":"${{ plain.stdout }}","boxed":"${{ boxed.stdout }}","far":"${{ far.stdout }}","each":"${{ each }}"}}"""
+                    with
+                    | Ok json -> json
+                    | Error e -> failtest $"{e}"
+
+                let h = start (options p (Model()) [ "model.role.main", Json.String modelId ])
+
+                try
+                    let c = embedded h
+
+                    let unknown =
+                        match Json.parse """{"name":"x","nodes":{"a":{"run":"true","env":"nowhere"}}}""" with
+                        | Ok json -> json
+                        | Error e -> failtest $"{e}"
+
+                    let refused =
+                        c.Call(
+                            ClientProtocol.workflowStart,
+                            {
+                                Key = "w0"
+                                Workflow = unknown
+                                Inputs = Json.Object []
+                            }
+                        )
+
+                    match (settle c refused.Run).Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Failed reason) ->
+                        Expect.stringContains reason "no environment spec nowhere" "an unknown environment"
+                    | other -> failtest $"{other}"
+
+                    let entry =
+                        c.Call(
+                            ClientProtocol.workflowStart,
+                            {
+                                Key = "w1"
+                                Workflow = workflow
+                                Inputs = Json.Object []
+                            }
+                        )
+
+                    let state = settle c entry.Run
+
+                    match state.Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete(output, _)) ->
+                        Expect.equal
+                            (Json.tryField "plain" output)
+                            (Some(Json.String "none"))
+                            "the workspace's environment"
+
+                        Expect.equal (Json.tryField "boxed" output) (Some(Json.String "in-the-box")) "box's variable"
+                        Expect.equal (Json.tryField "far" output) (Some(Json.String elsewhere)) "far's directory"
+
+                        Expect.equal
+                            (Json.tryField "each" output)
+                            (Some(Json.Array [ Json.String "a in-the-box"; Json.String "b in-the-box" ]))
+                            "a fan-out's items in its environment"
+                    | other -> failtest $"{other}"
+
+                    Expect.equal
+                        (IO.File.ReadAllText(IO.Path.Combine(elsewhere, "far.txt")))
+                        "far\n"
+                        "far's changes stay there"
+
+                    Expect.isFalse (IO.File.Exists(p.File "far.txt")) "not in the workspace"
+                    Expect.equal (p.Read "boxed.txt") "in-the-box\n" "the copy was box's environment, merged back"
+
+                    let envSteps =
+                        state.Steps
+                        |> List.filter (fun s -> s.Kind = "env")
+                        |> List.map _.Id
+                        |> List.sort
+
+                    Expect.equal envSteps [ "boxed/env"; "copy/env"; "each/env"; "far/env" ] "an env step per node"
                     workflowReplays h entry.Run
                     c.Close()
                 finally
