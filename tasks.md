@@ -35,7 +35,7 @@ Earliest wave in which each task can start (longest dependency chain). Tasks in 
 - **Wave 12:** T129c Client protocol: session/context under load, T130 Minimal TUI, T132a Headless approvals, T146b Retyped-text hint, T153 Cells: slips caught before they run, T204b Edit guard, T212c `run/*` protocol, T214 Goals, T507 Multi-client + inbox, T606 ACP adapter
 - **Wave 13:** T132 Milestone: fx builds fx, T133a TUI: ask once, T133d TUI: colours and themes, T134 Approval modes, T146a Kernel-first prompting, T147 A cell's working directory, T152 Edit guard: text the model typed, T154 Retyped-text hint: not for an edit's old text, T214b Goals: progress plan and commits, T214c Goals: protected paths in the sandbox, T215 Runs panel (timeline), T303 Decisions panel, T304a Workflow IR + executor, T508 Web client
 - **Wave 14:** T133c TUI: Markdown, T134b Yolo approvals, T146c Prompting: values by name, T304b Workflow control flow, T304c Workflow extension points, T304e Workflow types, T305a Workflow catalog and runs from the TUI, T306a Wait gates: approval and timer, T307 Runs panel (graph), T403 TS workflow worker, T404 Triggers, T405 Safe outputs, T609 Desktop
-- **Wave 15:** T133b TUI: transcript layout, T148 Command output whole in the kernel, T304d Workflow isolation: worktrees and merge, T305c Workflow inputs in the TUI, T305b Markdown workflows, T306b Wait gates: choice, T407 F# workflows (typed, CE)
+- **Wave 15:** T133b TUI: transcript layout, T148 Command output whole in the kernel, T304d Workflow isolation: worktrees and merge, T305c Workflow inputs in the TUI, T305b Markdown workflows, T306b Wait gates: choice, T407 F# workflows (`.fsx`, typed, CE)
 - **Wave 16:** T133e TUI: usage and sidebar, T133f TUI: commands, T133h TUI: scrolling, T133i TUI: full width, T133j TUI: expand one item, T149 Bindings: where the model points, T304g Workspace-copy providers: lane, T304f Workflow nodes' environments, T406 Templates
 - **Wave 17:** T133g TUI: start screen
 
@@ -194,7 +194,7 @@ flowchart LR
     T404["T404 Triggers"]
     T405["T405 Safe outputs"]
     T406["T406 Templates"]
-    T407["T407 F# workflows (typed, CE)"]
+    T407["T407 F# workflows (`.fsx`, typed, CE)"]
   end
   subgraph P5["Phase 5 — Distribution & teams"]
     T501["T501 SSH provider"]
@@ -696,7 +696,7 @@ flowchart LR
 | T404 | Triggers | T301, T304a | §8.5 | todo | `fx.triggers.core`: manual, cron, webhook (untrusted payload), file, ledger, run; overlap/rate policies. |
 | T405 | Safe outputs | T123, T304a | §8.5 | todo | Safe outputs as extension points (plan: workflows-and-goals.md): `safe-output-kind` (provider-neutral intent and result schemas; bundled pull request, issue, comment, branch push) and privileged `safe-output-applier` (validate, preview, idempotent apply, matched by kind and target); `ISafeOutputs` intents with max/schema/staged mode, `fx.outputs.<kind>` bindings for the kinds a workflow declares; deterministic apply stage behind a `safeOutput.apply` grant; `fx.outputs.github` on the public SDK only, and a TypeScript test applier that passes the same tests. |
 | T406 | Templates | T214, T304b, T304d, T304e, T305a, T305b, T306a, T403, T405 | §8.6 | todo | `ralph`, `implement-review-qa`, `implement-parallel` (planner → N implementers in their own worktrees → merge → review), `spec`, `fix-ci` templates with `fx test` coverage. |
-| T407 | F# workflows (typed, CE) | T304c, T305a | §8.3, §8.4, §16 | todo | A typed F# API for writing workflows: a `workflow { }` computation expression in a new `Fx.Workflows.FSharp` package (on the SDK only) whose `let!` binds typed node handles (`Node<RunValue>`, `Node<'Output>` for agents with typed outputs, extension nodes with declared types), so references between nodes are checked by the F# compiler and compile to the same IR (`${{ }}` paths, edges, waves); inputs, `when`, retry, isolation, fan-out over typed lists, loops and subs; a `workflow` contribution type so F# extensions put workflows in the catalog (by name, `/<name>`); tested by compiling to IR and running in the host. Plan: [docs/plans/t407-fsharp-workflows.md](docs/plans/t407-fsharp-workflows.md). |
+| T407 | F# workflows (`.fsx`, typed, CE) | T304c, T305a | §8.3, §8.4, §6.1, §16 | todo | Workflows written as F# scripts in the workflow folders (`.fx/workflows/*.fsx`, `<data>/workflows`), usable by fx like any workflow (the catalog, `/workflow`, `/<name>`, `fx workflow run <name>`, `sub` by name): a `workflow { }` computation expression in a new `Fx.Workflows.FSharp` package (on the SDK only) whose `let!` binds typed node handles, so references between nodes are checked by the F# compiler; a bundled `fsx` workflow format (`workflow-format`, `.fsx`) that compiles the script with `dotnet fsi` (fx is Native AOT and cannot carry the F# compiler: a pinned .NET SDK component, installed with a person's grant like Bun, or a matching installed one), the package from fx's own local feed, and caches the IR by the script's content; compile errors as the catalog's issues with file and line. Plan: [docs/plans/t407-fsharp-workflows.md](docs/plans/t407-fsharp-workflows.md). |
 
 ### Phase 5 — Distribution & teams
 
