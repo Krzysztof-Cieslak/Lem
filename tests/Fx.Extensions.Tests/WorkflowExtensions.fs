@@ -36,6 +36,18 @@ let tests =
                     let run (effect: Eff<IExtensionEnv, 'T>) (c: Contributed<'U>) =
                         within (Eff.run loaded.Env (ExtensionEnv.within c.Env effect))
 
+                    // Formats compile with the host's files and shell.
+                    let compile (effect: Eff<IFormatEnv, 'T>) (c: Contributed<'U>) =
+                        let formatEnv: FormatEnv =
+                            {
+                                Extension = c.Env
+                                FsRead = Fx.Effects.Live.LocalFs.read
+                                Fs = Fx.Effects.Live.LocalFs.write
+                                Shell = (loaded.Env :> IShell).Shell
+                            }
+
+                        within (Eff.run loaded.Env (FormatEnv.within formatEnv effect))
+
                     match ExtensionHost.contributions WorkflowNodes.contributionType loaded.Host with
                     | [ shout ] ->
                         Expect.equal shout.Id "shout" "the node kind"
@@ -69,7 +81,7 @@ let tests =
                         Expect.equal lines.Value.Extensions [ ".lines" ] "the file extension"
 
                         let! compiled =
-                            run
+                            compile
                                 (lines.Value.Compile
                                     {
                                         Path = "/w/build.lines"
@@ -87,7 +99,7 @@ let tests =
                                 "its nodes"
                         | Error problems -> failtest $"{problems}"
 
-                        let! empty = run (lines.Value.Compile { Path = "/w/x.lines"; Text = "" }) lines
+                        let! empty = compile (lines.Value.Compile { Path = "/w/x.lines"; Text = "" }) lines
                         Expect.equal empty (Error [ "/w/x.lines: no commands" ]) "its problems"
                     | other -> failtest $"formats: {other}"
                 finally

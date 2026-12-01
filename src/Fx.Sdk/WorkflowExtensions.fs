@@ -42,6 +42,71 @@ type WorkflowSource =
 
     override this.ToString() = this.Path
 
+/// The environment a workflow format compiles in: its extension's environment, and the host's files and
+/// processes (workflow files are on the host; a format may run a compiler, as the F# format runs
+/// `dotnet fsi`). Formats are privileged contributions.
+type IFormatEnv =
+    inherit IExtensionEnv
+    inherit IFs
+    inherit IShell
+
+/// The environment a format compiles in, built by the host for one call.
+type FormatEnv =
+    {
+        Extension: IExtensionEnv
+        FsRead: FsRead
+        Fs: Fs
+        Shell: Shell
+    }
+
+    interface IFormatEnv
+
+    interface IExtensionEnv with
+        member env.Extension = env.Extension.Extension
+        member env.Capabilities = env.Extension.Capabilities
+
+    interface IClock with
+        member env.Clock = env.Extension.Clock
+
+    interface Fx.Variants.IVariants with
+        member env.Variants = env.Extension.Variants
+
+    interface IPackages with
+        member env.Packages = env.Extension.Packages
+
+    interface IGrants with
+        member env.Grants = env.Extension.Grants
+
+    interface IScopeWith<IExtensionEnv> with
+        member env.Scope = env.Extension.Scope
+
+        member env.WithScope scope =
+            { env with
+                Extension = env.Extension.WithScope scope
+            }
+            :> IExtensionEnv
+
+    interface IFsRead with
+        member env.FsRead = env.FsRead
+
+    interface IFs with
+        member env.Fs = env.Fs
+
+    interface IShell with
+        member env.Shell = env.Shell
+
+    override env.ToString() = $"FormatEnv({env.Extension.Extension})"
+
+[<RequireQualifiedAccess>]
+module FormatEnv =
+    /// Runs format code in its environment with the caller's scope.
+    let within (formatEnv: FormatEnv) (effect: Eff<IFormatEnv, 'T>) : Eff<#IScope, 'T> =
+        fun caller ->
+            effect
+                { formatEnv with
+                    Extension = formatEnv.Extension.WithScope caller.Scope
+                }
+
 /// A format of workflow files an extension contributes (`workflow-format`, T304c): files whose name ends
 /// with one of `Extensions` (`.md`, `.yaml`) are compiled to the workflow IR (JSON) and join the catalog.
 type WorkflowFormatter =
@@ -50,7 +115,7 @@ type WorkflowFormatter =
         /// File extensions with their dot, e.g. `.md`.
         Extensions: string list
         /// The workflow's IR, or the problems that stop it (each saying where).
-        Compile: WorkflowSource -> Eff<IExtensionEnv, Result<Json, string list>>
+        Compile: WorkflowSource -> Eff<IFormatEnv, Result<Json, string list>>
     }
 
     override this.ToString() =
@@ -205,7 +270,9 @@ module WorkflowFormats =
             Name = name
             Description = "A format of workflow files (by file extension), compiled to the workflow IR."
             Kind = ContributionKind.Code
-            Privileged = false
+            // Formats may run what a file says (an F# script) with the user's rights, at the files and
+            // processes of the host: from the binary, host config or policy only.
+            Privileged = true
             Schema = Some info.Schema
             ToJson = fun format -> Some(info.Encode(format.Description, format.Extensions))
             OfJson =
@@ -219,13 +286,23 @@ module WorkflowFormats =
                                 Description = description
                                 Extensions = extensions
                                 Compile =
-                                    fun s ->
-                                        Remote.invoke remote (source.Encode s)
-                                        |> Eff.map (Remote.decodeOutput remote Outcomes.workflow)
+                                    fun s (env: IFormatEnv) ->
+                                        (Remote.invoke remote (source.Encode s)
+                                         |> Eff.map (Remote.decodeOutput remote Outcomes.workflow)) (
+                                            env :> IExtensionEnv
+                                        )
                             })
             Serve =
                 Some(fun format json ->
                     match source.Decode json with
                     | Error issues -> Eff.ret (Error issues)
-                    | Ok s -> format.Compile s |> Eff.map (Outcomes.workflow.Encode >> Ok))
+                    | Ok s ->
+                        fun env ->
+                            match box env with
+                            | :? IFormatEnv as formatEnv ->
+                                (format.Compile s |> Eff.map (Outcomes.workflow.Encode >> Ok)) formatEnv
+                            | _ ->
+                                System.Threading.Tasks.Task.FromResult(
+                                    Error [ Issue.create "a workflow format runs in a format environment" ]
+                                ))
         }

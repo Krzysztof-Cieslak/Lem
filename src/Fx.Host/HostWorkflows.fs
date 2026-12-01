@@ -1328,7 +1328,20 @@ module HostWorkflows =
                 eff {
                     let source: WorkflowSource = { Path = file.Path; Text = file.Text }
 
-                    match! Eff.catch (Eff.delay (fun () -> ExtensionEnv.within c.Env (c.Value.Compile source))) with
+                    // Workflow files are on the host: a format reads and runs with the host's files and shell.
+                    let! formatEnv =
+                        fun (env: HostEnv) ->
+                            Threading.Tasks.Task.FromResult(
+                                {
+                                    Extension = c.Env
+                                    FsRead = env.FsRead
+                                    Fs = env.Fs
+                                    Shell = env.Shell
+                                }
+                                : FormatEnv
+                            )
+
+                    match! Eff.catch (Eff.delay (fun () -> FormatEnv.within formatEnv (c.Value.Compile source))) with
                     | Ok result -> return result
                     | Error e -> return Error [ $"the format {c.Extension}/{c.Id} failed: {e.GetType().Name}" ]
                 })
