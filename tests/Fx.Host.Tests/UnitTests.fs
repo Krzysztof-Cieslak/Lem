@@ -177,29 +177,42 @@ let tests =
                     }
 
                     test "extension packages: host config and a project's, paths from the config file's directory" {
+                        // Paths as this platform writes them (on Windows `/data` is `\data`).
+                        let data = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "data")
+                        let project = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "w", ".fx")
+                        let absolute = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "opt", "shout")
+
                         match
                             ConfigFile.ofJson
                                 Layer.Host
-                                "/data/config.json"
-                                (json """{"extensions": {"packages": ["extensions-local/acme", "/opt/fx/shout"]}}""")
+                                (System.IO.Path.Combine(data, "config.json"))
+                                (Json.Object
+                                    [
+                                        "extensions",
+                                        Json.Object
+                                            [
+                                                "packages",
+                                                Json.Array [ Json.String "extensions-local/acme"; Json.String absolute ]
+                                            ]
+                                    ])
                         with
                         | Ok file ->
                             Expect.equal
                                 file.Packages
-                                [ System.IO.Path.Combine("/data", "extensions-local/acme"); "/opt/fx/shout" ]
+                                [ System.IO.Path.Combine(data, "extensions-local/acme"); absolute ]
                                 "relative to the config file, or absolute"
                         | Error issues -> failtest (Issue.render issues)
 
                         match
                             ConfigFile.ofJson
                                 Layer.Project
-                                "/w/.fx/config.json"
+                                (System.IO.Path.Combine(project, "config.json"))
                                 (json """{"extensions": {"packages": ["extensions/shout"]}}""")
                         with
                         | Ok file ->
                             Expect.equal
                                 file.Packages
-                                [ System.IO.Path.Combine("/w/.fx", "extensions/shout") ]
+                                [ System.IO.Path.Combine(project, "extensions/shout") ]
                                 "a project's"
 
                             Expect.isEmpty file.Disabled "nothing turned off"

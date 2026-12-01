@@ -250,6 +250,12 @@ let private workflowReplays (h: Host) (run: string) =
     | Error divergence -> failtest $"the workflow does not replay: {divergence}"
 
 /// Answers every pending grant request until a run settles; its state then.
+/// Tests whose workflows run POSIX shell commands (`sh`): on Windows `run` commands go to PowerShell 7, so
+/// they skip there (portable commands per shell: T304h).
+let private posixOnly () =
+    if OperatingSystem.IsWindows() then
+        skiptest "its commands are POSIX shell; Windows runs them in PowerShell (T304h)"
+
 /// Answers every pending grant request until a run settles, within `seconds`; its state then.
 let private settleIn (seconds: float) (conn: Client) (run: string) : Fx.Runs.RunState =
     let c = conn
@@ -2036,6 +2042,8 @@ let tests =
             testCase
                 "workflows: commands, an agent reading a command's value, a skipped branch, a goal and a failure continued; replayed"
             <| fun () ->
+                posixOnly ()
+
                 match waitFor 600.0 (Fx.Kernel.Tests.PinnedBun.executable ()) with
                 | Ok _ -> ()
                 | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
@@ -2190,6 +2198,8 @@ let tests =
 
             testCase "workflows: after a restart, done nodes stay done and a command cut short runs again"
             <| fun () ->
+                posixOnly ()
+
                 let p = place "protocol-workflows-restart"
                 withoutKernel p
 
@@ -2299,6 +2309,8 @@ let tests =
             testCase
                 "workflows: a planner decides N items; N bodies run with bounded concurrency; a loop; a sub workflow; replayed"
             <| fun () ->
+                posixOnly ()
+
                 match waitFor 600.0 (Fx.Kernel.Tests.PinnedBun.executable ()) with
                 | Ok _ -> ()
                 | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
@@ -2492,6 +2504,8 @@ let tests =
 
             testCase "workflows: a restart in the middle of a fan-out resumes only the items that had not ended"
             <| fun () ->
+                posixOnly ()
+
                 let p = place "protocol-workflows-fan-restart"
                 withoutKernel p
 
@@ -2565,6 +2579,8 @@ let tests =
             testCase
                 "workflows: isolated fan-out items work in their own worktrees and their changes come back in item order"
             <| fun () ->
+                posixOnly ()
+
                 let p = repository "protocol-workflows-isolation"
                 withoutKernel p
 
@@ -2680,6 +2696,8 @@ let tests =
             testCase
                 "workflows: isolation through an extension's workspace-copy provider, with its own merge; merge none keeps the copy"
             <| fun () ->
+                posixOnly ()
+
                 // A provider that copies the workspace's files into a directory (no git), remembers what
                 // they were, and brings changed files back itself.
                 let copies = Collections.Concurrent.ConcurrentDictionary<string, string>()
@@ -2870,6 +2888,8 @@ let tests =
 
             testCase "workflows: an isolated agent works in its worktree; a resolver integrates a conflicting change"
             <| fun () ->
+                posixOnly ()
+
                 match waitFor 600.0 (Fx.Kernel.Tests.PinnedBun.executable ()) with
                 | Ok _ -> ()
                 | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
@@ -3118,6 +3138,8 @@ let tests =
 
             testCase "workflows: the catalog over the protocol; started by name, with a sub workflow by name"
             <| fun () ->
+                posixOnly ()
+
                 let p = place "protocol-workflows-catalog"
                 withoutKernel p
                 let dir = IO.Path.Combine(p.Data, "workflows")
@@ -3205,6 +3227,8 @@ let tests =
 
             testCase "workflows: an extension's node kind and workflow format: in the catalog, checked, run, replayed"
             <| fun () ->
+                posixOnly ()
+
                 let shout: WorkflowNodeKind =
                     {
                         Description = "Upper-cases a text"
@@ -3405,6 +3429,8 @@ let tests =
 
             testCase "workflows: a Markdown workflow in the catalog, started by name, its sections run, replayed"
             <| fun () ->
+                posixOnly ()
+
                 let p = place "protocol-workflows-markdown"
                 withoutKernel p
                 let dir = IO.Path.Combine(p.Data, "workflows")
@@ -3492,6 +3518,8 @@ echo "${{ each[0] }} and ${{ each[1] }}"
             testCase
                 "workflows: F# workflows (.fsx) in the catalog: compiled with dotnet fsi, started by name, replayed"
             <| fun () ->
+                posixOnly ()
+
                 let p = place "protocol-workflows-fsharp"
                 withoutKernel p
                 let dir = IO.Path.Combine(p.Data, "workflows")
@@ -3591,6 +3619,8 @@ let twice =
 
             testCase "workflows: an agent node cut short by a restart finishes after it (T213b)"
             <| fun () ->
+                posixOnly ()
+
                 match waitFor 600.0 (Fx.Kernel.Tests.PinnedBun.executable ()) with
                 | Ok _ -> ()
                 | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
@@ -3956,6 +3986,8 @@ let twice =
             testCase
                 "workflows: an agent node's declared output type: asked for, checked, asked again, branched on (T304e)"
             <| fun () ->
+                posixOnly ()
+
                 match waitFor 600.0 (Fx.Kernel.Tests.PinnedBun.executable ()) with
                 | Ok _ -> ()
                 | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
@@ -4036,6 +4068,8 @@ let twice =
 
             testCase "workflows: nodes in environments of config, isolated ones laid over them (T304f)"
             <| fun () ->
+                posixOnly ()
+
                 let p = repository "protocol-workflows-env"
                 withoutKernel p
 
@@ -4132,7 +4166,11 @@ let twice =
                             "the workspace's environment"
 
                         Expect.equal (Json.tryField "boxed" output) (Some(Json.String "in-the-box")) "box's variable"
-                        Expect.equal (Json.tryField "far" output) (Some(Json.String elsewhere)) "far's directory"
+
+                        (match Json.tryField "far" output with
+                         // macOS: pwd answers /private/var/… for /var/…
+                         | Some(Json.String far) -> Expect.isTrue (far.EndsWith elsewhere) $"far's directory: {far}"
+                         | other -> failtest $"far: {other}")
 
                         Expect.equal
                             (Json.tryField "each" output)
@@ -4166,6 +4204,27 @@ let twice =
                 let p = place "protocol-workflows-gates"
                 withoutKernel p
                 let opts = options p (Model()) [ "model.role.main", Json.String modelId ]
+
+                // Answers a run's approval gate once its request exists (the gate's step waits first, then asks).
+                let answer (c: Client) (run: string) (gate: string option) (approve: bool) (reason: string option) =
+                    let asked () =
+                        (c.Call(GrantsProtocol.pending, ())).Requests
+                        |> List.exists (fun r -> r.Action.Value = "workflow.approval" && r.Context.Run = Some run)
+
+                    let deadline = DateTime.UtcNow.AddSeconds 60.0
+
+                    while not (asked ()) && DateTime.UtcNow < deadline do
+                        Thread.Sleep 20
+
+                    c.Call(
+                        ClientProtocol.runAnswer,
+                        {
+                            Run = run
+                            Gate = gate
+                            Approve = approve
+                            Reason = reason
+                        }
+                    )
 
                 // Polls a run (answering nothing) until `ready` holds of its state.
                 let until
@@ -4269,16 +4328,19 @@ let twice =
                     let c = embedded h
                     until c run "the gate waits after the restart" (waiting "approve") |> ignore
 
-                    let answered =
-                        c.Call(
-                            ClientProtocol.runAnswer,
-                            {
-                                Run = run
-                                Gate = Some "approve"
-                                Approve = true
-                                Reason = None
-                            }
-                        )
+                    // The host asks again when it starts (Gates.resume): wait for the request before answering.
+                    let reasked () =
+                        (c.Call(GrantsProtocol.pending, ())).Requests
+                        |> List.exists (fun r -> r.Action.Value = "workflow.approval" && r.Context.Run = Some run)
+
+                    let deadline = DateTime.UtcNow.AddSeconds 60.0
+
+                    while not (reasked ()) && DateTime.UtcNow < deadline do
+                        Thread.Sleep 20
+
+                    Expect.isTrue (reasked ()) "asked again after the restart"
+
+                    let answered = answer c run (Some "approve") true None
 
                     Expect.stringStarts answered "" "the request answered"
                     let state = until c run "the run ends" ended
@@ -4310,16 +4372,7 @@ let twice =
 
                     until c denied.Run "the second gate waits" (waiting "approve") |> ignore
 
-                    c.Call(
-                        ClientProtocol.runAnswer,
-                        {
-                            Run = denied.Run
-                            Gate = None
-                            Approve = false
-                            Reason = Some "not today"
-                        }
-                    )
-                    |> ignore
+                    answer c denied.Run None false (Some "not today") |> ignore
 
                     let state = until c denied.Run "the second run ends" ended
 
@@ -4341,6 +4394,56 @@ let twice =
                         | other -> failtest $"reason: {other}"
                     | None -> failtest "no approve output"
 
+                    c.Close()
+                finally
+                    stop h
+
+            testCase "workflows: an isolated node in a workspace reached through a symbolic link (macOS's /var)"
+            <| fun () ->
+                if OperatingSystem.IsWindows() then
+                    skiptest "symbolic links need privileges on Windows"
+
+                let real = repository "protocol-workflows-symlink"
+                withoutKernel real
+                // A directory above the workspace is a link (as macOS's /var is /private/var): git answers with
+                // the real path, the host knows the workspace through the link.
+                let parent = IO.Path.GetDirectoryName real.Workspace |> nonNull
+                let link = parent + "-link"
+                IO.Directory.CreateSymbolicLink(link, parent) |> ignore
+
+                let p =
+                    { real with
+                        Workspace = IO.Path.Combine(link, IO.Path.GetFileName real.Workspace)
+                    }
+
+                let workflow =
+                    match
+                        Json.parse
+                            """{"name":"linked","nodes":{"make":{"run":"echo made > made.txt","isolation":"worktree"}}}"""
+                    with
+                    | Ok json -> json
+                    | Error e -> failtest $"{e}"
+
+                let h = start (options p (Model()) [ "model.role.main", Json.String modelId ])
+
+                try
+                    let c = embedded h
+
+                    let entry =
+                        c.Call(
+                            ClientProtocol.workflowStart,
+                            {
+                                Key = "w1"
+                                Workflow = workflow
+                                Inputs = Json.Object []
+                            }
+                        )
+
+                    match (settle c entry.Run).Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete _) -> ()
+                    | other -> failtest $"{other}"
+
+                    Expect.equal ((real.Read "made.txt").Trim()) "made" "made in the copy, merged back"
                     c.Close()
                 finally
                     stop h

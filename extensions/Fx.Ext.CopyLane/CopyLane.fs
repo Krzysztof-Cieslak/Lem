@@ -148,13 +148,13 @@ let provider: WorkspaceCopy =
                     | None -> return! fail $"lane new {name} made no lane"
                     | Some made ->
                         let path = field "path" made
-                        let relative = IO.Path.GetRelativePath(top, dir)
+                        let! relative = CopyCommands.subdirectory dir |> orFail
 
                         return
                             {
                                 Directory =
                                     Some(
-                                        if relative = "." then
+                                        if relative = "" then
                                             path
                                         else
                                             IO.Path.Combine(path, relative)
