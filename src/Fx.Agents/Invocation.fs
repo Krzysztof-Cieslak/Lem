@@ -4,6 +4,16 @@ open Fx.Contracts
 
 /// One invocation of an agent, as its run records it (`RunSpec.Input`): enough to start, resume and
 /// attenuate its child session after a restart.
+/// The safe outputs a workflow's agent may ask for (T405): the workflow's run, where its intents are
+/// recorded, and each kind with the most the workflow allows.
+type OutputsLink =
+    {
+        Run: string
+        Kinds: (string * int) list
+    }
+
+    override this.ToString() = $"outputs of {this.Run}"
+
 type Invocation =
     {
         Agent: string
@@ -21,6 +31,8 @@ type Invocation =
         /// An output type the caller asks for instead of the agent's (a workflow's declared type, T304e):
         /// its name and JSON Schema.
         OutputType: (string * Json) option
+        /// The safe outputs it may ask for (an agent node of a workflow that declares some, T405).
+        Outputs: OutputsLink option
     }
 
     override this.ToString() =
@@ -78,8 +90,40 @@ module Invocation =
                             Json.Object [ "name", Json.String name; "schema", schema ]))
                     Codec.json
 
+            // Added with safe outputs (T405): absent for agents that may ask for none.
+            and! outputs =
+                Codec.optionalField
+                    "outputs"
+                    (fun (i: Invocation) ->
+                        i.Outputs
+                        |> Option.map (fun link ->
+                            Json.Object
+                                [
+                                    "run", Json.String link.Run
+                                    "kinds",
+                                    Json.Object(link.Kinds |> List.map (fun (kind, max) -> kind, Json.int max))
+                                ]))
+                    Codec.json
+
             return
                 {
+                    Outputs =
+                        outputs
+                        |> Option.bind (fun json ->
+                            match Json.tryField "run" json, Json.tryField "kinds" json with
+                            | Some(Json.String run), Some(Json.Object kinds) ->
+                                Some
+                                    {
+                                        Run = run
+                                        Kinds =
+                                            kinds
+                                            |> List.choose (fun (kind, max) ->
+                                                match max with
+                                                | Json.Number n ->
+                                                    JsonNumber.tryToInt n |> Option.map (fun m -> kind, m)
+                                                | _ -> None)
+                                    }
+                            | _ -> None)
                     Agent = agent
                     Caller = caller
                     Session = session

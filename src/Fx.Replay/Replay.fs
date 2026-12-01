@@ -592,6 +592,7 @@ module Replay =
         (lane: string)
         (list: Fx.CodeAct.AgentInfo list)
         (allowed: string list option)
+        (outputs: Fx.CodeAct.OutputInfo list)
         : Fx.CodeAct.Agents<'K> =
         {
             List = list
@@ -606,6 +607,19 @@ module Replay =
                             (Inputs.json (Fx.CodeAct.AgentCodecs.call.Encode call))
                             call.Agent
                             Fx.CodeAct.AgentCodecs.outcome
+                            env.Scope.Cancellation
+            // Safe outputs (T405): the bindings are the recorded session's; emits answer as recorded.
+            Outputs = outputs
+            Emit =
+                fun kind intent ->
+                    fun env ->
+                        answer
+                            segment
+                            lane
+                            Ops.OutputEmit
+                            (Inputs.json (Fx.CodeAct.AgentCodecs.emit.Encode(kind, intent)))
+                            kind
+                            Fx.CodeAct.AgentCodecs.emitted
                             env.Scope.Cancellation
         }
 

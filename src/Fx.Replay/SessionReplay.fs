@@ -533,7 +533,13 @@ module SessionReplay =
                                                 Variables = info.Variables
                                                 BlobRoot = info.BlobRoot
                                                 Jobs = Replay.jobs segment Markers.Hands
-                                                Agents = Replay.agents segment Markers.Hands info.Agents info.Allowed
+                                                Agents =
+                                                    Replay.agents
+                                                        segment
+                                                        Markers.Hands
+                                                        info.Agents
+                                                        info.Allowed
+                                                        info.Outputs
                                             })
                                 }
                     Catalog = settings.Catalog

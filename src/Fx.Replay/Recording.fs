@@ -229,6 +229,8 @@ type HandsInfo =
         /// declarations show them, so replay declares the same (absent in earlier journals).
         Agents: AgentInfo list
         Allowed: string list option
+        /// The safe outputs the session could ask for (T405; absent when none).
+        Outputs: OutputInfo list
     }
 
     override this.ToString() =
@@ -299,6 +301,21 @@ module HandsInfo =
             and! allowed =
                 Codec.optionalField "allowed" (fun (h: HandsInfo) -> h.Allowed) (Codec.list Codec.string)
 
+            // Added with safe outputs (T405): absent when none, so earlier journals read the same.
+            and! outputs =
+                let outputs = Codec.list AgentCodecs.output
+
+                Codec.fieldOf
+                    { Field.withDefault "outputs" [] outputs with
+                        Encode =
+                            fun value ->
+                                if List.isEmpty value then
+                                    None
+                                else
+                                    Some(outputs.Encode value)
+                    }
+                    (fun (h: HandsInfo) -> h.Outputs)
+
             return
                 {
                     Workspace = workspace
@@ -312,6 +329,7 @@ module HandsInfo =
                     BlobRoot = blobRoot
                     Agents = agents
                     Allowed = allowed
+                    Outputs = outputs
                 }
         }
 
@@ -338,6 +356,7 @@ module HandsInfo =
             BlobRoot = hands.BlobRoot
             Agents = hands.Agents.List
             Allowed = hands.Agents.Allowed
+            Outputs = hands.Agents.Outputs
         }
 
     /// The variables commands get, by name, with empty values (replay runs no command).
@@ -636,6 +655,17 @@ type RecordedCodeAct<'R, 'K
                                     call.Agent,
                                     AgentCodecs.outcome.Encode,
                                     fun () -> agents.Invoke call (inner env)
+                                )
+                    Emit =
+                        fun kind intent ->
+                            fun env ->
+                                journal.RunActing(
+                                    lane,
+                                    Ops.OutputEmit,
+                                    Inputs.json (AgentCodecs.emit.Encode(kind, intent)),
+                                    kind,
+                                    AgentCodecs.emitted.Encode,
+                                    fun () -> agents.Emit kind intent (inner env)
                                 )
                 }
             Guard =

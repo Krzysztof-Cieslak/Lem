@@ -25,6 +25,21 @@ type AgentInfo =
     override this.ToString() =
         $"{this.Name}({this.InputType}) -> {this.OutputType}"
 
+/// A safe output a workflow's agent may ask for (T405), as its cells see it: `fx.outputs.<Binding>(intent)`.
+type OutputInfo =
+    {
+        /// The kind (`create-pull-request`).
+        Kind: string
+        /// Its binding: the kind in camelCase (`createPullRequest`).
+        Binding: string
+        Description: string
+        Intent: Schema
+        /// How many the workflow allows.
+        Max: int
+    }
+
+    override this.ToString() = $"{this.Kind} (max {this.Max})"
+
 /// What an invocation's child session starts from; `Default` is the agent's own policy.
 [<RequireQualifiedAccess>]
 type AgentContext =
@@ -78,6 +93,11 @@ type Agents<'K> =
         Allowed: string list option
         /// Invokes an agent and waits for its result; `Error` says why it did not finish well.
         Invoke: AgentCall -> Eff<'K, Result<AgentAnswer, string>>
+        /// The safe outputs its workflow lets it ask for (T405); none outside workflows.
+        Outputs: OutputInfo list
+        /// Records a safe output's intent in the workflow's run (applied after the workflow): what was
+        /// recorded, or why not.
+        Emit: string -> Json -> Eff<'K, Result<Json, string>>
     }
 
     override this.ToString() = $"agents ({this.List.Length})"
@@ -90,6 +110,8 @@ module Agents =
             List = []
             Allowed = None
             Invoke = fun call -> EffResult.error $"no agent {call.Agent} here"
+            Outputs = []
+            Emit = fun kind _ -> EffResult.error $"no safe output {kind} here"
         }
 
     /// Whether a binding's path is allowed (exact paths, or `group.*`).
@@ -225,6 +247,48 @@ module AgentCodecs =
                     | Error reason -> failed reason
         }
 
+    /// A safe output as hands declare it (T405), for journals.
+    let output: Codec<OutputInfo> =
+        Codec.record {
+            let! kind = Codec.field "kind" (fun (o: OutputInfo) -> o.Kind) Codec.string
+            and! binding = Codec.field "binding" (fun o -> o.Binding) Codec.string
+
+            and! description =
+                Codec.defaultField "description" (fun o -> o.Description) "" Codec.string
+
+            and! intent = Codec.field "intent" (fun o -> o.Intent) Fx.Contracts.Codecs.schema
+            and! max = Codec.field "max" (fun o -> o.Max) Codec.int
+
+            return
+                {
+                    Kind = kind
+                    Binding = binding
+                    Description = description
+                    Intent = intent
+                    Max = max
+                }
+        }
+
+    /// A safe output's emit (T405), as the journal records it: `{kind, intent}` in, the recorded value or why not.
+    let emit: Codec<string * Json> =
+        Codec.record {
+            let! kind = Codec.field "kind" fst Codec.string
+            and! intent = Codec.field "intent" snd Codec.json
+            return kind, intent
+        }
+
+    let emitted: Codec<Result<Json, string>> =
+        Codec.union "kind" {
+            let! ok = Codec.case1 "ok" Ok (Field.required "value" Codec.json)
+            and! failed = Codec.case1 "error" Error (Field.required "reason" Codec.string)
+
+            return
+                fun value ->
+                    match value with
+                    | Ok v -> ok v
+                    | Error reason -> failed reason
+        }
+
 /// `fx.agents.<name>(input, options?)` and `fx.agents.list()` (spec §7.3): typed by the agent's input and
 /// output types. The result is data with a handle in it (T213): `{ agent, summary, output, run }`, `run` an
 /// `AgentRun` handle a later call can resume (`{ resume: result.run }`).
@@ -234,6 +298,8 @@ module AgentBindings =
         [
             "agents",
             "Specialized agents (spec §7): each call runs the agent in a child session of its own, with only the input you give it, and returns its typed result."
+            "outputs",
+            "Safe outputs your workflow declares (spec §8.5): each call records an intent (a pull request, an issue, a comment); the workflow applies them after it ends, so nothing outside changes now."
         ]
 
     /// The kind of the handles of invocations.
@@ -508,12 +574,49 @@ module AgentBindings =
             (Codec.list entry)
             (fun () -> EffResult.ok agents.Hands.List)
 
-    /// The agents bindings of a session, for the agents its hands list now.
+    /// The binding of a safe output (T405): `fx.outputs.<kind>(intent)` records the intent; it is applied
+    /// after the workflow, by the applier of its target, so nothing outside changes now.
+    let output<'K> (agents: SessionAgents<'K>) (info: OutputInfo) : HostBinding<'K> =
+        {
+            Decl =
+                {
+                    Path = "outputs." + info.Binding
+                    Description =
+                        Some
+                            $"{info.Description} Records the intent (at most {info.Max} in this workflow); it is applied after the workflow ends, so nothing changes now."
+                    Params =
+                        [
+                            {
+                                Name = "intent"
+                                Description = Some $"The {info.Kind}: data only."
+                                Schema = info.Intent
+                                Optional = false
+                            }
+                        ]
+                    Returns = Codec.json.Schema
+                }
+            Invoke =
+                fun args ->
+                    match List.tryItem 0 args with
+                    | Some(Value.Inline json) ->
+                        agents.Hands.Emit info.Kind json
+                        |> Eff.map (
+                            Result.map Value.Inline
+                            >> Result.mapError (fun reason -> HostCallError.Failed("outputRefused", reason, None))
+                        )
+                    | Some _ -> Eff.ret (invalid "intent: data only (no references, handles or blobs)")
+                    | None -> Eff.ret (invalid "intent: required")
+        }
+
+    /// The agents bindings of a session, for the agents its hands list now, and its safe outputs.
     let all<'K when 'K :> IIds>
         (session: string)
         (agents: SessionAgents<'K>)
         (kind: HandleKind<string>)
         : HostBinding<'K> list =
-        match agents.Hands.List with
-        | [] -> []
-        | listed -> list agents :: (listed |> List.map (invoke session agents kind))
+        let invokes =
+            match agents.Hands.List with
+            | [] -> []
+            | listed -> list agents :: (listed |> List.map (invoke session agents kind))
+
+        invokes @ (agents.Hands.Outputs |> List.map (output agents))

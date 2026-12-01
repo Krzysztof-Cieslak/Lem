@@ -151,6 +151,10 @@ module Ops =
     [<Literal>]
     let AgentInvoke = "Agents.Invoke"
 
+    /// A safe output's intent recorded in a workflow's run (T405), journaled with what it answered.
+    [<Literal>]
+    let OutputEmit = "Outputs.Emit"
+
     [<Literal>]
     let ReadFile = "Fs.ReadFile"
 
