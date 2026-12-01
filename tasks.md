@@ -527,7 +527,7 @@ flowchart LR
   classDef inprogress fill:#fff3c4,stroke:#f9a825
   classDef blocked fill:#ffcdd2,stroke:#c62828
   class T001,T002,T003,T004,T005,T006,T007,T008,T009,T101,T101b,T102,T103,T104,T105,T106,T107,T108,T109,T109b,T110,T111,T112,T113,T113b,T114,T115,T115b,T116,T117,T118,T119,T120,T121,T122,T123,T124,T125,T126,T127,T127b,T128,T129a,T129b,T130,T131,T132a,T132,T133a,T133d,T133c,T133b,T133e,T133f,T133g,T133h,T133i,T133j,T134,T134b,T135,T137,T138,T139,T140,T141,T142,T143,T144,T145,T146a,T146b,T146c,T148,T147,T149,T150,T151,T152,T153,T154,T155,T201a,T201b,T201c,T202,T203a,T203b,T204a,T204b,T205a,T206,T212a,T212b,T212c,T213,T214,T304a,T304b,T304c,T304d,T304g,T305a done
-  class T216a inprogress
+  class T216a,T305b inprogress
 ```
 
 <!-- /tasks:generated -->
@@ -681,7 +681,7 @@ flowchart LR
 | T304e | Workflow types | T304a | §8.3, §7.3 | todo | Custom output types for agent nodes (`output:` a named type the workflow declares, or a schema), so branches test typed fields (`classify.kind == 'flaky'`); declared types checked at load. |
 | T305a | Workflow catalog and runs from the TUI | T304a | §8.4, §19 | done | Workflows by name: a catalog of the host's (`<data>/workflows`) and, in a trusted project, the project's (`.fx/workflows`) workflow files, each read by the format its file extension names (JSON now; Markdown T305b, extensions' T304c), with a name, a description, typed inputs, and problems; `workflow/list`, `workflow/start` by name, `fx workflow run <name>`, `sub` by name (inlined when a run starts); in the TUI `/workflow` (a picker; `/workflow <name> key=value…`, the missing inputs named with their types), `/<name>` for workflows with `command: true`, the run's steps and end as notices until the runs panel (T215). Left: T305c. |
 | T305c | Workflow inputs in the TUI | T305a, T215 | §8.4, §19 | todo | A form for a workflow's inputs when it is picked (one field per input, typed: text, numbers, booleans, JSON), defaults filled in, validated as typed; and runs started from the TUI shown in the runs panel instead of notices. |
-| T305b | Markdown workflows | T304c, T305a | §8.4 | todo | `.fx/workflows/*.md`: a frontmatter (the IR's members) and a body (the instructions, or nodes written as sections) compiled to the IR, registered as a `workflow-format`; in the catalog like any workflow. |
+| T305b | Markdown workflows | T304c, T305a | §8.4 | in-progress | `.fx/workflows/*.md`: a frontmatter (the IR's members) and a body (the instructions, or nodes written as sections) compiled to the IR, registered as a `workflow-format`; in the catalog like any workflow. |
 | T306a | Wait gates: approval and timer | T123, T304a | §8.3, §13 | todo | Durable `Approval` (a grant request) and `Timer` waits that survive restarts; `run/answer` for approvals. |
 | T306b | Wait gates: choice | T301, T306a | §8.3, §12 | todo | Durable `Choice` waits answered by a ledger decision, delivered exactly once to the run step; a blocked goal's questions (T214: kept on the run until then) become ledger decisions answered with `run/answer`, and the resumed goal's worker is told the answer. |
 | T307 | Runs panel (graph) | T215, T304a | §19.3 | todo | Graph layout for runs; `Tab` toggles timeline/graph. |
