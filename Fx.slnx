@@ -76,6 +76,7 @@
     <Project Path="extensions/Fx.Ext.SandboxNone/Fx.Ext.SandboxNone.fsproj" />
     <Project Path="extensions/Fx.Ext.CopyWorktree/Fx.Ext.CopyWorktree.fsproj" />
     <Project Path="extensions/Fx.Ext.CopyLane/Fx.Ext.CopyLane.fsproj" />
+    <Project Path="extensions/Fx.Ext.WorkflowMarkdown/Fx.Ext.WorkflowMarkdown.fsproj" />
     <Project Path="extensions/Fx.Ext.SandboxBubblewrap/Fx.Ext.SandboxBubblewrap.fsproj" />
     <Project Path="extensions/Fx.Ext.SandboxSeatbelt/Fx.Ext.SandboxSeatbelt.fsproj" />
   </Folder>
@@ -144,6 +145,7 @@
     <Project Path="tests/Fx.Grants.Tests/Fx.Grants.Tests.fsproj" />
     <Project Path="tests/Fx.Grants.Host.Tests/Fx.Grants.Host.Tests.fsproj" />
     <Project Path="tests/Fx.Ext.EgressExclusions.Tests/Fx.Ext.EgressExclusions.Tests.fsproj" />
+    <Project Path="tests/Fx.Ext.WorkflowMarkdown.Tests/Fx.Ext.WorkflowMarkdown.Tests.fsproj" />
     <Project Path="tests/Fx.Identity.Tests/Fx.Identity.Tests.fsproj" />
     <Project Path="tests/Fx.Identity.Host.Tests/Fx.Identity.Host.Tests.fsproj" />
     <Project Path="tests/Fx.Ext.IdentityLocalOsUser.Tests/Fx.Ext.IdentityLocalOsUser.Tests.fsproj" />
