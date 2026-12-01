@@ -3831,6 +3831,126 @@ let twice =
                 | Error errors ->
                     Expect.exists errors (fun e -> e.Contains "extensions.packages: no fx.extension.json") $"{errors}"
 
+            testCase
+                "extension packages from host config: an F# package as its own process gives workflows a node (T115c)"
+            <| fun () ->
+                // The F# extension: the AOT scenarios binary's `workflow-peer` command (built with the
+                // solution), as a third-party package would ship its executable.
+                let suffix = if OperatingSystem.IsWindows() then ".exe" else ""
+
+                let exe =
+                    Fx.Kernel.Tests.Repo.path
+                        [ "artifacts"; "bin"; "Fx.Aot.Scenarios"; "debug"; "Fx.Aot.Scenarios" + suffix ]
+
+                if not (IO.File.Exists exe) then
+                    skiptest $"the scenarios binary is not built: {exe}"
+
+                let p = place "protocol-extension-packages-fsharp"
+                withoutKernel p
+                let root = IO.Path.GetDirectoryName p.Data |> nonNull
+                let package = IO.Path.Combine(root, "packages", "reverse")
+                IO.Directory.CreateDirectory package |> ignore
+
+                let manifest: Manifest =
+                    { Manifest.create "tests.fsharp-nodes" "1.0.0" Runtimes.Process with
+                        Contributions = [ Declare.contribution WorkflowNodes.contributionType "reverse" ]
+                        Launch =
+                            Some
+                                {
+                                    Exe = exe
+                                    Args = [ "workflow-peer" ]
+                                    EnvAllowlist =
+                                        [
+                                            "PATH"
+                                            "HOME"
+                                            "DOTNET_ROOT*"
+                                            "TMPDIR"
+                                            "TEMP"
+                                            "TMP"
+                                            "SystemRoot"
+                                            "USERPROFILE"
+                                            "LOCALAPPDATA"
+                                            "APPDATA"
+                                        ]
+                                    EnvSet = []
+                                    EnvDeny = []
+                                    Cwd = LaunchCwd.Owned
+                                    UntrustedOverrides = []
+                                }
+                    }
+
+                IO.File.WriteAllText(
+                    IO.Path.Combine(package, Manifest.fileName),
+                    Json.serializeIndented (Manifest.codec.Encode manifest)
+                )
+
+                IO.File.WriteAllText(
+                    (HostPaths.under p.Data).Config,
+                    """{"extensions": {"disabled": ["fx.interpreter.bun-ts"], "packages": ["../packages/reverse"]}}"""
+                )
+
+                let h = start (options p (Model()) [ "model.role.main", Json.String modelId ])
+
+                try
+                    Expect.contains
+                        (Fx.Extensions.Registry.active h.Extensions.State)
+                        "tests.fsharp-nodes"
+                        $"the package is active: {h.Warnings}"
+
+                    let c = embedded h
+
+                    let workflow =
+                        match
+                            Json.parse
+                                """{"name":"rev","nodes":{
+  "rev":{"node":"tests.fsharp-nodes/reverse","settings":{"text":"workflow"}},
+  "say":{"run":"echo ${{ rev.reversed }} ${{ rev.length }}"}},"result":"${{ say.stdout }}"}"""
+                        with
+                        | Ok json -> json
+                        | Error e -> failtest $"{e}"
+
+                    let problems =
+                        c.Call(
+                            ClientProtocol.workflowValidate,
+                            {
+                                Workflow =
+                                    match
+                                        Json.parse
+                                            """{"name":"bad","nodes":{"rev":{"node":"reverse","settings":{"txt":"x"}}}}"""
+                                    with
+                                    | Ok json -> json
+                                    | Error e -> failtest $"{e}"
+                                Inputs = None
+                            }
+                        )
+
+                    Expect.exists
+                        problems.Problems
+                        (fun p -> p.Contains "settings.text: required")
+                        "its settings' schema"
+
+                    Expect.exists problems.Problems (fun p -> p.Contains "settings.txt: not a setting") "strictly"
+
+                    let entry =
+                        c.Call(
+                            ClientProtocol.workflowStart,
+                            {
+                                Key = "w1"
+                                Workflow = workflow
+                                Inputs = Json.Object []
+                            }
+                        )
+
+                    match (settle c entry.Run).Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete(output, _)) ->
+                        Expect.equal output (Json.String "wolfkrow 8") "the F# process's node ran"
+                    | other -> failtest $"{other}"
+
+                    workflowReplays h entry.Run
+                    c.Close()
+                finally
+                    stop h
+
             test "the client protocol's types are generated from the codecs" {
                 let file: DeclarationFile =
                     {

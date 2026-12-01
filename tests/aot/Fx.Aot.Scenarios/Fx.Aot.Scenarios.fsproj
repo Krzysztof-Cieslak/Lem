@@ -44,6 +44,7 @@
     <Compile Include="Scenarios\Rpc\Transcript.fs" />
     <Compile Include="Scenarios\Rpc\Transports.fs" />
     <Compile Include="Scenarios\Extensions\SampleHost.fs" />
+    <Compile Include="Scenarios\Extensions\WorkflowPeer.fs" />
     <Compile Include="Scenarios\Extensions\Extensions.fs" />
     <Compile Include="Scenarios\TypeScript.fs" />
     <Compile Include="..\..\Fx.Components.Tests\Support.fs" Link="Scenarios\ComponentsSupport.fs" />
