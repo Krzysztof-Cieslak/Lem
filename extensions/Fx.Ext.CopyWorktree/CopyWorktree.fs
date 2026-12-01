@@ -75,7 +75,7 @@ let provider (root: string) : WorkspaceCopy =
                     let! _ =
                         gitOk top [] "" [ "worktree"; "add"; "--detach"; path; baseCommit ] |> orFail
 
-                    let relative = IO.Path.GetRelativePath(top, dir)
+                    let! relative = CopyCommands.subdirectory dir |> orFail
 
                     let overrides =
                         [
@@ -91,7 +91,7 @@ let provider (root: string) : WorkspaceCopy =
                         {
                             Directory =
                                 Some(
-                                    if relative = "." then
+                                    if relative = "" then
                                         path
                                     else
                                         IO.Path.Combine(path, relative)

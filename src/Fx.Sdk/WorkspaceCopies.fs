@@ -412,6 +412,13 @@ module CopyCommands =
                 Error $"git {words} exited {code}: {(err + out).Trim()}"
             | Error e -> Error e)
 
+    /// Where a directory is inside its repository, relative to the top (`""` at the top), as git sees it:
+    /// `git rev-parse --show-prefix`. Unlike a relative path between `--show-toplevel` and the directory,
+    /// it holds when one of them is reached through a symbolic link (macOS's `/var` is `/private/var`).
+    let subdirectory (dir: string) : Eff<ICopyEnv, Result<string, string>> =
+        gitOk dir [] "" [ "rev-parse"; "--show-prefix" ]
+        |> Eff.map (Result.map (fun prefix -> prefix.Trim().TrimEnd('/')))
+
     /// A commit of a workspace's current state (tracked changes and untracked files that are not
     /// ignored) under the repository at `top`, made through an index of its own (`name` names it): the
     /// user's index and branch stay as they are.
