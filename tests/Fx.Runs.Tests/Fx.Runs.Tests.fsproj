@@ -5,6 +5,7 @@
     <Compile Include="MachineTests.fs" />
     <Compile Include="PropertyTests.fs" />
     <Compile Include="CodecTests.fs" />
+    <Compile Include="TimelineTests.fs" />
     <Compile Include="ArchitectureTests.fs" />
   </ItemGroup>
 
