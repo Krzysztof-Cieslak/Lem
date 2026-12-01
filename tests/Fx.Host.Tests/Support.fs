@@ -273,7 +273,9 @@ type Place =
         Directory.CreateDirectory(Path.GetDirectoryName path |> nonNull) |> ignore
         File.WriteAllText(path, text)
 
-    member this.Read(name: string) = File.ReadAllText(this.File name)
+    /// A file's text, with Windows' line ends as `\n` (PowerShell writes `\r\n`).
+    member this.Read(name: string) =
+        File.ReadAllText(this.File name).Replace("\r\n", "\n")
 
     override this.ToString() = this.Data
 

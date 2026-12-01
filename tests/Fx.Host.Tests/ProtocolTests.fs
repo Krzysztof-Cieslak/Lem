@@ -250,11 +250,14 @@ let private workflowReplays (h: Host) (run: string) =
     | Error divergence -> failtest $"the workflow does not replay: {divergence}"
 
 /// Answers every pending grant request until a run settles; its state then.
-/// Tests whose workflows run POSIX shell commands (`sh`): on Windows `run` commands go to PowerShell 7, so
-/// they skip there (portable commands per shell: T304h).
-let private posixOnly () =
-    if OperatingSystem.IsWindows() then
-        skiptest "its commands are POSIX shell; Windows runs them in PowerShell (T304h)"
+/// A command for the workspace's shell, as a JSON string: `sh` here, PowerShell 7 on Windows (T304h).
+let private command (posix: string) (windows: string) : string =
+    Json.serialize (Json.String(if OperatingSystem.IsWindows() then windows else posix))
+
+/// A workflow's JSON with commands per shell: each token (in place of a quoted string) becomes `command`.
+let private portable (json: string) (commands: (string * string * string) list) : string =
+    commands
+    |> List.fold (fun (text: string) (token, posix, windows) -> text.Replace(token, command posix windows)) json
 
 /// Answers every pending grant request until a run settles, within `seconds`; its state then.
 let private settleIn (seconds: float) (conn: Client) (run: string) : Fx.Runs.RunState =
@@ -2042,8 +2045,6 @@ let tests =
             testCase
                 "workflows: commands, an agent reading a command's value, a skipped branch, a goal and a failure continued; replayed"
             <| fun () ->
-                posixOnly ()
-
                 match waitFor 600.0 (Fx.Kernel.Tests.PinnedBun.executable ()) with
                 | Ok _ -> ()
                 | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
@@ -2063,21 +2064,24 @@ let tests =
 
                 let workflow =
                     match
-                        Json.parse
-                            """{
+                        Json.parse (
+                            portable
+                                """{
   "name": "demo",
   "inputs": { "who": "string" },
   "instructions": "Keep it short.",
   "nodes": {
-    "hello": { "run": "echo hello ${{ inputs.who }}" },
+    "hello": { "run": "echo \"hello ${{ inputs.who }}\"" },
     "flaky": { "run": "exit 3", "continueOnError": true },
     "ask": { "agent": "implementer", "input": "Write notes.txt about: ${{ hello.output }}" },
     "never": { "run": "echo nope", "when": "hello.exitCode != 0" },
     "after": { "run": "echo after", "needs": "never" },
-    "fix": { "goal": { "objective": "done.txt exists", "verify": [{ "kind": "command", "name": "done", "run": "test -f done.txt" }] }, "needs": "ask" }
+    "fix": { "goal": { "objective": "done.txt exists", "verify": [{ "kind": "command", "name": "done", "run": __DONE__ }] }, "needs": "ask" }
   },
   "result": { "greeting": "${{ hello.stdout }}", "notes": "${{ ask.summary }}", "iterations": "${{ fix.iterations }}", "diff": "${{ fix.diff }}", "flaky": "${{ flaky.error }}", "never": "${{ never }}" }
 }"""
+                                [ "__DONE__", "test -f done.txt", "if (-not (Test-Path done.txt)) { exit 1 }" ]
+                        )
                     with
                     | Ok json -> json
                     | Error e -> failtest $"{e}"
@@ -2198,17 +2202,22 @@ let tests =
 
             testCase "workflows: after a restart, done nodes stay done and a command cut short runs again"
             <| fun () ->
-                posixOnly ()
-
                 let p = place "protocol-workflows-restart"
                 withoutKernel p
 
                 let workflow =
                     match
-                        Json.parse
-                            """{"name":"restart","nodes":{
+                        Json.parse (
+                            portable
+                                """{"name":"restart","nodes":{
   "count":{"run":"echo once >> count.txt"},
-  "slow":{"run":"if [ -f started ]; then echo again >> slow.txt; else touch started; sleep 120; fi","needs":"count"}}}"""
+  "slow":{"run": __SLOW__,"needs":"count"}}}"""
+                                [
+                                    "__SLOW__",
+                                    "if [ -f started ]; then echo again >> slow.txt; else touch started; sleep 120; fi",
+                                    "if (Test-Path started) { 'again' | Add-Content slow.txt } else { New-Item started | Out-Null; Start-Sleep 120 }"
+                                ]
+                        )
                     with
                     | Ok json -> json
                     | Error e -> failtest $"{e}"
@@ -2309,8 +2318,6 @@ let tests =
             testCase
                 "workflows: a planner decides N items; N bodies run with bounded concurrency; a loop; a sub workflow; replayed"
             <| fun () ->
-                posixOnly ()
-
                 match waitFor 600.0 (Fx.Kernel.Tests.PinnedBun.executable ()) with
                 | Ok _ -> ()
                 | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
@@ -2334,8 +2341,9 @@ let tests =
 
                 let workflow =
                     match
-                        Json.parse
-                            """{
+                        Json.parse (
+                            portable
+                                """{
   "name": "parallel",
   "nodes": {
     "plan": { "agent": "planner", "input": { "goal": "split the work", "constraints": [] } },
@@ -2346,13 +2354,19 @@ let tests =
       },
       "result": "${{ tell.summary }}" } },
     "check": { "loop": { "max": 3, "until": "result.stdout == 'yes'",
-      "node": { "run": "if [ -f flag ]; then echo yes; else touch flag; echo no; fi" } } },
+      "node": { "run": __FLAG__ } } },
     "inner": { "sub": { "workflow": { "name": "inner", "inputs": { "msg": "string" },
-      "nodes": { "say": { "run": "echo inner ${{ inputs.msg }}" } }, "result": "${{ say.stdout }}" },
+      "nodes": { "say": { "run": "echo \"inner ${{ inputs.msg }}\"" } }, "result": "${{ say.stdout }}" },
       "inputs": { "msg": "${{ plan.steps[0].title }}" } } }
   },
   "result": { "reports": "${{ impl }}", "check": "${{ check.stdout }}", "inner": "${{ inner }}" }
 }"""
+                                [
+                                    "__FLAG__",
+                                    "if [ -f flag ]; then echo yes; else touch flag; echo no; fi",
+                                    "if (Test-Path flag) { 'yes' } else { New-Item flag | Out-Null; 'no' }"
+                                ]
+                        )
                     with
                     | Ok json -> json
                     | Error e -> failtest $"{e}"
@@ -2428,7 +2442,9 @@ let tests =
                                 + join
                                 + ""","maxItems":"""
                                 + string maxItems
-                                + ""","node":{"run":"test ${{ item }} -ne 2"}}}}}"""
+                                + (portable
+                                    ""","node":{"run": __NOT2__}}}}}"""
+                                    [ "__NOT2__", "test ${{ item }} -ne 2", "if (${{ item }} -eq 2) { exit 1 }" ])
                             )
                         with
                         | Ok json -> json
@@ -2504,16 +2520,21 @@ let tests =
 
             testCase "workflows: a restart in the middle of a fan-out resumes only the items that had not ended"
             <| fun () ->
-                posixOnly ()
-
                 let p = place "protocol-workflows-fan-restart"
                 withoutKernel p
 
                 let workflow =
                     match
-                        Json.parse
-                            """{"name":"fan","inputs":{"items":"array"},"nodes":{"each":{"fanOut":{"items":"${{ inputs.items }}",
-  "node":{"run":"echo ${{ item }} >> ran.txt; if [ ${{ item }} = 1 ] && [ ! -f started ]; then touch started; sleep 120; fi"}}}}}"""
+                        Json.parse (
+                            portable
+                                """{"name":"fan","inputs":{"items":"array"},"nodes":{"each":{"fanOut":{"items":"${{ inputs.items }}",
+  "node":{"run": __RAN__}}}}}"""
+                                [
+                                    "__RAN__",
+                                    "echo ${{ item }} >> ran.txt; if [ ${{ item }} = 1 ] && [ ! -f started ]; then touch started; sleep 120; fi",
+                                    "'${{ item }}' | Add-Content ran.txt; if ('${{ item }}' -eq '1' -and -not (Test-Path started)) { New-Item started | Out-Null; Start-Sleep 120 }"
+                                ]
+                        )
                     with
                     | Ok json -> json
                     | Error e -> failtest $"{e}"
@@ -2579,8 +2600,6 @@ let tests =
             testCase
                 "workflows: isolated fan-out items work in their own worktrees and their changes come back in item order"
             <| fun () ->
-                posixOnly ()
-
                 let p = repository "protocol-workflows-isolation"
                 withoutKernel p
 
@@ -2696,8 +2715,6 @@ let tests =
             testCase
                 "workflows: isolation through an extension's workspace-copy provider, with its own merge; merge none keeps the copy"
             <| fun () ->
-                posixOnly ()
-
                 // A provider that copies the workspace's files into a directory (no git), remembers what
                 // they were, and brings changed files back itself.
                 let copies = Collections.Concurrent.ConcurrentDictionary<string, string>()
@@ -2872,7 +2889,7 @@ let tests =
                     match copies.TryGetValue "aside" with
                     | true, dest ->
                         Expect.equal
-                            (IO.File.ReadAllText(IO.Path.Combine(dest, "kept.txt")))
+                            ((IO.File.ReadAllText(IO.Path.Combine(dest, "kept.txt"))).Replace("\r\n", "\n"))
                             "kept\n"
                             "the copy is kept"
                     | _ -> failtest "no copy for aside"
@@ -2888,8 +2905,6 @@ let tests =
 
             testCase "workflows: an isolated agent works in its worktree; a resolver integrates a conflicting change"
             <| fun () ->
-                posixOnly ()
-
                 match waitFor 600.0 (Fx.Kernel.Tests.PinnedBun.executable ()) with
                 | Ok _ -> ()
                 | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
@@ -3138,8 +3153,6 @@ let tests =
 
             testCase "workflows: the catalog over the protocol; started by name, with a sub workflow by name"
             <| fun () ->
-                posixOnly ()
-
                 let p = place "protocol-workflows-catalog"
                 withoutKernel p
                 let dir = IO.Path.Combine(p.Data, "workflows")
@@ -3148,7 +3161,7 @@ let tests =
                 IO.File.WriteAllText(
                     IO.Path.Combine(dir, "greet.json"),
                     """{"name":"greet","description":"Says hello","command":true,"inputs":{"who":"string","times":{"type":"integer","default":1}},
-  "nodes":{"say":{"run":"echo hello ${{ inputs.who }}"}},"result":"${{ say.stdout }}"}"""
+  "nodes":{"say":{"run":"echo \"hello ${{ inputs.who }}\""}},"result":"${{ say.stdout }}"}"""
                 )
 
                 IO.File.WriteAllText(
@@ -3227,8 +3240,6 @@ let tests =
 
             testCase "workflows: an extension's node kind and workflow format: in the catalog, checked, run, replayed"
             <| fun () ->
-                posixOnly ()
-
                 let shout: WorkflowNodeKind =
                     {
                         Description = "Upper-cases a text"
@@ -3369,7 +3380,7 @@ let tests =
                                 """{"name":"ext","inputs":{"who":"string"},"nodes":{
   "loud":{"node":"shout","settings":{"text":"hello ${{ inputs.who }}"}},
   "bad":{"node":"tests.workflows/shout","settings":{"text":"fail"},"continueOnError":true},
-  "say":{"run":"echo ${{ loud.loud }}"}},
+  "say":{"run":"echo \"${{ loud.loud }}\""}},
   "result":{"said":"${{ say.stdout }}","bad":"${{ bad.error }}"}}"""
                         with
                         | Ok json -> json
@@ -3429,8 +3440,6 @@ let tests =
 
             testCase "workflows: a Markdown workflow in the catalog, started by name, its sections run, replayed"
             <| fun () ->
-                posixOnly ()
-
                 let p = place "protocol-workflows-markdown"
                 withoutKernel p
                 let dir = IO.Path.Combine(p.Data, "workflows")
@@ -3456,7 +3465,7 @@ fanOut:
 
 ### say
 ```sh
-echo hello ${{ item }}
+echo "hello ${{ item }}"
 ```
 
 ## done
@@ -3518,8 +3527,6 @@ echo "${{ each[0] }} and ${{ each[1] }}"
             testCase
                 "workflows: F# workflows (.fsx) in the catalog: compiled with dotnet fsi, started by name, replayed"
             <| fun () ->
-                posixOnly ()
-
                 let p = place "protocol-workflows-fsharp"
                 withoutKernel p
                 let dir = IO.Path.Combine(p.Data, "workflows")
@@ -3541,7 +3548,7 @@ let greet =
         let! each =
             fanOut "each" inputs.Names (fun name _ ->
                 steps {
-                    let! say = run "say" $"echo hello {name}"
+                    let! say = run "say" $"echo \"hello {name}\""
                     return say.Stdout
                 })
 
@@ -3619,8 +3626,6 @@ let twice =
 
             testCase "workflows: an agent node cut short by a restart finishes after it (T213b)"
             <| fun () ->
-                posixOnly ()
-
                 match waitFor 600.0 (Fx.Kernel.Tests.PinnedBun.executable ()) with
                 | Ok _ -> ()
                 | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
@@ -3826,7 +3831,7 @@ let twice =
                             Json.parse
                                 """{"name":"loud","nodes":{
   "loud":{"node":"shout","settings":{"text":"hello"}},
-  "say":{"run":"echo ${{ loud.loud }}"}},"result":"${{ say.stdout }}"}"""
+  "say":{"run":"echo \"${{ loud.loud }}\""}},"result":"${{ say.stdout }}"}"""
                         with
                         | Ok json -> json
                         | Error e -> failtest $"{e}"
@@ -3986,8 +3991,6 @@ let twice =
             testCase
                 "workflows: an agent node's declared output type: asked for, checked, asked again, branched on (T304e)"
             <| fun () ->
-                posixOnly ()
-
                 match waitFor 600.0 (Fx.Kernel.Tests.PinnedBun.executable ()) with
                 | Ok _ -> ()
                 | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
@@ -4012,7 +4015,7 @@ let twice =
   "types":{"Classification":{"type":"object","properties":{"kind":{"type":"string","enum":["flaky","real"]},"files":{"type":"array","items":{"type":"string"}}},"required":["kind"]}},
   "nodes":{
     "classify":{"agent":"implementer","input":"Classify the failure","output":"Classification"},
-    "rerun":{"run":"echo rerun ${{ classify.files[0] }}","when":"classify.kind == 'flaky'"},
+    "rerun":{"run":"echo \"rerun ${{ classify.files[0] }}\"","when":"classify.kind == 'flaky'"},
     "fix":{"run":"echo fix","when":"classify.kind == 'real'"}},
   "result":{"kind":"${{ classify.kind }}","rerun":"${{ rerun.stdout }}"}}"""
                     with
@@ -4068,8 +4071,6 @@ let twice =
 
             testCase "workflows: nodes in environments of config, isolated ones laid over them (T304f)"
             <| fun () ->
-                posixOnly ()
-
                 let p = repository "protocol-workflows-env"
                 withoutKernel p
 
@@ -4109,14 +4110,27 @@ let twice =
 
                 let workflow =
                     match
-                        Json.parse
-                            """{"name":"envs","inputs":{"names":{"type":"array","default":["a","b"]}},"nodes":{
-  "plain":{"run":"echo ${FX_BOX:-none}"},
-  "boxed":{"run":"echo $FX_BOX","env":"box"},
-  "far":{"run":"pwd && echo far > far.txt","env":"far"},
-  "copy":{"run":"echo $FX_BOX > boxed.txt","env":"box","isolation":"worktree"},
-  "each":{"env":"box","fanOut":{"items":"${{ inputs.names }}","node":{"run":"echo ${{ item }} $FX_BOX"},"result":"${{ body.stdout }}"}}},
+                        Json.parse (
+                            portable
+                                """{"name":"envs","inputs":{"names":{"type":"array","default":["a","b"]}},"nodes":{
+  "plain":{"run": __PLAIN__},
+  "boxed":{"run": __BOXED__,"env":"box"},
+  "far":{"run": __FAR__,"env":"far"},
+  "copy":{"run": __COPY__,"env":"box","isolation":"worktree"},
+  "each":{"env":"box","fanOut":{"items":"${{ inputs.names }}","node":{"run": __EACH__},"result":"${{ body.stdout }}"}}},
   "result":{"plain":"${{ plain.stdout }}","boxed":"${{ boxed.stdout }}","far":"${{ far.stdout }}","each":"${{ each }}"}}"""
+                                [
+                                    "__EACH__", "echo ${{ item }} $FX_BOX", "\"${{ item }} $env:FX_BOX\""
+                                    "__COPY__", "echo $FX_BOX > boxed.txt", "$env:FX_BOX | Set-Content boxed.txt"
+                                    "__FAR__",
+                                    "pwd && echo far > far.txt",
+                                    "(Get-Location).Path; 'far' | Set-Content far.txt"
+                                    "__BOXED__", "echo $FX_BOX", "$env:FX_BOX"
+                                    "__PLAIN__",
+                                    "echo ${FX_BOX:-none}",
+                                    "if ($env:FX_BOX) { $env:FX_BOX } else { 'none' }"
+                                ]
+                        )
                     with
                     | Ok json -> json
                     | Error e -> failtest $"{e}"
@@ -4179,7 +4193,7 @@ let twice =
                     | other -> failtest $"{other}"
 
                     Expect.equal
-                        (IO.File.ReadAllText(IO.Path.Combine(elsewhere, "far.txt")))
+                        ((IO.File.ReadAllText(IO.Path.Combine(elsewhere, "far.txt"))).Replace("\r\n", "\n"))
                         "far\n"
                         "far's changes stay there"
 
