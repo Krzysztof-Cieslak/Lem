@@ -344,4 +344,26 @@ let tests =
                 let plan = valid triage
                 Expect.equal plan.Dependencies["rerun"] [ "classify" ] "a typed condition"
             }
+
+            test "approval and timer gates (T306a)" {
+                let gated =
+                    workflow "gated" {
+                        let! pause = timer "pause" 60
+                        let! ok = approval "ok" $"Ship after {pause.Until}?" (Some 3600)
+                        let! _ = run "ship" "make ship" |> whenever (ok.Approved &&. Expr.not ok.TimedOut)
+                        return ok.Reason
+                    }
+
+                let ir = parse gated
+                Expect.equal (at [ "nodes"; "pause"; "wait"; "seconds" ] ir) (Some(Json.int 60)) "a timer"
+                Expect.equal (at [ "nodes"; "ok"; "wait"; "timeout" ] ir) (Some(Json.int 3600)) "a timeout"
+
+                Expect.equal
+                    (at [ "nodes"; "ok"; "wait"; "approval" ] ir)
+                    (Some(Json.String "Ship after ${{ pause.until }}?"))
+                    "the question"
+
+                let plan = valid gated
+                Expect.equal plan.Dependencies["ship"] [ "ok" ] "typed"
+            }
         ]

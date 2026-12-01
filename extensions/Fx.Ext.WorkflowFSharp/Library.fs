@@ -720,6 +720,39 @@ let goal (id: string) (objective: string) (checks: Check list) : Step<GoalValue>
             "goal", JsonValue.Object [ "objective", JsonValue.String objective; "verify", JsonValue.Array checks ]
         ]
 
+/// The value of an approval gate (T306a).
+type ApprovalValue =
+    {
+        Approved: Expr<bool>
+        TimedOut: Expr<bool>
+        Reason: Expr<string>
+    }
+
+/// The value of a timer gate: when it ended (RFC 3339).
+type TimerValue = { Until: Expr<string> }
+
+/// Waits for a person's approval (a question, templates allowed), at most `timeout` seconds (T306a).
+let approval (id: string) (question: string) (timeout: int option) : Step<ApprovalValue> =
+    step
+        id
+        [
+            "wait",
+            JsonValue.Object(
+                [ "approval", JsonValue.String question ]
+                @ (timeout
+                   |> Option.map (fun t -> [ "timeout", JsonValue.Number(string t) ])
+                   |> Option.defaultValue [])
+            )
+        ]
+
+/// Waits this many seconds (T306a).
+let timer (id: string) (seconds: int) : Step<TimerValue> =
+    step id [ "wait", JsonValue.Object [ "seconds", JsonValue.Number(string seconds) ] ]
+
+/// Waits until an instant (RFC 3339) (T306a).
+let timerUntil (id: string) (until: string) : Step<TimerValue> =
+    step id [ "wait", JsonValue.Object [ "until", JsonValue.String until ] ]
+
 /// A node kind an extension contributes (`workflow-node`), with its settings; its value seen as `'Out`.
 let node<'Out> (id: string) (kind: string) (settings: obj) : Step<'Out> =
     step id [ "node", JsonValue.String kind; "settings", Value.toJson settings ]
