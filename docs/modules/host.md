@@ -72,7 +72,10 @@ One per user: `FX_HOME` if set (absolute), else `~/.<product>` (Unix) or `%LOCAL
   types: workspace copies, workflow formats, sandbox drivers, …). A package whose manifest is missing or
   does not check stops the start, naming the config file. TypeScript packages run on the pinned Bun
   (`fx.exthost.bun`), whose first install is a person's grant (`fx grants allow component.install
-  bun@*`).
+  bun@*`). F# packages run as their own process (`runtime: process`, `launch` naming the executable,
+  served with `Fx.Sdk.Process`'s `ExtensionProcess.run`): fx installs nothing for them, so publish them
+  self-contained or Native AOT (one executable per platform), or rely on an installed .NET runtime. fx
+  itself is Native AOT and loads no assemblies: F# runs in fx's process only for built-ins.
 - **Layers** (variants.md): host config < trusted project config < explicit (the command line:
   `--variant slot=value`, `--model` is `model.role.main`, `--surface` is `agent.actionSurface`), under
   the policy file's pins and forbids. Any issue stops the start, every issue listed.
