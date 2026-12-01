@@ -33,7 +33,6 @@ module Ir =
     /// Node kinds of later tasks.
     let private laterKinds =
         [
-            "wait", "wait gates (T306a)"
             "decide", "judgments (T402)"
             "script", "script nodes (T403)"
             "output", "safe outputs (T405)"
@@ -59,6 +58,7 @@ module Ir =
             "node"
             "settings"
             "env"
+            "wait"
         ]
 
     /// Names a body's nodes cannot take: what a body's scope already holds.
@@ -170,7 +170,7 @@ module Ir =
                 | None -> problems.Add $"{at}: unknown member {k}"
 
             let kinds =
-                [ "run"; "agent"; "goal"; "fanOut"; "loop"; "sub"; "node" ]
+                [ "run"; "agent"; "goal"; "fanOut"; "loop"; "sub"; "node"; "wait" ]
                 @ (laterKinds |> List.map fst)
                 |> List.filter has
                 // An agent node's `output` names its type (T304e), not a safe output.
@@ -341,6 +341,55 @@ module Ir =
                             None
                     | _ ->
                         problems.Add $"{at}.sub: {{workflow, inputs}}"
+                        None
+                | [ "wait" ] ->
+                    let seconds (name: string) (gate: Json) =
+                        match Json.tryField name gate with
+                        | None -> Ok None
+                        | Some(Json.Number n) when
+                            (JsonNumber.tryToInt n |> Option.exists (fun v -> v >= 1 && v <= 31_536_000))
+                            ->
+                            Ok(JsonNumber.tryToInt n)
+                        | Some _ -> Error $"{at}.wait.{name}: whole seconds, from 1 to a year"
+
+                    match field "wait" with
+                    | Some(Json.Object members as gate) ->
+                        for k, _ in members do
+                            if not (List.contains k [ "approval"; "timeout"; "seconds"; "until" ]) then
+                                problems.Add $"{at}.wait.{k}: unknown (approval and timeout, seconds, or until)"
+
+                        match
+                            Json.tryField "approval" gate,
+                            seconds "timeout" gate,
+                            seconds "seconds" gate,
+                            Json.tryField "until" gate
+                        with
+                        | Some(Json.String question), Ok timeout, Ok None, None when question.Trim() <> "" ->
+                            Some(NodeKind.Wait(WaitGate.Approval(question, timeout)))
+                        | None, Ok None, Ok(Some s), None -> Some(NodeKind.Wait(WaitGate.Timer(Some s, None)))
+                        | None, Ok None, Ok None, Some(Json.String until) ->
+                            match
+                                DateTimeOffset.TryParse(
+                                    until,
+                                    Globalization.CultureInfo.InvariantCulture,
+                                    Globalization.DateTimeStyles.AssumeUniversal
+                                )
+                            with
+                            | true, _ -> Some(NodeKind.Wait(WaitGate.Timer(None, Some until)))
+                            | _ ->
+                                problems.Add $"{at}.wait.until: an instant (RFC 3339, e.g. 2026-12-01T09:00:00Z)"
+                                None
+                        | _, Error e, _, _
+                        | _, _, Error e, _ ->
+                            problems.Add e
+                            None
+                        | _ ->
+                            problems.Add
+                                $"{at}.wait: one of {{approval: <question>, timeout?: <seconds>}}, {{seconds: <n>}} or {{until: <instant>}}"
+
+                            None
+                    | _ ->
+                        problems.Add $"{at}.wait: {{approval, timeout?}}, {{seconds}} or {{until}}"
                         None
                 | [ "node" ] ->
                     match field "node" with

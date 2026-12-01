@@ -216,12 +216,11 @@ let tests =
                 let ps =
                     problems
                         """{"name":"l","on":{"manual":{}},"outputs":{"create-pull-request":{}},"nodes":{
-                          "w":{"wait":{"approval":"ok?"}},
                           "l":{"loop":{}},
                           "pr":{"output":"create-pull-request"},
                           "e":{"run":"x"}}}"""
 
-                for task in [ "T404"; "T405"; "T306a" ] do
+                for task in [ "T404"; "T405" ] do
                     Expect.exists ps (fun p -> p.Contains task) task
             }
 
@@ -692,5 +691,48 @@ let tests =
 
                 let unknown = problems """{"name":"e","nodes":{"a":{"run":"x","env":"cloud"}}}"""
                 Expect.exists unknown (fun p -> p.Contains "nodes.a.env: no environment spec cloud") "an unknown spec"
+            }
+
+            test "wait gates: approvals with a timeout, timers by seconds or until an instant, typed values, mistakes" {
+                let plan =
+                    validate
+                        """{"name":"g","nodes":{
+                          "pause":{"wait":{"seconds":30}},
+                          "at":{"wait":{"until":"2026-12-01T09:00:00Z"}},
+                          "ok":{"wait":{"approval":"Ship after ${{ pause.until }}?","timeout":3600}},
+                          "ship":{"run":"echo","when":"ok.approved && !ok.timedOut"}}}"""
+                    |> ok
+
+                Expect.equal
+                    (plan.Workflow.Nodes |> List.map (fun n -> n.Kind))
+                    [
+                        NodeKind.Wait(WaitGate.Timer(Some 30, None))
+                        NodeKind.Wait(WaitGate.Timer(None, Some "2026-12-01T09:00:00Z"))
+                        NodeKind.Wait(WaitGate.Approval("Ship after ${{ pause.until }}?", Some 3600))
+                        NodeKind.Run "echo"
+                    ]
+                    "kinds"
+
+                Expect.equal plan.Dependencies["ship"] [ "ok" ] "a typed edge"
+                Expect.equal plan.Dependencies["ok"] [ "pause" ] "the question's reference"
+
+                let ps =
+                    problems
+                        """{"name":"g","nodes":{
+                          "a":{"wait":{"seconds":0}},
+                          "b":{"wait":{"until":"tomorrow"}},
+                          "c":{"wait":{"approval":"x","seconds":3}},
+                          "d":{"wait":{"approval":"x","delay":3}}}}"""
+
+                Expect.exists ps (fun p -> p.Contains "nodes.a.wait.seconds: whole seconds") "seconds"
+                Expect.exists ps (fun p -> p.Contains "nodes.b.wait.until: an instant") "until"
+                Expect.exists ps (fun p -> p.Contains "nodes.c.wait: one of") "one gate"
+                Expect.exists ps (fun p -> p.Contains "nodes.d.wait.delay: unknown") "unknown members"
+
+                Expect.exists
+                    (problems
+                        """{"name":"g","nodes":{"ok":{"wait":{"approval":"x"}},"b":{"run":"echo ${{ ok.verdict }}"}}}""")
+                    (fun p -> p.Contains "ok.verdict")
+                    "the approval's value is typed"
             }
         ]

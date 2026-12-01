@@ -195,6 +195,8 @@ module Validate =
             | NodeKind.Loop _ -> ()
             | NodeKind.Sub(_, inputs) -> holes (at + ".sub.inputs") (Expr.templates inputs)
             | NodeKind.Ext(_, settings) -> holes (at + ".settings") (Expr.templates settings)
+            | NodeKind.Wait(WaitGate.Approval(question, _)) -> holes (at + ".wait.approval") [ Expr.template question ]
+            | NodeKind.Wait(WaitGate.Timer _) -> ()
             match node.When with
             | Some w -> at + ".when", Expr.condition w |> Result.map List.singleton
             | None -> ()
@@ -227,6 +229,55 @@ module Validate =
             value
 
     /// The value a node gives, as a schema (no problems reported: validation reports them).
+    /// An approval gate's value (T306a).
+    let private approvalValue: Schema =
+        schema (
+            SchemaKind.Object
+                {
+                    Fields =
+                        [
+                            {
+                                Name = "approved"
+                                Schema = schema SchemaKind.Boolean
+                                Presence = Presence.Required
+                            }
+                            {
+                                Name = "timedOut"
+                                Schema = schema SchemaKind.Boolean
+                                Presence = Presence.Required
+                            }
+                            {
+                                Name = "reason"
+                                Schema = schema (SchemaKind.String Schema.noStringFacets)
+                                Presence = Presence.Optional
+                            }
+                            {
+                                Name = "grant"
+                                Schema = schema (SchemaKind.String Schema.noStringFacets)
+                                Presence = Presence.Optional
+                            }
+                        ]
+                    UnknownFields = UnknownFields.Ignore
+                }
+        )
+
+    /// A timer gate's value: when it ended (RFC 3339).
+    let private timerValue: Schema =
+        schema (
+            SchemaKind.Object
+                {
+                    Fields =
+                        [
+                            {
+                                Name = "until"
+                                Schema = schema (SchemaKind.String Schema.noStringFacets)
+                                Presence = Presence.Required
+                            }
+                        ]
+                    UnknownFields = UnknownFields.Ignore
+                }
+        )
+
     let rec private valueOf (catalogs: Catalogs) (node: Node) : Schema =
         let value =
             match node.Kind with
@@ -236,6 +287,8 @@ module Validate =
                 match node.Output with
                 | Some(_, schema) -> JsonSchemaLite.read schema
                 | None -> catalogs.AgentOutput agent |> Option.defaultValue anySchema
+            | NodeKind.Wait(WaitGate.Approval _) -> approvalValue
+            | NodeKind.Wait(WaitGate.Timer _) -> timerValue
             | NodeKind.Ext(kind, _) ->
                 catalogs.ExtNode kind
                 |> Option.bind _.Output
@@ -415,6 +468,7 @@ module Validate =
 
                 let more =
                     match node.Kind with
+                    | NodeKind.Wait _ -> []
                     | NodeKind.Ext(kind, settings) ->
                         match catalogs.ExtNode kind with
                         | None -> problems.Add $"{nat}.node: no extension node kind {kind}"

@@ -100,6 +100,8 @@ type NodeKind =
     /// A node kind an extension contributes (`workflow-node`, T304c): its name (`<id>` or
     /// `<extension>/<id>`) and its settings (templates in their strings).
     | Ext of kind: string * settings: Json
+    /// A wait gate (T306a).
+    | Wait of WaitGate
 
     member this.Name =
         match this with
@@ -110,6 +112,7 @@ type NodeKind =
         | Loop _ -> "loop"
         | Sub _ -> "sub"
         | Ext(kind, _) -> "node " + kind
+        | Wait _ -> "wait"
 
     override this.ToString() = this.Name
 
@@ -146,6 +149,20 @@ and Loop =
     }
 
     override this.ToString() = $"loop until {this.Until}"
+
+/// A wait gate (T306a): a person's approval (a grant request, `timeout` seconds at most), or a timer.
+and WaitGate =
+    /// `question` (templates) is put to people; `timeout`: seconds before it ends unanswered.
+    | Approval of question: string * timeout: int option
+    /// `seconds` from when the node starts, or `until` an instant (RFC 3339).
+    | Timer of seconds: int option * until: string option
+
+    override this.ToString() =
+        match this with
+        | Approval(question, _) -> "approval: " + question
+        | Timer(Some seconds, _) -> $"timer: {seconds}s"
+        | Timer(_, Some until) -> "timer until " + until
+        | Timer _ -> "timer"
 
 /// A node of a workflow.
 and Node =
