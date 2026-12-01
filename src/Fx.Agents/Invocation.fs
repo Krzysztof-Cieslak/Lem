@@ -18,6 +18,9 @@ type Invocation =
         /// The environment its session works in (an isolated workflow node's worktree, T304d); `None`:
         /// the host's workspace.
         Environment: string option
+        /// An output type the caller asks for instead of the agent's (a workflow's declared type, T304e):
+        /// its name and JSON Schema.
+        OutputType: (string * Json) option
     }
 
     override this.ToString() =
@@ -65,6 +68,15 @@ module Invocation =
             // Added with workflow isolation (T304d): absent for the host's workspace.
             and! environment =
                 Codec.optionalField "environment" (fun i -> i.Environment) Codec.string
+            // Added with workflow types (T304e): absent for the agent's own output type.
+            and! outputType =
+                Codec.optionalField
+                    "outputType"
+                    (fun i ->
+                        i.OutputType
+                        |> Option.map (fun (name, schema) ->
+                            Json.Object [ "name", Json.String name; "schema", schema ]))
+                    Codec.json
 
             return
                 {
@@ -75,6 +87,12 @@ module Invocation =
                     Input = input
                     Attenuation = att
                     Environment = environment
+                    OutputType =
+                        outputType
+                        |> Option.bind (fun json ->
+                            match Json.tryField "name" json, Json.tryField "schema" json with
+                            | Some(Json.String name), Some schema -> Some(name, schema)
+                            | _ -> None)
                 }
         }
         |> Codec.named "AgentInvocation"

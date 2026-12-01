@@ -282,10 +282,12 @@ type HostAgents(services: AgentServices) =
         (handle: StepHandle<HostEnv>)
         : Eff<HostEnv, Result<Json, string>> =
         eff {
-            match
-                typeOf (defaultArg agent.Input Handoffs.DefaultInput),
-                typeOf (defaultArg agent.Output Handoffs.DefaultOutput)
-            with
+            let outputType =
+                match invocation.OutputType with
+                | Some(name, schema) -> Some(Handoffs.ofJsonSchema name schema)
+                | None -> typeOf (defaultArg agent.Output Handoffs.DefaultOutput)
+
+            match typeOf (defaultArg agent.Input Handoffs.DefaultInput), outputType with
             | None, _
             | _, None -> return Error $"{agent.Name}'s types are not in the catalog"
             | Some inputType, Some outputType ->
@@ -449,6 +451,7 @@ type HostAgents(services: AgentServices) =
 
                         let invocation: Invocation =
                             {
+                                OutputType = None
                                 Agent = agent.Name
                                 Caller = call.Session
                                 Session = session

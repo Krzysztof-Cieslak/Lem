@@ -3951,6 +3951,87 @@ let twice =
                 finally
                     stop h
 
+            testCase
+                "workflows: an agent node's declared output type: asked for, checked, asked again, branched on (T304e)"
+            <| fun () ->
+                match waitFor 600.0 (Fx.Kernel.Tests.PinnedBun.executable ()) with
+                | Ok _ -> ()
+                | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
+                    failtest $"Bun is not available: {reason}"
+                | Error reason -> skiptest $"Bun is not available: {reason}"
+
+                let p = place "protocol-workflows-types"
+                let model = Model()
+
+                model.AddAll
+                    [
+                        // First: an output that does not fit the type (kind is not one of the choices).
+                        $"// intent: classify\nawait {g}.finish({{ kind: \"done\", summary: \"classified\", evidence: [{{ kind: \"output\", summary: \"the class\", detail: {{ kind: \"weird\" }} }}] }})"
+                        // Told why, it answers again with one that fits.
+                        $"// intent: classify again\nawait {g}.finish({{ kind: \"done\", summary: \"classified\", evidence: [{{ kind: \"output\", summary: \"the class\", detail: {{ kind: \"flaky\", files: [\"a.fs\"] }} }}] }})"
+                    ]
+
+                let workflow =
+                    match
+                        Json.parse
+                            """{"name":"triage",
+  "types":{"Classification":{"type":"object","properties":{"kind":{"type":"string","enum":["flaky","real"]},"files":{"type":"array","items":{"type":"string"}}},"required":["kind"]}},
+  "nodes":{
+    "classify":{"agent":"implementer","input":"Classify the failure","output":"Classification"},
+    "rerun":{"run":"echo rerun ${{ classify.files[0] }}","when":"classify.kind == 'flaky'"},
+    "fix":{"run":"echo fix","when":"classify.kind == 'real'"}},
+  "result":{"kind":"${{ classify.kind }}","rerun":"${{ rerun.stdout }}"}}"""
+                    with
+                    | Ok json -> json
+                    | Error e -> failtest $"{e}"
+
+                let h = start (options p model [ "model.role.main", Json.String modelId ])
+
+                try
+                    let c = embedded h
+
+                    let entry =
+                        c.Call(
+                            ClientProtocol.workflowStart,
+                            {
+                                Key = "w1"
+                                Workflow = workflow
+                                Inputs = Json.Object []
+                            }
+                        )
+
+                    let state = settle c entry.Run
+
+                    match state.Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete(output, _)) ->
+                        Expect.equal (Json.tryField "kind" output) (Some(Json.String "flaky")) "the typed field"
+
+                        Expect.equal
+                            (Json.tryField "rerun" output)
+                            (Some(Json.String "rerun a.fs"))
+                            "the branch it chose"
+                    | other -> failtest $"{other}"
+
+                    match state.Steps |> List.tryFind (fun s -> s.Id = "fix") with
+                    | Some step ->
+                        match step.Status with
+                        | Fx.Runs.StepStatus.Ended(Fx.Runs.StepOutcome.Done value) ->
+                            Expect.isSome (Json.tryField "skipped" value) "the other branch is skipped"
+                        | other -> failtest $"fix: {other}"
+                    | None -> failtest "no fix step"
+
+                    // The agent was told the type, and why its first output did not fit.
+                    let prompts =
+                        model.Requests |> List.map Fx.Effects.HttpRequest.bodyText |> String.concat "\n"
+
+                    Expect.stringContains prompts "Classification" "the type's name in the prompt"
+                    Expect.stringContains prompts "flaky" "its schema"
+                    Expect.stringContains prompts "weird" "why the first did not fit"
+                    workflowReplays h entry.Run
+                    c.Close()
+                finally
+                    stop h
+
             test "the client protocol's types are generated from the codecs" {
                 let file: DeclarationFile =
                     {

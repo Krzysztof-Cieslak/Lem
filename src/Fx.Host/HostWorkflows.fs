@@ -236,7 +236,8 @@ module HostWorkflows =
         }
 
     /// An agent's invocation by a workflow (no calling session): what the agent program reads.
-    let private invocation
+    let private invocationTyped
+        (outputType: (string * Json) option)
         (agent: AgentDef)
         (environment: string option)
         (run: string)
@@ -246,6 +247,7 @@ module HostWorkflows =
         : Json =
         Invocation.codec.Encode
             {
+                OutputType = outputType
                 Agent = agent.Name
                 Caller = run
                 Session = session
@@ -254,6 +256,10 @@ module HostWorkflows =
                 Attenuation = Capabilities.attenuate Capabilities.all agent.Capabilities agent.Sandbox
                 Environment = environment
             }
+
+    /// An invocation with the agent's own output type.
+    let private invocation agent environment run session context input =
+        invocationTyped None agent environment run session context input
 
     /// An agent node's input: interpolated; a string for a `TaskRequest` is its task; the workflow's
     /// instructions join a `TaskRequest`'s context; then read by the agent's input type.
@@ -787,7 +793,8 @@ module HostWorkflows =
                                                 Run = child
                                                 Kind = "agent"
                                                 Title = $"{name}: {label}"
-                                                Input = invocation agent place.Env run session mode input
+                                                Input =
+                                                    invocationTyped node.Output agent place.Env run session mode input
                                                 Budget = node.Budget |> Option.defaultValue noLimits
                                             }
 
