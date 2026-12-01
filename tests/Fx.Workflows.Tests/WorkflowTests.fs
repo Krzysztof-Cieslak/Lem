@@ -218,10 +218,9 @@ let tests =
                           "w":{"wait":{"approval":"ok?"}},
                           "l":{"loop":{}},
                           "pr":{"output":"create-pull-request"},
-                          "c":{"agent":"explorer","output":"FailureKind"},
                           "e":{"run":"x","env":"cloud"}}}"""
 
-                for task in [ "T404"; "T405"; "T306a"; "T304e"; "T304f" ] do
+                for task in [ "T404"; "T405"; "T306a"; "T304f" ] do
                     Expect.exists ps (fun p -> p.Contains task) task
             }
 
@@ -626,5 +625,51 @@ let tests =
                     "problems"
 
                 Expect.isEmpty (JsonSchemaLite.check "$" s (json """{"n":"${{ x.y }}"}""")) "templates are known later"
+            }
+
+            test "workflow types: an agent's output by a declared type or a schema, typed paths, unknown types" {
+                let plan =
+                    validate
+                        """{"name":"triage",
+                          "types":{"Classification":{"type":"object","properties":{"kind":{"type":"string","enum":["flaky","real"]},"files":{"type":"array","items":{"type":"string"}}},"required":["kind"]}},
+                          "nodes":{
+                            "classify":{"agent":"implementer","input":"Classify","output":"Classification"},
+                            "rerun":{"run":"gh run rerun","when":"classify.kind == 'flaky'"},
+                            "each":{"fanOut":{"items":"${{ classify.files }}","node":{"agent":"implementer","input":"x","output":"Classification"}}},
+                            "inline":{"agent":"implementer","input":"y","output":{"title":"Score","type":"object","properties":{"score":{"type":"number"}}}},
+                            "use":{"run":"echo ${{ inline.score }} ${{ each[0].kind }}"}}}"""
+                    |> ok
+
+                match plan.Workflow.Nodes |> List.tryFind (fun n -> n.Id = "classify") with
+                | Some { Output = Some(name, schema) } ->
+                    Expect.equal name "Classification" "the declared type"
+                    Expect.isSome (Json.tryField "properties" schema) "resolved to its schema"
+                | other -> failtest $"{other}"
+
+                match plan.Workflow.Nodes |> List.tryFind (fun n -> n.Id = "inline") with
+                | Some { Output = Some(name, _) } -> Expect.equal name "Score" "an inline schema's title"
+                | other -> failtest $"{other}"
+
+                Expect.equal plan.Dependencies["rerun"] [ "classify" ] "a typed condition is an edge"
+                Expect.equal plan.Workflow.Types.Length 1 "its types"
+
+                let ps =
+                    problems
+                        """{"name":"t","types":{"C":{"type":"object","properties":{"kind":{"type":"string"}}},"Bad":3},
+                          "nodes":{
+                            "a":{"agent":"implementer","input":"x","output":"C"},
+                            "c":{"agent":"implementer","input":"x","output":"Nope"},
+                            "d":{"agent":"implementer","input":"x","output":3}}}"""
+
+                Expect.exists
+                    (problems
+                        """{"name":"t","types":{"C":{"type":"object","properties":{"kind":{"type":"string"}}}},
+                          "nodes":{"a":{"agent":"implementer","input":"x","output":"C"},"b":{"run":"echo ${{ a.verdict }}"}}}""")
+                    (fun p -> p.Contains "a.verdict")
+                    "paths are checked against the declared type"
+
+                Expect.exists ps (fun p -> p.Contains "nodes.c.output: no type Nope in types") "an unknown type"
+                Expect.exists ps (fun p -> p.Contains "types.Bad: a JSON Schema") "a type that is not a schema"
+                Expect.exists ps (fun p -> p.Contains "nodes.d.output") "output is a name or a schema"
             }
         ]

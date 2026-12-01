@@ -165,6 +165,9 @@ and Node =
         ContinueOnError: bool
         /// Its work happens in its own worktree (each item's, on a fan-out).
         Isolation: Isolation option
+        /// An agent node's output type (T304e): its name and JSON Schema, a type the workflow declares
+        /// (`types`) or one given inline; `None`: the agent's own.
+        Output: (string * Json) option
     }
 
     member this.Label = this.Title |> Option.defaultValue this.Id
@@ -186,6 +189,8 @@ type Workflow =
         Result: Json option
         /// Offered as a command of its own (`/<name>` in the TUI) when it is in the catalog.
         Command: bool
+        /// Types it declares for its agents' outputs (T304e): JSON Schemas by name.
+        Types: (string * Json) list
     }
 
     override this.ToString() =

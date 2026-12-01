@@ -14,7 +14,6 @@ module Ir =
             "on", "triggers (T404)"
             "outputs", "safe outputs (T405)"
             "isolation", "isolation (T304d)"
-            "types", "workflow types (T304e)"
             "triggers", "triggers (T404)"
         ]
 
@@ -28,6 +27,7 @@ module Ir =
             "nodes"
             "result"
             "command"
+            "types"
         ]
 
     /// Node kinds of later tasks.
@@ -184,9 +184,6 @@ module Ir =
                         problems.Add $"{at}.run: a command line"
                         None
                 | [ "agent" ] ->
-                    if has "output" then
-                        problems.Add $"{at}.output: typed agent outputs (T304e) are not built yet"
-
                     let context =
                         match field "context" with
                         | None
@@ -422,6 +419,24 @@ module Ir =
                         problems.AddRange es
                         None
 
+            // An agent node's output type (T304e): a type the workflow declares, by name (resolved once the
+            // workflow's types are read), or a JSON Schema given here.
+            let output =
+                match field "output" with
+                | _ when not (has "agent") -> None
+                | None -> None
+                | Some(Json.String name) when name.Trim() <> "" -> Some(name, Json.Null)
+                | Some(Json.Object _ as schema) ->
+                    let typeName =
+                        match Json.tryField "title" schema with
+                        | Some(Json.String t) when t.Trim() <> "" -> t
+                        | _ -> id + "Output"
+
+                    Some(typeName, schema)
+                | Some _ ->
+                    problems.Add $"{at}.output: a type the workflow declares (types), or a JSON Schema"
+                    None
+
             let isolation =
                 let shape =
                     "a provider's name (\"worktree\"), or {provider, settings, resolver, merge: \"apply\" | \"none\"}"
@@ -490,6 +505,7 @@ module Ir =
                         Retry = retry
                         ContinueOnError = continueOnError
                         Isolation = isolation
+                        Output = output
                     }
             | _ -> Error(List.ofSeq problems)
         | _ -> Error [ $"nodes.{id}: an object" ]
@@ -623,6 +639,69 @@ module Ir =
                     problems.Add "nodes: an object of nodes by id"
                     []
 
+            // The workflow's types (T304e): JSON Schemas by name, for its agents' outputs.
+            let types =
+                match Json.tryField "types" json with
+                | None -> []
+                | Some(Json.Object declared) ->
+                    declared
+                    |> List.choose (fun (typeName, schema) ->
+                        match schema with
+                        | Json.Object _ -> Some(typeName, schema)
+                        | _ ->
+                            problems.Add $"types.{typeName}: a JSON Schema (an object)"
+                            None)
+                | Some _ ->
+                    problems.Add "types: JSON Schemas by name"
+                    []
+
+            // Named outputs become their schemas, in bodies too.
+            let rec resolve (at: string) (nodes: Node list) : Node list =
+                nodes
+                |> List.map (fun n ->
+                    let n =
+                        match n.Output with
+                        | Some(typeName, Json.Null) ->
+                            match types |> List.tryFind (fun (t, _) -> t = typeName) with
+                            | Some(_, schema) ->
+                                { n with
+                                    Output = Some(typeName, schema)
+                                }
+                            | None ->
+                                let known = types |> List.map fst |> String.concat ", "
+
+                                problems.Add $"{at}{n.Id}.output: no type {typeName} in types (declared: {known})"
+
+                                n
+                        | _ -> n
+
+                    match n.Kind with
+                    | NodeKind.FanOut f ->
+                        { n with
+                            Kind =
+                                NodeKind.FanOut
+                                    { f with
+                                        Body =
+                                            { f.Body with
+                                                Nodes = resolve $"{at}{n.Id}.fanOut.nodes." f.Body.Nodes
+                                            }
+                                    }
+                        }
+                    | NodeKind.Loop l ->
+                        { n with
+                            Kind =
+                                NodeKind.Loop
+                                    { l with
+                                        Body =
+                                            { l.Body with
+                                                Nodes = resolve $"{at}{n.Id}.loop.nodes." l.Body.Nodes
+                                            }
+                                    }
+                        }
+                    | _ -> n)
+
+            let nodes = resolve "nodes." nodes
+
             if problems.Count > 0 then
                 Error(List.ofSeq problems)
             else
@@ -634,6 +713,7 @@ module Ir =
                         Budget = workflowBudget
                         Instructions = text "instructions"
                         Nodes = nodes
+                        Types = types
                         Result = Json.tryField "result" json
                         Command =
                             match Json.tryField "command" json with

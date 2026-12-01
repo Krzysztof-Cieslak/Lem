@@ -232,7 +232,10 @@ module Validate =
             match node.Kind with
             | NodeKind.Run _ -> runValue
             | NodeKind.Goal _ -> goalValue
-            | NodeKind.Agent(agent, _, _) -> catalogs.AgentOutput agent |> Option.defaultValue anySchema
+            | NodeKind.Agent(agent, _, _) ->
+                match node.Output with
+                | Some(_, schema) -> JsonSchemaLite.read schema
+                | None -> catalogs.AgentOutput agent |> Option.defaultValue anySchema
             | NodeKind.Ext(kind, _) ->
                 catalogs.ExtNode kind
                 |> Option.bind _.Output

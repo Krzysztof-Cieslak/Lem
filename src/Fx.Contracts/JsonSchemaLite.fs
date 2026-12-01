@@ -1,9 +1,9 @@
-namespace Fx.Workflows
+namespace Fx.Contracts
 
 open System
-open Fx.Contracts
 
-/// The subset of JSON Schema extension node kinds describe their settings and outputs with (T304c): `type`
+/// The subset of JSON Schema that extension node kinds describe their settings and outputs with (T304c), and
+/// workflows their agents' output types (T304e): `type`
 /// (`string`, `number`, `integer`, `boolean`, `object`, `array`, `null`, or a list of them),
 /// `properties`, `required`, `additionalProperties: false`, `items`, `enum`, `description`. Anything
 /// else is accepted as it is. Both F# and TypeScript extensions write it as plain JSON.
