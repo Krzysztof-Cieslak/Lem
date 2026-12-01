@@ -27,6 +27,7 @@
     <Compile Include="Frontmatter.fs" />
     <Compile Include="WorkspaceCopies.fs" />
     <Compile Include="WorkflowExtensions.fs" />
+    <Compile Include="SafeOutputs.fs" />
     <Compile Include="Methods.fs" />
     <Compile Include="Extension.fs" />
     <Compile Include="BasicExtensionEnv.fs" />
