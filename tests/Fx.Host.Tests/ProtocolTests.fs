@@ -248,10 +248,11 @@ let private workflowReplays (h: Host) (run: string) =
     | Error divergence -> failtest $"the workflow does not replay: {divergence}"
 
 /// Answers every pending grant request until a run settles; its state then.
-let private settle (conn: Client) (run: string) : Fx.Runs.RunState =
+/// Answers every pending grant request until a run settles, within `seconds`; its state then.
+let private settleIn (seconds: float) (conn: Client) (run: string) : Fx.Runs.RunState =
     let c = conn
 
-    let deadline = DateTime.UtcNow.AddSeconds 300.0
+    let deadline = DateTime.UtcNow.AddSeconds seconds
     let mutable found = None
 
     while found.IsNone do
@@ -310,6 +311,9 @@ let private settle (conn: Client) (run: string) : Fx.Runs.RunState =
     found.Value
 
 /// Runs git in a place's workspace (tests set up repositories this way).
+/// Answers every pending grant request until a run settles (within five minutes); its state then.
+let private settle (conn: Client) (run: string) : Fx.Runs.RunState = settleIn 300.0 conn run
+
 let private gitIn (p: Place) (args: string list) : string =
     let start = Diagnostics.ProcessStartInfo("git", args)
     start.WorkingDirectory <- p.Workspace
@@ -3579,6 +3583,115 @@ let twice =
                     | other -> failtest $"{other}"
 
                     workflowReplays h entry.Run
+                    c.Close()
+                finally
+                    stop h
+
+            testCase "workflows: an agent node cut short by a restart finishes after it (T213b)"
+            <| fun () ->
+                match waitFor 600.0 (Fx.Kernel.Tests.PinnedBun.executable ()) with
+                | Ok _ -> ()
+                | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
+                    failtest $"Bun is not available: {reason}"
+                | Error reason -> skiptest $"Bun is not available: {reason}"
+
+                let p = place "protocol-workflows-restart"
+                let first = Model()
+                // The agent's first model call is held: the host stops while it waits.
+                let held = first.Hold 1
+
+                let workflow =
+                    match
+                        Json.parse
+                            """{"name":"restart","nodes":{
+  "count":{"run":"echo once >> count.txt"},
+  "ask":{"agent":"implementer","input":"Write notes.txt","needs":"count","retry":1}}}"""
+                    with
+                    | Ok json -> json
+                    | Error e -> failtest $"{e}"
+
+                let h = start (options p first [ "model.role.main", Json.String modelId ])
+
+                let run =
+                    try
+                        let c = embedded h
+
+                        let entry =
+                            c.Call(
+                                ClientProtocol.workflowStart,
+                                {
+                                    Key = "t213b"
+                                    Workflow = workflow
+                                    Inputs = Json.Object []
+                                }
+                            )
+
+                        let asked = first.Asked 1
+                        let deadline = DateTime.UtcNow.AddSeconds 120.0
+
+                        while not asked.IsCompleted do
+                            if DateTime.UtcNow > deadline then
+                                failtest "the agent never called the model"
+
+                            for request in (c.Call(GrantsProtocol.pending, ())).Requests do
+                                c.Call(
+                                    GrantsProtocol.answer,
+                                    {
+                                        Request = request.Id
+                                        Answer =
+                                            {
+                                                Effect = GrantEffect.Allow
+                                                Scope = ScopeChoice.Host
+                                                Resource = None
+                                                Expires = None
+                                                Reason = None
+                                            }
+                                    }
+                                )
+                                |> ignore
+
+                            Thread.Sleep 20
+
+                        c.Close()
+                        entry.Run
+                    finally
+                        stop h
+                        held.TrySetResult() |> ignore
+
+                let second = Model()
+
+                second.AddAll
+                    [
+                        $"// intent: write the notes\nawait {g}.fs.write(\"notes.txt\", \"noted\\n\")\nawait {g}.finish({{ kind: \"done\", summary: \"wrote notes\" }})"
+                    ]
+
+                let h = start (options p second [ "model.role.main", Json.String modelId ])
+
+                try
+                    let c = embedded h
+
+                    let state =
+                        try
+                            settleIn 120.0 c run
+                        with e ->
+                            // What the agent's session did after the restart (T213b).
+                            let child = $"agent-{run}-ask"
+
+                            let events =
+                                waitFor 30.0 (h.Stores.Log.Read (Session.stream child) 0L 500 CancellationToken.None)
+                                |> List.map (fun r -> $"#{r.Seq} {string r.Event}".Split('\n')[0])
+                                |> List.map (fun s -> if s.Length > 160 then s.Substring(0, 160) else s)
+                                |> String.concat "\n  "
+
+                            failtest $"{e.Message}\nsession {child}:\n  {events}"
+
+                    match state.Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete _) -> ()
+                    | other -> failtest $"{other}"
+
+                    Expect.equal (p.Read "count.txt") "once\n" "the command ran once"
+                    Expect.equal (p.Read "notes.txt") "noted\n" "the agent node finished after the restart"
+                    workflowReplays h run
                     c.Close()
                 finally
                     stop h
