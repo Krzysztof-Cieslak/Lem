@@ -796,6 +796,10 @@ let continueOnError (s: Step<'V>) =
 let costing (usd: decimal) (s: Step<'V>) =
     withMember "budget" (JsonValue.Object [ "usd", Value.toJson (box usd) ]) s
 
+/// It works in an environment of config, by name (a container, another machine, a sandbox: T304f).
+let inEnvironment (name: string) (s: Step<'V>) =
+    withMember "env" (JsonValue.String name) s
+
 /// Its work happens in its own copy of the workspace (`"worktree"`, `"lane"`, an extension's).
 let isolated (provider: string) (s: Step<'V>) =
     withMember "isolation" (JsonValue.String provider) s

@@ -29,6 +29,7 @@ let private catalogs: Catalogs =
                     |> Result.toOption
                 else
                     None
+        EnvExists = fun _ -> true
         ExtNode =
             fun name ->
                 if name = "shout" then
