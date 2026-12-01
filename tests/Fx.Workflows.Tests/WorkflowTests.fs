@@ -72,6 +72,7 @@ let private catalogs: Catalogs =
         CopyProviderExists = fun name -> List.contains name [ "worktree"; "acme.copies/lane" ]
         WorkflowNamed = fun _ -> None
         EnvExists = fun name -> List.contains name [ "box"; "far" ]
+        OutputKind = fun name -> if name = "nope" then None else Some(Json.Object [])
         ExtNode = extNodes
         AgentOutput =
             fun name ->
@@ -265,6 +266,7 @@ let tests =
                         AgentExists = fun _ -> true
                         CopyProviderExists = fun name -> List.contains name [ "worktree"; "acme.copies/lane" ]
                         WorkflowNamed = fun _ -> None
+                        OutputKind = fun name -> if name = "nope" then None else Some(Json.Object [])
                         EnvExists = fun name -> List.contains name [ "box"; "far" ]
                         ExtNode = extNodes
                         AgentOutput =
@@ -734,5 +736,47 @@ let tests =
                         """{"name":"g","nodes":{"ok":{"wait":{"approval":"x"}},"b":{"run":"echo ${{ ok.verdict }}"}}}""")
                     (fun p -> p.Contains "ok.verdict")
                     "the approval's value is typed"
+            }
+
+            test "safe outputs: declared by kind (max, target, staged, approval); mistakes and unknown kinds" {
+                let plan =
+                    validate
+                        """{"name":"o","outputs":{"create-pull-request":true,"add-comment":{"max":3,"target":"github.com/acme/app","staged":true,"approval":true}},
+                          "nodes":{"a":{"run":"true"}}}"""
+                    |> ok
+
+                Expect.equal
+                    plan.Workflow.Outputs
+                    [
+                        {
+                            Kind = "create-pull-request"
+                            Max = 1
+                            Target = None
+                            Staged = false
+                            Approval = false
+                        }
+                        {
+                            Kind = "add-comment"
+                            Max = 3
+                            Target = Some "github.com/acme/app"
+                            Staged = true
+                            Approval = true
+                        }
+                    ]
+                    "the declarations"
+
+                let ps =
+                    problems
+                        """{"name":"o","outputs":{"a":{"max":0},"b":{"stage":true},"c":3},"nodes":{"x":{"run":"true","output":"T"}}}"""
+
+                Expect.exists ps (fun p -> p.Contains "outputs.a.max: from 1 to 50") "max"
+                Expect.exists ps (fun p -> p.Contains "outputs.b.stage: unknown") "a typo"
+                Expect.exists ps (fun p -> p.Contains "outputs.c: true, or") "a value"
+                Expect.exists ps (fun p -> p.Contains "nodes.x.output: only agent nodes") "output on a command"
+
+                Expect.exists
+                    (problems """{"name":"o","outputs":{"nope":true},"nodes":{"x":{"run":"true"}}}""")
+                    (fun p -> p.Contains "outputs.nope: no safe-output kind nope")
+                    "an unknown kind"
             }
         ]

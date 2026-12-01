@@ -701,6 +701,7 @@ module Validate =
                 WorkflowNamed = fun _ -> None
                 ExtNode = fun _ -> Some { Settings = None; Output = None }
                 EnvExists = fun _ -> true
+                OutputKind = fun _ -> Some(Json.Object [])
             }
 
         let problems = ResizeArray<string>()
@@ -731,6 +732,11 @@ module Validate =
 
         let dependencies, waves, _ =
             graph catalogs workflow.Inputs problems "" Map.empty workflow.Nodes workflow.Result
+
+        // Safe outputs (T405): each kind must be installed.
+        for decl in workflow.Outputs do
+            if (catalogs.OutputKind decl.Kind).IsNone then
+                problems.Add $"outputs.{decl.Kind}: no safe-output kind {decl.Kind} (an extension's `safe-output-kind`)"
 
         if problems.Count > 0 then
             Error(List.ofSeq problems |> List.distinct)

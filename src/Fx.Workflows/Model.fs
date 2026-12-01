@@ -194,6 +194,22 @@ and Node =
 
     override this.ToString() = $"{this.Id} ({this.Kind})"
 
+/// A safe output a workflow declares (T405, spec §8.5): a kind its agents may ask for (`fx.outputs.<kind>`),
+/// at most `Max` times, applied after the graph by the applier that serves its target.
+type OutputDecl =
+    {
+        Kind: string
+        Max: int
+        /// Where it goes (`host/owner/repo`); `None`: the workspace's `origin` remote.
+        Target: string option
+        /// Stop at the preview: nothing is applied.
+        Staged: bool
+        /// A person approves each one before it is applied (`safeOutput.apply` on `<kind>/<target>`).
+        Approval: bool
+    }
+
+    override this.ToString() = $"{this.Kind} (max {this.Max})"
+
 /// A workflow (spec §8.3): what every authoring form compiles to.
 type Workflow =
     {
@@ -211,6 +227,8 @@ type Workflow =
         Command: bool
         /// Types it declares for its agents' outputs (T304e): JSON Schemas by name.
         Types: (string * Json) list
+        /// Safe outputs its agents may ask for (T405).
+        Outputs: OutputDecl list
     }
 
     override this.ToString() =
@@ -253,6 +271,8 @@ type Catalogs =
         WorkflowNamed: string -> Json option
         /// Whether config has an environment spec of this name (a node's `env`, T304f).
         EnvExists: string -> bool
+        /// A safe-output kind's intent schema, if the kind is installed (T405).
+        OutputKind: string -> Json option
         /// An extension's node kind by name (`node`).
         ExtNode: string -> ExtNodeInfo option
     }

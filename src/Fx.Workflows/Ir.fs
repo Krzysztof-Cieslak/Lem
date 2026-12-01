@@ -12,7 +12,6 @@ module Ir =
     let private laterTop =
         [
             "on", "triggers (T404)"
-            "outputs", "safe outputs (T405)"
             "isolation", "isolation (T304d)"
             "triggers", "triggers (T404)"
         ]
@@ -28,15 +27,12 @@ module Ir =
             "result"
             "command"
             "types"
+            "outputs"
         ]
 
     /// Node kinds of later tasks.
     let private laterKinds =
-        [
-            "decide", "judgments (T402)"
-            "script", "script nodes (T403)"
-            "output", "safe outputs (T405)"
-        ]
+        [ "decide", "judgments (T402)"; "script", "script nodes (T403)" ]
 
     let private nodeFields =
         [
@@ -58,6 +54,7 @@ module Ir =
             "node"
             "settings"
             "env"
+            "output"
             "wait"
         ]
 
@@ -473,8 +470,12 @@ module Ir =
             // workflow's types are read), or a JSON Schema given here.
             let output =
                 match field "output" with
-                | _ when not (has "agent") -> None
                 | None -> None
+                | Some _ when not (has "agent") ->
+                    problems.Add
+                        $"{at}.output: only agent nodes have an output type; safe outputs are the workflow's `outputs` (T405)"
+
+                    None
                 | Some(Json.String name) when name.Trim() <> "" -> Some(name, Json.Null)
                 | Some(Json.Object _ as schema) ->
                     let typeName =
@@ -699,6 +700,55 @@ module Ir =
                     problems.Add "nodes: an object of nodes by id"
                     []
 
+            // Safe outputs (T405): `outputs: {<kind>: true | {max, target, staged, approval}}`.
+            let outputs =
+                match Json.tryField "outputs" json with
+                | None -> []
+                | Some(Json.Object declared) ->
+                    declared
+                    |> List.choose (fun (kind, value) ->
+                        let at = $"outputs.{kind}"
+
+                        let decl =
+                            {
+                                Kind = kind
+                                Max = 1
+                                Target = None
+                                Staged = false
+                                Approval = false
+                            }
+
+                        match value with
+                        | Json.Bool true -> Some decl
+                        | Json.Object members ->
+                            let mutable decl = decl
+
+                            for k, v in members do
+                                match k, v with
+                                | "max", Json.Number n when
+                                    (JsonNumber.tryToInt n |> Option.exists (fun m -> m >= 1 && m <= 50))
+                                    ->
+                                    decl <-
+                                        { decl with
+                                            Max = (JsonNumber.tryToInt n).Value
+                                        }
+                                | "max", _ -> problems.Add $"{at}.max: from 1 to 50"
+                                | "target", Json.String t when t.Trim() <> "" ->
+                                    decl <- { decl with Target = Some(t.Trim()) }
+                                | "target", _ -> problems.Add $"{at}.target: host/owner/repo, e.g. github.com/acme/app"
+                                | "staged", Json.Bool b -> decl <- { decl with Staged = b }
+                                | "approval", Json.Bool b -> decl <- { decl with Approval = b }
+                                | ("staged" | "approval"), _ -> problems.Add $"{at}.{k}: true or false"
+                                | _ -> problems.Add $"{at}.{k}: unknown (max, target, staged, approval)"
+
+                            Some decl
+                        | _ ->
+                            problems.Add $"{at}: true, or {{max, target, staged, approval}}"
+                            None)
+                | Some _ ->
+                    problems.Add "outputs: safe outputs by kind, e.g. {\"create-pull-request\": {\"max\": 1}}"
+                    []
+
             // The workflow's types (T304e): JSON Schemas by name, for its agents' outputs.
             let types =
                 match Json.tryField "types" json with
@@ -774,6 +824,7 @@ module Ir =
                         Instructions = text "instructions"
                         Nodes = nodes
                         Types = types
+                        Outputs = outputs
                         Result = Json.tryField "result" json
                         Command =
                             match Json.tryField "command" json with

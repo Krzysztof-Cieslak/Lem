@@ -14,6 +14,7 @@ let private catalogs: Catalogs =
         CopyProviderExists = fun name -> name = "lane"
         WorkflowNamed = fun _ -> None
         EnvExists = fun _ -> true
+        OutputKind = fun _ -> Some(Json.Object [])
         ExtNode = fun _ -> None
     }
 
