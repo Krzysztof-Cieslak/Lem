@@ -71,8 +71,7 @@ authoring form compiles to one IR, JSON, which a run of kind `workflow` executes
 ## Extension points (T304c)
 
 Extensions add node kinds and file formats, in F# (`Fx.Sdk.WorkflowNodes`, `WorkflowFormats`) or
-TypeScript (`WorkflowNodes`, `WorkflowFormats` in `@fx/sdk`); both are code contributions, not
-privileged.
+TypeScript (`WorkflowNodes`, `WorkflowFormats` in `@fx/sdk`); both are code contributions.
 
 - **`workflow-node`**: `{node: "<id>" | "<extension>/<id>", settings: {...}}` in a
   workflow. The kind declares its `settings` and `output` as JSON Schema (a subset: `type`,
@@ -82,8 +81,10 @@ privileged.
   node, workspace, settings}` (templates filled in; `workspace` is the place's, an isolated node's copy)
   in the extension's environment gives `{value}` or `{error}` (retry and `continueOnError` apply). Its
   value is canonicalized.
-- **`workflow-format`** (not privileged): `{description, extensions: [".lines"]}` and `Compile {path,
-  text}` giving `{workflow}` (the IR) or `{problems}`. The catalog reads files whose name ends with
+- **`workflow-format`** (privileged since T407: a format may run what a file says): `{description,
+  extensions: [".lines"]}` and `Compile {path, text}` giving `{workflow}` (the IR; an array for several)
+  or `{problems}` (none: not a workflow). It compiles in a format environment (`IFormatEnv`: its
+  extension's environment and the host's files and shell). The catalog reads files whose name ends with
   one of a format's extensions with it (`.json` is built in); `fx workflow run|validate <file>` too.
   Problems show as the catalog's issues.
 
@@ -133,6 +134,54 @@ Review the change: ${{ fix.diff }}
 - Nodes may also be given in the frontmatter (`nodes:`). Headings inside fences are text.
 - Problems name the file's lines (`line 12: ...`). A file with neither frontmatter nor sections (a
   README beside the workflows) is not a workflow and no problem.
+
+## F# workflows (T407)
+
+`.fsx` scripts in the workflow folders are workflows, written with a typed computation expression and
+read by the bundled `fx.workflow.fsharp` (`extensions/Fx.Ext.WorkflowFSharp`, a `workflow-format`):
+
+```fsharp
+// .fx/workflows/fix-ci.fsx
+#load "fx.fsx"
+open Fx.Workflows.FSharp
+
+type Inputs = { [<Doc "The failing run">] RunId: Expr<string>; [<Default false>] Strict: Expr<bool> }
+
+let fixCi =
+    workflow "fix-ci" {
+        do! description "Fix a failing CI run"
+        do! command
+        let! inputs = inputs<Inputs> ()
+        let! logs = run "logs" $"gh run view {inputs.RunId} --log-failed"
+        let! fix = goal "fix" $"CI passes: {logs.Output}" [ Check.command "test" "dotnet test" ] |> isolated "lane"
+        let! review = agent<Review> "review" "reviewer" {| diff = fix.Diff; intent = "fix CI" |}
+        let! _ = run "report" $"echo {review.Verdict}" |> whenever (review.Verdict <>. lit "approve" ||. Expr.truthy inputs.Strict)
+        return {| verdict = review.Verdict |}
+    }
+```
+
+- **The library** is `src/Fx.Workflows.FSharp` (FSharp.Core and System only). fx carries its source
+  (`Library.fs`, generated) and writes it beside the scripts as **`fx.fsx`** (again when fx's differs);
+  scripts `#load "fx.fsx"`, so editors check them against the same types.
+- **Typed views.** `let!` binds a node's value as an F# value: `RunValue`, `GoalValue`, an agent's
+  output (`TaskResult`, `Review`, `Plan`, or a record of `Expr<_>`), an extension node's or a sub's
+  (`node<'Out>`, `sub<'Out>`; `AnyValue` when untyped), inputs from a record of `Expr<_>`
+  (`inputs<'V> ()`, `[<Default>]`, `[<Doc>]`). Fields are expressions: in an interpolated string, an
+  input or a setting they write `${{ path }}` (fields in camelCase), which is also the edge. Conditions:
+  `==.`, `<>.`, `<.`, `>.`, `<=.`, `>=.`, `&&.`, `||.`, `Expr.not`, `Expr.truthy`, `lit`.
+- **Nodes**: `run`, `agent<'Out>`, `goal` (with `Check.command`, `protect`), `node<'Out>`, `sub<'Out>`,
+  `fanOut` (a body per item of an `Expr<'Item list>`, typed item and index; its value a list),
+  `loop` (iteration, previous, `until` over the result); body nodes in `steps { }`. Modifiers:
+  `titled`, `needs`, `whenever`, `retry`, `continueOnError`, `costing`, `isolated`, `isolatedWith`,
+  `resuming`. Settings: `do! description`, `do! command`, `do! budget`, `do! instructions`.
+- **Running scripts.** fx is Native AOT and carries no F# compiler: the format runs
+  `dotnet fsi --quiet <script>` (the .NET SDK must be installed) with `FX_WORKFLOWS_EXPORT=1`, and
+  the library prints `FX-WORKFLOW <IR>` for each workflow defined. A script may define several
+  workflows; one that defines none (shared types other scripts load) is not a workflow; compile errors
+  are the catalog's issues with their lines (`line 4: FS0039: …`). The IR is cached by the script's
+  text within a host (an edit compiles again; a file it `#load`s does not invalidate it).
+- **What runs** is the IR: F# code does not run while the workflow runs (functions as nodes would
+  need the script's process and journaled results, as T403 plans for TypeScript).
 
 ## Expressions
 
