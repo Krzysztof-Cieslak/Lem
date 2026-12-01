@@ -672,7 +672,7 @@ module Host =
                         Report =
                             extensions.Report
                             |> List.skip inBinary.Report.Length
-                            |> List.filter (fun entry -> not (Setup.unneeded (Setup.candidates options) entry))
+                            |> List.filter (fun entry -> not (Setup.unneeded (Setup.candidates options config) entry))
                     }
             )
 

@@ -79,6 +79,8 @@ type HostConfig =
         Project: ConfigFile option
         Policies: Policy list
         Explicit: Selections
+        /// The extension packages config names (T115c): host config's, then a trusted project's.
+        Packages: Candidate list
     }
 
     override this.ToString() =
@@ -160,6 +162,58 @@ module Setup =
                 n = name)
         |> Option.map snd
 
+    /// The extension packages a config file names (T115c): each a directory holding `fx.extension.json`,
+    /// loaded from where config sits (`source`: host config, or a trusted project, whose packages may not
+    /// contribute privileged types). A package that cannot be read is an error naming the config file.
+    let packagesOf
+        (source: Fx.Extensions.Source)
+        (config: ConfigFile)
+        : Eff<HostEnv, Result<Candidate list, string list>> =
+        eff {
+            let! read =
+                config.Packages
+                |> Eff.traverse (fun dir ->
+                    eff {
+                        let path = IO.Path.Combine(dir, Manifest.fileName)
+
+                        match! Fs.readText path with
+                        | Error(FsError.NotFound _) ->
+                            return Error $"{config.Origin}: extensions.packages: no {Manifest.fileName} in {dir}"
+                        | Error e -> return Error $"{config.Origin}: extensions.packages: {path}: {e}"
+                        | Ok text ->
+                            match
+                                Json.parse text
+                                |> Result.mapError string
+                                |> Result.bind (fun json ->
+                                    Codec.decode Manifest.codec json |> Result.mapError Issue.render)
+                            with
+                            | Error e -> return Error $"{path}: {e}"
+                            | Ok manifest ->
+                                match Manifest.check manifest with
+                                | [] -> return Ok(Candidate.create source (Package.Manifest(manifest, Some dir)))
+                                | issues -> return Error $"{path}: {Issue.render issues}"
+                    })
+
+            let errors =
+                read
+                |> List.choose (fun r ->
+                    match r with
+                    | Error e -> Some e
+                    | Ok _ -> None)
+
+            if errors.IsEmpty then
+                return
+                    Ok(
+                        read
+                        |> List.choose (fun r ->
+                            match r with
+                            | Ok c -> Some c
+                            | Error _ -> None)
+                    )
+            else
+                return Error errors
+        }
+
     /// The trust store, the host's config and policy, and the project's config once it is trusted.
     let readConfig (options: HostOptions) : Eff<HostEnv, Result<HostConfig, string list>> =
         eff {
@@ -194,16 +248,36 @@ module Setup =
 
                 match host, policies, project with
                 | Ok host, Ok policies, Ok project ->
-                    return
-                        Ok
-                            {
-                                ProjectTrusted = trusted
-                                Host = host
-                                Project = project
-                                Policies = policies
-                                Explicit =
-                                    Selections.create (Source.create Layer.Explicit "command line") options.Explicit
-                            }
+                    let! hostPackages = packagesOf Fx.Extensions.Source.HostConfig host
+
+                    let! projectPackages =
+                        match project with
+                        | Some project -> packagesOf Fx.Extensions.Source.Project project
+                        | None -> Eff.ret (Ok [])
+
+                    match hostPackages, projectPackages with
+                    | Ok hostPackages, Ok projectPackages ->
+                        return
+                            Ok
+                                {
+                                    ProjectTrusted = trusted
+                                    Host = host
+                                    Project = project
+                                    Policies = policies
+                                    Explicit =
+                                        Selections.create (Source.create Layer.Explicit "command line") options.Explicit
+                                    Packages = hostPackages @ projectPackages
+                                }
+                    | a, b ->
+                        return
+                            Error(
+                                (match a with
+                                 | Error e -> e
+                                 | Ok _ -> [])
+                                @ (match b with
+                                   | Error e -> e
+                                   | Ok _ -> [])
+                            )
                 | _ -> return Error errors
         }
 
@@ -247,8 +321,10 @@ module Setup =
 
     /// The built-ins (their bundled packages under the data directory's `extensions`) and the
     /// options' extensions.
-    let candidates (options: HostOptions) : Candidate list =
-        Builtins.candidates options.Paths.Extensions @ options.Extensions
+    let candidates (options: HostOptions) (config: HostConfig) : Candidate list =
+        Builtins.candidates options.Paths.Extensions
+        @ options.Extensions
+        @ config.Packages
 
     /// The bootstrap's first phase (spec §16.1): the built-ins and the options' extensions that are in
     /// the binary (native, then declarative). Commands such as `fx variants` stop here; the variant
@@ -259,7 +335,7 @@ module Setup =
         (config: HostConfig)
         (services: ExtensionServices)
         : Eff<HostEnv, Fx.Extensions.Host> =
-        ExtensionHost.bootstrapInBinary (settings options config services) (candidates options)
+        ExtensionHost.bootstrapInBinary (settings options config services) (candidates options config)
 
     /// The bootstrap's first phase for commands that stop there: extensions' slots read as their
     /// defaults, and there is no grants log.
@@ -281,7 +357,7 @@ module Setup =
                 InstallComponents = install
             }
             host
-            (candidates options)
+            (candidates options config)
 
     /// Whether a failure is of an extension that only contributes extension runtimes (`fx.exthost.bun`)
     /// that none of the candidates runs on: nothing needs it, so it is no warning (it stays in the
