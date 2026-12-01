@@ -3696,6 +3696,141 @@ let twice =
                 finally
                     stop h
 
+            testCase "extension packages from host config: a TypeScript package on bun gives workflows a node (T115c)"
+            <| fun () ->
+                let bun =
+                    match waitFor 600.0 (Fx.Kernel.Tests.PinnedBun.executable ()) with
+                    | Ok bun -> bun
+                    | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
+                        failtest $"Bun is not available: {reason}"
+                    | Error reason -> skiptest $"Bun is not available: {reason}"
+
+                let p = place "protocol-extension-packages"
+                let root = IO.Path.GetDirectoryName p.Data |> nonNull
+                let package = IO.Path.Combine(root, "packages", "shout")
+                IO.Directory.CreateDirectory package |> ignore
+
+                // The package: its manifest, and its module bundled into extension.js.
+                let manifest: Manifest =
+                    { Manifest.create "tests.workflows" "1.0.0" "bun" with
+                        Contributions =
+                            [
+                                Declare.contribution WorkflowNodes.contributionType "shout"
+                                Declare.contribution WorkflowFormats.contributionType "lines"
+                            ]
+                    }
+
+                IO.File.WriteAllText(
+                    IO.Path.Combine(package, Manifest.fileName),
+                    Json.serializeIndented (Manifest.codec.Encode manifest)
+                )
+
+                let bundled =
+                    let info =
+                        Diagnostics.ProcessStartInfo(
+                            bun,
+                            [
+                                "build"
+                                Fx.Kernel.Tests.Repo.path
+                                    [ "packages"; "sdk"; "test"; "fixtures"; "workflow-extension.ts" ]
+                                "--target=bun"
+                                $"--outfile={IO.Path.Combine(package, Fx.Ext.ExthostBun.ExthostBun.EntryFile)}"
+                            ]
+                        )
+
+                    info.RedirectStandardOutput <- true
+                    info.RedirectStandardError <- true
+                    info.WorkingDirectory <- Fx.Kernel.Tests.Repo.path [ "packages"; "sdk" ]
+                    use proc = Diagnostics.Process.Start info |> nonNull
+                    let err = proc.StandardError.ReadToEnd()
+                    proc.WaitForExit()
+
+                    if proc.ExitCode <> 0 then
+                        failtest $"bun build: {err}"
+
+                ignore bundled
+
+                // Host config names it (relative to the config file); a project's config names one too,
+                // but the project is not trusted.
+                IO.Directory.CreateDirectory p.Data |> ignore
+
+                IO.File.WriteAllText(
+                    (HostPaths.under p.Data).Config,
+                    """{"extensions": {"disabled": ["fx.interpreter.bun-ts"], "packages": ["../packages/shout"]}}"""
+                )
+
+                p.Write(".fx/config.json", """{"extensions": {"packages": ["nowhere"]}}""")
+                let opts = options p (Model()) [ "model.role.main", Json.String modelId ]
+
+                // The pinned Bun the extension host runs on: allowed beforehand, as a person would.
+                match
+                    waitFor
+                        60.0
+                        (Commands.grants
+                            opts
+                            (GrantsCommand.Grant(
+                                GrantEffect.Allow,
+                                "component.install",
+                                "bun@*",
+                                GrantsScope.Host,
+                                None
+                            )))
+                with
+                | Ok _ -> ()
+                | Error e -> failtest $"{e}"
+
+                let h = start opts
+
+                try
+                    Expect.contains
+                        (Fx.Extensions.Registry.active h.Extensions.State)
+                        "tests.workflows"
+                        $"the package is active: {h.Warnings}"
+
+                    let c = embedded h
+
+                    let workflow =
+                        match
+                            Json.parse
+                                """{"name":"loud","nodes":{
+  "loud":{"node":"shout","settings":{"text":"hello"}},
+  "say":{"run":"echo ${{ loud.loud }}"}},"result":"${{ say.stdout }}"}"""
+                        with
+                        | Ok json -> json
+                        | Error e -> failtest $"{e}"
+
+                    let entry =
+                        c.Call(
+                            ClientProtocol.workflowStart,
+                            {
+                                Key = "w1"
+                                Workflow = workflow
+                                Inputs = Json.Object []
+                            }
+                        )
+
+                    match (settle c entry.Run).Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete(output, _)) ->
+                        Expect.equal output (Json.String "HELLO") "the package's node ran, in TypeScript on bun"
+                    | other -> failtest $"{other}"
+
+                    c.Close()
+                finally
+                    stop h
+
+                // A package without its manifest stops the host, naming the config file.
+                IO.File.WriteAllText(
+                    (HostPaths.under p.Data).Config,
+                    """{"extensions": {"packages": ["../packages/none"]}}"""
+                )
+
+                match waitFor 120.0 (Host.start opts) with
+                | Ok host ->
+                    stop host
+                    failtest "started"
+                | Error errors ->
+                    Expect.exists errors (fun e -> e.Contains "extensions.packages: no fx.extension.json") $"{errors}"
+
             test "the client protocol's types are generated from the codecs" {
                 let file: DeclarationFile =
                     {

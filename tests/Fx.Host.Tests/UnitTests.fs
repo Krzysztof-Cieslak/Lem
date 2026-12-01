@@ -176,6 +176,40 @@ let tests =
                         Expect.isOk (ConfigFile.ofJson Layer.Project "p.json" (json """{"variants": {}}""")) "variants"
                     }
 
+                    test "extension packages: host config and a project's, paths from the config file's directory" {
+                        match
+                            ConfigFile.ofJson
+                                Layer.Host
+                                "/data/config.json"
+                                (json """{"extensions": {"packages": ["extensions-local/acme", "/opt/fx/shout"]}}""")
+                        with
+                        | Ok file ->
+                            Expect.equal
+                                file.Packages
+                                [ System.IO.Path.Combine("/data", "extensions-local/acme"); "/opt/fx/shout" ]
+                                "relative to the config file, or absolute"
+                        | Error issues -> failtest (Issue.render issues)
+
+                        match
+                            ConfigFile.ofJson
+                                Layer.Project
+                                "/w/.fx/config.json"
+                                (json """{"extensions": {"packages": ["extensions/shout"]}}""")
+                        with
+                        | Ok file ->
+                            Expect.equal
+                                file.Packages
+                                [ System.IO.Path.Combine("/w/.fx", "extensions/shout") ]
+                                "a project's"
+
+                            Expect.isEmpty file.Disabled "nothing turned off"
+                        | Error issues -> failtest (Issue.render issues)
+
+                        Expect.isError
+                            (ConfigFile.ofJson Layer.Host "h.json" (json """{"extensions": {"packages": "x"}}"""))
+                            "a list"
+                    }
+
                     test "a config file must be an object" {
                         Expect.isError (ConfigFile.ofJson Layer.Host "h.json" (json "[]")) "array"
                     }
