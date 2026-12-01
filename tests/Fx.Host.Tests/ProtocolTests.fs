@@ -4205,6 +4205,27 @@ let twice =
                 withoutKernel p
                 let opts = options p (Model()) [ "model.role.main", Json.String modelId ]
 
+                // Answers a run's approval gate once its request exists (the gate's step waits first, then asks).
+                let answer (c: Client) (run: string) (gate: string option) (approve: bool) (reason: string option) =
+                    let asked () =
+                        (c.Call(GrantsProtocol.pending, ())).Requests
+                        |> List.exists (fun r -> r.Action.Value = "workflow.approval" && r.Context.Run = Some run)
+
+                    let deadline = DateTime.UtcNow.AddSeconds 60.0
+
+                    while not (asked ()) && DateTime.UtcNow < deadline do
+                        Thread.Sleep 20
+
+                    c.Call(
+                        ClientProtocol.runAnswer,
+                        {
+                            Run = run
+                            Gate = gate
+                            Approve = approve
+                            Reason = reason
+                        }
+                    )
+
                 // Polls a run (answering nothing) until `ready` holds of its state.
                 let until
                     (c: Client)
@@ -4319,16 +4340,7 @@ let twice =
 
                     Expect.isTrue (reasked ()) "asked again after the restart"
 
-                    let answered =
-                        c.Call(
-                            ClientProtocol.runAnswer,
-                            {
-                                Run = run
-                                Gate = Some "approve"
-                                Approve = true
-                                Reason = None
-                            }
-                        )
+                    let answered = answer c run (Some "approve") true None
 
                     Expect.stringStarts answered "" "the request answered"
                     let state = until c run "the run ends" ended
@@ -4360,16 +4372,7 @@ let twice =
 
                     until c denied.Run "the second gate waits" (waiting "approve") |> ignore
 
-                    c.Call(
-                        ClientProtocol.runAnswer,
-                        {
-                            Run = denied.Run
-                            Gate = None
-                            Approve = false
-                            Reason = Some "not today"
-                        }
-                    )
-                    |> ignore
+                    answer c denied.Run None false (Some "not today") |> ignore
 
                     let state = until c denied.Run "the second run ends" ended
 
