@@ -33,6 +33,7 @@
     <Compile Include="History.fs" />
     <Compile Include="Context.fs" />
     <Compile Include="Hybrid.fs" />
+    <Compile Include="ChangedFiles.fs" />
     <Compile Include="CodeAct.fs" />
     <Compile Include="SandboxGuard.fs" />
     <Compile Include="Environment.fs" />

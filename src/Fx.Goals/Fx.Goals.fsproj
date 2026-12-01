@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Goals (spec §8.2): a goal's definition and its JSON, the checks that verify it, what each iteration
+    recorded, the stop rules that decide what happens next, and the handoff a fresh worker reads. Pure:
+    the host runs goals as runs of kind `goal` (Fx.Host, HostGoals). Spec: docs/modules/goals.md.
+  -->
+
+  <ItemGroup>
+    <Compile Include="Model.fs" />
+    <Compile Include="Codecs.fs" />
+    <Compile Include="Goal.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Fx.Contracts\Fx.Contracts.fsproj" />
+    <ProjectReference Include="..\Fx.Runs\Fx.Runs.fsproj" />
+  </ItemGroup>
+</Project>

@@ -43,7 +43,8 @@ type CallStarted =
         Intent: string option
         /// SHA-256 (hex) of the tool's name and its arguments, canonical when they are JSON.
         Fingerprint: string
-        /// The workspace when the step's actions began, if it was recorded.
+        /// The workspace before the call, if it was recorded: after the call before it in its step (T205a),
+        /// or when the step's actions began (the first call, and every call in journals before T205a).
         Snapshot: SnapshotRef option
     }
 

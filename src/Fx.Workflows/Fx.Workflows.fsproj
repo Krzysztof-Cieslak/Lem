@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Workflows (spec §8.3, §8.4): the workflow IR every authoring form compiles to (JSON), its expressions
+    (`${{ }}` and `when`), parsing and load-time validation (graph, references, typed edges), and the
+    waves nodes run in. Pure: the host runs workflows as runs of kind `workflow` (Fx.Host,
+    HostWorkflows). Spec: docs/modules/workflows.md.
+  -->
+
+  <ItemGroup>
+    <Compile Include="Expr.fs" />
+    <Compile Include="Model.fs" />
+    <Compile Include="Ir.fs" />
+    <Compile Include="Validate.fs" />
+    <Compile Include="Catalog.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Fx.Contracts\Fx.Contracts.fsproj" />
+    <ProjectReference Include="..\Fx.Runs\Fx.Runs.fsproj" />
+    <ProjectReference Include="..\Fx.Goals\Fx.Goals.fsproj" />
+  </ItemGroup>
+</Project>

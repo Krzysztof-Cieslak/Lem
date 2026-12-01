@@ -120,6 +120,20 @@
           "Fx.Sdk": "[0.0.0, )"
         }
       },
+      "fx.ext.copylane": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Fx.Sdk": "[0.0.0, )"
+        }
+      },
+      "fx.ext.copyworktree": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Fx.Sdk": "[0.0.0, )"
+        }
+      },
       "fx.ext.egressexclusions": {
         "type": "Project",
         "dependencies": {
@@ -218,6 +232,20 @@
           "Fx.Sdk": "[0.0.0, )"
         }
       },
+      "fx.ext.workflowfsharp": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Fx.Sdk": "[0.0.0, )"
+        }
+      },
+      "fx.ext.workflowmarkdown": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Fx.Sdk": "[0.0.0, )"
+        }
+      },
       "fx.extensions": {
         "type": "Project",
         "dependencies": {
@@ -226,6 +254,14 @@
           "Fx.Rpc": "[0.0.0, )",
           "Fx.Sdk": "[0.0.0, )",
           "Fx.Sdk.Process": "[0.0.0, )"
+        }
+      },
+      "fx.goals": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Fx.Contracts": "[0.0.0, )",
+          "Fx.Runs": "[0.0.0, )"
         }
       },
       "fx.grants": {
@@ -460,6 +496,7 @@
           "Fx.Models": "[0.0.0, )",
           "Fx.Prelude": "[0.0.0, )",
           "Fx.Prompt": "[0.0.0, )",
+          "Fx.Runs": "[0.0.0, )",
           "Fx.Sessions": "[0.0.0, )",
           "Fx.Store": "[0.0.0, )",
           "Fx.Variants": "[0.0.0, )"
@@ -471,6 +508,15 @@
           "FSharp.Core": "[11.0.101, )",
           "Fx.Contracts": "[0.0.0, )",
           "Fx.Effects": "[0.0.0, )"
+        }
+      },
+      "fx.workflows": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Fx.Contracts": "[0.0.0, )",
+          "Fx.Goals": "[0.0.0, )",
+          "Fx.Runs": "[0.0.0, )"
         }
       }
     }

@@ -8,6 +8,18 @@ export interface AgentEntry {
   output: string;
 }
 
+/** A person's answer at a run's approval gate: approve or not, with a reason. */
+export interface AnswerGate {
+  /**
+   * A run's id.
+   * Non-empty.
+   */
+  run: string;
+  gate?: string;
+  approve: boolean;
+  reason?: string;
+}
+
 export interface AnswerSession {
   /** From 1 to 128 characters. */
   session: string;
@@ -96,6 +108,18 @@ export interface BudgetState {
 
 export type CacheTtl = "short" | "long";
 
+/** The workspace's files an action changed: the first ones in path order, and how many. */
+export interface Changed {
+  files: ChangedFile[];
+  /** Integer, at least 0. */
+  total: number;
+}
+
+export interface ChangedFile {
+  path: string;
+  kind: "added" | "modified" | "deleted";
+}
+
 /** A child run a step started, with the budget carved for it. */
 export interface ChildRun {
   spec: ChildSpec;
@@ -180,6 +204,7 @@ export type ContextEvent =
       jobs?: StartedJob[];
       /** The background jobs whose end the action's host calls showed, by id. */
       jobsEnded?: string[];
+      changed?: Changed;
     }
   | {
       kind: "pinned";
@@ -334,6 +359,121 @@ export type ForkStatus =
   | { kind: "starting" }
   | { kind: "ready" }
   | { kind: "failed"; reason: string };
+
+/** A check that verifies a goal: a command (`run`, passing with exit code `expect`), a hidden command the worker never sees, an evaluator agent with a rubric, or an extension's check. */
+export type GoalCheck =
+  | {
+      kind: "command";
+      /** Non-empty. */
+      name: string;
+      /** Non-empty. */
+      run: string;
+      /**
+       * Integer.
+       *
+       * @default 0
+       */
+      expect?: number;
+    }
+  | {
+      kind: "hidden";
+      /** Non-empty. */
+      name: string;
+      /** Non-empty. */
+      run: string;
+      /**
+       * Integer.
+       *
+       * @default 0
+       */
+      expect?: number;
+    }
+  | {
+      kind: "evaluator";
+      /** Non-empty. */
+      name: string;
+      /**
+       * Non-empty.
+       *
+       * @default "reviewer"
+       */
+      agent?: string;
+      /** Non-empty. */
+      rubric: string;
+    }
+  | {
+      kind: "check";
+      /** Non-empty. */
+      name: string;
+      /** Non-empty. */
+      check: string;
+      /** @default null */
+      settings?: unknown;
+    };
+
+/** What each iteration's worker starts from: a fresh session told the progress, or the same session. */
+export type GoalContext = "freshHandoff" | "continue";
+
+/** A goal: the objective, the checks that verify it, what the worker must not change, and its budgets and stop rules. */
+export interface GoalSpec {
+  /** Non-empty. */
+  objective: string;
+  verify: GoalCheck[];
+  /**
+   * Items: Non-empty.
+   *
+   * @default []
+   */
+  protect?: string[];
+  /**
+   * Items: Non-empty.
+   *
+   * @default []
+   */
+  notes?: string[];
+  /**
+   * Non-empty.
+   *
+   * @default "implementer"
+   */
+  agent?: string;
+  /** @default "freshHandoff" */
+  context?: GoalContext;
+  /** @default {"maxIterations":10,"minIterations":1,"sameFailures":3,"emptyDiffs":2} */
+  stop?: GoalStopRules;
+  /** @default {} */
+  budget?: Budget;
+  /** @default {} */
+  iteration?: Budget;
+}
+
+/** When a goal stops without completing. */
+export interface GoalStopRules {
+  /**
+   * Integer, at least 1.
+   *
+   * @default 10
+   */
+  maxIterations?: number;
+  /**
+   * Integer, at least 1.
+   *
+   * @default 1
+   */
+  minIterations?: number;
+  /**
+   * Integer, at least 1.
+   *
+   * @default 3
+   */
+  sameFailures?: number;
+  /**
+   * Integer, at least 1.
+   *
+   * @default 2
+   */
+  emptyDiffs?: number;
+}
 
 /** Lines an edit replaced: removed lines of the old version, from line, became added lines. */
 export interface Hunk {
@@ -1308,6 +1448,21 @@ export interface Spend {
   steps?: number;
 }
 
+export interface StartGoal {
+  /** Non-empty. */
+  key: string;
+  goal: GoalSpec;
+}
+
+/** A workflow to start: its IR (docs/modules/workflows.md), or the name of a workflow of the catalog, and its inputs by name. */
+export interface StartWorkflow {
+  /** Non-empty. */
+  key: string;
+  workflow: unknown;
+  /** @default {} */
+  inputs?: unknown;
+}
+
 /** A background job an action started: its id, name and command. */
 export interface StartedJob {
   id: string;
@@ -1460,4 +1615,42 @@ export interface Usage {
    * @default 0
    */
   reasoning?: number;
+}
+
+export interface ValidateWorkflow {
+  workflow: unknown;
+  inputs?: unknown;
+}
+
+export interface WorkflowCatalog {
+  workflows: WorkflowEntry[];
+  /** @default [] */
+  issues?: WorkflowIssue[];
+}
+
+/** A workflow of the catalog: its name, description and inputs, and where it is. */
+export interface WorkflowEntry {
+  name: string;
+  description?: string;
+  inputs: WorkflowInput[];
+  /** @default false */
+  command?: boolean;
+  origin: string;
+  path: string;
+}
+
+export interface WorkflowInput {
+  name: string;
+  type: string;
+  description?: string;
+  default?: unknown;
+}
+
+export interface WorkflowIssue {
+  path: string;
+  message: string;
+}
+
+export interface WorkflowProblems {
+  problems: string[];
 }

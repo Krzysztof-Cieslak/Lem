@@ -156,6 +156,7 @@ type Session(id: string) =
                     Approvals = defaultArg approvals []
                     Jobs = defaultArg jobs []
                     JobsEnded = []
+                    Changed = None
                 }
         )
 

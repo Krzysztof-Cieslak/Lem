@@ -19,7 +19,7 @@
 ┃  /detail     Show more or less of each turn                                         │
 ┃  /approvals  Ask for commands, or auto-approve workspace ones                       │
 ┃  /context    How full the context is, and the pins                                  │
-┃  /yolo       Approve everything without asking (Shift+Tab goes back to ask)         │
+┃  /goal       Work toward an objective until its check passes                        │
 ┃ ›                                                                                   │
 ┃ anthropic/claude-sonnet-5-5 · env: default (local) · sandbox: off                   │ …/src/billing:main
 fx · …/src/billing:main · session …00000000  ↑↓ select · Enter run · Esc close  ● idle│

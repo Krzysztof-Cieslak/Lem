@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Tests of the fx.workflow.markdown package: Markdown workflows compiled to the workflow IR (the
+    frontmatter, instructions, sections as nodes, fences, text as inputs and objectives, bodies of
+    fan-outs and loops, problems with their lines), each IR checked by the workflows' own validation.
+  -->
+  <ItemGroup>
+    <Compile Include="MarkdownTests.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\extensions\Fx.Ext.WorkflowMarkdown\Fx.Ext.WorkflowMarkdown.fsproj" />
+    <ProjectReference Include="..\..\src\Fx.Workflows\Fx.Workflows.fsproj" />
+  </ItemGroup>
+</Project>

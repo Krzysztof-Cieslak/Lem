@@ -44,7 +44,7 @@ One per user: `FX_HOME` if set (absolute), else `~/.<product>` (Unix) or `%LOCAL
 
 | Path | What |
 |---|---|
-| `config.json` | host config: `variants`, `environments`, `extensions.disabled` |
+| `config.json` | host config: `variants`, `environments`, `extensions.disabled`, `extensions.packages` |
 | `policy.json` | policy: pins and forbids (`Policy.ofJson`) |
 | `host.lock` | held while a host runs (`IInstallFiles.TryLock`): one host per data directory |
 | `state/events.db` | the event store (SQLite): sessions, their context, grants, environments, the index |
@@ -62,8 +62,20 @@ One per user: `FX_HOME` if set (absolute), else `~/.<product>` (Unix) or `%LOCAL
 ## Config, policy and trust
 
 - **Files are JSON, read strictly**: an unknown member is an issue with its path, so typos are seen.
-  Host config may have `variants`, `environments` and `extensions` (`{"disabled": [ids]}`); a project's
-  `.fx/config.json` only `variants` and `environments`.
+  Host config may have `variants`, `environments` and `extensions` (`{"disabled": [ids], "packages":
+  [dirs]}`); a project's `.fx/config.json` `variants`, `environments` and `extensions` (`{"packages":
+  [dirs]}` only: turning extensions off is the host's).
+- **Extension packages** (T115c): `extensions.packages` lists directories holding a package's
+  `fx.extension.json` (and its files: `extension.js` for `bun`, the executable its `launch` names for
+  `process`); a relative path is from the config file's directory. They load after the built-ins, host
+  config's as `HostConfig` and a trusted project's as `Project` (which may not contribute privileged
+  types: workspace copies, workflow formats, sandbox drivers, …). A package whose manifest is missing or
+  does not check stops the start, naming the config file. TypeScript packages run on the pinned Bun
+  (`fx.exthost.bun`), whose first install is a person's grant (`fx grants allow component.install
+  bun@*`). F# packages run as their own process (`runtime: process`, `launch` naming the executable,
+  served with `Fx.Sdk.Process`'s `ExtensionProcess.run`): fx installs nothing for them, so publish them
+  self-contained or Native AOT (one executable per platform), or rely on an installed .NET runtime. fx
+  itself is Native AOT and loads no assemblies: F# runs in fx's process only for built-ins.
 - **Layers** (variants.md): host config < trusted project config < explicit (the command line:
   `--variant slot=value`, `--model` is `model.role.main`, `--surface` is `agent.actionSurface`), under
   the policy file's pins and forbids. Any issue stops the start, every issue listed.

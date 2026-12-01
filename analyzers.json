@@ -13,6 +13,11 @@
   ],
   "allow": [
     {
+      "codes": ["AOT003", "EFF003", "EFF005"],
+      "files": ["src/Fx.Workflows.FSharp/Workflows.fs"],
+      "reason": "The F# workflows library runs in dotnet fsi (scripts #load it as fx.fsx), never in the Native AOT binary: it builds typed views of people's records by reflection, and when fx runs a script (FX_WORKFLOWS_EXPORT=1) prints each workflow's IR to standard output."
+    },
+    {
       "codes": ["EFF003", "EFF004", "EFF005"],
       "files": ["src/Fx.Cli/Program.fs"],
       "reason": "Process entry point: reads the process's variables, current directory and path once (ProcessFacts) for the host's composition root, writes the outcome of the pure Cli.parse to stdout and stderr, and asks the person at the terminal (grant prompts, a login's pasted key without echo, Ctrl+C)."

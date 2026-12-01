@@ -775,6 +775,7 @@ type CodeAct<'R, 'K
                             Approvals = []
                             Jobs = []
                             JobsEnded = []
+                            Changed = None
                         },
                         None
                 | Ok(_, note), Error reason ->
@@ -786,6 +787,7 @@ type CodeAct<'R, 'K
                             Approvals = []
                             Jobs = []
                             JobsEnded = []
+                            Changed = None
                         },
                         None
                 | Ok(running, note), Ok() ->
@@ -921,6 +923,7 @@ type CodeAct<'R, 'K
                                 Approvals = []
                                 Jobs = []
                                 JobsEnded = []
+                                Changed = None
                             },
                             record.Finished
                     | Error failure ->
@@ -934,6 +937,7 @@ type CodeAct<'R, 'K
                                 Approvals = []
                                 Jobs = []
                                 JobsEnded = []
+                                Changed = None
                             },
                             None
         }
@@ -988,6 +992,7 @@ type CodeAct<'R, 'K
                         Approvals = journaled.Approvals
                         Jobs = journaled.Jobs
                         JobsEnded = journaled.JobsEnded
+                        Changed = None
                     },
                     finished
             finally
@@ -1003,6 +1008,31 @@ type CodeAct<'R, 'K
                 | Ok snapshot -> return Some snapshot
                 | Error _ -> return None
             | _ -> return None
+        }
+
+    /// The workspace after an action, and the files it changed since the snapshot before it (T205a):
+    /// a snapshot after every action but `read`, where the hands have snapshots and they are on. The
+    /// snapshot after one action is the one before the next, so each receipt shows only its own changes.
+    let changesAfter
+        (hands: Hands<'K>)
+        (settings: CodeActSettings)
+        (exclusions: Exclusions)
+        (action: ToolAction)
+        (before: SnapshotRef option)
+        (message: string)
+        : Eff<'R, SnapshotRef option * Changed option> =
+        eff {
+            match action, before, hands.Snapshots with
+            | ToolAction.Read _, _, _ -> return before, None
+            | _, Some before, Some snapshots when settings.Snapshots ->
+                match! takeSnapshot snapshots message with
+                | Error _ -> return None, None
+                | Ok after when after.Tree = before.Tree -> return Some after, None
+                | Ok after ->
+                    match! diffSnapshots snapshots before after with
+                    | Ok changes -> return Some after, ChangedFiles.summarize exclusions changes
+                    | Error _ -> return Some after, None
+            | _ -> return before, None
         }
 
     let turn
@@ -1140,6 +1170,7 @@ type CodeAct<'R, 'K
                                         Approvals = []
                                         Jobs = []
                                         JobsEnded = []
+                                        Changed = None
                                     },
                                     None
                                 )
@@ -1160,6 +1191,18 @@ type CodeAct<'R, 'K
                                             halted.Call
                                             action
                                             snapshot
+
+                                    // The files the call changed this time (T205a).
+                                    let! _, changed =
+                                        changesAfter
+                                            hands
+                                            settings
+                                            exclusions
+                                            action
+                                            snapshot
+                                            $"{prefix} step {call.Step} again, after"
+
+                                    let executed = ChangedFiles.attach changed executed
 
                                     // A new kernel's note stays the receipt's first piece (`Receipt.Restarted`).
                                     let pieces =
@@ -1194,6 +1237,7 @@ type CodeAct<'R, 'K
                                     Approvals = []
                                     Jobs = []
                                     JobsEnded = []
+                                    Changed = None
                                 },
                                 None
                             )
@@ -1213,6 +1257,7 @@ type CodeAct<'R, 'K
                                     Approvals = executed.Approvals
                                     Jobs = executed.Jobs
                                     JobsEnded = executed.JobsEnded
+                                    Changed = executed.Changed
                                 })
 
                     match finished with
@@ -1239,6 +1284,7 @@ type CodeAct<'R, 'K
                                         Approvals = []
                                         Jobs = []
                                         JobsEnded = []
+                                        Changed = None
                                     })
 
                     state.Step <- halted.Step
@@ -1520,6 +1566,7 @@ type CodeAct<'R, 'K
                                                             Approvals = []
                                                             Jobs = []
                                                             JobsEnded = []
+                                                            Changed = None
                                                         },
                                                         None
                                                     )
@@ -1532,6 +1579,7 @@ type CodeAct<'R, 'K
                                                             Approvals = []
                                                             Jobs = []
                                                             JobsEnded = []
+                                                            Changed = None
                                                         },
                                                         None
                                                     )
@@ -1556,6 +1604,26 @@ type CodeAct<'R, 'K
                                                         toolCall
                                                         action
                                                         (snapshot |> Option.flatten)
+
+                                            // The files the action changed (T205a): the snapshot after it
+                                            // is the one before the next action.
+                                            let! after, changed =
+                                                match decoded with
+                                                | Some(Ok action) ->
+                                                    changesAfter
+                                                        hands
+                                                        settings
+                                                        exclusions
+                                                        action
+                                                        (snapshot |> Option.flatten)
+                                                        $"{prefix} step {step} call {index + 1}"
+                                                | _ -> Eff.ret (snapshot |> Option.flatten, None)
+
+                                            match decoded with
+                                            | Some(Ok _) -> snapshot <- Some after
+                                            | _ -> ()
+
+                                            let executed = ChangedFiles.attach changed executed
 
                                             // A cell that retyped what an earlier receipt showed ends
                                             // its receipt with a hint naming where it is (T146b), from
@@ -1590,6 +1658,7 @@ type CodeAct<'R, 'K
                                                             Approvals = executed.Approvals
                                                             Jobs = executed.Jobs
                                                             JobsEnded = executed.JobsEnded
+                                                            Changed = executed.Changed
                                                         })
 
                                             // What the cell asked to pin or unpin, after its receipt (T201c).

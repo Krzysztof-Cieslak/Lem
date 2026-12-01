@@ -18,6 +18,9 @@ type ConfigFile =
         Environments: EnvSpec list
         /// `extensions.disabled`: extensions host config turns off (host config only).
         Disabled: string list
+        /// `extensions.packages`: extension packages to load, directories holding `fx.extension.json`
+        /// (relative paths from the config file's directory; T115c).
+        Packages: string list
     }
 
     override this.ToString() = $"config {this.Origin}"
@@ -27,15 +30,35 @@ module ConfigFile =
     /// The members a host config file may have.
     let hostMembers = [ "variants"; "environments"; "extensions" ]
 
-    /// The members a project's config file may have: no extensions until project extensions load (they
-    /// are refused before trust anyway).
-    let projectMembers = [ "variants"; "environments" ]
+    /// The members a project's config file may have (read only once the project is trusted).
+    let projectMembers = [ "variants"; "environments"; "extensions" ]
 
-    let private disabledCodec: Codec<string list> =
+    /// `extensions` in host config: what it turns off, and packages to load.
+    let private hostExtensions: Codec<string list * string list> =
         Codec.record {
-            let! disabled = Codec.defaultField "disabled" id [] (Codec.list Codec.string)
-            return disabled
+            let! disabled = Codec.defaultField "disabled" fst [] (Codec.list Codec.string)
+            and! packages = Codec.defaultField "packages" snd [] (Codec.list Codec.string)
+            return disabled, packages
         }
+
+    /// `extensions` in a project's config: packages only (turning extensions off is the host's).
+    let private projectExtensions: Codec<string list * string list> =
+        Codec.record {
+            let! packages = Codec.defaultField "packages" snd [] (Codec.list Codec.string)
+            return [], packages
+        }
+
+    /// A package's directory as config gives it: absolute, or from the config file's directory.
+    let packagePath (origin: string) (path: string) : string =
+        if System.IO.Path.IsPathRooted path then
+            path
+        else
+            System.IO.Path.Combine(
+                System.IO.Path.GetDirectoryName origin
+                |> Option.ofObj
+                |> Option.defaultValue ".",
+                path
+            )
 
     /// An empty config of a layer (no file).
     let empty (layer: Layer) (origin: string) : ConfigFile =
@@ -44,6 +67,7 @@ module ConfigFile =
             Variants = Selections.create (Source.create layer origin) []
             Environments = []
             Disabled = []
+            Packages = []
         }
 
     /// A config file's JSON for a layer (`Host` or `Project`), or its issues with paths into the file.
@@ -65,13 +89,40 @@ module ConfigFile =
             let variants = Selections.ofConfig (Source.create layer origin) json
             let environments = EnvSpecs.ofConfig json
 
-            let disabled =
+            let extensions =
                 match Json.tryField "extensions" json with
                 | None
-                | Some Json.Null -> Ok []
+                | Some Json.Null -> Ok([], [])
                 | Some extensions ->
-                    Codec.decode disabledCodec extensions
-                    |> Result.mapError (List.map (Issue.under (PathSegment.Key "extensions")))
+                    let members =
+                        if layer = Layer.Project then
+                            [ "packages" ]
+                        else
+                            [ "disabled"; "packages" ]
+
+                    let unknownMembers =
+                        match extensions with
+                        | Json.Object fields ->
+                            fields
+                            |> List.filter (fun (name, _) -> not (List.contains name members))
+                            |> List.map (fun (name, _) ->
+                                Issue.at
+                                    [ PathSegment.Key "extensions"; PathSegment.Key name ]
+                                    $"unknown member; extensions here has {Issue.quoteAll members}")
+                        | _ -> []
+
+                    match
+                        Codec.decode
+                            (if layer = Layer.Project then
+                                 projectExtensions
+                             else
+                                 hostExtensions)
+                            extensions
+                        |> Result.mapError (List.map (Issue.under (PathSegment.Key "extensions")))
+                    with
+                    | Ok decoded when unknownMembers.IsEmpty -> Ok decoded
+                    | Ok _ -> Error unknownMembers
+                    | Error issues -> Error(unknownMembers @ issues)
 
             let issues =
                 unknown
@@ -81,18 +132,19 @@ module ConfigFile =
                 @ (match environments with
                    | Error issues -> issues
                    | Ok _ -> [])
-                @ (match disabled with
+                @ (match extensions with
                    | Error issues -> issues
                    | Ok _ -> [])
 
-            match variants, environments, disabled with
-            | Ok variants, Ok environments, Ok disabled when issues.IsEmpty ->
+            match variants, environments, extensions with
+            | Ok variants, Ok environments, Ok(disabled, packages) when issues.IsEmpty ->
                 Ok
                     {
                         Origin = origin
                         Variants = variants
                         Environments = environments
                         Disabled = disabled
+                        Packages = packages |> List.map (packagePath origin)
                     }
             | _ -> Error issues
         | other -> Error [ Issue.expected "an object" other ]

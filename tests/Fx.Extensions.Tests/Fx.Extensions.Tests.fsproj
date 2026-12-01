@@ -11,6 +11,7 @@
     <Compile Include="..\Fx.Kernel.Tests\PinnedBun.fs" Link="Bun\PinnedBun.fs" />
     <Compile Include="TypeScriptSample.fs" />
     <Compile Include="BunRuntime.fs" />
+    <Compile Include="WorkflowExtensions.fs" />
     <Compile Include="PackagedSample.fs" />
     <Compile Include="ParityTests.fs" />
     <Compile Include="ArchitectureTests.fs" />

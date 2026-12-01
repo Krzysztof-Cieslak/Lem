@@ -22,6 +22,9 @@
     <Compile Include="Setup.fs" />
     <Compile Include="EnvConsent.fs" />
     <Compile Include="HostAgents.fs" />
+    <Compile Include="HostGoals.fs" />
+    <Compile Include="WorkspaceCopy.fs" />
+    <Compile Include="HostWorkflows.fs" />
     <Compile Include="Host.fs" />
     <Compile Include="Activity.fs" />
     <Compile Include="GrantsCommand.fs" />
@@ -45,6 +48,8 @@
     <ProjectReference Include="..\Fx.Grants.Host\Fx.Grants.Host.fsproj" />
     <ProjectReference Include="..\Fx.Runs.Host\Fx.Runs.Host.fsproj" />
     <ProjectReference Include="..\Fx.Agents\Fx.Agents.fsproj" />
+    <ProjectReference Include="..\Fx.Goals\Fx.Goals.fsproj" />
+    <ProjectReference Include="..\Fx.Workflows\Fx.Workflows.fsproj" />
     <ProjectReference Include="..\Fx.Identity.Host\Fx.Identity.Host.fsproj" />
     <ProjectReference Include="..\Fx.Effects.Live\Fx.Effects.Live.fsproj" />
     <ProjectReference Include="..\Fx.Store.Live\Fx.Store.Live.fsproj" />
@@ -60,6 +65,10 @@
     <ProjectReference Include="..\..\extensions\Fx.Ext.SandboxBubblewrap\Fx.Ext.SandboxBubblewrap.fsproj" />
     <ProjectReference Include="..\..\extensions\Fx.Ext.SandboxSeatbelt\Fx.Ext.SandboxSeatbelt.fsproj" />
     <ProjectReference Include="..\..\extensions\Fx.Ext.SandboxNone\Fx.Ext.SandboxNone.fsproj" />
+    <ProjectReference Include="..\..\extensions\Fx.Ext.CopyWorktree\Fx.Ext.CopyWorktree.fsproj" />
+    <ProjectReference Include="..\..\extensions\Fx.Ext.CopyLane\Fx.Ext.CopyLane.fsproj" />
+    <ProjectReference Include="..\..\extensions\Fx.Ext.WorkflowMarkdown\Fx.Ext.WorkflowMarkdown.fsproj" />
+    <ProjectReference Include="..\..\extensions\Fx.Ext.WorkflowFSharp\Fx.Ext.WorkflowFSharp.fsproj" />
     <ProjectReference Include="..\..\extensions\Fx.Ext.IdentityLocalOsUser\Fx.Ext.IdentityLocalOsUser.fsproj" />
     <ProjectReference Include="..\..\extensions\Fx.Ext.ModelAnthropic\Fx.Ext.ModelAnthropic.fsproj" />
     <ProjectReference Include="..\..\extensions\Fx.Ext.ModelOpenAI\Fx.Ext.ModelOpenAI.fsproj" />

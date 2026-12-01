@@ -238,11 +238,12 @@ module CodeActSlots =
             [ EvidencePolicy.Optional, "optional"; EvidencePolicy.Required, "required" ]
             EvidencePolicy.Optional
 
-    /// `codeact.journal.snapshots`: whether each step records the workspace before its actions.
+    /// `codeact.journal.snapshots`: whether each step records the workspace before its actions, and
+    /// each action but `read` after it, so its receipt says which files it changed (T205a).
     let snapshots: Slot<bool> =
         Slot.create
             "codeact.journal.snapshots"
-            "Whether each step records a snapshot of the workspace before its actions, where the environment has snapshots, so that a call in doubt after the host stopped shows what it changed."
+            "Whether each step records a snapshot of the workspace before its actions and after each action but read, where the environment has snapshots, so that receipts say which files an action changed and a call in doubt after the host stopped shows what it changed."
             Codec.bool
             true
         |> Slot.withChoices [ true; false ]

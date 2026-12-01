@@ -128,6 +128,7 @@ let private apply (sim: Sim) (op: Op) : Sim =
                     Jobs = []
                     // Some results saw a job end (T145): its notice, delivered later, is left out.
                     JobsEnded = if modulo (kind / 5) 2 = 1 then [ jobOf n ] else []
+                    Changed = None
                 })
             sim
     | Boundary when sim.State.Running.IsSome -> sim |> boundary

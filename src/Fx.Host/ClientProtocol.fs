@@ -208,6 +208,66 @@ type RunView =
 
     override this.ToString() = $"{this.State} at {this.Seq}"
 
+/// `goal/start` params: the client's key (starting again with it starts nothing new) and the goal.
+type StartGoal =
+    {
+        Key: string
+        Goal: Fx.Goals.GoalSpec
+    }
+
+    override this.ToString() = $"{this.Goal} [{this.Key}]"
+
+/// `workflow/start` params: the client's key (starting again with it starts nothing new), the
+/// workflow's IR and its inputs.
+type StartWorkflow =
+    {
+        Key: string
+        Workflow: Json
+        Inputs: Json
+    }
+
+    override this.ToString() = $"workflow [{this.Key}]"
+
+/// An input of a workflow of the catalog.
+type WorkflowInputInfo =
+    {
+        Name: string
+        /// `string`, `number`, `integer`, `boolean`, `object`, `array` or `any`.
+        Type: string
+        Description: string option
+        /// Its value when none is given; an input without one is required.
+        Default: Json option
+    }
+
+/// A workflow of the catalog (T305a).
+type WorkflowEntry =
+    {
+        Name: string
+        Description: string option
+        Inputs: WorkflowInputInfo list
+        /// Offered as a command of its own (`/<name>`).
+        Command: bool
+        /// `host` or `project`.
+        Origin: string
+        Path: string
+    }
+
+/// A workflow file that did not read.
+type WorkflowIssue = { Path: string; Message: string }
+
+/// `workflow/list`: the catalog.
+type WorkflowCatalogView =
+    {
+        Workflows: WorkflowEntry list
+        Issues: WorkflowIssue list
+    }
+
+/// `workflow/validate` params and result.
+type ValidateWorkflow = { Workflow: Json; Inputs: Json option }
+
+/// What `workflow/validate` found: nothing when the workflow (and its inputs) hold.
+type WorkflowProblems = { Problems: string list }
+
 /// `run/pause`, `run/resume`, `run/cancel` params: the client's key, and a reason for people.
 type ControlRun =
     {
@@ -217,6 +277,20 @@ type ControlRun =
     }
 
     override this.ToString() = $"{this.Run} [{this.Key}]"
+
+/// `run/answer` params (T306a): a person's answer at a run's approval gate (a workflow's `wait`).
+type AnswerGate =
+    {
+        Run: string
+        /// The gate's node (its step id, e.g. `approve` or `each/0/approve`); `None`: the run's only open gate.
+        Gate: string option
+        Approve: bool
+        Reason: string option
+    }
+
+    override this.ToString() =
+        let gate = this.Gate |> Option.defaultValue "its gate"
+        $"{this.Run} {gate}: {this.Approve}"
 
 /// `run/extendBudget` params: the amounts to add to the run's limits.
 type ExtendRun =
@@ -763,6 +837,129 @@ module ClientProtocol =
         }
         |> Codec.named "RunView"
 
+    let startGoal: Codec<StartGoal> =
+        Codec.record {
+            let! key =
+                Codec.field "key" (fun (p: StartGoal) -> p.Key) (Codec.string |> Codec.nonEmpty)
+
+            and! goal =
+                Codec.field "goal" (fun (p: StartGoal) -> p.Goal) Fx.Goals.GoalCodecs.spec
+
+            return { Key = key; Goal = goal }
+        }
+        |> Codec.named "StartGoal"
+
+    let startWorkflow: Codec<StartWorkflow> =
+        Codec.record {
+            let! key =
+                Codec.field "key" (fun (p: StartWorkflow) -> p.Key) (Codec.string |> Codec.nonEmpty)
+
+            and! workflow =
+                Codec.field "workflow" (fun (p: StartWorkflow) -> p.Workflow) Codec.json
+
+            and! inputs =
+                Codec.defaultField "inputs" (fun (p: StartWorkflow) -> p.Inputs) (Json.Object []) Codec.json
+
+            return
+                {
+                    Key = key
+                    Workflow = workflow
+                    Inputs = inputs
+                }
+        }
+        |> Codec.describe
+            "A workflow to start: its IR (docs/modules/workflows.md), or the name of a workflow of the catalog, and its inputs by name."
+        |> Codec.named "StartWorkflow"
+
+    let workflowInput: Codec<WorkflowInputInfo> =
+        Codec.record {
+            let! name = Codec.field "name" (fun (i: WorkflowInputInfo) -> i.Name) Codec.string
+            and! t = Codec.field "type" (fun i -> i.Type) Codec.string
+
+            and! description =
+                Codec.optionalField "description" (fun i -> i.Description) Codec.string
+
+            and! dflt = Codec.optionalField "default" (fun i -> i.Default) Codec.json
+
+            return
+                {
+                    Name = name
+                    Type = t
+                    Description = description
+                    Default = dflt
+                }
+        }
+        |> Codec.named "WorkflowInput"
+
+    let workflowEntry: Codec<WorkflowEntry> =
+        Codec.record {
+            let! name = Codec.field "name" (fun (e: WorkflowEntry) -> e.Name) Codec.string
+
+            and! description =
+                Codec.optionalField "description" (fun e -> e.Description) Codec.string
+
+            and! inputs = Codec.field "inputs" (fun e -> e.Inputs) (Codec.list workflowInput)
+            and! command = Codec.defaultField "command" (fun e -> e.Command) false Codec.bool
+            and! origin = Codec.field "origin" (fun e -> e.Origin) Codec.string
+            and! path = Codec.field "path" (fun e -> e.Path) Codec.string
+
+            return
+                {
+                    Name = name
+                    Description = description
+                    Inputs = inputs
+                    Command = command
+                    Origin = origin
+                    Path = path
+                }
+        }
+        |> Codec.describe "A workflow of the catalog: its name, description and inputs, and where it is."
+        |> Codec.named "WorkflowEntry"
+
+    let workflowCatalog: Codec<WorkflowCatalogView> =
+        let issue: Codec<WorkflowIssue> =
+            Codec.record {
+                let! path = Codec.field "path" (fun (i: WorkflowIssue) -> i.Path) Codec.string
+                and! message = Codec.field "message" (fun i -> i.Message) Codec.string
+                return { Path = path; Message = message }
+            }
+            |> Codec.named "WorkflowIssue"
+
+        Codec.record {
+            let! workflows =
+                Codec.field "workflows" (fun (c: WorkflowCatalogView) -> c.Workflows) (Codec.list workflowEntry)
+
+            and! issues = Codec.defaultField "issues" (fun c -> c.Issues) [] (Codec.list issue)
+
+            return
+                {
+                    Workflows = workflows
+                    Issues = issues
+                }
+        }
+        |> Codec.named "WorkflowCatalog"
+
+    let validateWorkflow: Codec<ValidateWorkflow> =
+        Codec.record {
+            let! workflow =
+                Codec.field "workflow" (fun (p: ValidateWorkflow) -> p.Workflow) Codec.json
+
+            and! inputs =
+                Codec.optionalField "inputs" (fun (p: ValidateWorkflow) -> p.Inputs) Codec.json
+
+            return { Workflow = workflow; Inputs = inputs }
+        }
+        |> Codec.named "ValidateWorkflow"
+
+    let workflowProblems: Codec<WorkflowProblems> =
+        Codec.record {
+            let! problems =
+                Codec.field "problems" (fun (p: WorkflowProblems) -> p.Problems) (Codec.list Codec.string)
+
+            return { Problems = problems }
+        }
+        |> Codec.named "WorkflowProblems"
+
     let controlRun: Codec<ControlRun> =
         Codec.record {
             let! run = Codec.field "run" (fun (p: ControlRun) -> p.Run) runId
@@ -781,6 +978,24 @@ module ClientProtocol =
                 }
         }
         |> Codec.named "ControlRun"
+
+    let answerGate: Codec<AnswerGate> =
+        Codec.record {
+            let! run = Codec.field "run" (fun (p: AnswerGate) -> p.Run) runId
+            and! gate = Codec.optionalField "gate" (fun p -> p.Gate) Codec.string
+            and! approve = Codec.field "approve" (fun p -> p.Approve) Codec.bool
+            and! reason = Codec.optionalField "reason" (fun p -> p.Reason) Codec.string
+
+            return
+                {
+                    Run = run
+                    Gate = gate
+                    Approve = approve
+                    Reason = reason
+                }
+        }
+        |> Codec.describe "A person's answer at a run's approval gate: approve or not, with a reason."
+        |> Codec.named "AnswerGate"
 
     let extendRun: Codec<ExtendRun> =
         Codec.record {
@@ -985,6 +1200,31 @@ module ClientProtocol =
         Method.define "run/extendBudget" extendRun budgetRaised
         |> Method.withErrors clientError
 
+    /// A person answers a run's approval gate (T306a): the gate's grant request, answered once.
+    let runAnswer =
+        Method.define "run/answer" answerGate Codec.string
+        |> Method.withErrors clientError
+
+    /// Starts a goal (spec §8.2): a root run of kind `goal` whose worker iterates until the goal's
+    /// checks pass, the stop rules make it stuck, or its budget runs out.
+    let goalStart =
+        Method.define "goal/start" startGoal runEntry |> Method.withErrors clientError
+
+    /// Starts a workflow (spec §8.3): a root run of kind `workflow` that runs its nodes.
+    let workflowStart =
+        Method.define "workflow/start" startWorkflow runEntry
+        |> Method.withErrors clientError
+
+    /// The workflows of the catalog (T305a): the host's and, in a trusted project, the project's.
+    let workflowList =
+        Method.define "workflow/list" Codec.unit workflowCatalog
+        |> Method.withErrors clientError
+
+    /// Checks a workflow (and its inputs, if given) without starting it.
+    let workflowValidate =
+        Method.define "workflow/validate" validateWorkflow workflowProblems
+        |> Method.withErrors clientError
+
     // ---- identity/* --------------------------------------------------------------------------------
 
     /// Who this connection is (no token).
@@ -1048,12 +1288,15 @@ module ClientProtocol =
         | "agent/list"
         | "run/list"
         | "run/get"
-        | "run/subscribe" -> Role.Viewer
+        | "run/subscribe"
+        | "workflow/list"
+        | "workflow/validate" -> Role.Viewer
         | "identity/sessions"
         | "identity/revoke"
         | "session/setApprovals"
         | "env/destroy"
-        | "run/extendBudget" -> Role.Owner
+        | "run/extendBudget"
+        | "run/answer" -> Role.Owner
         | _ -> Role.Collaborator
 
     /// The protocol's types, for clients' declarations (`client.d.ts`).
@@ -1082,7 +1325,13 @@ module ClientProtocol =
             runEntry.Schema
             runView.Schema
             controlRun.Schema
+            startGoal.Schema
+            startWorkflow.Schema
+            validateWorkflow.Schema
+            workflowProblems.Schema
+            workflowCatalog.Schema
             extendRun.Schema
+            answerGate.Schema
             budgetRaised.Schema
             subscribeRun.Schema
             runEvent.Schema

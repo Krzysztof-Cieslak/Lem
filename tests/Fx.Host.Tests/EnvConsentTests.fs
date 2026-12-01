@@ -19,6 +19,7 @@ let private file (layer: Layer) (environments: EnvSpec list) : ConfigFile =
         Variants = Selections.create (Source.create layer (string layer)) []
         Environments = environments
         Disabled = []
+        Packages = []
     }
 
 let private config (host: EnvSpec list) (project: EnvSpec list option) : HostConfig =
@@ -28,6 +29,7 @@ let private config (host: EnvSpec list) (project: EnvSpec list option) : HostCon
         Project = project |> Option.map (file Layer.Project)
         Policies = []
         Explicit = Selections.create (Source.create Layer.Explicit "explicit") []
+        Packages = []
     }
 
 let private spec (variables: (string * string) list) : EnvSpec =

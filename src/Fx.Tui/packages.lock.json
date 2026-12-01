@@ -83,6 +83,14 @@
           "Fx.Variants": "[0.0.0, )"
         }
       },
+      "fx.runs": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Fx.Contracts": "[0.0.0, )",
+          "Fx.Machines": "[0.0.0, )"
+        }
+      },
       "fx.sessions": {
         "type": "Project",
         "dependencies": {

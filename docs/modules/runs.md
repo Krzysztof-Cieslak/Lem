@@ -192,8 +192,8 @@ state on the JIT and as a native binary on every target.
 
 | What | Task |
 |---|---|
-| Runs started from sessions (`IRuns` in strategies) and programs registered in the host | T213, T214, T304 |
+| Runs started from sessions (`IRuns` in strategies) | later (agents: T213, goals: T214 and workflows: T304a are done: [goals.md](goals.md), [workflows.md](workflows.md)) |
 | `run/answer`, `attach`, `fork`, `relaunch` | T306, T213, later |
 | `RunView` and the Runs panel | T215 |
-| Goals' stop rules and checks, workflows' nodes | T214, T304 |
+| Workflows' extension nodes, isolation and types (T304a's and T304b's nodes are done: [workflows.md](workflows.md)) | T304c-e |
 | Spending a child reports beyond its allotment (it cannot, unless charges were late) is charged as is; whether a parent's raise flows to its children | when goals need it |

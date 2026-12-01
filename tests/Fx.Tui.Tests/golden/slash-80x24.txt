@@ -16,10 +16,10 @@
 
    /new         Start a new session
    /context     How full the context is, and the pins
+   /goal        Work toward an objective until its check passes  objective -- c…
+   /workflow    Run a workflow  name key=value…
    /sessions    Switch to another session
    /model       Use another model from the next turn on  provider/model
-   /detail      Show more or less of each turn
-   /theme       Change the colours  auto|dark|light|ansi16
 ┃ › /
 ┃ anthropic/claude-sonnet-5-5 · env: default (local) · sandbox: off
 fx · …/src/billing:main · session …00000000   Enter send · Ctrl+O detail  ● idle

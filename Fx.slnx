@@ -37,6 +37,9 @@
     <Project Path="src/Fx.Sessions.Host/Fx.Sessions.Host.fsproj" />
     <Project Path="src/Fx.Runs/Fx.Runs.fsproj" />
     <Project Path="src/Fx.Agents/Fx.Agents.fsproj" />
+    <Project Path="src/Fx.Goals/Fx.Goals.fsproj" />
+    <Project Path="src/Fx.Workflows/Fx.Workflows.fsproj" />
+    <Project Path="src/Fx.Workflows.FSharp/Fx.Workflows.FSharp.fsproj" />
     <Project Path="src/Fx.Runs.Host/Fx.Runs.Host.fsproj" />
     <Project Path="src/Fx.Prompt/Fx.Prompt.fsproj" />
     <Project Path="src/Fx.Grants/Fx.Grants.fsproj" />
@@ -72,6 +75,10 @@
     <Project Path="extensions/Fx.Ext.StoreFile/Fx.Ext.StoreFile.fsproj" />
     <Project Path="extensions/Fx.Ext.StoreEphemeral/Fx.Ext.StoreEphemeral.fsproj" />
     <Project Path="extensions/Fx.Ext.SandboxNone/Fx.Ext.SandboxNone.fsproj" />
+    <Project Path="extensions/Fx.Ext.CopyWorktree/Fx.Ext.CopyWorktree.fsproj" />
+    <Project Path="extensions/Fx.Ext.CopyLane/Fx.Ext.CopyLane.fsproj" />
+    <Project Path="extensions/Fx.Ext.WorkflowMarkdown/Fx.Ext.WorkflowMarkdown.fsproj" />
+    <Project Path="extensions/Fx.Ext.WorkflowFSharp/Fx.Ext.WorkflowFSharp.fsproj" />
     <Project Path="extensions/Fx.Ext.SandboxBubblewrap/Fx.Ext.SandboxBubblewrap.fsproj" />
     <Project Path="extensions/Fx.Ext.SandboxSeatbelt/Fx.Ext.SandboxSeatbelt.fsproj" />
   </Folder>
@@ -110,6 +117,8 @@
     <Project Path="tests/Fx.Sessions.Host.Tests/Fx.Sessions.Host.Tests.fsproj" />
     <Project Path="tests/Fx.Runs.Tests/Fx.Runs.Tests.fsproj" />
     <Project Path="tests/Fx.Agents.Tests/Fx.Agents.Tests.fsproj" />
+    <Project Path="tests/Fx.Goals.Tests/Fx.Goals.Tests.fsproj" />
+    <Project Path="tests/Fx.Workflows.Tests/Fx.Workflows.Tests.fsproj" />
     <Project Path="tests/Fx.Runs.Host.Tests/Fx.Runs.Host.Tests.fsproj" />
     <Project Path="tests/Fx.Prompt.Tests/Fx.Prompt.Tests.fsproj" />
     <Project Path="tests/Fx.Environments.Tests/Fx.Environments.Tests.fsproj" />
@@ -138,6 +147,8 @@
     <Project Path="tests/Fx.Grants.Tests/Fx.Grants.Tests.fsproj" />
     <Project Path="tests/Fx.Grants.Host.Tests/Fx.Grants.Host.Tests.fsproj" />
     <Project Path="tests/Fx.Ext.EgressExclusions.Tests/Fx.Ext.EgressExclusions.Tests.fsproj" />
+    <Project Path="tests/Fx.Ext.WorkflowMarkdown.Tests/Fx.Ext.WorkflowMarkdown.Tests.fsproj" />
+    <Project Path="tests/Fx.Workflows.FSharp.Tests/Fx.Workflows.FSharp.Tests.fsproj" />
     <Project Path="tests/Fx.Identity.Tests/Fx.Identity.Tests.fsproj" />
     <Project Path="tests/Fx.Identity.Host.Tests/Fx.Identity.Host.Tests.fsproj" />
     <Project Path="tests/Fx.Ext.IdentityLocalOsUser.Tests/Fx.Ext.IdentityLocalOsUser.Tests.fsproj" />

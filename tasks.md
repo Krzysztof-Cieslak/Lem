@@ -29,14 +29,14 @@ Earliest wave in which each task can start (longest dependency chain). Tasks in 
 - **Wave 6:** T109b Extension host capabilities, T113b envd paths beneath roots, T114 fx.runtime.bun, T119 anthropic.messages, T120 openai.responses, T124 Egress hooks, T126 Prompt render, T137 Sandbox opt-in, T207 openai.chat, T208 Catalog + probes + roles, T211 Install methods, T216 Benchmark env provider, T302 Ledger git store, T401 Decision adapters, T501 SSH provider, T505 Device pairing, T506 GitHub OAuth + OIDC, T509 Cloud model routes, T511 AppContainer sandbox
 - **Wave 7:** T115 fx.exthost.bun, T117 bun-ts kernel, T144 Prompt cache across pauses, T209 Sign in with ChatGPT, T210 Copilot provider, T402 Judgments, T502 Docker provider, T503 Materialize/export, T512 Sandbox: copy-on-write home, T601 Egress redaction, T602 fsi interpreter, T603 python + monty, T607 LSP components
 - **Wave 8:** T115b Bun extension host in the host, T127 CodeAct strategy, T201a Values: blobs and output overflow, T510 First cloud env (E2B)
-- **Wave 9:** T127b CodeAct grants, T128 Crash recovery, T131 Record + replay, T135 CodeAct: a kernel that stays, T150 Refusals end the turn, T201b Values: handles and history, T203a Readable results, T205 Activity, diffs, undo, T206 Steering + compaction, T604 Memory, T605 MCP bridge
-- **Wave 10:** T129a Host composition + headless run, T138 Environments: chosen variables, T139 Cells: large arguments, T141 Cells: outcomes that say why, T143 Background jobs, T151 File bindings without a sandbox, T201c Values: context pins, T203b Smart previews, T204a Anchored edits, T212a Run machine, T213 Agents, T217 Eval harness
-- **Wave 11:** T129b Client protocol + `fx serve`, T140 Cells: text without escaping, T142 Shell results with structure, T145 Jobs: notices for ends nobody saw, T155 A turn's time budget, T202 Repo search, T212b Run host, T216a Harbor baseline, T218 SWE-bench + TB2, T219 Capability tests, T220 Public dashboard, T608 Agent teams
-- **Wave 12:** T130 Minimal TUI, T132a Headless approvals, T146b Retyped-text hint, T153 Cells: slips caught before they run, T204b Edit guard, T212c `run/*` protocol, T214 Goals, T304 Workflow IR + executor, T507 Multi-client + inbox, T606 ACP adapter
-- **Wave 13:** T132 Milestone: fx builds fx, T133a TUI: ask once, T133d TUI: colours and themes, T134 Approval modes, T146a Kernel-first prompting, T147 A cell's working directory, T152 Edit guard: text the model typed, T154 Retyped-text hint: not for an edit's old text, T215 Runs panel (timeline), T303 Decisions panel, T305 Markdown workflows, T306 Wait gates, T403 TS workflow worker, T404 Triggers, T405 Safe outputs, T508 Web client
-- **Wave 14:** T133c TUI: Markdown, T134b Yolo approvals, T146c Prompting: values by name, T307 Runs panel (graph), T406 Templates, T609 Desktop
-- **Wave 15:** T133b TUI: transcript layout, T148 Command output whole in the kernel
-- **Wave 16:** T133e TUI: usage and sidebar, T133f TUI: commands, T133h TUI: scrolling, T133i TUI: full width, T133j TUI: expand one item, T149 Bindings: where the model points
+- **Wave 9:** T115c Extension packages in the CLI host, T127b CodeAct grants, T128 Crash recovery, T131 Record + replay, T135 CodeAct: a kernel that stays, T150 Refusals end the turn, T201b Values: handles and history, T203a Readable results, T205a Step snapshots and per-cell diffs, T206 Steering + compaction, T604 Memory, T605 MCP bridge
+- **Wave 10:** T129a Host composition + headless run, T138 Environments: chosen variables, T139 Cells: large arguments, T141 Cells: outcomes that say why, T143 Background jobs, T151 File bindings without a sandbox, T201c Values: context pins, T203b Smart previews, T204a Anchored edits, T205b Activity and two-phase undo, T212a Run machine, T213 Agents, T217 Eval harness
+- **Wave 11:** T129b Client protocol + `fx serve`, T140 Cells: text without escaping, T142 Shell results with structure, T145 Jobs: notices for ends nobody saw, T155 A turn's time budget, T202 Repo search, T212b Run host, T213b Agent runs after a host restart, T216a Harbor baseline, T218 SWE-bench + TB2, T219 Capability tests, T220 Public dashboard, T608 Agent teams
+- **Wave 12:** T129c Client protocol: session/context under load, T130 Minimal TUI, T132a Headless approvals, T146b Retyped-text hint, T153 Cells: slips caught before they run, T204b Edit guard, T212c `run/*` protocol, T214 Goals, T507 Multi-client + inbox, T606 ACP adapter
+- **Wave 13:** T132 Milestone: fx builds fx, T133a TUI: ask once, T133d TUI: colours and themes, T134 Approval modes, T146a Kernel-first prompting, T147 A cell's working directory, T152 Edit guard: text the model typed, T154 Retyped-text hint: not for an edit's old text, T214b Goals: progress plan and commits, T214c Goals: protected paths in the sandbox, T215 Runs panel (timeline), T303 Decisions panel, T304a Workflow IR + executor, T508 Web client
+- **Wave 14:** T133c TUI: Markdown, T134b Yolo approvals, T146c Prompting: values by name, T304b Workflow control flow, T304c Workflow extension points, T304e Workflow types, T305a Workflow catalog and runs from the TUI, T306a Wait gates: approval and timer, T307 Runs panel (graph), T403 TS workflow worker, T404 Triggers, T405 Safe outputs, T609 Desktop
+- **Wave 15:** T133b TUI: transcript layout, T148 Command output whole in the kernel, T304d Workflow isolation: worktrees and merge, T305c Workflow inputs in the TUI, T305b Markdown workflows, T306b Wait gates: choice, T407 F# workflows (`.fsx`, typed, CE)
+- **Wave 16:** T133e TUI: usage and sidebar, T133f TUI: commands, T133h TUI: scrolling, T133i TUI: full width, T133j TUI: expand one item, T149 Bindings: where the model points, T304g Workspace-copy providers: lane, T304f Workflow nodes' environments, T406 Templates, T407b F# workflows: a pinned .NET SDK, T407c F# code in workflow nodes
 - **Wave 17:** T133g TUI: start screen
 
 **Critical path to dogfooding (T132):** T001 → T003 → T004 → T107 → T108 → T110 → T114 → T117 → T127 → T128 → T129a → T129b → T130 → T132
@@ -79,6 +79,7 @@ flowchart LR
     T114["T114 fx.runtime.bun"]
     T115["T115 fx.exthost.bun"]
     T115b["T115b Bun extension host in the host"]
+    T115c["T115c Extension packages in the CLI host"]
     T116["T116 Kernel protocol"]
     T117["T117 bun-ts kernel"]
     T118["T118 Canonical model"]
@@ -95,6 +96,7 @@ flowchart LR
     T128["T128 Crash recovery"]
     T129a["T129a Host composition + headless run"]
     T129b["T129b Client protocol + `fx serve`"]
+    T129c["T129c Client protocol: session/context under load"]
     T130["T130 Minimal TUI"]
     T131["T131 Record + replay"]
     T132a["T132a Headless approvals"]
@@ -143,7 +145,8 @@ flowchart LR
     T203b["T203b Smart previews"]
     T204a["T204a Anchored edits"]
     T204b["T204b Edit guard"]
-    T205["T205 Activity, diffs, undo"]
+    T205a["T205a Step snapshots and per-cell diffs"]
+    T205b["T205b Activity and two-phase undo"]
     T206["T206 Steering + compaction"]
     T207["T207 openai.chat"]
     T208["T208 Catalog + probes + roles"]
@@ -154,7 +157,10 @@ flowchart LR
     T212b["T212b Run host"]
     T212c["T212c `run/*` protocol"]
     T213["T213 Agents"]
+    T213b["T213b Agent runs after a host restart"]
     T214["T214 Goals"]
+    T214b["T214b Goals: progress plan and commits"]
+    T214c["T214c Goals: protected paths in the sandbox"]
     T215["T215 Runs panel (timeline)"]
     T216a["T216a Harbor baseline"]
     T216["T216 Benchmark env provider"]
@@ -167,9 +173,18 @@ flowchart LR
     T301["T301 Ledger core"]
     T302["T302 Ledger git store"]
     T303["T303 Decisions panel"]
-    T304["T304 Workflow IR + executor"]
-    T305["T305 Markdown workflows"]
-    T306["T306 Wait gates"]
+    T304a["T304a Workflow IR + executor"]
+    T304b["T304b Workflow control flow"]
+    T304c["T304c Workflow extension points"]
+    T304d["T304d Workflow isolation: worktrees and merge"]
+    T304g["T304g Workspace-copy providers: lane"]
+    T304f["T304f Workflow nodes' environments"]
+    T304e["T304e Workflow types"]
+    T305a["T305a Workflow catalog and runs from the TUI"]
+    T305c["T305c Workflow inputs in the TUI"]
+    T305b["T305b Markdown workflows"]
+    T306a["T306a Wait gates: approval and timer"]
+    T306b["T306b Wait gates: choice"]
     T307["T307 Runs panel (graph)"]
   end
   subgraph P4["Phase 4 — Judgments & automation"]
@@ -179,6 +194,9 @@ flowchart LR
     T404["T404 Triggers"]
     T405["T405 Safe outputs"]
     T406["T406 Templates"]
+    T407["T407 F# workflows (`.fsx`, typed, CE)"]
+    T407b["T407b F# workflows: a pinned .NET SDK"]
+    T407c["T407c F# code in workflow nodes"]
   end
   subgraph P5["Phase 5 — Distribution & teams"]
     T501["T501 SSH provider"]
@@ -248,6 +266,7 @@ flowchart LR
   T115 --> T115b
   T110 --> T115b
   T123 --> T115b
+  T115b --> T115c
   T101 --> T116
   T107 --> T116
   T109 --> T117
@@ -290,6 +309,7 @@ flowchart LR
   T127 --> T129a
   T128 --> T129a
   T129a --> T129b
+  T129b --> T129c
   T129b --> T130
   T105 --> T131
   T106 --> T131
@@ -378,8 +398,9 @@ flowchart LR
   T202 --> T204b
   T126 --> T204b
   T204a --> T204b
-  T111 --> T205
-  T127 --> T205
+  T111 --> T205a
+  T127 --> T205a
+  T205a --> T205b
   T126 --> T206
   T127 --> T206
   T118 --> T207
@@ -406,9 +427,13 @@ flowchart LR
   T115 --> T213
   T127 --> T213
   T201b --> T213
-  T205 --> T214
+  T213 --> T213b
+  T205a --> T214
   T212b --> T214
   T213 --> T214
+  T214 --> T214b
+  T214 --> T214c
+  T113 --> T214c
   T130 --> T215
   T212c --> T215
   T129a --> T216a
@@ -425,29 +450,53 @@ flowchart LR
   T301 --> T302
   T130 --> T303
   T301 --> T303
-  T212b --> T304
-  T213 --> T304
-  T304 --> T305
-  T123 --> T306
-  T301 --> T306
-  T304 --> T306
+  T212b --> T304a
+  T213 --> T304a
+  T214 --> T304a
+  T304a --> T304b
+  T304a --> T304c
+  T115b --> T304c
+  T304b --> T304d
+  T304d --> T304g
+  T304d --> T304f
+  T304a --> T304e
+  T304a --> T305a
+  T305a --> T305c
+  T215 --> T305c
+  T304c --> T305b
+  T305a --> T305b
+  T123 --> T306a
+  T304a --> T306a
+  T301 --> T306b
+  T306a --> T306b
   T215 --> T307
-  T304 --> T307
+  T304a --> T307
   T118 --> T401
   T106 --> T402
   T123 --> T402
   T301 --> T402
   T401 --> T402
   T115 --> T403
-  T304 --> T403
+  T304a --> T403
   T301 --> T404
-  T304 --> T404
+  T304a --> T404
   T123 --> T405
-  T304 --> T405
+  T304a --> T405
   T214 --> T406
-  T305 --> T406
+  T304b --> T406
+  T304d --> T406
+  T304e --> T406
+  T305a --> T406
+  T305b --> T406
+  T306a --> T406
   T403 --> T406
   T405 --> T406
+  T304c --> T407
+  T305a --> T407
+  T407 --> T407b
+  T211 --> T407b
+  T407 --> T407c
+  T403 --> T407c
   T110 --> T501
   T112 --> T501
   T216 --> T502
@@ -483,7 +532,7 @@ flowchart LR
   classDef done fill:#c8e6c9,stroke:#2e7d32
   classDef inprogress fill:#fff3c4,stroke:#f9a825
   classDef blocked fill:#ffcdd2,stroke:#c62828
-  class T001,T002,T003,T004,T005,T006,T007,T008,T009,T101,T101b,T102,T103,T104,T105,T106,T107,T108,T109,T109b,T110,T111,T112,T113,T113b,T114,T115,T115b,T116,T117,T118,T119,T120,T121,T122,T123,T124,T125,T126,T127,T127b,T128,T129a,T129b,T130,T131,T132a,T132,T133a,T133d,T133c,T133b,T133e,T133f,T133g,T133h,T133i,T133j,T134,T134b,T135,T137,T138,T139,T140,T141,T142,T143,T144,T145,T146a,T146b,T146c,T148,T147,T149,T150,T151,T152,T153,T154,T155,T201a,T201b,T201c,T202,T203a,T203b,T204a,T204b,T206,T212a,T212b,T212c,T213 done
+  class T001,T002,T003,T004,T005,T006,T007,T008,T009,T101,T101b,T102,T103,T104,T105,T106,T107,T108,T109,T109b,T110,T111,T112,T113,T113b,T114,T115,T115b,T115c,T116,T117,T118,T119,T120,T121,T122,T123,T124,T125,T126,T127,T127b,T128,T129a,T129b,T130,T131,T132a,T132,T133a,T133d,T133c,T133b,T133e,T133f,T133g,T133h,T133i,T133j,T134,T134b,T135,T137,T138,T139,T140,T141,T142,T143,T144,T145,T146a,T146b,T146c,T148,T147,T149,T150,T151,T152,T153,T154,T155,T201a,T201b,T201c,T202,T203a,T203b,T204a,T204b,T205a,T206,T212a,T212b,T212c,T213,T213b,T214,T304a,T304b,T304c,T304d,T304g,T304f,T304e,T305a,T305b,T306a,T407 done
   class T216a inprogress
 ```
 
@@ -529,6 +578,7 @@ flowchart LR
 | T114 | fx.runtime.bun | T009, T110 | §6.2–6.3 | done | Bun `RuntimeSpec` with pinned digests for all targets and hardened `LaunchSpec` as data; installed through the component installer. |
 | T115 | fx.exthost.bun | T109, T114 | §6.3, §16.1 | done | `ExtensionRuntime "bun"`: TS extension host speaking the extension protocol; TS sample extension passes parity tests. |
 | T115b | Bun extension host in the host | T115, T110, T123 | §6.3, §16.1, §16.4 | done | `fx.exthost.bun` among the built-ins (`Builtins.candidates`): its files (`ExthostBun.files`, carried in the binary) written into the data directory with hash checks (spec §16.4), the pinned Bun it requires installed in the bootstrap's components phase (`HostSettings.InstallComponents` on the host's installer; a first install is a person's grant), the installed Bun's path in its launch (`${bin.bun}`); a Bun package from host config loads through it; the built-ins test in `tests/Fx.Host.Tests` no longer leaves `Fx.Ext.ExthostBun` out; host tests with a fake installer, and the host's live tests on the pinned Bun. |
+| T115c | Extension packages in the CLI host | T115b | §16.1, §16.4 | done | Third-party extension packages (F# process, TypeScript on `bun`) loaded by the CLI's host from host config and, once trusted, the project (`extensions.packages`: a directory with its manifest), with privileged contributions only from host config; today only built-ins load (`Live.options` passes no packages).  Done: `extensions.packages` in host config and a trusted project's (paths from the config file), each package's `fx.extension.json` read and checked when the host starts (a bad one stops it, naming the config file), loaded as `HostConfig` or `Project` candidates after the built-ins; tested with a TypeScript package on bun giving a workflow a node. |
 | T116 | Kernel protocol | T101, T107 | §6.4 | done | Kernel protocol spec (`cell/*`, `value/*`, `host/call`, `finish`, `recall`) + kernel conformance suite v1 (runs on all OSes). |
 | T117 | bun-ts kernel | T109, T111, T114, T116 | §6.3–6.5 | done | `fx.interpreter.bun-ts`: persistent cells, transpile, bounded output, host bridge (`fx.*` stubs from codecs), `fx.finish`; passes kernel conformance. |
 | T118 | Canonical model | T101, T101b, T108 | §10.2–10.3 | done | Canonical chat model (typed parts, `ProviderState`), `ChatWire` contract, typed errors, wire-conformance harness over recorded streams. |
@@ -545,6 +595,7 @@ flowchart LR
 | T128 | Crash recovery | T125, T127 | §5 | done | Journaled steps; in-flight tool calls become `OutcomeUnknown`, run pauses and opens a session decision with evidence; `fx.recall`. |
 | T129a | Host composition + headless run | T112, T121, T122, T125, T127, T128 | §3, §11.3–11.4, §16.1, §16.4–16.5, §18, §19.5 | done | The host's composition root (`src/Fx.Host`): data directory with a single-host lock, SQLite event and blob stores, host/project config and policy into variant layers, host-local project trust (`fx trust`), the static list of built-ins bootstrapped with the component installer (approvals via the grants log), grants, identity, environments, `ModelAccess` with egress exclusions, replay policies and credentials from T121's `AuthService` (`fx auth login\|list\|logout\|status`), the session host with the CodeAct runner and T128's step journal and recovery (sessions with work in flight started at boot); embedded mode; `fx run -p … [--json]` runs a turn headless in the current directory; `fx variants`; e2e tests with a scripted model and the bun-ts kernel, restart and resume. |
 | T129b | Client protocol + `fx serve` | T129a | §3, §17, §18, §19.5 | done | `session/*` (create, list, get, prompt steer/queue, interrupt, answer with capability checks, subscribe(afterSeq) replay-then-live, fork, overrides, close), `grants/*`, `identity/*`, `env/*`, `ext/<id>/*` with least roles per group over Fx.Rpc on WebSocket (local listener: Unix socket/named pipe, loopback with the token file) and in process for embedded mode; connections end on token revocation; generated TypeScript declarations (golden); `fx serve`; e2e over the protocol (reconnect with afterSeq, a grant answered, host restart); JIT-vs-native scenarios. |
+| T129c | Client protocol: session/context under load | T129b | §17 | todo | Seen while verifying T304a: under a full `dotnet test --solution Fx.slnx` run, `Client protocol.session/context` sometimes fails with "never: the streamed text" after 60 s (it passes alone and in the host tests' own runs). Find what the streamed text waits on under load (a delta lost between the log replay and the live subscription, or the bound), fix it, and keep the test's wait bounded. |
 | T130 | Minimal TUI | T129b | §19.2 | done | Elm-style F# TUI: chat, streaming activity lines, result card, steer/queue/interrupt keys, grant prompts, Windows unsandboxed banner. |
 | T131 | Record + replay | T105, T106, T127 | §15 | done | Journal by blob hash, `ReplayEnv`, exact replay of recorded sessions; replay test harness. |
 | T132a | Headless approvals | T127b, T129b | §13, §19 | done | A grant request nobody could answer (no terminal) never becomes a final answer for a later run that asks again (installs and the CodeAct guard alike); `fx grants list\|allow\|revoke` lets the local OS user grant beforehand, and the headless message names the exact command; `fx run` checks the model's credentials before installing components; install prompts show human sizes; host.md documents running unattended. Host tests with a scripted model in both orders; e2e with the native binary. |
@@ -596,7 +647,8 @@ flowchart LR
 | T203b | Smart previews | T201a, T203a | §6.7 | done | Files as previews (narrowed from type-aware previews after looking at the latest sessions: cuts came from large files shown whole; no log or data preview was a problem): small files in full; larger ones as head and tail within `codeact.read.maxLines` and the new `codeact.read.maxChars`, the lines left out and the ranged read that gets them; long lines cut; Markdown files add their headings with line numbers. Logs and data wait for evidence. |
 | T204a | Anchored edits | T203a | §6.8 | done | `fx.fs.read(path, {lines})` returns a range; `fx.fs.edit(path, {old, new, all?} or a list)`, checked against the digest read, and `fx.fs.editRange(range, text)`, stale if the lines changed; both return fresh ranges. Hybrid's `edit` becomes a host call of it; grants, the sandbox guard, content exclusions and replay cover it. Dogfooding sessions stop defining their own replace helpers. Plan: [docs/plans/t139-cells-and-bridge.md](docs/plans/t139-cells-and-bridge.md). |
 | T204b | Edit guard | T201b, T202, T126, T204a | §6.8 | done | Edit guard over `SeenRanges` with off/warn/require modes; `fx.repo` matches as anchors. |
-| T205 | Activity, diffs, undo | T111, T127 | §6.5, §5 | todo | Semantic activity events, per-cell workspace diffs, step snapshots, two-phase undo of agent-attributed changes. |
+| T205a | Step snapshots and per-cell diffs | T111, T127 | §5, §6.5 | done | A snapshot before each step and after each action but `read` (`codeact.journal.snapshots`); each receipt keeps the files its action changed (`Receipt.Changed`, excluded files neither named nor counted) and ends with a line the model reads; replayed; codeact.md "Changed files". Plan: [docs/plans/workflows-and-goals.md](docs/plans/workflows-and-goals.md). |
+| T205b | Activity and two-phase undo | T205a | §5, §6.5, §19.2 | todo | Semantic activity events (kernel-side wrappers around bindings, `Read` activity as provenance); `fx.diff` for the model; snapshot retention; two-phase undo of agent-attributed changes (`Restore` with paths); `[d]iff [u]ndo [r]eview` on the TUI's result card; partial output of commands in doubt. |
 | T206 | Steering + compaction | T126, T127 | §5 | done | Steer vs queue at step boundaries; `Collapsed` compaction with cache-sharing summaries, background preparation, model-callable APIs. |
 | T207 | openai.chat | T118 | §10.1 | todo | Chat Completions adapter for local models and gateways; passes wire conformance. |
 | T208 | Catalog + probes + roles | T106, T118, T123 | §10.4 | todo | Bundled catalog + live discovery, `fx connect` probes, model roles as variant slots, fallback chains (paid fallback = grant); agents' `model: { role }` resolves through the roles (from T213: until then an agent's role keeps the session's model). |
@@ -607,7 +659,10 @@ flowchart LR
 | T212b | Run host | T212a | §8.1, §5, §15 | done | `Fx.Runs.Host`: run actors on the event store with snapshots, durable steps that resume by replay (`IRuns`: a step's recorded output answers a program run again; in-doubt steps after a crash), child runs created and reported to their parent, the wall-clock timer, cancellation, recovery; replaying a run from its journal. |
 | T212c | `run/*` protocol | T212b, T123, T129b | §17, §19.3 | done | `run/get`, `run/list`, `run/subscribe` (replay then live), `run/pause`, `run/resume`, `run/cancel`, `run/extendBudget` (a `budget.raise` grant); generated TypeScript; `answer`, `attach`, `fork`, `relaunch` with their owners (T306, T213, later). |
 | T213 | Agents | T109, T113, T115, T127, T201b | §7 | done | `Agent` values; Markdown + TS authoring; typed handoffs; capability attenuation (types + sandbox); child sessions; built-ins (implementer, reviewer, qa, planner, explorer); Claude Code/OpenCode import; handles inside data (from T201b: an inline value with the paths of the references it holds, so look-alike data never becomes one). |
-| T214 | Goals | T205, T212b, T213 | §8.2 | todo | Goal machine: verify checks (command/hidden/evaluator), protected paths, stop rules, FreshHandoff default, progress plan + checkpoints, `/goal`. |
+| T213b | Agent runs after a host restart | T213 | §7.4, §8.1 | done | Found by T304a's tests: an agent run whose child session's turn was cut short by a host restart is driven again (its `session` step in doubt, a new attempt prompts the session), but under load the new turn's end is sometimes never seen and the run stays active (the host tests' agent-restart scenario: `agent-…` run `[session #2 running]` for 5 minutes). Find the race (the turn counted before the session recovered its cut turn, or the subscription start), fix it, and add the scenario back to the workflow tests with an agent node.  Found: after a restart the run's step prompted the child session while it was still recovering the cut turn; the prompt waited in the queue and the session, held after the abandoned turn (nothing auto-resumes), never started it. The harness now waits for the recovered turn to end (`idleTurn`); the scenario is back in the workflow tests. |
+| T214 | Goals | T205a, T212b, T213 | §8.2 | done | Goal runs (kind `goal`): verify checks (command, hidden, evaluator, extension `goal-check`), protected paths put back after each iteration, stop rules, FreshHandoff default, a progress log in each handoff and a snapshot checkpoint per iteration; `goal/start`, `fx goal`, `/goal`; docs/modules/goals.md. Left: T214b, T214c, T306b (blocked goals as decisions). |
+| T214b | Goals: progress plan and commits | T214 | §8.2 | todo | `fx.goal.mark`: a structured plan whose items stick only when the goal's checks pass, shown in each handoff; an optional checkpoint commit per iteration in the user's repository (a branch the goal owns, never the user's current one). |
+| T214c | Goals: protected paths in the sandbox | T214, T113 | §8.2, §9.1 | todo | Where a sandbox confines the workers, protected paths are mounted read-only for them (bubblewrap, Seatbelt), not only put back after each iteration; tamper metrics (attempts recorded per goal). |
 | T215 | Runs panel (timeline) | T130, T212c | §19.3 | todo | `RunView` projection shared via Fable; TUI timeline layout with run/step controls. |
 | T216a | Harbor baseline | T129a | §15 | in-progress | fx as a Harbor agent (`evals/harbor`: the published binary uploaded into each task's container, `fx run -p` headless with yolo approvals, the data directory kept with the trial, tokens and cost from the event store); fixed stratified subsets; a 20-task pilot with measured cost per task, then a first baseline of the current defaults on Claude Opus 5.5 (TB2 in full, SWE-bench Verified on the 50-task dev subset or in full), next to other harnesses' published numbers for the same model. Plan: `docs/plans/t216a-harbor-baseline.md`. |
 | T216 | Benchmark env provider | T010, T112 | §15 | todo | Docker-based benchmark-task environment provider for SWE-bench / Terminal-Bench containers. |
@@ -623,10 +678,19 @@ flowchart LR
 | T301 | Ledger core | T105, T125 | §12 | todo | Decision machine, host working store, `fx.ledger` API (no settle), exactly-once delivery to sessions/run steps, Session/Repo(+path) scopes. |
 | T302 | Ledger git store | T301 | §12.5 | todo | `fx.ledger.git`: one file per event, causal parents, follows branches, Conflicted detection, opt-in `.fx/ledger/`, schema upcasters, history-rewrite warnings; merge tests. |
 | T303 | Decisions panel | T130, T301 | §19.4 | todo | Decisions panel (open/settled/Conflicted/history-lost), promote, resolve; grants view polish. |
-| T304 | Workflow IR + executor | T212b, T213 | §8.3 | todo | Workflow IR, load-time validation (typed edges), executor with replay resume, per-node environments. |
-| T305 | Markdown workflows | T304 | §8.4 | todo | `.fx/workflows/*.md` front-end compiling to the IR; exposed as `/commands`. |
-| T306 | Wait gates | T123, T301, T304 | §8.3 | todo | Durable `Approval` (grants) and `Choice` (ledger) gates surviving restarts. |
-| T307 | Runs panel (graph) | T215, T304 | §19.3 | todo | Graph layout for runs; `Tab` toggles timeline/graph. |
+| T304a | Workflow IR + executor | T212b, T213, T214 | §8.3 | done | The workflow IR as JSON (inputs, budget, instructions, nodes, outputs), `${{ }}` expressions and `when` predicates, load-time validation (unknown nodes, cycles, references only to upstream nodes, typed edges against inputs' types and nodes' output schemas), the executor (runs of kind `workflow`: ready nodes in waves, each a durable step or child run; `run`, `agent` and `goal` nodes; `needs`, `when`, `retry`, `continueOnError`, per-node budgets; outputs), resume by replay; `workflow/start`, `fx workflow run|validate`; kinds of later tasks rejected at load naming them. `workflow/validate`; docs/modules/workflows.md. Plan: [docs/plans/t304-workflows.md](docs/plans/t304-workflows.md). Left: T304b-e, T213b (agent runs after a restart). |
+| T304b | Workflow control flow | T304a | §8.3 | done | `fanOut` with a number of items decided at run time (`items: ${{ plan.steps }}`, checked at load against the list's type): a body (a node, or nodes) run per item with `item` and `index` in scope, `concurrency`, `join` (`all`, `any`, or `{ atLeast }`), a list value; each item its own steps and child runs, so a restart resumes only unfinished items. `loop` (a body run until `until` holds, at most `max` times, with `iteration` and `previous` in scope) and `sub` (a workflow as a child run with a carved budget). Plan: [docs/plans/t304b-control-flow.md](docs/plans/t304b-control-flow.md). |
+| T304c | Workflow extension points | T304a, T115b | §8.3, §8.4, §16 | done | `workflow-node` (extension node kinds: settings, input and output schemas, run as a step) and `workflow-format` (a file format compiled to the IR, chosen by file extension in `fx workflow`) contribution types in F# and TypeScript, tested with a TypeScript extension. Done: kinds' settings and outputs in JSON Schema (`JsonSchemaLite`: settings checked at load, typed edges into outputs), steps of kind `node`; formats read into the catalog and by `fx workflow run|validate <file>`; a TypeScript extension on the `bun` runtime called through the F# contribution types. Third-party packages need T115c. |
+| T304d | Workflow isolation: worktrees and merge | T304b | §8.3, §9 | done | `isolation` on a node, and per item on a fan-out: its work happens in a copy of the workspace from a `workspace-copy` provider (an extension point in F# and TypeScript: prepare, collect, merge, discard; the built-in `worktree` with `sandbox` and `network` settings), with an environment on the copy; the host fixes the merge order (node order after a wave, item order before a join), calls a resolver agent on a conflict, and records each call as a step; `merge: none` keeps the copy. Plan: [docs/plans/t304d-isolation.md](docs/plans/t304d-isolation.md). |
+| T304g | Workspace-copy providers: lane | T304d | §8.3 | done | `fx.copy.lane`, a bundled extension contributing the `lane` provider (bundled because the CLI loads no third-party extension packages yet: T115c; `worktree` moved to `fx.copy.worktree` too, providers running with the workspace's shell through `ICopyEnv`): each copy is a lane (`lane new`) branched from a commit of the workspace's current state (uncommitted and untracked work included, also from inside a lane), its work committed on the lane's branch; changes come back as a patch (default: works into a dirty workspace, main checkout or lane), or with `lane merge` (`land: "lane"`, into a clean branch, the worktree brought up to date); `merge: none` keeps the lane and its branch for review; conflicts keep the lane. Tested end to end with the real `lane` where it is installed. |
+| T304f | Workflow nodes' environments | T304d | §8.3, §9 | done | Per-node environments (`env: "<name>"`, a spec from host or project config): a node's commands, agents and goals run in that environment (a container, a remote machine), its changes brought back like an isolated node's.  Done: `env` on any node (bodies inherit it), an environment made or found again from the named spec by a recorded `<node>/env` step (the workspace's directory unless the spec names one), isolation laid over the named spec; F# `inEnvironment`. Left: copies on another machine (T501, T509). |
+| T304e | Workflow types | T304a | §8.3, §7.3 | done | Custom output types for agent nodes (`output:` a named type the workflow declares, or a schema), so branches test typed fields (`classify.kind == 'flaky'`); declared types checked at load.  Done: `types` (JSON Schemas by name) and `output` (a name or an inline schema) on agent nodes; the invocation carries the type, the agent is told it and its output checked (asked again when it does not fit); F# `agent<'Out>` derives the schema from your record; Markdown frontmatter `types`. |
+| T305a | Workflow catalog and runs from the TUI | T304a | §8.4, §19 | done | Workflows by name: a catalog of the host's (`<data>/workflows`) and, in a trusted project, the project's (`.fx/workflows`) workflow files, each read by the format its file extension names (JSON now; Markdown T305b, extensions' T304c), with a name, a description, typed inputs, and problems; `workflow/list`, `workflow/start` by name, `fx workflow run <name>`, `sub` by name (inlined when a run starts); in the TUI `/workflow` (a picker; `/workflow <name> key=value…`, the missing inputs named with their types), `/<name>` for workflows with `command: true`, the run's steps and end as notices until the runs panel (T215). Left: T305c. |
+| T305c | Workflow inputs in the TUI | T305a, T215 | §8.4, §19 | todo | A form for a workflow's inputs when it is picked (one field per input, typed: text, numbers, booleans, JSON), defaults filled in, validated as typed; and runs started from the TUI shown in the runs panel instead of notices. |
+| T305b | Markdown workflows | T304c, T305a | §8.4 | done | `.fx/workflows/*.md`: a frontmatter (the IR's members) and a body (the instructions, or nodes written as sections) compiled to the IR, registered as a `workflow-format`; in the catalog like any workflow. Done as the bundled `fx.workflow.markdown` (`extensions/Fx.Ext.WorkflowMarkdown`): `##` sections with members (`key: value` lines or a yaml fence), sh fences as commands, text as agents' inputs and goals' objectives, `###` sections as fan-out and loop bodies, problems with lines; Frontmatter moved to the SDK. |
+| T306a | Wait gates: approval and timer | T123, T304a | §8.3, §13 | done | Durable `Approval` (a grant request) and `Timer` waits that survive restarts; `run/answer` for approvals.  Done: `wait: {approval, timeout?}` (a `workflow.approval` grant request on `<workflow>/<node>`, answered where grants are, or with `run/answer`; denial and timeout are values) and `wait: {seconds}`/`{until}`; the gate recorded first, the step waiting durably, `Gates.resume` finishing waiting gates when the host starts; F# `approval`, `timer`, `timerUntil`. |
+| T306b | Wait gates: choice | T301, T306a | §8.3, §12 | todo | Durable `Choice` waits answered by a ledger decision, delivered exactly once to the run step; a blocked goal's questions (T214: kept on the run until then) become ledger decisions answered with `run/answer`, and the resumed goal's worker is told the answer. |
+| T307 | Runs panel (graph) | T215, T304a | §19.3 | todo | Graph layout for runs; `Tab` toggles timeline/graph. |
 
 ### Phase 4 — Judgments & automation
 
@@ -634,10 +698,14 @@ flowchart LR
 |---|---|---|---|---|---|
 | T401 | Decision adapters | T118 | §10.1 | todo | `decisions.typesafe|openai|openrouter` wire adapters with validation. |
 | T402 | Judgments | T106, T123, T301, T401 | §14 | todo | Judgment points, applicative questions, modes (off/shadow/advise/enforce), records, labels, circuit breakers. |
-| T403 | TS workflow worker | T115, T304 | §8.4 | todo | Host-side deterministic workflow worker (journaled steps, Date/random blocked); model-authored workflows via `fx.workflow.run`. |
-| T404 | Triggers | T301, T304 | §8.5 | todo | `fx.triggers.core`: manual, cron, webhook (untrusted payload), file, ledger, run; overlap/rate policies. |
-| T405 | Safe outputs | T123, T304 | §8.5 | todo | `ISafeOutputs` intents with max/schema/staged mode; deterministic apply stage; `fx.outputs.github`. |
-| T406 | Templates | T214, T305, T403, T405 | §8.6 | todo | `ralph`, `implement-review-qa`, `spec`, `fix-ci` templates with `fx test` coverage. |
+| T403 | TS workflow worker | T115, T304a | §8.4 | todo | Host-side deterministic workflow worker (journaled steps, Date/random blocked); model-authored workflows via `fx.workflow.run`. |
+| T404 | Triggers | T301, T304a | §8.5 | todo | `fx.triggers.core`: manual, cron, webhook (untrusted payload), file, ledger, run; overlap/rate policies. |
+| T405 | Safe outputs | T123, T304a | §8.5 | todo | Safe outputs as extension points (plan: workflows-and-goals.md): `safe-output-kind` (provider-neutral intent and result schemas; bundled pull request, issue, comment, branch push) and privileged `safe-output-applier` (validate, preview, idempotent apply, matched by kind and target); `ISafeOutputs` intents with max/schema/staged mode, `fx.outputs.<kind>` bindings for the kinds a workflow declares; deterministic apply stage behind a `safeOutput.apply` grant; `fx.outputs.github` on the public SDK only, and a TypeScript test applier that passes the same tests. |
+| T406 | Templates | T214, T304b, T304d, T304e, T305a, T305b, T306a, T403, T405 | §8.6 | todo | `ralph`, `implement-review-qa`, `implement-parallel` (planner → N implementers in their own worktrees → merge → review), `spec`, `fix-ci` templates with `fx test` coverage. |
+| T407 | F# workflows (`.fsx`, typed, CE) | T304c, T305a | §8.3, §8.4, §6.1, §16 | done | Workflows written as F# scripts in the workflow folders (`.fx/workflows/*.fsx`, `<data>/workflows`), usable by fx like any workflow (the catalog, `/workflow`, `/<name>`, `fx workflow run <name>`, `sub` by name): a `workflow { }` computation expression in a new `Fx.Workflows.FSharp` package (on the SDK only) whose `let!` binds typed node handles, so references between nodes are checked by the F# compiler; a bundled `fsx` workflow format (`workflow-format`, `.fsx`) that compiles the script with `dotnet fsi` (fx is Native AOT and cannot carry the F# compiler: a pinned .NET SDK component, installed with a person's grant like Bun, or a matching installed one), the package from fx's own local feed, and caches the IR by the script's content; compile errors as the catalog's issues with file and line. Plan: [docs/plans/t407-fsharp-workflows.md](docs/plans/t407-fsharp-workflows.md). |
+ Done: the library is carried as source and written beside scripts as `fx.fsx` (no packages, no network); scripts run with an installed `dotnet fsi`; workflow formats became privileged and compile in a format environment (the host's files and shell). Left: T407b, T407c. |
+| T407b | F# workflows: a pinned .NET SDK | T407, T211 | §6.1, §8.4 | todo | F# workflows run with `dotnet fsi` from an installed .NET SDK today; a pinned SDK component (installed by the components phase with a person's grant, as Bun is) so `.fsx` workflows work where no SDK is installed, with the format's message saying how to allow it. |
+| T407c | F# code in workflow nodes | T407, T403 | §8.4 | todo | F# functions as nodes (`step "parse" (fun logs -> ...)`): the script's process kept for the run, each call's result journaled so replay is exact (as T403 plans for TypeScript). |
 
 ### Phase 5 — Distribution & teams
 

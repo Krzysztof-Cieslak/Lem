@@ -21,6 +21,8 @@ type Executed =
         Jobs: StartedJob list
         /// The background jobs whose end its host calls answered (`Receipt.JobsEnded`).
         JobsEnded: string list
+        /// The workspace's files it changed (`Receipt.Changed`, T205a).
+        Changed: Changed option
     }
 
     override this.ToString() =
@@ -41,6 +43,7 @@ module Hybrid =
             Approvals = []
             Jobs = []
             JobsEnded = []
+            Changed = None
         }
 
     /// A refused or failed host call, as the model reads it.
@@ -82,6 +85,7 @@ module Hybrid =
                         Approvals = []
                         Jobs = []
                         JobsEnded = []
+                        Changed = None
                     }
         }
 
@@ -137,6 +141,7 @@ module Hybrid =
                             Approvals = []
                             Jobs = []
                             JobsEnded = []
+                            Changed = None
                         }
         }
 
@@ -176,5 +181,6 @@ module Hybrid =
                             Approvals = []
                             Jobs = []
                             JobsEnded = []
+                            Changed = None
                         }
         }

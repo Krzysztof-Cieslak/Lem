@@ -101,7 +101,7 @@ module Headless =
         (host: Host)
         (by: Attribution)
         (io: RunIo)
-        (session: string option ref)
+        (owns: string -> bool)
         (cancellation: CancellationToken)
         : Task =
         let env = Host.within host cancellation
@@ -111,7 +111,7 @@ module Headless =
         let ours (request: GrantRequest) =
             match request.Context.Session with
             | None -> true
-            | Some asking -> session.Value = Some asking
+            | Some asking -> owns asking
 
         let put (request: GrantRequest) : Eff<HostEnv, unit> =
             eff {
@@ -332,7 +332,9 @@ module Headless =
                 use watching = CancellationTokenSource.CreateLinkedTokenSource cancellation
                 // The run's session, once known: its turns' requests are the run's to answer.
                 let running = ref request.Session
-                let answers = answering host by io running watching.Token
+
+                let answers =
+                    answering host by io (fun asking -> running.Value = Some asking) watching.Token
 
                 try
                     let! session =
@@ -473,3 +475,234 @@ module Headless =
         | TurnEnd.Interrupted -> 130
         | TurnEnd.Failed _
         | TurnEnd.Abandoned _ -> 1
+
+    /// How a headless goal ended: its run and the run's status (ended, stuck, blocked or budget-limited).
+    type GoalOutcome =
+        {
+            Run: string
+            Status: Fx.Runs.RunStatus
+        }
+
+    /// The exit code of a goal: 0 complete, 3 stuck, blocked or out of budget (a person decides), 130
+    /// interrupted, 1 otherwise.
+    let goalExitCode (outcome: GoalOutcome) : int =
+        match outcome.Status with
+        | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete _) -> 0
+        | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Cancelled _) -> 130
+        | Fx.Runs.RunStatus.Ended _ -> 1
+        | _ -> 3
+
+    let private settled (status: Fx.Runs.RunStatus) =
+        match status with
+        | Fx.Runs.RunStatus.Ended _
+        | Fx.Runs.RunStatus.Stuck _
+        | Fx.Runs.RunStatus.Blocked _
+        | Fx.Runs.RunStatus.BudgetLimited _ -> true
+        | _ -> false
+
+    /// Follows a run until it ends or stops for a person (stuck, blocked, out of budget): each step's end
+    /// is a line of activity, and the grant requests of its agents' sessions are put to the person;
+    /// Ctrl+C cancels it.
+    let private follow
+        (host: Host)
+        (by: Attribution)
+        (io: RunIo)
+        (run: string)
+        (cancellation: CancellationToken)
+        : Task<Result<GoalOutcome, string>> =
+        task {
+            let env = Host.within host cancellation
+            use watching = CancellationTokenSource.CreateLinkedTokenSource cancellation
+            // Its agents' sessions (`agent-<run>-…`, `agent-goal-<run>-…`) name the run.
+
+            let answers =
+                answering host by io (fun asking -> asking.Contains(run, StringComparison.Ordinal)) watching.Token
+
+            // Ctrl+C cancels the run; its end then ends the subscription.
+            use _ =
+                io.Interrupt.Register(fun () ->
+                    Eff.run
+                        env
+                        (Fx.Runs.Host.RunHost.send
+                            host.Runs
+                            run
+                            (IdempotencyKey($"{run}/cancel"))
+                            by
+                            (Fx.Runs.Command.Cancel "interrupted"))
+                    |> ignore)
+
+            try
+                let shown = Collections.Generic.HashSet<string>()
+                let mutable outcome = None
+
+                // Each event of the run (its log replayed, then live): the steps that ended since, until
+                // it settles.
+                let mutable state = Fx.Runs.Run.initial
+
+                let handle (item: Fx.Store.Feed<Fx.Runs.RunState, Fx.Runs.Event>) : Eff<HostEnv, bool> =
+                    eff {
+                        // The feed carries the state: folding it never asks the run's actor from inside its
+                        // own subscription.
+                        state <-
+                            match item with
+                            | Fx.Store.Feed.Reset snapshot -> snapshot.State
+                            | Fx.Store.Feed.Next recorded -> Fx.Runs.Run.evolve state recorded.Event
+
+                        for step: Fx.Runs.Step in state.Steps do
+                            match step.Status with
+                            | Fx.Runs.StepStatus.Ended ended when shown.Add(step.Id + "#" + string step.Attempt) ->
+                                match step.Kind, ended with
+                                | "verdict", _ -> ()
+                                | "skip", _ -> io.Show $"  - {step.Label}: skipped"
+                                | _, Fx.Runs.StepOutcome.Done _ -> io.Show $"  ✓ {step.Label}"
+                                | _, Fx.Runs.StepOutcome.Failed reason -> io.Show $"  ✗ {step.Label}: {reason}"
+                                | _, Fx.Runs.StepOutcome.Skipped reason -> io.Show $"  - {step.Label}: {reason}"
+                            | _ -> ()
+
+                        if settled state.Status then
+                            outcome <- Some { Run = run; Status = state.Status }
+
+                        return outcome.IsNone
+                    }
+
+                let! _ = Eff.run env (Fx.Runs.Host.RunHost.subscribe host.Runs run 0L handle)
+
+                match outcome with
+                | Some ended -> return Ok ended
+                | None -> return Error $"the run {run} stopped being followed before it settled"
+            finally
+                watching.Cancel()
+                answers.Wait(TimeSpan.FromSeconds 10.0) |> ignore
+        }
+
+    /// Starts a goal (`fx goal`), or resumes it when `resume` names its run, and follows it until it
+    /// completes, fails, or stops for a person (stuck, blocked, out of budget): each step's end is a line
+    /// of activity, and the grant requests of its workers' sessions are put to the person.
+    let goal
+        (host: Host)
+        (spec: Fx.Goals.GoalSpec option)
+        (resume: string option)
+        (io: RunIo)
+        (cancellation: CancellationToken)
+        : Task<Result<GoalOutcome, string>> =
+        task {
+            match! HostSessions.signInLocal host Client cancellation with
+            | Error e -> return Error e
+            | Ok signedIn ->
+                let by = ClientSession.attribution signedIn
+                let env = Host.within host cancellation
+
+                let! started =
+                    match resume, spec with
+                    | Some run, _ ->
+                        task {
+                            let key = IdempotencyKey($"goal/{run}/resume/{host.Options.Ids.NewId()}")
+
+                            match!
+                                Eff.run env (Fx.Runs.Host.RunHost.send host.Runs run key by Fx.Runs.Command.Resume)
+                            with
+                            | Accepted _ -> return Ok run
+                            | Rejected rejection -> return Error(string rejection)
+                            | Stopped -> return Error "the run host stopped"
+                        }
+                    | None, Some spec ->
+                        task {
+                            match! Eff.run env (modelReady host) with
+                            | Error e -> return Error e
+                            | Ok() ->
+                                let id = "goal-" + string (host.Options.Ids.NewId())
+                                let key = IdempotencyKey("goal/" + id)
+                                return! Eff.run env (HostGoals.start (HostRuns.create host key) by id spec)
+                        }
+                    | None, None -> Task.FromResult(Error "nothing to start or resume")
+
+                match started with
+                | Error e -> return Error e
+                | Ok run ->
+                    io.Show $"goal {run}"
+                    return! follow host by io run cancellation
+        }
+
+    /// Whether a workflow has agents anywhere (agent and goal nodes, resolvers, in bodies and sub
+    /// workflows): only then does it need a model.
+    let rec private needsModel (workflow: Json) : bool =
+        let rec inNodes (nodes: Fx.Workflows.Node list) =
+            nodes
+            |> List.exists (fun node ->
+                (node.Isolation |> Option.exists (fun i -> i.Resolver.IsSome))
+                || match node.Kind with
+                   | Fx.Workflows.NodeKind.Agent _
+                   | Fx.Workflows.NodeKind.Goal _ -> true
+                   | Fx.Workflows.NodeKind.Run _
+                   | Fx.Workflows.NodeKind.Wait _
+                   | Fx.Workflows.NodeKind.Ext _ -> false
+                   | Fx.Workflows.NodeKind.FanOut f -> inNodes f.Body.Nodes
+                   | Fx.Workflows.NodeKind.Loop l -> inNodes l.Body.Nodes
+                   | Fx.Workflows.NodeKind.Sub(inner, _) -> needsModel inner)
+
+        match Fx.Workflows.Ir.parse workflow with
+        | Ok parsed -> inNodes parsed.Nodes
+        // It fails its validation later, saying why.
+        | Error _ -> false
+
+    /// Starts a workflow (`fx workflow run`) and follows it until it ends or stops for a person.
+    let workflow
+        (host: Host)
+        (workflow: Json)
+        (inputs: Json)
+        (io: RunIo)
+        (cancellation: CancellationToken)
+        : Task<Result<GoalOutcome, string>> =
+        task {
+            match! HostSessions.signInLocal host Client cancellation with
+            | Error e -> return Error e
+            | Ok signedIn ->
+                let by = ClientSession.attribution signedIn
+                let env = Host.within host cancellation
+
+                let tools = HostWorkflows.tools host.Agents.Catalog host.Extensions
+
+                let! workflows =
+                    Eff.run
+                        env
+                        (HostWorkflows.load
+                            tools
+                            host.Options.Paths.Data
+                            host.Options.Workspace
+                            host.Config.ProjectTrusted)
+
+                // A workflow of commands only needs no model (one by name is looked up first).
+                let needs =
+                    match HostWorkflows.resolve workflows workflow with
+                    | Ok ir -> needsModel ir
+                    | Error _ -> false
+
+                let! ready =
+                    if needs then
+                        Eff.run env (modelReady host)
+                    else
+                        Task.FromResult(Ok())
+
+                match ready with
+                | Error e -> return Error e
+                | Ok() ->
+                    let id = "workflow-" + string (host.Options.Ids.NewId())
+                    let key = IdempotencyKey("workflow/" + id)
+
+                    match!
+                        Eff.run
+                            env
+                            (HostWorkflows.start
+                                (HostWorkflows.tools host.Agents.Catalog host.Extensions)
+                                workflows
+                                (HostRuns.create host key)
+                                by
+                                id
+                                workflow
+                                inputs)
+                    with
+                    | Error e -> return Error e
+                    | Ok run ->
+                        io.Show $"workflow {run}"
+                        return! follow host by io run cancellation
+        }

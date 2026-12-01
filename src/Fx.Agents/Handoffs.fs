@@ -388,5 +388,19 @@ module Handoffs =
     [<Literal>]
     let DefaultOutput = "TaskResult"
 
+    /// A type declared as JSON Schema (a workflow's `types`, T304e): its schema for prompts and typed
+    /// paths, and a check of values against it.
+    let ofJsonSchema (name: string) (schema: Json) : HandoffType =
+        {
+            Name = name
+            Description = ""
+            Schema = JsonSchemaLite.read schema
+            Read =
+                fun value ->
+                    match JsonSchemaLite.check "$" schema value with
+                    | [] -> Ok value
+                    | problems -> Error(problems |> List.map Issue.create)
+        }
+
     let tryFind (types: HandoffType list) (name: string) : HandoffType option =
         types |> List.tryFind (fun t -> t.Name = name)

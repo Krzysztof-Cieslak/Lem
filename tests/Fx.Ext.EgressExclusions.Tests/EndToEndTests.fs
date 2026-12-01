@@ -286,6 +286,7 @@ let tests =
                                         Approvals = []
                                         Jobs = []
                                         JobsEnded = []
+                                        Changed = None
                                     }
                             )
                             Fx.Prompt.LogItem.Context(
@@ -302,6 +303,7 @@ let tests =
                                         Approvals = []
                                         Jobs = []
                                         JobsEnded = []
+                                        Changed = None
                                     }
                             )
                         ]

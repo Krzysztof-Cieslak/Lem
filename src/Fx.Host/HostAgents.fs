@@ -93,8 +93,8 @@ type AgentServices =
         Catalog: Catalog
         Sessions: SessionHost<HostEnv>
         Contexts: EventLog<ContextEvent>
-        /// Indexes and starts a session in the host's workspace.
-        StartSession: Attribution -> string -> string option -> Eff<HostEnv, Result<unit, string>>
+        /// Indexes and starts a session: in the environment given, or the host's workspace.
+        StartSession: Attribution -> string -> string option -> string option -> Eff<HostEnv, Result<unit, string>>
         /// Sets a session's variant overrides.
         SetOverrides: string -> string -> (string * Json option) list -> Eff<HostEnv, Result<unit, string>>
         /// Creates a root run (indexed).
@@ -114,6 +114,8 @@ type HostAgents(services: AgentServices) =
     // The child sessions of invocations, by session: what they may use (rebuilt as runs are driven).
     let invocations = ConcurrentDictionary<string, Invocation>(StringComparer.Ordinal)
     let gates = ConcurrentDictionary<string, SemaphoreSlim>(StringComparer.Ordinal)
+    // The run each invocation's session works for, by session (its nested invocations are its children).
+    let runOfSession = ConcurrentDictionary<string, string>(StringComparer.Ordinal)
 
     let runs () =
         match runsRef.Value with
@@ -127,6 +129,28 @@ type HostAgents(services: AgentServices) =
     let nextTurn (session: string) : Eff<HostEnv, int * int64> =
         SessionHost.state services.Sessions session
         |> Eff.map (fun snapshot -> snapshot.State.Turns + 1, snapshot.Seq)
+
+    /// The turn the next prompt starts, once the session runs no turn. After a host restart the session may
+    /// still be recovering a turn the host stopped during: a prompt sent then would wait in the queue, and
+    /// the session, held after the recovered turn is abandoned, would never start it (spec §5: nothing
+    /// auto-resumes; T213b). So wait for that turn to end first: a prompt to a held session starts a turn.
+    let rec idleTurn (session: string) : Eff<HostEnv, int * int64> =
+        eff {
+            let! snapshot = SessionHost.state services.Sessions session
+
+            match snapshot.State.Running with
+            | None -> return snapshot.State.Turns + 1, snapshot.Seq
+            | Some running ->
+                let! _ =
+                    EventLog.subscribe services.Sessions.Log (Session.stream session) snapshot.Seq (fun recorded ->
+                        eff {
+                            match recorded.Event with
+                            | Fx.Sessions.Event.TurnEnded(t, _, _) when t >= running.Turn -> return false
+                            | _ -> return true
+                        })
+
+                return! idleTurn session
+        }
 
     let awaitTurn (session: string) (after: int64) (turn: int) : Eff<HostEnv, TurnEnd> =
         eff {
@@ -233,7 +257,12 @@ type HostAgents(services: AgentServices) =
                             | Rejected rejection -> return Error(string rejection)
                             | Stopped -> return Error "the caller's session stopped"
                         }
-                    | _ -> services.StartSession by invocation.Session (Some(agent.Name + " (agent)"))
+                    | _ ->
+                        services.StartSession
+                            by
+                            invocation.Session
+                            (Some(agent.Name + " (agent)"))
+                            invocation.Environment
 
                 match started with
                 | Error e -> return Error e
@@ -253,10 +282,12 @@ type HostAgents(services: AgentServices) =
         (handle: StepHandle<HostEnv>)
         : Eff<HostEnv, Result<Json, string>> =
         eff {
-            match
-                typeOf (defaultArg agent.Input Handoffs.DefaultInput),
-                typeOf (defaultArg agent.Output Handoffs.DefaultOutput)
-            with
+            let outputType =
+                match invocation.OutputType with
+                | Some(name, schema) -> Some(Handoffs.ofJsonSchema name schema)
+                | None -> typeOf (defaultArg agent.Output Handoffs.DefaultOutput)
+
+            match typeOf (defaultArg agent.Input Handoffs.DefaultInput), outputType with
             | None, _
             | _, None -> return Error $"{agent.Name}'s types are not in the catalog"
             | Some inputType, Some outputType ->
@@ -271,7 +302,7 @@ type HostAgents(services: AgentServices) =
                         Invocation.prompt agent inputType.Name outputType.Name outputType.Schema invocation.Input
 
                     while result.IsNone do
-                        let! turn, head = nextTurn invocation.Session
+                        let! turn, head = idleTurn invocation.Session
 
                         let! sent =
                             SessionHost.send
@@ -328,6 +359,7 @@ type HostAgents(services: AgentServices) =
                 | Error issues -> return ProgramEnd.Fail("not an invocation: " + Issue.render issues)
                 | Ok invocation ->
                     invocations[invocation.Session] <- invocation
+                    runOfSession[invocation.Session] <- context.Run.Id
 
                     match Catalog.tryFind invocation.Agent services.Catalog with
                     | None -> return ProgramEnd.Fail $"no agent {invocation.Agent}"
@@ -357,8 +389,8 @@ type HostAgents(services: AgentServices) =
 
     /// The run of an agent's session, if it is one (its runs carve its invocations' budgets).
     member private _.RunOf(session: string) : string option =
-        match invocations.TryGetValue session with
-        | true, _ when session.StartsWith("agent-", StringComparison.Ordinal) -> Some session
+        match runOfSession.TryGetValue session with
+        | true, run -> Some run
         | _ -> None
 
     /// The agents a session may invoke, as its cells see them.
@@ -419,6 +451,7 @@ type HostAgents(services: AgentServices) =
 
                         let invocation: Invocation =
                             {
+                                OutputType = None
                                 Agent = agent.Name
                                 Caller = call.Session
                                 Session = session
@@ -429,6 +462,11 @@ type HostAgents(services: AgentServices) =
                                         (this.CapabilitiesOf call.Session)
                                         agent.Capabilities
                                         agent.Sandbox
+                                // An agent invoked from an isolated session works in the same worktree.
+                                Environment =
+                                    match invocations.TryGetValue call.Session with
+                                    | true, caller -> caller.Environment
+                                    | _ -> None
                             }
 
                         invocations[session] <- invocation

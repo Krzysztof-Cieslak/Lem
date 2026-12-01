@@ -575,6 +575,145 @@ module ClientServer =
                     return last
                 })
 
+            Handler.request ClientProtocol.goalStart (fun _ p ->
+                effResult {
+                    let! by = caller host client ClientProtocol.goalStart.Name
+                    let key = clientKey by p.Key
+
+                    // The run's id follows from the client's key, so starting again with it starts nothing new.
+                    let id =
+                        let (IdempotencyKey text) = key
+
+                        let hash =
+                            System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes text)
+
+                        "goal-" + (Convert.ToHexString hash).Substring(0, 20).ToLowerInvariant()
+
+                    match! HostGoals.start (HostRuns.create host key) by id p.Goal |> Eff.map Ok with
+                    | Error reason -> return! EffResult.error (ClientError.Invalid [ reason ])
+                    | Ok run ->
+                        match HostRuns.entries host |> List.tryFind (fun e -> e.Run = run) with
+                        | Some entry -> return entry
+                        | None -> return! EffResult.error (ClientError.UnknownRun run)
+                })
+
+            Handler.request ClientProtocol.workflowStart (fun _ p ->
+                effResult {
+                    let! by = caller host client ClientProtocol.workflowStart.Name
+                    let key = clientKey by p.Key
+
+                    // The run's id follows from the client's key, so starting again with it starts nothing new.
+                    let id =
+                        let (IdempotencyKey text) = key
+
+                        let hash =
+                            System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes text)
+
+                        "workflow-" + (Convert.ToHexString hash).Substring(0, 20).ToLowerInvariant()
+
+                    let! workflows =
+                        HostWorkflows.load
+                            (HostWorkflows.tools host.Agents.Catalog host.Extensions)
+                            host.Options.Paths.Data
+                            host.Options.Workspace
+                            host.Config.ProjectTrusted
+                        |> Eff.map Ok
+
+                    match!
+                        HostWorkflows.start
+                            (HostWorkflows.tools host.Agents.Catalog host.Extensions)
+                            workflows
+                            (HostRuns.create host key)
+                            by
+                            id
+                            p.Workflow
+                            p.Inputs
+                        |> Eff.map Ok
+                    with
+                    | Error reason -> return! EffResult.error (ClientError.Invalid [ reason ])
+                    | Ok run ->
+                        match HostRuns.entries host |> List.tryFind (fun e -> e.Run = run) with
+                        | Some entry -> return entry
+                        | None -> return! EffResult.error (ClientError.UnknownRun run)
+                })
+
+            Handler.request ClientProtocol.workflowValidate (fun _ p ->
+                effResult {
+                    let! _ = caller host client ClientProtocol.workflowValidate.Name
+
+                    let! workflows =
+                        HostWorkflows.load
+                            (HostWorkflows.tools host.Agents.Catalog host.Extensions)
+                            host.Options.Paths.Data
+                            host.Options.Workspace
+                            host.Config.ProjectTrusted
+                        |> Eff.map Ok
+
+                    let problems =
+                        match p.Inputs with
+                        | Some inputs ->
+                            match
+                                HostWorkflows.check
+                                    (HostWorkflows.tools host.Agents.Catalog host.Extensions)
+                                    workflows
+                                    p.Workflow
+                                    inputs
+                            with
+                            | Ok _ -> []
+                            | Error problems -> problems
+                        | None ->
+                            match
+                                HostWorkflows.validate
+                                    (HostWorkflows.tools host.Agents.Catalog host.Extensions)
+                                    workflows
+                                    p.Workflow
+                            with
+                            | Ok _ -> []
+                            | Error problems -> problems
+
+                    return { Problems = problems }
+                })
+
+            Handler.request ClientProtocol.workflowList (fun _ () ->
+                effResult {
+                    let! _ = caller host client ClientProtocol.workflowList.Name
+
+                    let! workflows =
+                        HostWorkflows.load
+                            (HostWorkflows.tools host.Agents.Catalog host.Extensions)
+                            host.Options.Paths.Data
+                            host.Options.Workspace
+                            host.Config.ProjectTrusted
+                        |> Eff.map Ok
+
+                    return
+                        {
+                            Workflows =
+                                workflows.Entries
+                                |> List.map (fun e ->
+                                    {
+                                        Name = e.Name
+                                        Description = e.Description
+                                        Inputs =
+                                            e.Inputs
+                                            |> List.map (fun i ->
+                                                {
+                                                    Name = i.Name
+                                                    Type = string i.Type
+                                                    Description = i.Description
+                                                    Default = i.Default
+                                                })
+                                        Command = e.Command
+                                        Origin = string e.Origin
+                                        Path = e.Path
+                                    }
+                                    : WorkflowEntry)
+                            Issues =
+                                workflows.Issues
+                                |> List.map (fun (path, message) -> { Path = path; Message = message })
+                        }
+                })
+
             Handler.request ClientProtocol.runPause (fun _ p ->
                 sendRun
                     host
@@ -596,6 +735,46 @@ module ClientServer =
                     p.Run
                     p.Key
                     (Fx.Runs.Command.Cancel(defaultArg p.Reason "")))
+
+            // A person's answer at a run's approval gate (T306a): the gate's pending `workflow.approval`
+            // request, answered once by them.
+            Handler.request ClientProtocol.runAnswer (fun _ p ->
+                effResult {
+                    let! by = caller host client ClientProtocol.runAnswer.Name
+                    do! knownRun host p.Run
+                    let pending = GrantsService.pending host.Grants
+
+                    let gates =
+                        pending.Requests
+                        |> List.filter (fun (r: GrantRequest) ->
+                            r.Action.Value = "workflow.approval"
+                            && r.Context.Run = Some p.Run
+                            && (match p.Gate with
+                                | Some gate -> r.Resource.EndsWith("/" + gate, StringComparison.Ordinal)
+                                | None -> true))
+
+                    match gates with
+                    | [ request ] ->
+                        let! _ =
+                            GrantsService.answer
+                                host.Grants
+                                by
+                                request.Id
+                                {
+                                    Effect = if p.Approve then GrantEffect.Allow else GrantEffect.Deny
+                                    Scope = ScopeChoice.Once
+                                    Resource = None
+                                    Expires = None
+                                    Reason = p.Reason
+                                }
+                            |> EffResult.mapError (fun e -> ClientError.Rejected(e.Code, string e))
+
+                        return request.Id.Value
+                    | [] -> return! EffResult.error (ClientError.Invalid [ $"no approval gate of {p.Run} is open" ])
+                    | many ->
+                        let names = many |> List.map (fun r -> r.Resource) |> String.concat ", "
+                        return! EffResult.error (ClientError.Invalid [ $"several gates are open ({names}): name one" ])
+                })
 
             Handler.request ClientProtocol.runExtendBudget (fun _ p ->
                 effResult {

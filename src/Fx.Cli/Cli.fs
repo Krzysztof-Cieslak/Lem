@@ -35,6 +35,42 @@ type RunArgs =
         let json = if this.Json then " --json" else ""
         $"run{json} ({this.Selections.Length} selections)"
 
+/// What `goal` asks for: a goal to start, or a goal's run to resume.
+type GoalArgs =
+    {
+        Goal: Fx.Goals.GoalSpec option
+        Resume: string option
+        /// `--json`: print the run's end as JSON on standard output.
+        Json: bool
+        /// `--model` and `--variant`, in order: the explicit layer.
+        Selections: (string * Json) list
+    }
+
+    override this.ToString() =
+        match this.Resume with
+        | Some run -> "goal --resume " + run
+        | None -> "goal"
+
+/// What `workflow` asks for: a workflow file to run or to check, and its inputs.
+type WorkflowArgs =
+    {
+        File: string
+        /// `validate`: check it and its inputs, run nothing.
+        Validate: bool
+        /// `list`: print the catalog.
+        List: bool
+        Inputs: (string * Json) list
+        Json: bool
+        Selections: (string * Json) list
+    }
+
+    override this.ToString() =
+        (if this.Validate then
+             "workflow validate "
+         else
+             "workflow run ")
+        + this.File
+
 /// What `trust` asks for.
 [<RequireQualifiedAccess>]
 type TrustArgs =
@@ -58,6 +94,10 @@ type Command =
     | Envd of EnvdOptions
     /// Run one prompt headless in the current directory (embedded host).
     | Run of RunArgs
+    /// Start a goal and follow it headless, or resume one (`goal …`).
+    | Goal of GoalArgs
+    /// Run a workflow headless, or check one (`workflow run|validate <file>`).
+    | Workflow of WorkflowArgs
     | Trust of TrustArgs
     | Variants of VariantsView
     /// Log in to model providers, or show the credentials the host uses (`auth …`).
@@ -78,6 +118,8 @@ type Command =
         | Print outcome -> $"print (exit {outcome.ExitCode})"
         | Envd options -> string options
         | Run args -> string args
+        | Goal args -> string args
+        | Workflow args -> string args
         | Trust args -> string args
         | Variants view -> "variants " + string view
         | Auth command -> "auth " + string command
@@ -107,6 +149,14 @@ let usage =
     + $"  {bin} run -p <prompt> [--json] [--model <provider/model>] [--surface cells-only|hybrid]\n"
     + $"      [--variant <slot>=<value>]... [--time-limit <duration>] [--session <id>] [--title <text>]\n"
     + "      Runs one prompt in the current directory, headless, and prints how its turn ended.\n"
+    + $"  {bin} goal <objective> --verify <command>... [--hidden <command>]... [--review <rubric>]\n"
+    + "      [--protect <glob>]... [--note <text>]... [--usd <amount>] [--max-iterations <n>] [--continue]\n"
+    + "      [--agent <name>] [--model <provider/model>] [--variant <slot>=<value>]... | goal --resume <run>\n"
+    + "      Works toward an objective until the checks pass, headless, and prints how the goal ended.\n"
+    + $"  {bin} workflow run <file.json | name> [--input <name>=<value>]... [--json] [--model <provider/model>] [--variant <slot>=<value>]...\n"
+    + "      Runs a workflow (a file, or one of the catalog by name) headless and prints how it ended.\n"
+    + $"  {bin} workflow list | validate <file.json | name> [--input <name>=<value>]...\n"
+    + "      Checks a workflow: its graph, its expressions and the types of what they read.\n"
     + $"  {bin} trust [<dir>] | --remove [<dir>] | --list\n"
     + "      Trusts a project: its config, extensions and setup may run.\n"
     + $"  {bin} variants [list|explain|schema]\n"
@@ -139,6 +189,15 @@ let private grantsUsage =
     + (GrantsCommand.usage
        |> List.map (fun line -> $"  {bin} {line}\n")
        |> String.concat "")
+
+let private goalUsage =
+    $"Usage: {bin} goal <objective> --verify <command>... [--hidden <command>]... [--review <rubric>] [--protect <glob>]... [--note <text>]... [--usd <amount>] [--max-iterations <n>] [--continue] [--agent <name>] [--model <provider/model>] [--variant <slot>=<value>]... [--json]\n"
+    + $"       {bin} goal --resume <run> [--json]\n"
+
+let private workflowUsage =
+    $"Usage: {bin} workflow run <file.json> [--input <name>=<value>]... [--json] [--model <provider/model>] [--variant <slot>=<value>]...\n"
+    + $"       {bin} workflow validate <file.json> [--input <name>=<value>]...\n"
+    + "  --input: a value as JSON (42, true, [1]) or else as text\n"
 
 let private failure (message: string) (help: string) =
     Print
@@ -313,6 +372,213 @@ let private parseRun (args: string list) : Command =
         None
         args
 
+/// `goal` arguments: an objective and its checks, or `--resume <run>`.
+let private parseGoal (args: string list) : Command =
+    let blank: Fx.Goals.GoalSpec =
+        {
+            Objective = ""
+            Verify = []
+            Protect = []
+            Notes = []
+            Agent = "implementer"
+            Context = Fx.Goals.GoalContext.FreshHandoff
+            Stop = Fx.Goals.StopRules.Defaults
+            Budget =
+                {
+                    Usd = None
+                    Tokens = None
+                    Steps = None
+                    WallSeconds = None
+                }
+            Iteration =
+                {
+                    Usd = None
+                    Tokens = None
+                    Steps = None
+                    WallSeconds = None
+                }
+        }
+
+    let named (prefix: string) (spec: Fx.Goals.GoalSpec) =
+        let n = spec.Verify.Length + 1
+        if n = 1 then prefix else $"{prefix}-{n}"
+
+    let rec loop (goal: GoalArgs) (spec: Fx.Goals.GoalSpec) (objective: string list) (args: string list) =
+        match args with
+        | [] ->
+            match goal.Resume with
+            | Some _ when objective.IsEmpty -> Goal goal
+            | Some _ -> failure "--resume takes no objective" goalUsage
+            | None ->
+                let spec =
+                    { spec with
+                        Objective = String.concat " " objective
+                    }
+
+                match Fx.Goals.Goal.validate spec with
+                | [] -> Goal { goal with Goal = Some spec }
+                | problems -> failure (String.concat "; " problems) goalUsage
+        | "--resume" :: run :: rest -> loop { goal with Resume = Some run } spec objective rest
+        | "--json" :: rest -> loop { goal with Json = true } spec objective rest
+        | "--verify" :: command :: rest ->
+            loop
+                goal
+                { spec with
+                    Verify = spec.Verify @ [ Fx.Goals.Check.Command(named "verify" spec, command, 0) ]
+                }
+                objective
+                rest
+        | "--hidden" :: command :: rest ->
+            loop
+                goal
+                { spec with
+                    Verify = spec.Verify @ [ Fx.Goals.Check.Hidden(named "hidden" spec, command, 0) ]
+                }
+                objective
+                rest
+        | "--review" :: rubric :: rest ->
+            loop
+                goal
+                { spec with
+                    Verify =
+                        spec.Verify
+                        @ [ Fx.Goals.Check.Evaluator(named "review" spec, "reviewer", rubric) ]
+                }
+                objective
+                rest
+        | "--protect" :: glob :: rest ->
+            loop
+                goal
+                { spec with
+                    Protect = spec.Protect @ [ glob ]
+                }
+                objective
+                rest
+        | "--note" :: note :: rest ->
+            loop
+                goal
+                { spec with
+                    Notes = spec.Notes @ [ note ]
+                }
+                objective
+                rest
+        | "--agent" :: agent :: rest -> loop goal { spec with Agent = agent } objective rest
+        | "--continue" :: rest ->
+            loop
+                goal
+                { spec with
+                    Context = Fx.Goals.GoalContext.Continue
+                }
+                objective
+                rest
+        | "--usd" :: amount :: rest ->
+            match
+                Decimal.TryParse(amount, Globalization.NumberStyles.Number, Globalization.CultureInfo.InvariantCulture)
+            with
+            | true, usd when usd > 0m ->
+                loop
+                    goal
+                    { spec with
+                        Budget = { spec.Budget with Usd = Some usd }
+                    }
+                    objective
+                    rest
+            | _ -> failure $"--usd takes an amount of dollars; got {amount}" goalUsage
+        | "--max-iterations" :: count :: rest ->
+            match Int32.TryParse count with
+            | true, n when n > 0 ->
+                loop
+                    goal
+                    { spec with
+                        Stop = { spec.Stop with MaxIterations = n }
+                    }
+                    objective
+                    rest
+            | _ -> failure $"--max-iterations takes a number; got {count}" goalUsage
+        | "--model" :: model :: rest when model.Contains '/' ->
+            loop
+                { goal with
+                    Selections = goal.Selections @ [ (Slots.modelRole "main").Id.Value, Json.String model ]
+                }
+                spec
+                objective
+                rest
+        | "--variant" :: selection :: rest ->
+            match Selections.parseArgument selection with
+            | Ok selection ->
+                loop
+                    { goal with
+                        Selections = goal.Selections @ [ selection ]
+                    }
+                    spec
+                    objective
+                    rest
+            | Error e -> failure $"--variant: {e}" goalUsage
+        | other :: _ when other.StartsWith "--" -> failure $"unknown goal argument: {other}" goalUsage
+        | word :: rest -> loop goal spec (objective @ [ word ]) rest
+
+    loop
+        {
+            Goal = None
+            Resume = None
+            Json = false
+            Selections = []
+        }
+        blank
+        []
+        args
+
+/// `workflow run|validate` arguments.
+let private parseWorkflow (validate: bool) (args: string list) : Command =
+    let value (text: string) =
+        match Json.parse text with
+        | Ok json -> json
+        | Error _ -> Json.String text
+
+    let rec loop (w: WorkflowArgs) (args: string list) =
+        match args with
+        | [] when w.File = "" -> failure "workflow needs a file" workflowUsage
+        | [] -> Workflow w
+        | "--input" :: assignment :: rest ->
+            match assignment.IndexOf '=' with
+            | i when i > 0 ->
+                loop
+                    { w with
+                        Inputs = w.Inputs @ [ assignment.Substring(0, i), value (assignment.Substring(i + 1)) ]
+                    }
+                    rest
+            | _ -> failure $"--input takes <name>=<value>; got {assignment}" workflowUsage
+        | "--json" :: rest -> loop { w with Json = true } rest
+        | "--model" :: model :: rest when model.Contains '/' ->
+            loop
+                { w with
+                    Selections = w.Selections @ [ (Slots.modelRole "main").Id.Value, Json.String model ]
+                }
+                rest
+        | "--variant" :: selection :: rest ->
+            match Selections.parseArgument selection with
+            | Ok selection ->
+                loop
+                    { w with
+                        Selections = w.Selections @ [ selection ]
+                    }
+                    rest
+            | Error e -> failure $"--variant: {e}" workflowUsage
+        | other :: _ when other.StartsWith "--" -> failure $"unknown workflow argument: {other}" workflowUsage
+        | file :: rest when w.File = "" -> loop { w with File = file } rest
+        | other :: _ -> failure $"one file at a time; also got {other}" workflowUsage
+
+    loop
+        {
+            File = ""
+            Validate = validate
+            List = false
+            Inputs = []
+            Json = false
+            Selections = []
+        }
+        args
+
 /// `grants` arguments.
 let private parseGrants (args: string list) : Command =
     let granting (effect: Fx.Grants.GrantEffect) (action: string) (pattern: string) (rest: string list) =
@@ -383,6 +649,20 @@ let parse (args: string list) : Command =
             }
     | "envd" :: rest -> parseEnvd rest
     | "run" :: rest -> parseRun rest
+    | "goal" :: rest -> parseGoal rest
+    | "workflow" :: "run" :: rest -> parseWorkflow false rest
+    | "workflow" :: "validate" :: rest -> parseWorkflow true rest
+    | [ "workflow"; "list" ] ->
+        Workflow
+            {
+                File = ""
+                Validate = false
+                List = true
+                Inputs = []
+                Json = false
+                Selections = []
+            }
+    | "workflow" :: _ -> failure "workflow takes run, validate or list" workflowUsage
     | [ "trust" ] -> Trust(TrustArgs.Add None)
     | [ "trust"; "--list" ] -> Trust TrustArgs.List
     | [ "trust"; "--remove" ] -> Trust(TrustArgs.Remove None)

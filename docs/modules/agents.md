@@ -11,6 +11,9 @@ JIT-vs-native diff.
 An agent is a value: instructions, typed input and output, what it may use, its sandbox, its model, its
 context policy, its budget and its checks. A session invokes one from a cell; the work happens in a child
 session under a run of kind `agent`, whose budget comes out of the caller's run when the caller is an agent
+
+An invocation may name the environment its session works in (`environment`, T304d): an isolated workflow
+node's worktree. The session's hands are that environment's, and agents it invokes in turn inherit it.
 itself.
 
 ## Definitions
@@ -101,6 +104,10 @@ In the host (`HostAgents`): an invocation reads the input into its type, attenua
 3. The turn's result is read into the output type; one that does not fit is told why and asked again, at most
    twice (`Invocation.Retries`). What the session's replies cost is charged to the step.
 4. The run completes with `{ summary, output, session }`; the binding answers with it.
+
+After a host restart the step runs again (it was in doubt) while the child session recovers the turn the host
+stopped during. The harness prompts only once that turn has ended (`idleTurn`): a prompt sent earlier would wait
+in the queue of a session held after the abandoned turn, and nothing auto-resumes (T213b).
 
 A session runs at most four invocations at once. Model roles resolve with the model catalog's roles (T208): until
 then an agent's `{ role }` keeps the session's model.

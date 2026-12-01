@@ -672,7 +672,7 @@ module Host =
                         Report =
                             extensions.Report
                             |> List.skip inBinary.Report.Length
-                            |> List.filter (fun entry -> not (Setup.unneeded (Setup.candidates options) entry))
+                            |> List.filter (fun entry -> not (Setup.unneeded (Setup.candidates options config) entry))
                     }
             )
 
@@ -1048,9 +1048,13 @@ module Host =
                     Sessions = sessions
                     Contexts = ContextLog.typed stores.Log
                     StartSession =
-                        fun by session title ->
+                        fun by session title given ->
                             effResult {
-                                let! environment = ensureEnvironment
+                                let! environment =
+                                    match given with
+                                    | Some environment -> EffResult.ok environment
+                                    | None -> ensureEnvironment
+
 
                                 let entry =
                                     {
@@ -1118,13 +1122,165 @@ module Host =
 
             let agents = HostAgents(agentServices)
 
+            let workspaceHandle: Eff<HostEnv, Result<EnvHandle, string>> =
+                effResult {
+                    let! environment = ensureEnvironment
+                    return! Envs.openEnv environment |> EffResult.mapError string
+                }
+
+            // Environments of isolated workflow nodes (T304d): by id, or the host's workspace.
+            let openEnvironment (environment: string option) : Eff<HostEnv, Result<EnvHandle, string>> =
+                match environment with
+                | None -> workspaceHandle
+                | Some id -> Envs.openEnv id |> EffResult.mapError string
+
+            // Environment specs of config by name (T304f): host config's, then a trusted project's; one
+            // without a directory works on the project's.
+            let namedSpecs: EnvSpec list =
+                EnvSpecs.merge
+                    [
+                        config.Host.Environments
+                        match config.Project with
+                        | Some project -> project.Environments
+                        | None -> []
+                    ]
+                |> List.map (fun named ->
+                    match named.Workspace.Path with
+                    | None ->
+                        { named with
+                            Workspace =
+                                { named.Workspace with
+                                    Path = Some options.Workspace
+                                }
+                        }
+                    | Some _ -> named)
+
+            // An environment of a workflow node (T304d, T304f): the workspace's spec or a named one of config,
+            // on a copy's directory if it has one, with the members a copy provider gives laid over it (a
+            // sandbox, a network policy, a remote provider).
+            let copyEnvironment
+                (specName: string option)
+                (name: string)
+                (directory: string option)
+                (overrides: Json option)
+                : Eff<HostEnv, Result<string, string>> =
+                eff {
+                    let spec =
+                        match specName with
+                        | Some wanted ->
+                            namedSpecs
+                            |> List.tryFind (fun s -> s.Name = wanted)
+                            |> Option.defaultValue spec
+                        | None -> spec
+
+                    let onDirectory =
+                        match directory with
+                        | Some path ->
+                            { spec with
+                                Name = name
+                                Workspace = { spec.Workspace with Path = Some path }
+                            }
+                        | None -> { spec with Name = name }
+
+                    let laid =
+                        match overrides, EnvSpec.codec.Encode onDirectory with
+                        | Some(Json.Object extra), Json.Object fields ->
+                            let keys = extra |> List.map fst
+
+                            Json.Object((fields |> List.filter (fun (k, _) -> not (List.contains k keys))) @ extra)
+                            |> EnvSpec.codec.Decode
+                            |> Result.mapError (fun issues -> "the copy's environment: " + Issue.render issues)
+                        | Some other, _ ->
+                            Error $"the copy's environment: an object of spec members, not {Json.describe other}"
+                        | None, _ -> Ok onDirectory
+
+                    match laid with
+                    | Error e -> return Error e
+                    | Ok copySpec ->
+                        let! records = Envs.list
+
+                        match
+                            records
+                            |> List.tryFindBack (fun r ->
+                                r.Spec.Name = name
+                                && r.Spec.Workspace.Path = copySpec.Workspace.Path
+                                && not r.Terminal)
+                        with
+                        | Some record -> return Ok record.Id
+                        | None ->
+                            match! Envs.create copySpec with
+                            | Ok record -> return Ok record.Id
+                            | Error(EnvError.NotReady record) ->
+                                let! _ = Envs.destroy record.Id
+                                return Error(string (EnvError.NotReady record))
+                            | Error e -> return Error(string e)
+                }
+
+            // Workspace-copy providers by name: the built-in `worktree`, and extensions' (`<id>` or
+            // `<extension>/<id>`).
+            let copyProviders: string -> CopyProvider option =
+                let contributed =
+                    ExtensionHost.contributions WorkspaceCopies.contributionType extensions
+
+                fun name ->
+                    contributed
+                    |> List.tryFind (fun c -> c.Id = name || c.Extension + "/" + c.Id = name)
+                    |> Option.map (WorkspaceCopy.ofContribution workspaceHandle)
+
             let! runs =
                 Eff.provide
                     env
                     (RunHost.create
                         (Fx.Runs.Host.RunLog.typed stores.Log)
                         stores.Snapshots
-                        [ agents.Program ]
+                        [
+                            agents.Program
+                            HostWorkflows.program
+                                {
+                                    Workspace = workspaceHandle
+                                    Agents = agentCatalog
+                                    Nodes = (HostWorkflows.tools agentCatalog extensions).Nodes
+                                    Open = openEnvironment
+                                    Copies = copyProviders
+                                    CreateEnvironment = copyEnvironment
+                                    EnvExists = fun name -> namedSpecs |> List.exists (fun s -> s.Name = name)
+                                    Gate = Gates.outcome grants
+                                    DestroyEnvironment = fun id -> Envs.destroy id |> Eff.map ignore
+                                }
+                            HostGoals.program
+                                {
+                                    Workspace = workspaceHandle
+                                    Open = openEnvironment
+                                    Environment = None
+                                    Agents = agentCatalog
+                                    CreateRoot = agentServices.CreateRoot
+                                    ExtCheck =
+                                        let checks = ExtensionHost.contributions GoalChecks.contributionType extensions
+
+                                        fun name ->
+                                            checks
+                                            |> List.tryFind (fun c -> c.Id = name || c.Extension + "/" + c.Id = name)
+                                            |> Option.map (fun c workspace settings ->
+                                                eff {
+                                                    let input: GoalCheckInput =
+                                                        {
+                                                            Workspace =
+                                                                if workspace = "" then options.Workspace else workspace
+                                                            Settings = settings
+                                                        }
+
+                                                    match!
+                                                        Eff.catch (
+                                                            Eff.delay (fun () ->
+                                                                ExtensionEnv.within c.Env (c.Value.Run input))
+                                                        )
+                                                    with
+                                                    | Ok output -> return Ok(output.Passed, output.Summary)
+                                                    | Error e ->
+                                                        return Error $"the check {name} failed: {e.GetType().Name}"
+                                                })
+                                }
+                        ]
                         RunSettings.defaults)
 
             runsHolder.Value <- Some runs
@@ -1134,6 +1290,11 @@ module Host =
 
             for entry in indexedRuns do
                 do! Eff.provide env (HostRunsWake.wake runs entry.Run)
+
+            // Gates that were waiting when the host stopped (T306a) wait again, and end their steps when they
+            // open; the programs wait for those steps in the log.
+            for entry in indexedRuns do
+                Eff.run env (Gates.resume runs grants entry.Run) |> ignore
 
             return
                 Host(
