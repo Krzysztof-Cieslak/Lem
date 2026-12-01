@@ -194,6 +194,6 @@ state on the JIT and as a native binary on every target.
 |---|---|
 | Runs started from sessions (`IRuns` in strategies) | later (agents: T213, goals: T214 and workflows: T304a are done: [goals.md](goals.md), [workflows.md](workflows.md)) |
 | `run/answer`, `attach`, `fork`, `relaunch` | T306, T213, later |
-| `RunView` and the Runs panel | T215 |
+| `attach`, `fork`, `relaunch` and raising a budget from the runs panel; a status-line run summary; the timeline shared with other clients | T215b |
 | Workflows' extension nodes, isolation and types (T304a's and T304b's nodes are done: [workflows.md](workflows.md)) | T304c-e |
 | Spending a child reports beyond its allotment (it cannot, unless charges were late) is charged as is; whether a parent's raise flows to its children | when goals need it |

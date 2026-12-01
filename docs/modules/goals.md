@@ -81,7 +81,7 @@ Steps of a goal's run (each durable, so a goal resumes by replay):
   [--note <text>] [--usd <n>] [--max-iterations <n>] [--continue] [--agent <name>]` follows the goal
   headless, putting its workers' grant requests to the person; exit 0 complete, 3 stuck, blocked or out
   of budget (`fx goal --resume <run>`), 1 failed, 130 interrupted.
-- `/goal <objective> -- <check command>` in the TUI starts one; the Runs panel (T215) shows it.
+- `/goal <objective> -- <check command>` in the TUI starts one; `/runs` shows it (T215).
 
 ## Testing
 

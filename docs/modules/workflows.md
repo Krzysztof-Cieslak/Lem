@@ -410,8 +410,8 @@ without a restart.
   result; exit 0 complete, 3 stuck, blocked or out of budget, 1 failed, 130 interrupted.
   `fx workflow validate <file.json>` checks one.
 - In the TUI: `/workflow` (a picker of the catalog), `/workflow <name> key=value…`, and `/<name>` for
-  workflows with `command: true`; the run's steps and end show as notices until the runs panel (T215,
-  T307). Markdown workflows are T305b.
+  workflows with `command: true`; the run's steps and end show as notices; `/runs` shows its timeline
+  and controls (T215; the graph is T307). Markdown workflows are T305b.
 
 ## Testing
 

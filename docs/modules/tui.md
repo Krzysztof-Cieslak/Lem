@@ -288,6 +288,7 @@ that names no command says so.
 |---|---|
 | `/new` | leaves the session shown for a new one in the workspace (`session/create`) |
 | `/sessions` | picks another session of the host (`session/list`, newest first) and shows it |
+| `/runs` | the runs panel (below) |
 | `/model provider/model` | sets `model.role.main` for the session from its next turn on (`session/overrides`) |
 | `/detail` | cycles the detail (as `Ctrl+O`) |
 | `/theme [auto\|dark\|light\|ansi16]` | changes the colours for this run (without a name: a picker) |
@@ -299,6 +300,7 @@ Switching sessions ends the subscriptions of the one shown before the next start
 and notices of any session but the one shown are dropped (`Following`): the model is the next
 session's alone. Grants stay (they are the host's).
 
+docs/modules/runs.md:19:| The machine | `Run.fs` (`Run.evolve`, `handle`, `react`, `recover`, `machine`, `output`, `isWaiting`; `Rejections`) |,docs/modules/runs.md:45:| `Recover` | `StepInDoubt` for each step that was running (not waiting, no child) | |,docs/modules/runs.md:52:- **Waiting steps and steps with a child are durable**: recovery leaves them as they are. Only a plain,docs/modules/runs.md:53:  running step is in doubt after a restart.,docs/modules/runs.md:104:| `Drive { Run; Recovering }` | creation, `Resumed`, and recovery (with the steps in doubt): start or wake the run's program; the host keeps one program per run |,docs/modules/runs.md:105:| `ArmWall at` | creation and a raise of `wallSeconds`, when there is a deadline; recovery |,docs/modules/runs.md:106:| `CreateChild spec` | `ChildCarved`; recovery, for children of live steps that have not reported (a child that exists already refuses `run.created`, which the host takes as done) |,docs/modules/runs.md:108:| `ReportEnd { Parent; Run; End; Spent }` | any end of a child run; recovery of an ended child (keys make it harmless) |,docs/modules/runs.md:129:  client). The host drives a run's program on `Drive` (creation, `Resumed`, recovery), **one drive at a,docs/modules/runs.md:137:  - So a program driven again (after a restart, a pause, a raise) runs from the top and only the steps that,docs/modules/runs.md:145:  run's end `run/<id>/end/<head>`, recovery `run/<id>#<head>/recover`, a child's creation,docs/modules/runs.md:147:- **Recovery.** Intents are not durable. An actor that starts on a log recovers (`Run.recover`): the drive,docs/modules/runs.md:148:  first sends `Recover` (the steps that were running are in doubt), then drives the program with them in,docs/modules/runs.md:149:  `Recovering`; a step in doubt runs again as a new attempt when the program asks for it, unless the,
 ## Cards: what the person is asked (spec §19.4)
 
 The first open card has the keyboard; `(1 of N)` says more wait (batched, oldest first). Permissions
