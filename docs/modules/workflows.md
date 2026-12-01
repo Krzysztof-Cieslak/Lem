@@ -292,7 +292,8 @@ program validates again, then runs the waves in order, a wave's nodes at once (`
 - **Resume by replay**: every node is a durable step, so a workflow driven again (a host restart, a
   resume) answers done nodes from the log and runs only the rest; a command cut short runs again as a
   new attempt of its step, and an agent or goal node waits for its child run, which recovers on its own
-  (agent runs cut short by a restart: T213b). A goal node whose goal is stuck or blocked
+  (an agent run cut short by a restart prompts its session again once the session has recovered the
+  cut turn: T213b). A goal node whose goal is stuck or blocked
   waits for the goal (resume the goal's run). `RunReplay.check (HostWorkflows.program …)` over a
   workflow's final state asks the same steps and ends the same way (the host tests check it).
 
