@@ -101,6 +101,8 @@ type AgentServices =
         CreateRoot: Attribution -> RunSpec -> Eff<HostEnv, Outcome>
         /// How many invocations a session runs at once.
         Concurrency: int
+        /// A safe-output kind by name (T405), as extensions contribute it.
+        OutputKind: string -> SafeOutputKind option
     }
 
     override _.ToString() = "agent services"
@@ -451,6 +453,7 @@ type HostAgents(services: AgentServices) =
 
                         let invocation: Invocation =
                             {
+                                Outputs = None
                                 OutputType = None
                                 Agent = agent.Name
                                 Caller = call.Session
@@ -535,12 +538,153 @@ type HostAgents(services: AgentServices) =
                         gate.Release() |> ignore
         }
 
-    /// The hands' agents of a session's turn: whom it may invoke, and what its own agent may use.
+    /// The safe outputs a session may ask for (T405): its invocation's workflow's, the kinds installed.
+    member _.OutputsOf(session: string) : OutputInfo list =
+        match invocations.TryGetValue session with
+        | true, { Outputs = Some link } ->
+            link.Kinds
+            |> List.choose (fun (kind, max) ->
+                services.OutputKind kind
+                |> Option.map (fun k ->
+                    {
+                        Kind = kind
+                        Binding = Definition.bindingName kind
+                        Description = k.Description
+                        Intent = JsonSchemaLite.read k.Intent
+                        Max = max
+                    }))
+        | _ -> []
+
+    /// Records a safe output's intent (T405) in the workflow's run, as a step `outputs/<kind>/<n>` (kind
+    /// `intent`) that is done at once with the intent: the slots are the most the workflow allows, so the
+    /// run itself keeps `max` (two agents cannot both take a slot), and an intent already recorded answers
+    /// with its slot (an agent's call made again after a restart records nothing new). The workflow
+    /// applies them after its graph.
+    member _.Emit (session: string) (kind: string) (intent: Json) : Eff<HostEnv, Result<Json, string>> =
+        eff {
+            match invocations.TryGetValue session with
+            | true, { Outputs = Some link } ->
+                match link.Kinds |> List.tryFind (fun (k, _) -> k = kind), services.OutputKind kind with
+                | None, _ -> return Error $"{kind} is not a safe output of this workflow"
+                | _, None -> return Error $"no safe-output kind {kind} is installed"
+                | Some(_, max), Some declared ->
+                    match JsonSchemaLite.check "intent" declared.Intent intent with
+                    | _ :: _ as problems -> return Error($"the intent is not a {kind}: " + String.concat "; " problems)
+                    | [] ->
+                        let intent = Json.canonicalize intent
+
+                        let digest =
+                            Security.Cryptography.SHA256.HashData(
+                                Text.Encoding.UTF8.GetBytes(Json.serializeCanonical intent)
+                            )
+                            |> Convert.ToHexString
+                            |> fun h -> h.Substring(0, 16).ToLowerInvariant()
+
+                        let recorded (n: int) =
+                            Ok(
+                                Json.Object
+                                    [
+                                        "kind", Json.String kind
+                                        "slot", Json.int n
+                                        "note", Json.String "recorded: applied after the workflow ends"
+                                    ]
+                            )
+
+                        let run = link.Run
+                        let mutable n = 1
+                        let mutable result = None
+
+                        while result.IsNone do
+                            if n > max then
+                                result <-
+                                    Some(
+                                        Error
+                                            $"at most {max} {kind} in this workflow (outputs.{kind}.max): all are taken"
+                                    )
+                            else
+                                let id = $"outputs/{kind}/{n}"
+                                let! snapshot = RunHost.state (runs ()) run
+
+                                match Fx.Runs.Run.tryStep id snapshot.State with
+                                | Some step when step.Input = digest ->
+                                    match Fx.Runs.Run.output id snapshot.State with
+                                    | Some _ -> result <- Some(recorded n)
+                                    | None ->
+                                        // Started by an earlier call that did not end it.
+                                        let! _ =
+                                            RunHost.send
+                                                (runs ())
+                                                run
+                                                (IdempotencyKey($"run/{run}/{id}/end/{digest}"))
+                                                by
+                                                (Fx.Runs.Command.EndStep(id, Fx.Runs.StepOutcome.Done intent))
+
+                                        result <- Some(recorded n)
+                                | Some _ -> n <- n + 1
+                                | None ->
+                                    let start: StepStart =
+                                        {
+                                            Id = id
+                                            Parent = None
+                                            Kind = "intent"
+                                            Label = kind
+                                            Input = digest
+                                            Reserve = Spend.zero
+                                        }
+
+                                    match!
+                                        RunHost.send
+                                            (runs ())
+                                            run
+                                            (IdempotencyKey($"run/{run}/{id}/start/{digest}"))
+                                            by
+                                            (Fx.Runs.Command.StartStep start)
+                                    with
+                                    | Accepted _ ->
+                                        let! after = RunHost.state (runs ()) run
+
+                                        match Fx.Runs.Run.tryStep id after.State with
+                                        | Some step when step.Input = digest ->
+                                            let! _ =
+                                                RunHost.send
+                                                    (runs ())
+                                                    run
+                                                    (IdempotencyKey($"run/{run}/{id}/end/{digest}"))
+                                                    by
+                                                    (Fx.Runs.Command.EndStep(id, Fx.Runs.StepOutcome.Done intent))
+
+                                            result <- Some(recorded n)
+                                        | _ -> n <- n + 1
+                                    | Rejected rejection when
+                                        rejection.Code = Fx.Runs.Rejections.StepRunning
+                                        || rejection.Code = Fx.Runs.Rejections.StepDone
+                                        ->
+                                        n <- n + 1
+                                    | Rejected rejection ->
+                                        result <- Some(Error $"the intent was not recorded: {rejection}")
+                                    | Stopped -> result <- Some(Error "the workflow's run stopped")
+
+                        return result.Value
+            | _ -> return Error $"this session may ask for no safe outputs ({kind})"
+        }
+
+    /// The hands' agents of a session's turn: whom it may invoke, what its own agent may use, and the
+    /// safe outputs its workflow lets it ask for.
     member this.ForSession (env: HostEnv) (session: string) : Agents<'K> =
+        let outputs = this.OutputsOf session
+
         {
             List = this.Listed session
-            Allowed = this.AttenuationOf session |> Option.map _.Bindings
+            Allowed =
+                this.AttenuationOf session
+                |> Option.map (fun a ->
+                    if outputs.IsEmpty then
+                        a.Bindings
+                    else
+                        a.Bindings @ [ "outputs.*" ])
             Invoke = fun call -> fun _ -> Eff.run env (this.Invoke call)
+            Outputs = outputs
+            Emit = fun kind intent -> fun _ -> Eff.run env (this.Emit session kind intent)
         }
 
     override _.ToString() = "host agents"

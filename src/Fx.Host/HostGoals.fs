@@ -219,6 +219,7 @@ module HostGoals =
                         Attenuation = Capabilities.attenuate Capabilities.all def.Capabilities def.Sandbox
                         Environment = environment
                         OutputType = None
+                        Outputs = None
                     }
             )
 

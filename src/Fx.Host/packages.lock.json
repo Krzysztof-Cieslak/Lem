@@ -183,6 +183,20 @@
           "Fx.Sdk": "[0.0.0, )"
         }
       },
+      "fx.ext.outputs": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Fx.Sdk": "[0.0.0, )"
+        }
+      },
+      "fx.ext.outputsgithub": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Fx.Sdk": "[0.0.0, )"
+        }
+      },
       "fx.ext.runtimebun": {
         "type": "Project",
         "dependencies": {

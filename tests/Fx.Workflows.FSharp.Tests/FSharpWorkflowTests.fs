@@ -30,6 +30,7 @@ let private catalogs: Catalogs =
                 else
                     None
         EnvExists = fun _ -> true
+        OutputKind = fun _ -> Some(Json.Object [])
         ExtNode =
             fun name ->
                 if name = "shout" then

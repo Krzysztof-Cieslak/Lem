@@ -1118,6 +1118,7 @@ module Host =
                                 | None -> return Fx.Machines.Stopped
                             }
                     Concurrency = 4
+                    OutputKind = HostWorkflows.outputKindsOf extensions
                 }
 
             let agents = HostAgents(agentServices)
@@ -1244,6 +1245,15 @@ module Host =
                                     Copies = copyProviders
                                     CreateEnvironment = copyEnvironment
                                     EnvExists = fun name -> namedSpecs |> List.exists (fun s -> s.Name = name)
+                                    OutputKinds = HostWorkflows.outputKindsOf extensions
+                                    Appliers =
+                                        ExtensionHost.contributions SafeOutputAppliers.contributionType extensions
+                                        |> List.map (SafeOutput.ofContribution workspaceHandle)
+                                    RunState =
+                                        fun run ->
+                                            match runsHolder.Value with
+                                            | Some runs -> RunHost.state runs run |> Eff.map _.State
+                                            | None -> invalidOp "the run host is not ready"
                                     Gate = Gates.outcome grants
                                     DestroyEnvironment = fun id -> Envs.destroy id |> Eff.map ignore
                                 }

@@ -24,6 +24,8 @@ type WorkflowTools =
         Nodes: string -> Contributed<WorkflowNodeKind> option
         /// Extensions' workflow formats.
         Formats: Contributed<WorkflowFormatter> list
+        /// Extensions' safe-output kinds by name (T405).
+        OutputKinds: string -> SafeOutputKind option
     }
 
     override _.ToString() = "workflow tools"
@@ -48,6 +50,12 @@ type WorkflowServices =
             string option -> string -> string option -> Json option -> Eff<HostEnv, Result<string, string>>
         /// Whether config has an environment spec of this name (T304f).
         EnvExists: string -> bool
+        /// Extensions' safe-output kinds (T405).
+        OutputKinds: string -> SafeOutputKind option
+        /// Extensions' safe-output appliers (T405).
+        Appliers: OutputApplier list
+        /// A run's state now (its recorded intents, T405).
+        RunState: string -> Eff<HostEnv, Fx.Runs.RunState>
         /// Waits at a gate (T306a) of a run: a person's approval (a grant request) or a timer, as
         /// recorded (`gate`); its value.
         Gate: string -> Json -> Eff<HostEnv, Result<Json, string>>
@@ -100,6 +108,16 @@ module HostWorkflows =
         }
 
     /// The tools of a host: its agents, and its extensions' node kinds and formats.
+    /// Extensions' safe-output kinds by name (`<id>` or `<extension>/<id>`).
+    let outputKindsOf (extensions: Fx.Extensions.Host) : string -> SafeOutputKind option =
+        let kinds =
+            Fx.Extensions.ExtensionHost.contributions SafeOutputKinds.contributionType extensions
+
+        fun name ->
+            kinds
+            |> List.tryFind (fun c -> c.Id = name || c.Extension + "/" + c.Id = name)
+            |> Option.map _.Value
+
     let tools (agents: Catalog) (extensions: Fx.Extensions.Host) : WorkflowTools =
         let nodes =
             Fx.Extensions.ExtensionHost.contributions WorkflowNodes.contributionType extensions
@@ -108,6 +126,7 @@ module HostWorkflows =
             Agents = agents
             Nodes = fun name -> nodes |> List.tryFind (fun c -> c.Id = name || c.Extension + "/" + c.Id = name)
             Formats = Fx.Extensions.ExtensionHost.contributions WorkflowFormats.contributionType extensions
+            OutputKinds = outputKindsOf extensions
         }
 
     /// What validation knows of the host: its agents and extension node kinds, and (in a run) its
@@ -115,6 +134,7 @@ module HostWorkflows =
     let catalogsWith (tools: WorkflowTools) (copies: string -> bool) (envs: string -> bool) : Catalogs =
         {
             EnvExists = envs
+            OutputKind = fun name -> tools.OutputKinds name |> Option.map _.Intent
             AgentExists = fun name -> (Catalog.tryFind name tools.Agents).IsSome
             CopyProviderExists = copies
             // A run's workflow has its subs by name inlined when it starts (`resolve`).
@@ -245,6 +265,7 @@ module HostWorkflows =
 
     /// An agent's invocation by a workflow (no calling session): what the agent program reads.
     let private invocationTyped
+        (outputs: OutputsLink option)
         (outputType: (string * Json) option)
         (agent: AgentDef)
         (environment: string option)
@@ -256,6 +277,7 @@ module HostWorkflows =
         Invocation.codec.Encode
             {
                 OutputType = outputType
+                Outputs = outputs
                 Agent = agent.Name
                 Caller = run
                 Session = session
@@ -265,9 +287,20 @@ module HostWorkflows =
                 Environment = environment
             }
 
+    /// The safe outputs a workflow's agents may ask for (T405), if it declares any.
+    let private outputsLink (workflow: Workflow) (run: string) : OutputsLink option =
+        match workflow.Outputs with
+        | [] -> None
+        | outputs ->
+            Some
+                {
+                    Run = run
+                    Kinds = outputs |> List.map (fun o -> o.Kind, o.Max)
+                }
+
     /// An invocation with the agent's own output type.
     let private invocation agent environment run session context input =
-        invocationTyped None agent environment run session context input
+        invocationTyped None None agent environment run session context input
 
     /// An agent node's input: interpolated; a string for a `TaskRequest` is its task; the workflow's
     /// instructions join a `TaskRequest`'s context; then read by the agent's input type.
@@ -808,7 +841,15 @@ module HostWorkflows =
                                                 Kind = "agent"
                                                 Title = $"{name}: {label}"
                                                 Input =
-                                                    invocationTyped node.Output agent place.Env run session mode input
+                                                    invocationTyped
+                                                        (outputsLink workflow run)
+                                                        node.Output
+                                                        agent
+                                                        place.Env
+                                                        run
+                                                        session
+                                                        mode
+                                                        input
                                                 Budget = node.Budget |> Option.defaultValue noLimits
                                             }
 
@@ -1380,6 +1421,7 @@ module HostWorkflows =
                 Agents = services.Agents
                 Nodes = services.Nodes
                 Formats = []
+                OutputKinds = services.OutputKinds
             }
 
         match Validate.json (catalogs tools) workflow with
@@ -1399,6 +1441,376 @@ module HostWorkflows =
                     }
                 | None -> ()
         ]
+
+    /// The workspace's `origin` remote, as a target (`host/owner/repo`).
+    let private origin (services: WorkflowServices) : Eff<HostEnv, Result<string, string>> =
+        eff {
+            match! services.Workspace with
+            | Error reason -> return Error("the workspace is not available: " + reason)
+            | Ok handle ->
+                let! token = Eff.cancellation
+
+                let spec: Fx.Effects.Command =
+                    {
+                        Spec =
+                            {
+                                Program = Program.Exec("git", [ "remote"; "get-url"; "origin" ])
+                                Cwd = Some handle.Layout.Workspace
+                                Env = Inherit []
+                            }
+                        Stdin = [||]
+                    }
+
+                match! Eff.ofTask (fun () -> handle.Client.Shell.Run spec token) with
+                | Error e -> return Error(string e)
+                | Ok output when output.ExitCode = 0 ->
+                    let url = (utf8.GetString output.Stdout).Trim()
+
+                    match OutputTargets.ofRemote url with
+                    | Some target -> return Ok target
+                    | None -> return Error $"origin ({url}) is no host/owner/repo remote: set the output's target"
+                | Ok _ -> return Error "the workspace has no origin remote: set the output's target"
+        }
+
+    /// Where each declared safe output goes and which applier carries it out (`outputs/resolve`, T405),
+    /// recorded before any node runs: a workflow whose outputs have no applier fails then, not halfway.
+    let private resolveOutputs
+        (services: WorkflowServices)
+        (context: RunContext<HostEnv>)
+        (workflow: Workflow)
+        : Eff<HostEnv, Result<Json, string>> =
+        context.Step (step "outputs/resolve" "outputs" "where the safe outputs go" "") (fun _ ->
+            eff {
+                let problems = ResizeArray<string>()
+                let resolved = ResizeArray<string * Json>()
+
+                for decl in workflow.Outputs do
+                    let! target =
+                        match decl.Target with
+                        | Some t -> Eff.ret (Ok t)
+                        | None -> origin services
+
+                    match target with
+                    | Error e -> problems.Add $"{decl.Kind}: {e}"
+                    | Ok target ->
+                        match SafeOutput.find services.Appliers decl.Kind target with
+                        | None -> problems.Add $"{decl.Kind}: no safe-output applier serves {target}"
+                        | Some applier ->
+                            resolved.Add(
+                                decl.Kind,
+                                Json.Object [ "applier", Json.String applier.Name; "target", Json.String target ]
+                            )
+
+                if problems.Count = 0 then
+                    return Ok(Json.Object(List.ofSeq resolved))
+                else
+                    return Error(String.concat "; " problems)
+            })
+
+    /// Applies the safe outputs the workflow's agents asked for (T405), after its graph: the intents as
+    /// recorded (`outputs/collect`), each validated (`<intent>/validate`; any problem fails the run before
+    /// anything is applied), previewed (`/preview`; staged outputs stop there), approved by a person when
+    /// the workflow asks (`/approve`, a `safeOutput.apply` gate on `<kind>/<target>`), and applied
+    /// (`/apply`, keyed `<run>/outputs/<kind>/<n>`, idempotent). What happened is evidence of the run.
+    let private applyOutputs
+        (services: WorkflowServices)
+        (context: RunContext<HostEnv>)
+        (workflow: Workflow)
+        (resolved: Json)
+        : Eff<HostEnv, Result<Evidence list, string>> =
+        eff {
+            let run = context.Run.Id
+
+            let! collected =
+                context.Step (step "outputs/collect" "outputs" "the safe outputs asked for" "") (fun _ ->
+                    eff {
+                        let! state = services.RunState run
+
+                        return
+                            Ok(
+                                Json.Array
+                                    [
+                                        for decl in workflow.Outputs do
+                                            for n in 1 .. decl.Max do
+                                                match Fx.Runs.Run.output $"outputs/{decl.Kind}/{n}" state with
+                                                | Some intent ->
+                                                    Json.Object
+                                                        [
+                                                            "intent", intent
+                                                            "kind", Json.String decl.Kind
+                                                            "slot", Json.int n
+                                                        ]
+                                                | None -> ()
+                                    ]
+                            )
+                    })
+
+            match collected with
+            | Error e -> return Error e
+            | Ok collected ->
+                let intents =
+                    match collected with
+                    | Json.Array items ->
+                        items
+                        |> List.choose (fun item ->
+                            match
+                                Json.tryField "kind" item, Json.tryField "slot" item, Json.tryField "intent" item
+                            with
+                            | Some(Json.String kind), Some(Json.Number slot), Some intent ->
+                                let decl = workflow.Outputs |> List.find (fun d -> d.Kind = kind)
+
+                                let target, applierName =
+                                    match Json.tryField kind resolved with
+                                    | Some r ->
+                                        (match Json.tryField "target" r with
+                                         | Some(Json.String t) -> t
+                                         | _ -> ""),
+                                        (match Json.tryField "applier" r with
+                                         | Some(Json.String a) -> a
+                                         | _ -> "")
+                                    | None -> "", ""
+
+                                let n = JsonNumber.tryToInt slot |> Option.defaultValue 0
+
+                                let call: SafeOutputCall =
+                                    {
+                                        Kind = kind
+                                        Intent = intent
+                                        Target = target
+                                        Key = $"{run}/outputs/{kind}/{n}"
+                                        // Filled in by the steps' work (`placed`): replay has no workspace.
+                                        Workspace = ""
+                                    }
+
+                                Some(decl, n, applierName, call)
+                            | _ -> None)
+                    | _ -> []
+
+                let applierOf (name: string) =
+                    services.Appliers |> List.tryFind (fun a -> a.Name = name)
+
+                // A call with the workspace's path, for an applier's work.
+                let placed (call: SafeOutputCall) : Eff<HostEnv, Result<SafeOutputCall, string>> =
+                    eff {
+                        match! services.Workspace with
+                        | Ok handle ->
+                            return
+                                Ok
+                                    { call with
+                                        Workspace = handle.Layout.Workspace
+                                    }
+                        | Error e -> return Error("the workspace is not available: " + e)
+                    }
+
+                let withPlaced (call: SafeOutputCall) (work: SafeOutputCall -> Eff<HostEnv, Result<'T, string>>) =
+                    eff {
+                        match! placed call with
+                        | Error e -> return Error e
+                        | Ok call -> return! work call
+                    }
+
+                // Every intent is validated before any is applied.
+                let problems = ResizeArray<string>()
+
+                for (_, n, applierName, call) in intents do
+                    let prefix = $"outputs/{call.Kind}/{n}"
+
+                    let! checkedOut =
+                        context.Step (step (prefix + "/validate") "output" $"check {call.Kind} #{n}" prefix) (fun _ ->
+                            match applierOf applierName with
+                            | None -> Eff.ret (Error $"no applier {applierName}")
+                            | Some applier ->
+                                withPlaced call applier.Validate
+                                |> Eff.map (Result.map (List.map Json.String >> Json.Array)))
+
+                    match checkedOut with
+                    | Error e -> problems.Add $"{prefix}: {e}"
+                    | Ok(Json.Array []) -> ()
+                    | Ok(Json.Array found) ->
+                        for p in found do
+                            match p with
+                            | Json.String text -> problems.Add $"{prefix}: {text}"
+                            | _ -> ()
+                    | Ok _ -> ()
+
+                if problems.Count > 0 then
+                    return Error("they do not validate: " + String.concat "; " problems)
+                else
+                    let evidence = ResizeArray<Evidence>()
+                    let mutable failure = None
+
+                    for (decl, n, applierName, call) in intents do
+                        if failure.IsNone then
+                            let prefix = $"outputs/{call.Kind}/{n}"
+                            let applier = applierOf applierName
+
+                            // Canonical: the store keeps JSON canonical, and replay compares.
+                            let detail (more: (string * Json) list) =
+                                Json.canonicalize
+                                <| Json.Object(
+                                    [
+                                        "key", Json.String call.Key
+                                        "kind", Json.String call.Kind
+                                        "slot", Json.int n
+                                        "target", Json.String call.Target
+                                    ]
+                                    @ more
+                                )
+
+                            let! previewed =
+                                context.Step
+                                    (step (prefix + "/preview") "output" $"preview {call.Kind} #{n}" prefix)
+                                    (fun _ ->
+                                        match applier with
+                                        | None -> Eff.ret (Error $"no applier {applierName}")
+                                        | Some applier ->
+                                            withPlaced call applier.Preview |> Eff.map (Result.map Json.String))
+
+                            match previewed with
+                            | Error e -> failure <- Some $"{prefix}: {e}"
+                            | Ok preview when decl.Staged ->
+                                evidence.Add
+                                    {
+                                        Kind = "safe-output"
+                                        Summary = $"{call.Kind} #{n} to {call.Target}: staged, not applied"
+                                        Detail = detail [ "preview", preview; "status", Json.String "staged" ]
+                                    }
+                            | Ok preview ->
+                                // A person approves it first, when the workflow asks.
+                                let! approved =
+                                    if not decl.Approval then
+                                        Eff.ret (Ok(true, ""))
+                                    else
+                                        eff {
+                                            let gateId = prefix + "/approve"
+
+                                            let firstLine =
+                                                match preview with
+                                                | Json.String text ->
+                                                    text.Split('\n')
+                                                    |> Array.map (fun l -> l.Trim().TrimStart('#').Trim())
+                                                    |> Array.tryFind (fun l -> l <> "")
+                                                    |> Option.defaultValue ""
+                                                | _ -> ""
+
+                                            let question =
+                                                let line = $"Apply {call.Kind} to {call.Target}: {firstLine}"
+
+                                                if line.Length > 200 then
+                                                    line.Substring(0, 199) + "…"
+                                                else
+                                                    line
+
+                                            let! gate =
+                                                context.Step (step (gateId + "/gate") "gate" question gateId) (fun _ ->
+                                                    Eff.ret (
+                                                        Ok(
+                                                            Json.Object
+                                                                [
+                                                                    "action", Json.String "safeOutput.apply"
+                                                                    "key", Json.String $"workflow/{run}/{gateId}"
+                                                                    "kind", Json.String "approval"
+                                                                    "question", Json.String question
+                                                                    "resource",
+                                                                    Json.String $"{call.Kind}/{call.Target}"
+                                                                ]
+                                                        )
+                                                    ))
+
+                                            match gate with
+                                            | Error e -> return Error e
+                                            | Ok gateJson ->
+                                                let! waited =
+                                                    context.Step
+                                                        (step gateId "wait" question ("approval: " + question))
+                                                        (fun handle ->
+                                                            eff {
+                                                                let at = $"step/{gateId}/{handle.Attempt}"
+
+                                                                let! _ =
+                                                                    context.Send
+                                                                        (at + "/wait")
+                                                                        (Command.WaitStep(
+                                                                            gateId,
+                                                                            "approval: " + question
+                                                                        ))
+
+                                                                let! outcome = services.Gate run gateJson
+
+                                                                let! _ =
+                                                                    context.Send
+                                                                        (at + "/resume")
+                                                                        (Command.ResumeStep gateId)
+
+                                                                return outcome
+                                                            })
+
+                                                match waited with
+                                                | Error e -> return Error e
+                                                | Ok value ->
+                                                    let reason =
+                                                        match Json.tryField "reason" value with
+                                                        | Some(Json.String r) -> r
+                                                        | _ -> "not approved"
+
+                                                    return
+                                                        Ok(
+                                                            Json.tryField "approved" value = Some(Json.Bool true),
+                                                            reason
+                                                        )
+                                        }
+
+                                match approved with
+                                | Error e -> failure <- Some $"{prefix}: {e}"
+                                | Ok(false, reason) ->
+                                    evidence.Add
+                                        {
+                                            Kind = "safe-output"
+                                            Summary = $"{call.Kind} #{n} to {call.Target}: not approved ({reason})"
+                                            Detail = detail [ "preview", preview; "status", Json.String "refused" ]
+                                        }
+                                | Ok(true, _) ->
+                                    let! result =
+                                        context.Step
+                                            (step (prefix + "/apply") "output" $"apply {call.Kind} #{n}" call.Key)
+                                            (fun _ ->
+                                                match applier with
+                                                | None -> Eff.ret (Error $"no applier {applierName}")
+                                                | Some applier ->
+                                                    withPlaced call applier.Apply
+                                                    |> Eff.map (Result.map Json.canonicalize))
+
+                                    match result with
+                                    | Error e -> failure <- Some $"{prefix}: {e}"
+                                    | Ok value ->
+                                        let fits =
+                                            match services.OutputKinds call.Kind with
+                                            | Some kind -> JsonSchemaLite.check "result" kind.Result value
+                                            | None -> []
+
+                                        let url =
+                                            match Json.tryField "url" value with
+                                            | Some(Json.String u) -> " " + u
+                                            | _ -> ""
+
+                                        evidence.Add
+                                            {
+                                                Kind = "safe-output"
+                                                Summary =
+                                                    $"{call.Kind} #{n} to {call.Target}: applied{url}"
+                                                    + (if fits.IsEmpty then
+                                                           ""
+                                                       else
+                                                           " (its result does not fit the kind: "
+                                                           + String.concat "; " fits
+                                                           + ")")
+                                                Detail = detail [ "result", value; "status", Json.String "applied" ]
+                                            }
+
+                    match failure with
+                    | Some reason -> return Error reason
+                    | None -> return Ok(List.ofSeq evidence)
+        }
 
     /// The program of runs of kind `workflow`.
     let program (services: WorkflowServices) : RunProgram<HostEnv> =
@@ -1421,6 +1833,7 @@ module HostWorkflows =
                                     Agents = services.Agents
                                     Nodes = services.Nodes
                                     Formats = []
+                                    OutputKinds = services.OutputKinds
                                 }
                                 (services.Copies >> Option.isSome)
                                 services.EnvExists)
@@ -1442,30 +1855,51 @@ module HostWorkflows =
                                 Result = plan.Workflow.Result
                             }
 
-                        let! ended =
-                            runGraph
-                                services
-                                context
-                                plan.Workflow
-                                (top environment)
-                                graph
-                                (Map.ofList [ "inputs", inputs ])
+                        // Safe outputs (T405): where they go and who applies them, before any node runs.
+                        let! resolved =
+                            match plan.Workflow.Outputs with
+                            | [] -> Eff.ret (Ok Json.Null)
+                            | _ -> resolveOutputs services context plan.Workflow
 
-                        match ended.Failed with
-                        | Some reason -> return ProgramEnd.Fail reason
-                        | None ->
-                            // Without a result, every node's value by id (a body's single node gives its own).
-                            let output =
-                                match plan.Workflow.Result with
-                                | Some _ -> resultOf graph ended
-                                | None ->
-                                    Json.Object(
-                                        plan.Workflow.Nodes
-                                        |> List.choose (fun n ->
-                                            ended.Scope.TryFind n.Id |> Option.map (fun v -> n.Id, v))
+                        match resolved with
+                        | Error reason -> return ProgramEnd.Fail("safe outputs: " + reason)
+                        | Ok resolved ->
+
+                            let! ended =
+                                runGraph
+                                    services
+                                    context
+                                    plan.Workflow
+                                    (top environment)
+                                    graph
+                                    (Map.ofList [ "inputs", inputs ])
+
+                            let! applied =
+                                match ended.Failed, plan.Workflow.Outputs with
+                                | Some _, _
+                                | None, [] -> Eff.ret (Ok [])
+                                | None, _ -> applyOutputs services context plan.Workflow resolved
+
+                            match ended.Failed, applied with
+                            | Some reason, _ -> return ProgramEnd.Fail reason
+                            | None, Error reason -> return ProgramEnd.Fail("safe outputs: " + reason)
+                            | None, Ok outputEvidence ->
+                                // Without a result, every node's value by id (a body's single node gives its own).
+                                let output =
+                                    match plan.Workflow.Result with
+                                    | Some _ -> resultOf graph ended
+                                    | None ->
+                                        Json.Object(
+                                            plan.Workflow.Nodes
+                                            |> List.choose (fun n ->
+                                                ended.Scope.TryFind n.Id |> Option.map (fun v -> n.Id, v))
+                                        )
+
+                                return
+                                    ProgramEnd.Complete(
+                                        Json.canonicalize output,
+                                        evidence plan ended.Ends @ outputEvidence
                                     )
-
-                            return ProgramEnd.Complete(Json.canonicalize output, evidence plan ended.Ends)
             })
 
     /// The built-in format: a file holding the IR as JSON.
@@ -1686,7 +2120,12 @@ module Gates =
                 let ask: GrantAsk =
                     {
                         Key = text "key" gate
-                        Action = ActionName "workflow.approval"
+                        Action =
+                            ActionName(
+                                match text "action" gate with
+                                | "" -> "workflow.approval"
+                                | action -> action
+                            )
                         Resource = text "resource" gate
                         Context =
                             { GrantContext.none with

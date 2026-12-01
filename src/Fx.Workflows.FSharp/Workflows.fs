@@ -450,6 +450,14 @@ let command: Setting =
         Value = JsonValue.Bool true
     }
 
+/// The safe outputs its agents may ask for (T405), by kind: `true`, or `{| max = 3; approval = true |}`
+/// (`max`, `target`, `staged`, `approval`).
+let outputs (declared: (string * obj) list) : Setting =
+    {
+        Name = "outputs"
+        Value = JsonValue.Object(declared |> List.map (fun (kind, settings) -> kind, Value.toJson settings))
+    }
+
 /// What the workflow may spend (dollars).
 let budget (usd: decimal) : Setting =
     {

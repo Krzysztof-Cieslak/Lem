@@ -237,6 +237,9 @@ let private workflowReplays (h: Host) (run: string) =
             DestroyEnvironment = fun _ -> Eff.ret ()
             EnvExists = fun _ -> true
             Gate = fun _ _ -> Eff.ret (Error "replay runs no work")
+            OutputKinds = HostWorkflows.outputKindsOf h.Extensions
+            Appliers = []
+            RunState = fun _ -> Eff.ret state
         }
 
     match
@@ -4458,6 +4461,255 @@ let twice =
                     | other -> failtest $"{other}"
 
                     Expect.equal ((real.Read "made.txt").Trim()) "made" "made in the copy, merged back"
+                    c.Close()
+                finally
+                    stop h
+
+            testCase
+                "workflows: safe outputs: agents ask, the run keeps max, then validate, preview, staged, approval, apply once; replayed (T405)"
+            <| fun () ->
+                match waitFor 600.0 (Fx.Kernel.Tests.PinnedBun.executable ()) with
+                | Ok _ -> ()
+                | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
+                    failtest $"Bun is not available: {reason}"
+                | Error reason -> skiptest $"Bun is not available: {reason}"
+
+                // A test applier for forge.test: what it applied, once per key.
+                let applied = Collections.Concurrent.ConcurrentDictionary<string, Json>()
+                let calls = Collections.Concurrent.ConcurrentQueue<string>()
+
+                let applier: SafeOutputApplier =
+                    {
+                        Description = "a test forge"
+                        Kinds = [ "create-issue"; "add-comment"; "create-pull-request" ]
+                        Targets = [ "forge.test/**" ]
+                        Validate =
+                            fun call ->
+                                calls.Enqueue("validate " + call.Kind)
+                                Eff.ret (Ok [])
+                        Preview =
+                            fun call ->
+                                calls.Enqueue("preview " + call.Kind)
+                                Eff.ret (Ok $"### {call.Kind} in {call.Target}")
+                        Apply =
+                            fun call ->
+                                calls.Enqueue("apply " + call.Kind)
+
+                                let value =
+                                    applied.GetOrAdd(
+                                        call.Key,
+                                        fun _ ->
+                                            match call.Kind with
+                                            | "create-issue" ->
+                                                Json.Object
+                                                    [
+                                                        "number", Json.int 7
+                                                        "url", Json.String "https://forge.test/acme/app/issues/7"
+                                                    ]
+                                            | _ ->
+                                                Json.Object
+                                                    [ "url", Json.String "https://forge.test/acme/app/issues/7#c1" ]
+                                    )
+
+                                Eff.ret (Ok value)
+                    }
+
+                let forge: Extension =
+                    {
+                        Manifest =
+                            { Manifest.create "tests.forge" "1.0.0" Runtimes.Native with
+                                Contributions = [ Declare.contribution SafeOutputAppliers.contributionType "forge" ]
+                            }
+                        Activate =
+                            Eff.ret (
+                                Activation.create
+                                    [ Contribution.create SafeOutputAppliers.contributionType "forge" applier ]
+                                    []
+                            )
+                    }
+
+                let p = place "protocol-workflows-outputs"
+                let model = Model()
+
+                model.AddAll
+                    [
+                        $"// intent: report the bug\nawait {g}.outputs.createIssue({{ title: \"A bug\", body: \"It breaks.\" }})\nawait {g}.outputs.createIssue({{ title: \"A bug\", body: \"It breaks.\" }})\nlet refused = \"\"\ntry {{ await {g}.outputs.createIssue({{ title: \"Another\" }}) }} catch (e) {{ refused = String(e) }}\nawait {g}.outputs.addComment({{ number: 7, body: \"Seen again.\" }})\nawait {g}.outputs.createPullRequest({{ title: \"Fix it\" }})\nawait {g}.finish({{ kind: \"done\", summary: \"reported; \" + refused }})"
+                    ]
+
+                let workflow =
+                    match
+                        Json.parse
+                            """{"name":"report",
+  "outputs":{
+    "create-issue":{"target":"forge.test/acme/app"},
+    "add-comment":{"target":"forge.test/acme/app","approval":true},
+    "create-pull-request":{"target":"forge.test/acme/app","staged":true}},
+  "nodes":{"report":{"agent":"implementer","input":"Report the bug"}},
+  "result":"${{ report.summary }}"}"""
+                    with
+                    | Ok json -> json
+                    | Error e -> failtest $"{e}"
+
+                let h =
+                    start
+                        { options p model [ "model.role.main", Json.String modelId ] with
+                            Extensions = [ Candidate.create Source.Builtin (Package.Native forge) ]
+                        }
+
+                try
+                    let c = embedded h
+
+                    // No applier serves the target: the run fails before any node runs.
+                    let nowhere =
+                        match
+                            Json.parse
+                                """{"name":"n","outputs":{"create-issue":{"target":"nowhere.example/a/b"}},"nodes":{"x":{"run":"echo ran"}}}"""
+                        with
+                        | Ok json -> json
+                        | Error e -> failtest $"{e}"
+
+                    let refused =
+                        c.Call(
+                            ClientProtocol.workflowStart,
+                            {
+                                Key = "w0"
+                                Workflow = nowhere
+                                Inputs = Json.Object []
+                            }
+                        )
+
+                    let refusedState = settle c refused.Run
+
+                    match refusedState.Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Failed reason) ->
+                        Expect.stringContains reason "no safe-output applier serves nowhere.example/a/b" "no applier"
+                    | other -> failtest $"{other}"
+
+                    Expect.isFalse (refusedState.Steps |> List.exists (fun s -> s.Id = "x")) "before any node ran"
+
+                    let entry =
+                        c.Call(
+                            ClientProtocol.workflowStart,
+                            {
+                                Key = "w1"
+                                Workflow = workflow
+                                Inputs = Json.Object []
+                            }
+                        )
+
+                    // The approval is a person's, once: answered as the TUI would.
+                    let deadline = DateTime.UtcNow.AddSeconds 120.0
+                    let mutable answered = false
+
+                    while not answered do
+                        if DateTime.UtcNow > deadline then
+                            let view = c.Call(ClientProtocol.runGet, { Run = entry.Run })
+
+                            let steps =
+                                view.State.Steps
+                                |> List.map (fun s -> $"{s.Id} {s.Status}")
+                                |> String.concat "; "
+
+                            failtest $"no approval was asked: {view.State.Status}; {steps}"
+
+                        let pending = (c.Call(GrantsProtocol.pending, ())).Requests
+
+                        // The agent's own requests (its kernel, its commands), answered as `settle` does.
+                        for other in pending |> List.filter (fun r -> r.Action.Value <> "safeOutput.apply") do
+                            c.Call(
+                                GrantsProtocol.answer,
+                                {
+                                    Request = other.Id
+                                    Answer =
+                                        {
+                                            Effect = GrantEffect.Allow
+                                            Scope = ScopeChoice.Host
+                                            Resource = None
+                                            Expires = None
+                                            Reason = None
+                                        }
+                                }
+                            )
+                            |> ignore
+
+                        match pending |> List.tryFind (fun r -> r.Action.Value = "safeOutput.apply") with
+                        | Some request ->
+                            Expect.equal request.Resource "add-comment/forge.test/acme/app" "what it approves"
+
+                            c.Call(
+                                GrantsProtocol.answer,
+                                {
+                                    Request = request.Id
+                                    Answer =
+                                        {
+                                            Effect = GrantEffect.Allow
+                                            Scope = ScopeChoice.Once
+                                            Resource = None
+                                            Expires = None
+                                            Reason = None
+                                        }
+                                }
+                            )
+                            |> ignore
+
+                            answered <- true
+                        | None -> Thread.Sleep 20
+
+                    let state = settle c entry.Run
+
+                    match state.Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete(Json.String summary, evidence)) ->
+                        Expect.stringContains summary "at most 1 create-issue" "the second issue was refused: max"
+
+                        let outputs =
+                            evidence |> List.filter (fun e -> e.Kind = "safe-output") |> List.map _.Summary
+
+                        Expect.contains
+                            outputs
+                            "create-issue #1 to forge.test/acme/app: applied https://forge.test/acme/app/issues/7"
+                            "the issue"
+
+                        Expect.exists
+                            outputs
+                            (fun s -> s.StartsWith "add-comment #1 to forge.test/acme/app: applied")
+                            "the approved comment"
+
+                        Expect.contains
+                            outputs
+                            "create-pull-request #1 to forge.test/acme/app: staged, not applied"
+                            "staged"
+                    | other -> failtest $"{other}"
+
+                    let steps = state.Steps |> List.map _.Id
+                    Expect.contains steps "outputs/create-issue/1" "the intent, recorded in the run"
+
+                    Expect.isFalse
+                        (List.contains "outputs/create-issue/2" steps)
+                        "one issue: max 1, the same intent twice is one"
+
+                    Expect.contains steps "outputs/add-comment/1/approve" "an approval gate"
+
+                    let called = List.ofSeq calls
+
+                    Expect.equal
+                        (called |> List.filter (fun s -> s.StartsWith "apply") |> List.sort)
+                        [ "apply add-comment"; "apply create-issue" ]
+                        "applied once each; the staged one not"
+
+                    Expect.equal (called |> List.filter (fun s -> s.StartsWith "validate")).Length 3 "each validated"
+
+                    let pendingGrant =
+                        (c.Call(GrantsProtocol.pending, ())).Requests
+                        |> List.exists (fun r -> r.Action.Value = "safeOutput.apply")
+
+                    Expect.isFalse pendingGrant "the approval was answered"
+                    workflowReplays h entry.Run
+
+                    Expect.equal
+                        (calls |> Seq.filter (fun s -> s.StartsWith "apply") |> Seq.length)
+                        2
+                        "replay applies nothing"
+
                     c.Close()
                 finally
                     stop h
