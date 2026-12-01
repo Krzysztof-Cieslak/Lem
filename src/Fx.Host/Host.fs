@@ -1244,6 +1244,7 @@ module Host =
                                     Copies = copyProviders
                                     CreateEnvironment = copyEnvironment
                                     EnvExists = fun name -> namedSpecs |> List.exists (fun s -> s.Name = name)
+                                    Gate = Gates.outcome grants
                                     DestroyEnvironment = fun id -> Envs.destroy id |> Eff.map ignore
                                 }
                             HostGoals.program
@@ -1289,6 +1290,11 @@ module Host =
 
             for entry in indexedRuns do
                 do! Eff.provide env (HostRunsWake.wake runs entry.Run)
+
+            // Gates that were waiting when the host stopped (T306a) wait again, and end their steps when they
+            // open; the programs wait for those steps in the log.
+            for entry in indexedRuns do
+                Eff.run env (Gates.resume runs grants entry.Run) |> ignore
 
             return
                 Host(

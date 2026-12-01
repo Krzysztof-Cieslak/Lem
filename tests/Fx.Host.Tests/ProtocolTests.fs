@@ -236,6 +236,7 @@ let private workflowReplays (h: Host) (run: string) =
             CreateEnvironment = fun _ _ _ _ -> Eff.ret (Error "replay runs no work")
             DestroyEnvironment = fun _ -> Eff.ret ()
             EnvExists = fun _ -> true
+            Gate = fun _ _ -> Eff.ret (Error "replay runs no work")
         }
 
     match
@@ -4155,6 +4156,191 @@ let twice =
 
                     Expect.equal envSteps [ "boxed/env"; "copy/env"; "each/env"; "far/env" ] "an env step per node"
                     workflowReplays h entry.Run
+                    c.Close()
+                finally
+                    stop h
+
+            testCase
+                "workflows: wait gates: a timer, an approval across a restart answered with run/answer, a timeout, a denial (T306a)"
+            <| fun () ->
+                let p = place "protocol-workflows-gates"
+                withoutKernel p
+                let opts = options p (Model()) [ "model.role.main", Json.String modelId ]
+
+                // Polls a run (answering nothing) until `ready` holds of its state.
+                let until
+                    (c: Client)
+                    (run: string)
+                    (what: string)
+                    (ready: Fx.Runs.RunState -> bool)
+                    : Fx.Runs.RunState =
+                    let deadline = DateTime.UtcNow.AddSeconds 60.0
+                    let mutable found = None
+
+                    while found.IsNone do
+                        let view = c.Call(ClientProtocol.runGet, { Run = run })
+
+                        if ready view.State then
+                            found <- Some view.State
+                        elif DateTime.UtcNow > deadline then
+                            let steps =
+                                view.State.Steps
+                                |> List.map (fun s -> $"{s.Id} {s.Status}")
+                                |> String.concat "; "
+
+                            failtest $"{what}: {view.State.Status}; {steps}"
+                        else
+                            Thread.Sleep 50
+
+                    found.Value
+
+                let waiting (id: string) (state: Fx.Runs.RunState) =
+                    state.Steps
+                    |> List.exists (fun s ->
+                        s.Id = id
+                        && (match s.Status with
+                            | Fx.Runs.StepStatus.Waiting _ -> true
+                            | _ -> false))
+
+                let ended (state: Fx.Runs.RunState) =
+                    match state.Status with
+                    | Fx.Runs.RunStatus.Ended _ -> true
+                    | _ -> false
+
+                let workflow =
+                    match
+                        Json.parse
+                            """{"name":"ship","inputs":{"what":{"type":"string","default":"it"}},"nodes":{
+  "pause":{"wait":{"seconds":1}},
+  "approve":{"wait":{"approval":"Ship ${{ inputs.what }}?"},"needs":"pause"},
+  "ship":{"run":"echo shipped","when":"approve.approved"},
+  "hold":{"run":"echo held","when":"approve.approved == false"},
+  "late":{"wait":{"approval":"Anyone?","timeout":1},"needs":"approve"}},
+  "result":{"approved":"${{ approve.approved }}","ship":"${{ ship.stdout }}","late":"${{ late.timedOut }}","paused":"${{ pause.until }}"}}"""
+                    with
+                    | Ok json -> json
+                    | Error e -> failtest $"{e}"
+
+                let h = start opts
+
+                let run =
+                    try
+                        let c = embedded h
+
+                        let entry =
+                            c.Call(
+                                ClientProtocol.workflowStart,
+                                {
+                                    Key = "w1"
+                                    Workflow = workflow
+                                    Inputs = Json.Object []
+                                }
+                            )
+
+                        let state = until c entry.Run "the approval gate waits" (waiting "approve")
+
+                        match state.Steps |> List.tryFind (fun s -> s.Id = "approve") with
+                        | Some step -> Expect.stringContains (string step.Status) "Ship it?" "why it waits"
+                        | None -> failtest "no gate"
+
+                        let asked () =
+                            (c.Call(GrantsProtocol.pending, ())).Requests
+                            |> List.exists (fun r ->
+                                r.Action.Value = "workflow.approval"
+                                && r.Summary = "Ship it?"
+                                && r.Resource = "ship/approve")
+
+                        let deadline = DateTime.UtcNow.AddSeconds 30.0
+
+                        while not (asked ()) && DateTime.UtcNow < deadline do
+                            Thread.Sleep 20
+
+                        Expect.isTrue (asked ()) "a person is asked"
+
+                        c.Close()
+                        entry.Run
+                    finally
+                        stop h
+
+                // The host stopped while the gate waited: it waits again, and the answer opens it.
+                let h = start opts
+
+                try
+                    let c = embedded h
+                    until c run "the gate waits after the restart" (waiting "approve") |> ignore
+
+                    let answered =
+                        c.Call(
+                            ClientProtocol.runAnswer,
+                            {
+                                Run = run
+                                Gate = Some "approve"
+                                Approve = true
+                                Reason = None
+                            }
+                        )
+
+                    Expect.stringStarts answered "" "the request answered"
+                    let state = until c run "the run ends" ended
+
+                    match state.Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete(output, _)) ->
+                        Expect.equal (Json.tryField "approved" output) (Some(Json.Bool true)) "approved"
+                        Expect.equal (Json.tryField "ship" output) (Some(Json.String "shipped")) "the approved branch"
+                        Expect.equal (Json.tryField "late" output) (Some(Json.Bool true)) "nobody answered in time"
+
+                        match Json.tryField "paused" output with
+                        | Some(Json.String at) -> Expect.stringEnds at "Z" "the timer's end"
+                        | other -> failtest $"paused: {other}"
+                    | other -> failtest $"{other}"
+
+                    Expect.isEmpty (c.Call(GrantsProtocol.pending, ())).Requests "the timed-out request was withdrawn"
+                    workflowReplays h run
+
+                    // A denial: the other branch, with the reason.
+                    let denied =
+                        c.Call(
+                            ClientProtocol.workflowStart,
+                            {
+                                Key = "w2"
+                                Workflow = workflow
+                                Inputs = Json.Object [ "what", Json.String "v2" ]
+                            }
+                        )
+
+                    until c denied.Run "the second gate waits" (waiting "approve") |> ignore
+
+                    c.Call(
+                        ClientProtocol.runAnswer,
+                        {
+                            Run = denied.Run
+                            Gate = None
+                            Approve = false
+                            Reason = Some "not today"
+                        }
+                    )
+                    |> ignore
+
+                    let state = until c denied.Run "the second run ends" ended
+
+                    match state.Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete(output, _)) ->
+                        Expect.equal (Json.tryField "approved" output) (Some(Json.Bool false)) "denied"
+                    | other -> failtest $"{other}"
+
+                    match state.Steps |> List.tryFind (fun s -> s.Id = "hold") with
+                    | Some step -> Expect.stringContains (string step.Status) "held" "the other branch ran"
+                    | None -> failtest "no hold"
+
+                    match Fx.Runs.Run.output "approve" state with
+                    | Some value ->
+                        match Json.tryField "reason" value with
+                        | Some(Json.String reason) ->
+                            Expect.stringContains reason "not today" "the reason"
+                            Expect.stringContains reason "denied by" "and who denied it"
+                        | other -> failtest $"reason: {other}"
+                    | None -> failtest "no approve output"
+
                     c.Close()
                 finally
                     stop h

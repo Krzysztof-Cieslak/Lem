@@ -278,6 +278,20 @@ type ControlRun =
 
     override this.ToString() = $"{this.Run} [{this.Key}]"
 
+/// `run/answer` params (T306a): a person's answer at a run's approval gate (a workflow's `wait`).
+type AnswerGate =
+    {
+        Run: string
+        /// The gate's node (its step id, e.g. `approve` or `each/0/approve`); `None`: the run's only open gate.
+        Gate: string option
+        Approve: bool
+        Reason: string option
+    }
+
+    override this.ToString() =
+        let gate = this.Gate |> Option.defaultValue "its gate"
+        $"{this.Run} {gate}: {this.Approve}"
+
 /// `run/extendBudget` params: the amounts to add to the run's limits.
 type ExtendRun =
     {
@@ -965,6 +979,24 @@ module ClientProtocol =
         }
         |> Codec.named "ControlRun"
 
+    let answerGate: Codec<AnswerGate> =
+        Codec.record {
+            let! run = Codec.field "run" (fun (p: AnswerGate) -> p.Run) runId
+            and! gate = Codec.optionalField "gate" (fun p -> p.Gate) Codec.string
+            and! approve = Codec.field "approve" (fun p -> p.Approve) Codec.bool
+            and! reason = Codec.optionalField "reason" (fun p -> p.Reason) Codec.string
+
+            return
+                {
+                    Run = run
+                    Gate = gate
+                    Approve = approve
+                    Reason = reason
+                }
+        }
+        |> Codec.describe "A person's answer at a run's approval gate: approve or not, with a reason."
+        |> Codec.named "AnswerGate"
+
     let extendRun: Codec<ExtendRun> =
         Codec.record {
             let! run = Codec.field "run" (fun (p: ExtendRun) -> p.Run) runId
@@ -1168,6 +1200,11 @@ module ClientProtocol =
         Method.define "run/extendBudget" extendRun budgetRaised
         |> Method.withErrors clientError
 
+    /// A person answers a run's approval gate (T306a): the gate's grant request, answered once.
+    let runAnswer =
+        Method.define "run/answer" answerGate Codec.string
+        |> Method.withErrors clientError
+
     /// Starts a goal (spec §8.2): a root run of kind `goal` whose worker iterates until the goal's
     /// checks pass, the stop rules make it stuck, or its budget runs out.
     let goalStart =
@@ -1258,7 +1295,8 @@ module ClientProtocol =
         | "identity/revoke"
         | "session/setApprovals"
         | "env/destroy"
-        | "run/extendBudget" -> Role.Owner
+        | "run/extendBudget"
+        | "run/answer" -> Role.Owner
         | _ -> Role.Collaborator
 
     /// The protocol's types, for clients' declarations (`client.d.ts`).
@@ -1293,6 +1331,7 @@ module ClientProtocol =
             workflowProblems.Schema
             workflowCatalog.Schema
             extendRun.Schema
+            answerGate.Schema
             budgetRaised.Schema
             subscribeRun.Schema
             runEvent.Schema

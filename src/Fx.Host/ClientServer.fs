@@ -736,6 +736,46 @@ module ClientServer =
                     p.Key
                     (Fx.Runs.Command.Cancel(defaultArg p.Reason "")))
 
+            // A person's answer at a run's approval gate (T306a): the gate's pending `workflow.approval`
+            // request, answered once by them.
+            Handler.request ClientProtocol.runAnswer (fun _ p ->
+                effResult {
+                    let! by = caller host client ClientProtocol.runAnswer.Name
+                    do! knownRun host p.Run
+                    let pending = GrantsService.pending host.Grants
+
+                    let gates =
+                        pending.Requests
+                        |> List.filter (fun (r: GrantRequest) ->
+                            r.Action.Value = "workflow.approval"
+                            && r.Context.Run = Some p.Run
+                            && (match p.Gate with
+                                | Some gate -> r.Resource.EndsWith("/" + gate, StringComparison.Ordinal)
+                                | None -> true))
+
+                    match gates with
+                    | [ request ] ->
+                        let! _ =
+                            GrantsService.answer
+                                host.Grants
+                                by
+                                request.Id
+                                {
+                                    Effect = if p.Approve then GrantEffect.Allow else GrantEffect.Deny
+                                    Scope = ScopeChoice.Once
+                                    Resource = None
+                                    Expires = None
+                                    Reason = p.Reason
+                                }
+                            |> EffResult.mapError (fun e -> ClientError.Rejected(e.Code, string e))
+
+                        return request.Id.Value
+                    | [] -> return! EffResult.error (ClientError.Invalid [ $"no approval gate of {p.Run} is open" ])
+                    | many ->
+                        let names = many |> List.map (fun r -> r.Resource) |> String.concat ", "
+                        return! EffResult.error (ClientError.Invalid [ $"several gates are open ({names}): name one" ])
+                })
+
             Handler.request ClientProtocol.runExtendBudget (fun _ p ->
                 effResult {
                     let! by = caller host client ClientProtocol.runExtendBudget.Name

@@ -48,6 +48,9 @@ type WorkflowServices =
             string option -> string -> string option -> Json option -> Eff<HostEnv, Result<string, string>>
         /// Whether config has an environment spec of this name (T304f).
         EnvExists: string -> bool
+        /// Waits at a gate (T306a) of a run: a person's approval (a grant request) or a timer, as
+        /// recorded (`gate`); its value.
+        Gate: string -> Json -> Eff<HostEnv, Result<Json, string>>
         DestroyEnvironment: string -> Eff<HostEnv, unit>
     }
 
@@ -1095,6 +1098,96 @@ module HostWorkflows =
                                 | RunEnd.Failed reason -> return Error("the workflow failed: " + reason), None
                                 | other -> return Error(string other), None
                         }
+                    | NodeKind.Wait gate ->
+                        eff {
+                            // The gate as it is first met, recorded: its question, its request's key, and its
+                            // deadline from the clock then, so a restart waits for the same.
+                            let! recorded =
+                                context.Step
+                                    { step (stepId + "/gate") "gate" label stepId with
+                                        Parent = place.Parent
+                                    }
+                                    (fun _ ->
+                                        eff {
+                                            let! now = Clock.now
+                                            let at = now.UnixMicroseconds
+
+                                            let deadline (seconds: int) =
+                                                [ "deadline", Json.int64 (at + int64 seconds * 1_000_000L) ]
+
+                                            match gate with
+                                            | WaitGate.Approval(question, timeout) ->
+                                                let question =
+                                                    match Expr.interpolate scope (Json.String question) with
+                                                    | Json.String text -> text
+                                                    | other -> Json.serialize other
+
+                                                return
+                                                    Ok(
+                                                        Json.Object(
+                                                            [
+                                                                "kind", Json.String "approval"
+                                                                "question", Json.String question
+                                                                "key", Json.String $"workflow/{run}/{stepId}"
+                                                                "resource", Json.String $"{workflow.Name}/{stepId}"
+                                                            ]
+                                                            @ (timeout |> Option.map deadline |> Option.defaultValue [])
+                                                        )
+                                                    )
+                                            | WaitGate.Timer(Some seconds, _) ->
+                                                return
+                                                    Ok(Json.Object([ "kind", Json.String "timer" ] @ deadline seconds))
+                                            | WaitGate.Timer(None, Some until) ->
+                                                let instant =
+                                                    DateTimeOffset.Parse(
+                                                        until,
+                                                        Globalization.CultureInfo.InvariantCulture,
+                                                        Globalization.DateTimeStyles.AssumeUniversal
+                                                    )
+
+                                                let micros =
+                                                    (instant.UtcTicks - DateTimeOffset.UnixEpoch.UtcTicks) / 10L
+
+                                                return
+                                                    Ok(
+                                                        Json.Object
+                                                            [
+                                                                "kind", Json.String "timer"
+                                                                "deadline", Json.int64 micros
+                                                            ]
+                                                    )
+                                            | WaitGate.Timer(None, None) -> return Error "a timer without a time"
+                                        })
+
+                            match recorded with
+                            | Error e -> return Error e, None
+                            | Ok gateJson ->
+                                let reason =
+                                    match Json.tryField "question" gateJson with
+                                    | Some(Json.String question) -> "approval: " + question
+                                    | _ -> "timer"
+
+                                // The step waits (durably: a restart leaves it waiting, and the host finishes it
+                                // when the gate opens: `Gates.resume`); here the same work finishes it.
+                                let! waited =
+                                    context.Step
+                                        { step stepId "wait" label reason with
+                                            Parent = place.Parent
+                                        }
+                                        (fun handle ->
+                                            eff {
+                                                let prefix = $"step/{stepId}/{handle.Attempt}"
+
+                                                let! _ =
+                                                    context.Send (prefix + "/wait") (Command.WaitStep(stepId, reason))
+
+                                                let! outcome = services.Gate run gateJson
+                                                let! _ = context.Send (prefix + "/resume") (Command.ResumeStep stepId)
+                                                return outcome
+                                            })
+
+                                return waited, None
+                        }
                     | NodeKind.Ext(kind, settings) ->
                         let settings = Expr.interpolate scope settings
 
@@ -1545,4 +1638,172 @@ module HostWorkflows =
                 | Accepted _ -> return Ok id
                 | Rejected rejection -> return Error(string rejection)
                 | Stopped -> return Error "the run host stopped"
+        }
+
+/// Wait gates of workflows (T306a): a person's approval, a grant request of `workflow.approval` on
+/// `<workflow>/<node>`, at most until a deadline; or a timer until a deadline. A gate's step waits
+/// durably: when the host stops meanwhile, `resume` waits again when it starts, and ends the step when the
+/// gate opens.
+[<RequireQualifiedAccess>]
+module Gates =
+    open Fx.Grants
+    open Fx.Grants.Host
+    open Fx.Machines
+
+    /// Sleeps until a wall-clock instant (Unix microseconds), in slices, as clocks may jump.
+    let rec private until (deadline: int64) : Eff<HostEnv, unit> =
+        eff {
+            let! now = Clock.now
+            let left = deadline - now.UnixMicroseconds
+
+            if left > 0L then
+                do! Clock.sleep (TimeSpan.FromMilliseconds(float (min left 3_600_000_000L) / 1000.0))
+                return! until deadline
+        }
+
+    let private deadlineOf (gate: Json) : int64 option =
+        match Json.tryField "deadline" gate with
+        | Some(Json.Number n) -> JsonNumber.tryToInt64 n
+        | _ -> None
+
+    let private text (name: string) (gate: Json) : string =
+        match Json.tryField name gate with
+        | Some(Json.String s) -> s
+        | _ -> ""
+
+    [<Literal>]
+    let private TimedOut = "timed out"
+
+    /// What a gate gives when it opens: an approval's answer, or a timer's end.
+    let outcome (grants: GrantsService<HostEnv>) (run: string) (gate: Json) : Eff<HostEnv, Result<Json, string>> =
+        eff {
+            match text "kind" gate with
+            | "timer" ->
+                let deadline = deadlineOf gate |> Option.defaultValue 0L
+                do! until deadline
+                return Ok(Json.Object [ "until", Json.String(string (Instant deadline)) ])
+            | _ ->
+                let ask: GrantAsk =
+                    {
+                        Key = text "key" gate
+                        Action = ActionName "workflow.approval"
+                        Resource = text "resource" gate
+                        Context =
+                            { GrantContext.none with
+                                Run = Some run
+                            }
+                        Requester =
+                            {
+                                Principal = "system"
+                                Agent = None
+                                Extension = None
+                            }
+                        Summary = text "question" gate
+                        Evidence = []
+                        Suggestions = []
+                        Scopes = [ ScopeKind.Once ]
+                        Expires = None
+                    }
+
+                match! GrantsService.request grants ask with
+                | Error e -> return Error $"the approval could not be asked: {e}"
+                | Ok asked ->
+                    let! resolution =
+                        match asked with
+                        | AskOutcome.Settled resolution -> Eff.ret (Ok resolution)
+                        | AskOutcome.Pending request ->
+                            match deadlineOf gate with
+                            | None -> GrantsService.await grants request
+                            | Some deadline ->
+                                Eff.race
+                                    [
+                                        GrantsService.await grants request
+                                        eff {
+                                            do! until deadline
+                                            let! _ = GrantsService.withdraw grants request TimedOut
+                                            return Ok(Resolution.Cancelled TimedOut)
+                                        }
+                                    ]
+
+                    match resolution with
+                    | Error e -> return Error $"the approval was not answered: {e}"
+                    | Ok(Resolution.Allowed grant) ->
+                        return
+                            Ok(
+                                Json.Object
+                                    [
+                                        "approved", Json.Bool true
+                                        "timedOut", Json.Bool false
+                                        "grant", Json.String grant.Value
+                                    ]
+                            )
+                    | Ok(Resolution.Denied reasons) ->
+                        return
+                            Ok(
+                                Json.Object
+                                    [
+                                        "approved", Json.Bool false
+                                        "timedOut", Json.Bool false
+                                        "reason", Json.String(String.concat "; " reasons)
+                                    ]
+                            )
+                    | Ok(Resolution.Cancelled reason) when reason.Contains TimedOut ->
+                        return
+                            Ok(
+                                Json.Object
+                                    [
+                                        "approved", Json.Bool false
+                                        "timedOut", Json.Bool true
+                                        "reason", Json.String reason
+                                    ]
+                            )
+                    | Ok(Resolution.Cancelled reason) -> return Error $"the approval was cancelled: {reason}"
+        }
+
+    /// Waits again at the gates a run's steps (and its children's) were waiting at when the host stopped,
+    /// and ends each step when its gate opens.
+    let rec resume (runs: RunHost<HostEnv>) (grants: GrantsService<HostEnv>) (run: string) : Eff<HostEnv, unit> =
+        eff {
+            let! snapshot = RunHost.state runs run
+            let state = snapshot.State
+
+            for step in state.Steps do
+                match step.Child with
+                | Some child when child.End.IsNone && Run.isLive step -> do! resume runs grants child.Run
+                | _ -> ()
+
+            let waiting =
+                state.Steps
+                |> List.filter (fun s ->
+                    s.Kind = "wait"
+                    && (match s.Status with
+                        | StepStatus.Waiting _ -> true
+                        | _ -> false))
+
+            if not waiting.IsEmpty && state.Status = RunStatus.Active then
+                do!
+                    waiting
+                    |> List.map (fun step ->
+                        eff {
+                            match Run.output (step.Id + "/gate") state with
+                            | Some gate ->
+                                let! opened = outcome grants run gate
+                                let by = Attribution.system "gates"
+
+                                let key (what: string) =
+                                    IdempotencyKey($"run/{run}/gate/{step.Id}/{step.Attempt}/{what}")
+
+                                let! _ = RunHost.send runs run (key "resume") by (Command.ResumeStep step.Id)
+
+                                let ended =
+                                    match opened with
+                                    | Ok value -> StepOutcome.Done value
+                                    | Error reason -> StepOutcome.Failed reason
+
+                                let! _ = RunHost.send runs run (key "end") by (Command.EndStep(step.Id, ended))
+                                ()
+                            | None -> ()
+                        })
+                    |> Eff.all
+                    |> Eff.ignore
         }

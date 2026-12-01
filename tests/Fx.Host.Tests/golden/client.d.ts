@@ -8,6 +8,18 @@ export interface AgentEntry {
   output: string;
 }
 
+/** A person's answer at a run's approval gate: approve or not, with a reason. */
+export interface AnswerGate {
+  /**
+   * A run's id.
+   * Non-empty.
+   */
+  run: string;
+  gate?: string;
+  approve: boolean;
+  reason?: string;
+}
+
 export interface AnswerSession {
   /** From 1 to 128 characters. */
   session: string;

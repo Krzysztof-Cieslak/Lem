@@ -634,6 +634,7 @@ module Headless =
                    | Fx.Workflows.NodeKind.Agent _
                    | Fx.Workflows.NodeKind.Goal _ -> true
                    | Fx.Workflows.NodeKind.Run _
+                   | Fx.Workflows.NodeKind.Wait _
                    | Fx.Workflows.NodeKind.Ext _ -> false
                    | Fx.Workflows.NodeKind.FanOut f -> inNodes f.Body.Nodes
                    | Fx.Workflows.NodeKind.Loop l -> inNodes l.Body.Nodes
