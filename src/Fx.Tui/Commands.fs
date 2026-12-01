@@ -27,6 +27,8 @@ type CommandAction =
     | Workflow
     /// Run this workflow of the catalog, with its inputs (`key=value…`).
     | RunWorkflow of name: string
+    /// The runs panel (T215): the host's runs, a run's timeline and its controls.
+    | Runs
     | Exit
 
     override this.ToString() =
@@ -42,6 +44,7 @@ type CommandAction =
         | Goal -> "goal"
         | Workflow -> "workflow"
         | RunWorkflow name -> "workflow " + name
+        | Runs -> "runs"
         | Exit -> "exit"
 
 /// A command of the palette (`Ctrl+P`) and of the prompt (`/name`): values, so later screens add
@@ -92,6 +95,13 @@ module Commands =
                 Keys = None
                 Argument = Some "name key=value…"
                 Action = CommandAction.Workflow
+            }
+            {
+                Name = "runs"
+                Title = "Watch and control runs (goals, workflows)"
+                Keys = None
+                Argument = None
+                Action = CommandAction.Runs
             }
             {
                 Name = "sessions"

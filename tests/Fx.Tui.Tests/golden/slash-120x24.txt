@@ -18,8 +18,8 @@
    /context     How full the context is, and the pins                                 │
    /goal        Work toward an objective until its check passes  objective -- check c…│
    /workflow    Run a workflow  name key=value…                                       │
+   /runs        Watch and control runs (goals, workflows)                             │
    /sessions    Switch to another session                                             │
-   /model       Use another model from the next turn on  provider/model               │
 ┃ › /                                                                                 │
 ┃ anthropic/claude-sonnet-5-5 · env: default (local) · sandbox: off                   │ …/src/billing:main
 fx · …/src/billing:main · session …00000000       Enter send · Ctrl+P commands  ● idle│

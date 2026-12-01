@@ -314,6 +314,60 @@ module TuiClient =
 
                 let! result = Rpc.call peer ClientProtocol.goalStart { Key = key; Goal = goal }
                 sent inbox "goal" result
+            | Cmd.ListRuns ->
+                match! Rpc.call peer ClientProtocol.runList () with
+                | Ok runs ->
+                    inbox.Post(
+                        Msg.RunList(
+                            runs
+                            |> List.map (fun r ->
+                                {
+                                    Run = r.Run
+                                    Kind = r.Kind
+                                    Title = r.Title
+                                }
+                                : RunListItem)
+                        )
+                    )
+                | Error e -> inbox.Post(Msg.Sent("runs", Error(string e)))
+            | Cmd.FollowRun run ->
+                // As for a workflow started here: its events arrive as `run/event` while the subscription lasts.
+                let follow =
+                    Rpc.call peer ClientProtocol.runSubscribe { Run = run; After = 0L }
+                    |> Eff.ignore
+
+                do!
+                    fun env ->
+                        let running = follow env
+
+                        running.ContinueWith(fun (t: Threading.Tasks.Task) -> t.Exception |> ignore)
+                        |> ignore
+
+                        Threading.Tasks.Task.FromResult()
+            | Cmd.ControlRun(run, action, key) ->
+                let control: Fx.Host.ControlRun = { Run = run; Key = key; Reason = None }
+
+                let method =
+                    match action with
+                    | "pause" -> ClientProtocol.runPause
+                    | "resume" -> ClientProtocol.runResume
+                    | _ -> ClientProtocol.runCancel
+
+                let! result = Rpc.call peer method control
+                sent inbox ("run " + action) (result |> Result.map ignore)
+            | Cmd.AnswerRun(run, gate, approve) ->
+                let! result =
+                    Rpc.call
+                        peer
+                        ClientProtocol.runAnswer
+                        {
+                            Run = run
+                            Gate = gate
+                            Approve = approve
+                            Reason = None
+                        }
+
+                sent inbox "run/answer" (result |> Result.map ignore)
             | Cmd.ListWorkflows ->
                 match! Rpc.call peer ClientProtocol.workflowList () with
                 | Ok catalog ->

@@ -1,0 +1,17 @@
+────────────────────────
+running   $3.10 / $15.0…
+────────────────────────
+  ✓   logs       … 4.0s
+  ⊘   rerun      … 0.0s
+› ⠴ ▾ fix… $2.90  1h01m
+    ✗   i… $0.70  4m53s
+    ⠴   … $1.10  56m59s
+  ◻   approve   … 1h01m
+ ↑↓ select · enter expa…
+
+
+┃ ›
+┃ anthropic/claude-sonn…
+fx · …/src/billi… ● idle
+────────────────────────
+cursor hidden

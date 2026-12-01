@@ -393,6 +393,188 @@ let palette (width: int) (height: int) : Model =
     let s, msgs = finishedTurn ()
     ready s width height (msgs @ [ ctrl 'p'; yield! typing "se" ])
 
+/// A workflow's run and its goal's child run, as the runs panel shows them (T215).
+let runStates (now: int64) : Fx.Runs.RunState * Fx.Runs.RunState =
+    let second = 1_000_000L
+
+    let spend (usd: decimal) : Fx.Runs.Spend = { Usd = usd; Tokens = 0L; Steps = 0 }
+
+    let step id parent kind label status usd (started: int64) (ended: int64 option) child : Fx.Runs.Step =
+        {
+            Id = id
+            Parent = parent
+            Kind = kind
+            Label = label
+            Input = ""
+            Attempt = 1
+            Status = status
+            Spent = spend usd
+            Reserved = Fx.Runs.Spend.zero
+            Child = child
+            StartedAt = started
+            EndedAt = ended
+            Seq = 1L
+        }
+
+    let budget (limit: decimal option) (spent: decimal) : Fx.Runs.BudgetState =
+        {
+            Limits =
+                {
+                    Usd = limit
+                    Tokens = None
+                    Steps = None
+                    WallSeconds = None
+                }
+            Spent = spend spent
+            Reserved = Fx.Runs.Spend.zero
+            Deadline = None
+        }
+
+    let run id kind title steps spent limit (created: int64) : Fx.Runs.RunState =
+        {
+            Id = id
+            Seq = 9L
+            Kind = kind
+            Title = title
+            Input = Json.Null
+            Status = Fx.Runs.RunStatus.Active
+            Budget = budget limit spent
+            Parent = None
+            Depth = 0
+            MaxDepth = 4
+            Steps = steps
+            CreatedAt = created
+            EndedAt = None
+        }
+
+    let start = now - 62L * 60L * second
+    let done' = Fx.Runs.StepStatus.Ended(Fx.Runs.StepOutcome.Done Json.Null)
+
+    let child: Fx.Runs.ChildRun =
+        {
+            Spec =
+                {
+                    Run = "goal-7"
+                    Kind = "goal"
+                    Title = "CI failure fixed"
+                    Input = Json.Null
+                    Budget = (budget None 0m).Limits
+                }
+            Allotment = (budget (Some 5m) 0m).Limits
+            End = None
+        }
+
+    let root =
+        run
+            "wf-42"
+            "workflow"
+            "fix-ci"
+            [
+                step "logs" None "run" "logs" done' 0m start (Some(start + 4L * second)) None
+                step
+                    "rerun"
+                    None
+                    "run"
+                    "rerun"
+                    (Fx.Runs.StepStatus.Ended(Fx.Runs.StepOutcome.Skipped "when: classify.kind == 'flaky'"))
+                    0m
+                    (start + 5L * second)
+                    (Some(start + 5L * second))
+                    None
+                step "fix" None "goal" "fix" Fx.Runs.StepStatus.Running 2.9m (start + 6L * second) None (Some child)
+                step
+                    "approve"
+                    None
+                    "wait"
+                    "approve"
+                    (Fx.Runs.StepStatus.Waiting "approval: Open PR with this fix?")
+                    0m
+                    (start + 6L * second)
+                    None
+                    None
+            ]
+            3.1m
+            (Some 15m)
+            start
+
+    let goal =
+        run
+            "goal-7"
+            "goal"
+            "CI failure fixed"
+            [
+                step
+                    "iter-1"
+                    None
+                    "iteration"
+                    "iter 1"
+                    (Fx.Runs.StepStatus.Ended(Fx.Runs.StepOutcome.Failed "3 failing: dotnet test"))
+                    0.7m
+                    (start + 7L * second)
+                    (Some(start + 300L * second))
+                    None
+                step
+                    "iter-2"
+                    None
+                    "iteration"
+                    "iter 2"
+                    Fx.Runs.StepStatus.Running
+                    1.1m
+                    (start + 301L * second)
+                    None
+                    None
+            ]
+            1.8m
+            None
+            (start + 6L * second)
+
+    root, goal
+
+let private runsOpened (width: int) (height: int) (opened: bool) : Model =
+    let s, msgs = finishedTurn ()
+    let root, goal = runStates s.Now
+
+    let reset (state: Fx.Runs.RunState) =
+        Msg.Run(state.Id, Fx.Store.Feed.Reset { Seq = state.Seq; State = state })
+
+    let list =
+        Msg.RunList
+            [
+                {
+                    Run = "goal-3"
+                    Kind = "goal"
+                    Title = "docs build again"
+                }
+                {
+                    Run = "wf-42"
+                    Kind = "workflow"
+                    Title = "fix-ci"
+                }
+            ]
+
+    let opening =
+        if opened then
+            // Open fix-ci (newest first: it is the first row), then show the goal under `fix`.
+            [
+                key KeyCode.Enter
+                reset root
+                key KeyCode.Down
+                key KeyCode.Down
+                key KeyCode.Enter
+                reset goal
+            ]
+        else
+            [ reset root ]
+
+    ready s width height (msgs @ typing "/runs" @ [ key KeyCode.Enter; list ] @ opening)
+
+/// The runs panel (T215): the host's runs, newest first.
+let runs (width: int) (height: int) : Model = runsOpened width height false
+
+/// A run's timeline in the runs panel (T215): steps, a skipped one, a goal's run shown under its step, a
+/// gate waiting for approval.
+let run (width: int) (height: int) : Model = runsOpened width height true
+
 /// A `/` prompt being typed: the commands it may name.
 let slash (width: int) (height: int) : Model =
     let s, msgs = finishedTurn ()
@@ -560,6 +742,8 @@ let all: (string * (int -> int -> Model)) list =
         "collapsed", collapsed
         "fresh", fresh
         "fresh-palette", freshPalette
+        "runs", runs
+        "run", run
     ]
 
 /// A frame as text, with the cursor's place.

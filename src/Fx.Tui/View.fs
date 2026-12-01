@@ -1290,6 +1290,153 @@ module View =
 
     /// The main column's parts: what does not fit goes, least important first (the banner stays,
     /// the transcript shrinks).
+    /// The runs panel (`/runs`, spec §19.3, T215), in `room` rows: the host's runs, or a run's timeline
+    /// with its budget and controls. The selected row stays in view.
+    let runsPanel (model: Model) (room: int) : Row list =
+        let t = theme model
+        let width = model.Width
+
+        let window (selected: int) (size: int) (rows: Row list) =
+            let size = max 1 size
+            let first = max 0 (selected - size + 1)
+            rows |> List.skip (min first rows.Length) |> List.truncate size
+
+        match model.RunsPanel with
+        | None -> []
+        | Some panel ->
+            match panel.Open with
+            | None ->
+                let header =
+                    Row.spread
+                        width
+                        [ s (Style.withBold t.Text) " Runs" ]
+                        [ s t.Muted "↑↓ select · enter open · esc close " ]
+
+                let body =
+                    if panel.Loading then
+                        [ [ s t.Muted " loading…" ] ]
+                    elif panel.Entries.IsEmpty then
+                        [ [ s t.Muted " no runs yet: start one with /workflow or /goal" ] ]
+                    else
+                        let titleWidth =
+                            panel.Entries
+                            |> List.map (fun e -> Text.width e.Title)
+                            |> List.fold max 8
+                            |> min 40
+
+                        panel.Entries
+                        |> List.mapi (fun i entry ->
+                            let chosen = i = panel.Selected
+                            let style = if chosen then t.Selected else t.Text
+
+                            let status =
+                                match model.Runs.TryFind entry.Run |> Option.bind _.State with
+                                | Some state -> Fx.Runs.RunTimeline.status state
+                                | None -> ""
+
+                            Row.fit
+                                width
+                                [
+                                    s
+                                        style
+                                        ((if chosen then " ▸ " else "   ") + Text.pad titleWidth entry.Title + "  ")
+                                    s t.Muted (Text.pad 9 entry.Kind + " ")
+                                    s t.Accent (Text.pad 10 status + " ")
+                                    s t.Muted entry.Run
+                                ])
+
+                header :: Row.empty :: window panel.Selected (room - 2) body
+            | Some run ->
+                let state = model.Runs.TryFind run |> Option.bind _.State
+
+                let title =
+                    panel.Entries
+                    |> List.tryFind (fun e -> e.Run = run)
+                    |> Option.map (fun e -> e.Title, e.Kind)
+                    |> Option.orElse (state |> Option.map (fun st -> st.Title, st.Kind))
+                    |> Option.defaultValue (run, "run")
+
+                let summary =
+                    match state with
+                    | None -> [ s t.Muted "loading… " ]
+                    | Some st ->
+                        let spent = dollars st.Budget.Spent.Usd
+
+                        let limit =
+                            match st.Budget.Limits.Usd with
+                            | Some usd -> " / " + dollars usd
+                            | None -> ""
+
+                        let elapsed = (st.EndedAt |> Option.defaultValue model.Now) - st.CreatedAt
+
+                        [
+                            s t.Accent (Fx.Runs.RunTimeline.status st + "   ")
+                            s t.Muted (spent + limit + "   " + duration (max 0L elapsed) + " ")
+                        ]
+
+                let header =
+                    Row.spread
+                        width
+                        [
+                            s (Style.withBold t.Text) (" ▸ " + fst title)
+                            s t.Muted (" (" + snd title + ")")
+                        ]
+                        summary
+
+                let rule = [ s t.Muted (String('─', max 0 width)) ]
+
+                let rows = App.runRows model
+
+                let body =
+                    if rows.IsEmpty then
+                        [ [ s t.Muted (if state.IsNone then " loading…" else " no steps yet") ] ]
+                    else
+                        rows
+                        |> List.mapi (fun i row ->
+                            let chosen = i = panel.Selected
+
+                            let glyph, glyphStyle =
+                                match row.Mark with
+                                | Fx.Runs.TimelineMark.Done -> "✓", t.Success
+                                | Fx.Runs.TimelineMark.Failed -> "✗", t.Error
+                                | Fx.Runs.TimelineMark.Skipped -> "⊘", t.Muted
+                                | Fx.Runs.TimelineMark.Running -> spinner model.Now, t.Accent
+                                | Fx.Runs.TimelineMark.Waiting -> "◻", t.Warning
+                                | Fx.Runs.TimelineMark.Cancelled -> "✗", t.Muted
+                                | Fx.Runs.TimelineMark.InDoubt -> "?", t.Warning
+
+                            let fold =
+                                match row.Child with
+                                | Some _ when row.Expanded -> "▾ "
+                                | Some _ -> "▸ "
+                                | None -> "  "
+
+                            let took =
+                                let ended = row.EndedAt |> Option.defaultValue model.Now
+                                duration (max 0L (ended - row.StartedAt))
+
+                            let cost = if row.Usd > 0m then dollars row.Usd + "  " else ""
+                            let lead = String(' ', 1 + 2 * row.Depth)
+                            let style = if chosen then t.Selected else t.Text
+                            let detail = if row.Detail = "" then row.Kind else row.Detail
+
+                            Row.spread
+                                width
+                                [
+                                    s style ((if chosen then "›" else " ") + lead)
+                                    s glyphStyle (glyph + " ")
+                                    s style (fold + Text.pad 14 row.Label + "  ")
+                                    s t.Muted detail
+                                ]
+                                [ s t.Muted (cost + took + " ") ])
+
+                let hint =
+                    [
+                        s t.Muted " ↑↓ select · enter expand · p pause · r resume · c cancel · y/n answer · esc"
+                    ]
+
+                header :: rule :: window panel.Selected (room - 3) body @ [ hint ]
+
     let private layout (model: Model) : Column =
         let width = model.Width
         let height = model.Height
@@ -1321,7 +1468,8 @@ module View =
         let room = room - asked.Length
         let pending = List.truncate (max 0 (room / 3)) pending
         let room = room - pending.Length
-        let pieces = pieces model
+        // The runs panel, while it is open, takes the transcript's place (T215).
+        let pieces = if model.RunsPanel.IsSome then [] else pieces model
 
         // A row of margin under the warnings.
         let all, items =
@@ -1342,6 +1490,11 @@ module View =
                     |> List.rev
 
                 Row.empty :: rows, placed
+
+        let all, items =
+            match model.RunsPanel with
+            | Some _ -> runsPanel model room, []
+            | None -> all, items
 
         {
             BannerRows = banner
@@ -1392,7 +1545,7 @@ module View =
         let cursor =
             match App.cards model with
             // The palette and the selection have the keyboard.
-            | _ when model.Palette.IsSome || model.Selection.IsSome -> None
+            | _ when model.Palette.IsSome || model.Selection.IsSome || model.RunsPanel.IsSome -> None
             | card :: _ when
                 (match card with
                  | Card.Question _ -> false

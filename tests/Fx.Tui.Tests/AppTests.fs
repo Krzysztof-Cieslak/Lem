@@ -1579,4 +1579,64 @@ let tests =
                         Expect.equal (count "Deploy to staging or production?" screen) 1 "once"
                     }
                 ]
+
+            test "the runs panel: /runs lists runs, Enter follows one, its steps' controls send run commands" {
+                let _, model = ready ()
+                let model, cmds = play model (typing "/runs" @ [ key KeyCode.Enter ])
+                Expect.isSome model.RunsPanel "open"
+                Expect.contains cmds Cmd.ListRuns "asks for the runs"
+
+                let model, _ =
+                    play
+                        model
+                        [
+                            Msg.RunList
+                                [
+                                    {
+                                        Run = "wf-1"
+                                        Kind = "workflow"
+                                        Title = "fix-ci"
+                                    }
+                                ]
+                        ]
+
+                let model, cmds = play model [ key KeyCode.Enter ]
+                Expect.equal (model.RunsPanel |> Option.bind _.Open) (Some "wf-1") "its timeline"
+                Expect.contains cmds (Cmd.FollowRun "wf-1") "follows it"
+                Expect.isTrue model.Runs["wf-1"].Quiet "quietly: no notices"
+
+                let root, _ = Screens.runStates model.Now
+                let root = { root with Id = "wf-1" }
+
+                let model, _ =
+                    play model [ Msg.Run("wf-1", Fx.Store.Feed.Reset { Seq = 1L; State = root }) ]
+
+                Expect.equal (App.runRows model |> List.map _.Step) [ "logs"; "rerun"; "fix"; "approve" ] "its rows"
+
+                let _, cmds = play model [ key (KeyCode.Char "p") ]
+
+                Expect.exists
+                    cmds
+                    (fun c ->
+                        match c with
+                        | Cmd.ControlRun("wf-1", "pause", _) -> true
+                        | _ -> false)
+                    "p pauses"
+
+                // The gate: three rows down; y approves it.
+                let model, _ = play model [ key KeyCode.Down; key KeyCode.Down; key KeyCode.Down ]
+                let _, cmds = play model [ key (KeyCode.Char "y") ]
+                Expect.contains cmds (Cmd.AnswerRun("wf-1", Some "approve", true)) "y approves the gate"
+
+                // `fix` has a child run: Enter follows it and shows it.
+                let model, _ = play model [ key KeyCode.Up ]
+                let model, cmds = play model [ key KeyCode.Enter ]
+                Expect.contains cmds (Cmd.FollowRun "goal-7") "follows the goal's run"
+                Expect.isTrue (model.RunsPanel.Value.Expanded.Contains "wf-1/fix") "expanded"
+
+                let model, _ = play model [ key KeyCode.Escape ]
+                Expect.isNone (model.RunsPanel |> Option.bind _.Open) "Esc: back to the list"
+                let model, _ = play model [ key KeyCode.Escape ]
+                Expect.isNone model.RunsPanel "Esc again: closed"
+            }
         ]

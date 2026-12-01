@@ -166,6 +166,8 @@ type FollowedRun =
         Name: string
         State: Fx.Runs.RunState option
         Shown: Set<string>
+        /// Followed for the runs panel only (T215): its steps make no notices.
+        Quiet: bool
     }
 
     override this.ToString() = "followed " + this.Name
@@ -177,7 +179,11 @@ module FollowedRun =
             Name = name
             State = None
             Shown = Set.empty
+            Quiet = false
         }
+
+    /// A run followed for the runs panel (T215): no notices.
+    let quiet (name: string) : FollowedRun = { create name with Quiet = true }
 
     /// Folds an item of the run's log: the run as it is now, and a line for people when a step or the
     /// run ended.
@@ -235,6 +241,46 @@ module FollowedRun =
         },
         Option.orElse stepLine endLine
 
+/// A run of the host, as `run/list` gives it (T215).
+type RunListItem =
+    {
+        Run: string
+        Kind: string
+        Title: string
+    }
+
+    override this.ToString() =
+        $"{this.Kind} {this.Title} ({this.Run})"
+
+/// The runs panel (`/runs`, spec §19.3, T215): the host's runs, newest first, or one run's timeline.
+type RunsPanel =
+    {
+        Entries: RunListItem list
+        Loading: bool
+        /// The run whose timeline is shown; `None`: the list.
+        Open: string option
+        /// The row selected: a run of the list, or a step of the timeline.
+        Selected: int
+        /// Steps whose child runs are shown under them (`<run>/<step>`).
+        Expanded: Set<string>
+    }
+
+    override this.ToString() =
+        match this.Open with
+        | Some run -> "runs panel: " + run
+        | None -> $"runs panel ({this.Entries.Length})"
+
+[<RequireQualifiedAccess>]
+module RunsPanel =
+    let empty: RunsPanel =
+        {
+            Entries = []
+            Loading = true
+            Open = None
+            Selected = 0
+            Expanded = Set.empty
+        }
+
 /// What arrives in the TUI's loop.
 [<RequireQualifiedAccess>]
 type Msg =
@@ -270,6 +316,8 @@ type Msg =
     | Run of run: string * Feed<Fx.Runs.RunState, Fx.Runs.Event>
     /// How the session's commands are decided now (`session/approvals`), after a switch if `switched`.
     | Approvals of ApprovalsInfo * switched: bool
+    /// The host's runs (`run/list`), for the runs panel (T215).
+    | RunList of RunListItem list
 
     override this.ToString() =
         match this with
@@ -295,6 +343,7 @@ type Msg =
         | WorkflowStarted(run, name) -> $"workflow {name} started ({run})"
         | Run(run, _) -> "run " + run
         | Approvals(info, _) -> string info
+        | RunList runs -> $"runs ({runs.Length})"
 
 /// What the TUI asks of the host, as data: the shell sends it over the client protocol.
 [<RequireQualifiedAccess>]
@@ -323,6 +372,14 @@ type Cmd =
     | Approvals of session: string
     /// A person switches the session to `ask`, `auto` or `yolo` (`session/setApprovals`).
     | SetApprovals of session: string * mode: string
+    /// Ask for the host's runs (they arrive as `Msg.RunList`, T215).
+    | ListRuns
+    /// Follow a run's log (`run/subscribe`): its events arrive as `Msg.Run`.
+    | FollowRun of run: string
+    /// Pause, resume or cancel a run (`run/pause`, `run/resume`, `run/cancel`).
+    | ControlRun of run: string * action: string * key: string
+    /// Answer a run's approval gate (`run/answer`).
+    | AnswerRun of run: string * gate: string option * approve: bool
     /// Draw everything again (the screen may have been changed by someone else).
     | Redraw
     | Quit
@@ -343,6 +400,10 @@ type Cmd =
         | Answer(_, key, request, _) -> $"answer {request} ({key})"
         | AnswerGrant(request, answer) -> $"grant {request.Value}: {answer}"
         | StartGoal(key, _, _) -> $"start a goal ({key})"
+        | ListRuns -> "list runs"
+        | FollowRun run -> "follow " + run
+        | ControlRun(run, action, key) -> $"{action} {run} ({key})"
+        | AnswerRun(run, gate, approve) -> $"answer {run} {gate} {approve}"
         | Redraw -> "redraw"
         | Quit -> "quit"
 
@@ -495,6 +556,8 @@ type Model =
         Selected: int
         /// How the session's commands are decided, once the host said.
         Approvals: ApprovalsInfo option
+        /// The runs panel (`/runs`, T215), while it is open: it has the keyboard.
+        RunsPanel: RunsPanel option
         Quitting: bool
     }
 
@@ -542,6 +605,7 @@ module App =
             Answering = Set.empty
             Selected = 0
             Approvals = None
+            RunsPanel = None
             Quitting = false
             Palette = None
         }
@@ -952,6 +1016,11 @@ module App =
                 [ Cmd.Override(session.Id, key, [ "model.role.main", Json.String argument ]) ]
             | None -> error "the session has not started yet" model, []
         | CommandAction.Detail -> cycleDetail model, []
+        | CommandAction.Runs ->
+            { model with
+                RunsPanel = Some RunsPanel.empty
+            },
+            [ Cmd.ListRuns ]
         | CommandAction.Theme ->
             match themes |> List.tryFind (fun (_, name) -> name = argument.ToLowerInvariant()) with
             | Some(choice, name) ->
@@ -1434,9 +1503,132 @@ module App =
         | _ -> None
 
     /// A key, when nothing is selected.
+    /// The rows of the run the panel shows (T215), from the runs followed.
+    let runRows (model: Model) : Fx.Runs.TimelineRow list =
+        match model.RunsPanel |> Option.bind _.Open with
+        | None -> []
+        | Some run ->
+            let lookup (id: string) =
+                model.Runs.TryFind id |> Option.bind _.State
+
+            match lookup run with
+            | Some state -> Fx.Runs.RunTimeline.rows lookup model.RunsPanel.Value.Expanded state
+            | None -> []
+
+    /// The runs panel's keys (T215): in the list, `↑` `↓`, `Enter` opens a run, `Esc` closes; in a run's
+    /// timeline, `↑` `↓`, `Enter`/`→` shows a step's child run, `←` hides it, `p` pauses, `r` resumes, `c`
+    /// cancels the run, `y`/`n` answer the selected approval gate, `Esc` goes back to the list.
+    let private runsKey (panel: RunsPanel) (key: Key) (model: Model) : Model * Cmd list =
+        let set (panel: RunsPanel) = { model with RunsPanel = Some panel }
+
+        let follow (run: string) (title: string) (model: Model) =
+            if model.Runs.ContainsKey run then
+                model, []
+            else
+                { model with
+                    Runs = model.Runs.Add(run, FollowedRun.quiet title)
+                },
+                [ Cmd.FollowRun run ]
+
+        let nextKey (what: string) =
+            $"{model.Setup.Keys}/{what}/{model.Count + 1}"
+
+        match panel.Open, key.Code with
+        | None, KeyCode.Escape -> { model with RunsPanel = None }, []
+        | None, KeyCode.Up ->
+            set
+                { panel with
+                    Selected = max 0 (panel.Selected - 1)
+                },
+            []
+        | None, KeyCode.Down ->
+            set
+                { panel with
+                    Selected = min (max 0 (panel.Entries.Length - 1)) (panel.Selected + 1)
+                },
+            []
+        | None, KeyCode.Enter ->
+            match List.tryItem panel.Selected panel.Entries with
+            | Some entry ->
+                follow
+                    entry.Run
+                    entry.Title
+                    (set
+                        { panel with
+                            Open = Some entry.Run
+                            Selected = 0
+                        })
+            | None -> model, []
+        | None, _ -> model, []
+        | Some _, KeyCode.Escape -> set { panel with Open = None; Selected = 0 }, []
+        | Some run, _ ->
+            let rows = runRows model
+            let selected = List.tryItem panel.Selected rows
+
+            match key.Code with
+            | KeyCode.Up ->
+                set
+                    { panel with
+                        Selected = max 0 (panel.Selected - 1)
+                    },
+                []
+            | KeyCode.Down ->
+                set
+                    { panel with
+                        Selected = min (max 0 (rows.Length - 1)) (panel.Selected + 1)
+                    },
+                []
+            | KeyCode.Enter
+            | KeyCode.Right ->
+                match selected with
+                | Some({ Child = Some child } as row) when not row.Expanded ->
+                    follow
+                        child
+                        row.Label
+                        (set
+                            { panel with
+                                Expanded = panel.Expanded.Add row.Key
+                            })
+                | Some({ Child = Some _ } as row) ->
+                    set
+                        { panel with
+                            Expanded = panel.Expanded.Remove row.Key
+                        },
+                    []
+                | _ -> model, []
+            | KeyCode.Left ->
+                match selected with
+                | Some row when row.Expanded ->
+                    set
+                        { panel with
+                            Expanded = panel.Expanded.Remove row.Key
+                        },
+                    []
+                | _ -> model, []
+            | KeyCode.Char("p" | "r" | "c" as letter) when not key.Ctrl && not key.Alt ->
+                let action =
+                    match letter with
+                    | "p" -> "pause"
+                    | "r" -> "resume"
+                    | _ -> "cancel"
+
+                notice $"run {run}: {action}" { model with Count = model.Count + 1 },
+                [ Cmd.ControlRun(run, action, nextKey ("run-" + action)) ]
+            | KeyCode.Char("y" | "n" as letter) when not key.Ctrl && not key.Alt ->
+                match selected with
+                | Some row when row.Mark = Fx.Runs.TimelineMark.Waiting && row.Detail.StartsWith "approval:" ->
+                    let approve = letter = "y"
+                    let word = if approve then "approved" else "refused"
+
+                    notice $"{row.Label}: {word}" model, [ Cmd.AnswerRun(row.Run, Some row.Step, approve) ]
+                | _ -> notice "select a step waiting for approval to answer it" model, []
+            | _ -> model, []
+
     let private keyed (key: Key) (model: Model) : Model * Cmd list =
         match model.Palette, key.Code, key.Ctrl with
         | Some palette, _, _ when not (key.Code = KeyCode.Char "c" && key.Ctrl) -> paletteKey palette key model
+        | None, _, _ when model.RunsPanel.IsSome && not (key.Code = KeyCode.Char "c" && key.Ctrl) ->
+            runsKey model.RunsPanel.Value key model
         | None, KeyCode.Char "p", true -> openPalette { model with ExitArmed = None }, []
         // `Shift+↑` (or `Ctrl+↑`, `Alt+↑`, where the terminal passes them on) selects the newest item.
         | None, KeyCode.Up, _ when key.Shift || key.Ctrl || key.Alt ->
@@ -1613,8 +1805,21 @@ module App =
                     }
 
                 match line with
-                | Some text -> notice text model, []
-                | None -> model, []
+                | Some text when not followed.Quiet -> notice text model, []
+                | _ -> model, []
+        | Msg.RunList runs ->
+            match model.RunsPanel with
+            | Some panel ->
+                { model with
+                    RunsPanel =
+                        Some
+                            { panel with
+                                Entries = runs |> List.rev
+                                Loading = false
+                            }
+                },
+                []
+            | None -> model, []
         | Msg.StartFailed reason ->
             { model with
                 Phase = Phase.Stopped reason

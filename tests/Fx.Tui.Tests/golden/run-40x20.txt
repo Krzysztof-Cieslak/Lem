@@ -1,0 +1,23 @@
+────────────────────────────────────────
+ ▸ fi… running   $3.10 / $15.00   1h02m
+────────────────────────────────────────
+  ✓   logs            run          4.0s
+  ⊘   rerun           skipped: wh… 0.0s
+› ⠴ ▾ fix             goal $2.90  1h01m
+    ✗   iter 1          3… $0.70  4m53s
+    ⠴   iter 2          … $1.10  56m59s
+  ◻   approve         approval: … 1h01m
+ ↑↓ select · enter expand · p pause · r…
+
+
+
+
+
+
+
+
+┃ ›
+┃ anthropic/claude-sonnet-5-5 · env: de…
+fx · …/src/billing:main · sessio… ● idle
+────────────────────────────────────────
+cursor hidden

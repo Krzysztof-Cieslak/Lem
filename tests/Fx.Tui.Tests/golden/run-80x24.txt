@@ -1,0 +1,27 @@
+────────────────────────────────────────────────────────────────────────────────
+ ▸ fix-ci (workflow)                           running   $3.10 / $15.00   1h02m
+────────────────────────────────────────────────────────────────────────────────
+  ✓   logs            run                                                  4.0s
+  ⊘   rerun           skipped: when: classify.kind == 'flaky'              0.0s
+› ⠴ ▾ fix             goal                                         $2.90  1h01m
+    ✗   iter 1          3 failing: dotnet test                     $0.70  4m53s
+    ⠴   iter 2          iteration                                 $1.10  56m59s
+  ◻   approve         approval: Open PR with this fix?                    1h01m
+ ↑↓ select · enter expand · p pause · r resume · c cancel · y/n answer · esc
+
+
+
+
+
+
+
+
+
+
+
+
+┃ ›
+┃ anthropic/claude-sonnet-5-5 · env: default (local) · sandbox: off
+fx · …/src/billing:main · session …00000000   Enter send · Ctrl+O detail  ● idle
+────────────────────────────────────────────────────────────────────────────────
+cursor hidden
