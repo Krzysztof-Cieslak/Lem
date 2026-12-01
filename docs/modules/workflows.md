@@ -47,7 +47,7 @@ authoring form compiles to one IR, JSON, which a run of kind `workflow` executes
 | Kind | Settings | Its value |
 |---|---|---|
 | `run` | a command line (templates), run in the workspace; exit code not 0 fails it | `{exitCode, output, stderr, stdout}` (tails) |
-| `agent` | `agent`, `input` (templates; a string is a `TaskRequest`'s task), `context`: `fresh` or `{resume: <agent node>}` | the agent's typed output (`TaskResult` for most built-ins) |
+| `agent` | `agent`, `input` (templates; a string is a `TaskRequest`'s task), `context`: `fresh` or `{resume: <agent node>}`, `output` (a type: below) | the agent's typed output (`TaskResult` for most built-ins), or the `output` type's |
 | `goal` | a goal (docs/modules/goals.md; templates in its strings) | `{checkpoint, diff, iterations}` (`diff`: what the goal changed) |
 | `fanOut` | `items` (an expression giving a list), a body (`node`, or `nodes` and `result`), `concurrency` (4), `maxItems` (50), `join` (`all`, `any`, `{atLeast: n}`) | the items' results in item order (`{error}` for a failed item, `null` for a skipped one) |
 | `loop` | a body, `until` (an expression), `max` (3) | the last iteration's result |
@@ -57,6 +57,14 @@ authoring form compiles to one IR, JSON, which a run of kind `workflow` executes
   (carved for agents and goals), `retry` (0-10 more attempts), `continueOnError` (the value is then
   `{error}`). The workflow's `instructions` join a `TaskRequest`'s `context` and every goal's notes.
 - **Result**: `result` (templates) is the run's output; without it, every node's value by id.
+- **Types** (T304e): `types: {Name: <JSON Schema>}` declares types (the subset extension nodes use:
+  `type`, `properties`, `required`, `additionalProperties: false`, `items`, `enum`; `JsonSchemaLite`, now
+  in `Fx.Contracts`), and an agent node's `output` asks the agent for one: a declared type's name, or a
+  JSON Schema inline (its `title` names it). Paths into the node's value are checked against it at load
+  (`classify.kind == 'flaky'`), names resolve in bodies too, and an unknown name is a problem. The
+  invocation carries the type (`outputType: {name, schema}`): the agent is told it (its rendered schema)
+  instead of its own output type, its output is checked against the schema, and an output that does not
+  fit is told why and asked again (`Invocation.Retries`).
 - **Bodies** (`fanOut`, `loop`): a body is a small graph run the same way as the workflow (waves, skips,
   retries). It sees the workflow's inputs and nodes (reading one makes the fan-out or loop depend on
   it), its own nodes, and `item` and `index` (from 0) in a fan-out, `iteration` (from 1) and `previous`
@@ -65,8 +73,8 @@ authoring form compiles to one IR, JSON, which a run of kind `workflow` executes
   named `inputs`, `item`, `index`, `iteration`, `previous`, `result`, `isolate`, `patch`, `merge`,
   `cleanup` or `resolve`; `node` gives the body one node
   named `body`.
-- **Refused at load, naming the task**: `wait` (T306a), `decide` (T402), `script` (T403), `output` and top-level `outputs` (T405), `env`
-  (T304f), an agent node's `output` type and `types` (T304e), `on`/`triggers` (T404).
+- **Refused at load, naming the task**: `wait` (T306a), `decide` (T402), `script` (T403), `output` on nodes other than agents and top-level `outputs` (T405),
+  `env` (T304f), `on`/`triggers` (T404).
 
 ## Extension points (T304c)
 
@@ -131,7 +139,8 @@ Review the change: ${{ fix.diff }}
   start or a ```yaml fence; a ```sh (`bash`, `shell`) fence is a `run` node's command; its **text** is an
   agent node's `input` (a task) or a goal node's `objective`, and otherwise notes for people.
 - **`###` sections** inside a `fanOut` or `loop` section are its body's nodes.
-- Nodes may also be given in the frontmatter (`nodes:`). Headings inside fences are text.
+- Nodes may also be given in the frontmatter (`nodes:`), and `types:` declares output types there, which a
+  section's `output: <Name>` asks its agent for. Headings inside fences are text.
 - Problems name the file's lines (`line 12: ...`). A file with neither frontmatter nor sections (a
   README beside the workflows) is not a workflow and no problem.
 
@@ -169,6 +178,9 @@ let fixCi =
   (`inputs<'V> ()`, `[<Default>]`, `[<Doc>]`). Fields are expressions: in an interpolated string, an
   input or a setting they write `${{ path }}` (fields in camelCase), which is also the edge. Conditions:
   `==.`, `<>.`, `<.`, `>.`, `<=.`, `>=.`, `&&.`, `||.`, `Expr.not`, `Expr.truthy`, `lit`.
+- **Typed agent outputs** (T304e): `agent<'Out>` with your own record of `Expr<_>` asks the agent for
+  it (its JSON Schema, derived from the record, is the node's `output`); the agents' own types
+  (`TaskResult`, `Review`, `Plan`) ask for nothing.
 - **Nodes**: `run`, `agent<'Out>`, `goal` (with `Check.command`, `protect`), `node<'Out>`, `sub<'Out>`,
   `fanOut` (a body per item of an `Expr<'Item list>`, typed item and index; its value a list),
   `loop` (iteration, previous, `until` over the result); body nodes in `steps { }`. Modifiers:
@@ -346,7 +358,6 @@ without a restart.
 |---|---|
 | Per-node environments (`env:`), isolation in environments that are not local directories | T304f |
 | Per-node environments, isolation (worktrees) | T304d |
-| Custom output types for agent nodes | T304e |
 | Markdown workflows, `/commands` | T305 |
 | `wait` (approval, timer) | T306a |
 | TypeScript workflows, `fx.workflow.run` | T403 |
