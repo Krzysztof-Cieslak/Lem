@@ -86,6 +86,32 @@ Bundled: the kinds `create-pull-request`, `create-issue`, `add-comment`, `push-b
 `fx.outputs.github` (on the public SDK only). Tests: a TypeScript test applier (an in-memory forge)
 passes the same suite, so GitLab or Jira is an extension, not a change to fx.
 
+#### Implementation design (T405, worked out before building)
+
+- **SDK** (`Fx.Sdk/SafeOutputs.fs`, TypeScript mirror): `safe-output-kind` (data: description, intent and
+  result JSON Schemas, checked with `JsonSchemaLite`); `safe-output-applier` (code, privileged; runs in an
+  `IOutputEnv` = extension env + the host's shell, like `ICopyEnv`): `Kinds`, `Targets` (globs over
+  `host/owner/repo`), `Validate`, `Preview`, `Apply {kind, intent, target, key, workspace}`.
+- **IR**: top-level `outputs: {<kind>: true | {max (1), target?, staged?, approval?}}`;
+  `Catalogs.OutputKind` checks kinds at load; a non-agent node's `output` is a plain error.
+- **Run start**: a step `outputs/resolve` records each output's target (`target`, else `origin`'s remote
+  normalized to `host/owner/repo`) and applier; no applier fails the run before any node runs.
+- **Agents**: workflow agent invocations carry the workflow run (`Invocation.Workflow`); the session's
+  hands get `Outputs` (declared kinds) and `Emit`, and the kernel `fx.outputs.<camelKind>(intent)` (typed
+  from the intent schema). `Emit` checks the intent and records it as a step of the workflow run,
+  `outputs/<kind>/<n>` (kind `intent`): `max` is enforced by the slots (a start of a taken slot is
+  refused), an identical intent answers with its slot.
+- **Apply stage** (after the graph): `outputs/collect` records the intents; per intent `/validate`,
+  `/preview` (staged mode stops there), an approval gate when `approval` (the wait-gate mechanism with the
+  `safeOutput.apply` action on `<kind>/<target>`: `Gates.outcome` takes the action from the gate), then
+  `/apply` keyed `<run>/outputs/<kind>/<n>`; results are evidence of the run's end; replay never applies.
+- **Bundled**: `fx.outputs` (the four kinds) and `fx.outputs.github` (the applier, through `gh` and git
+  plumbing with a temporary index, so the person's checkout is untouched; idempotent by head branch for
+  pull requests and by a `<!-- fx-output: key -->` marker for issues and comments).
+- **Tests**: an applier conformance suite (validate, preview, apply idempotent by key) run against a
+  TypeScript in-memory forge on bun and the GitHub applier over a fake `gh` (a wrapped shell) and a
+  local bare remote; a host end-to-end with a test applier (staged, approval, max, replay).
+
 No generic outputs: there is no bundled `webhook` or `http-request` kind that posts to a configured URL.
 Every system gets a kind with a schema and an applier that validates it, so what a workflow can do
 outside stays as narrow as its declared kinds.
