@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Tests of F# workflows (T407): the workflow { } computation expression compiled to the IR and checked
+    by the workflows' own validation; the library's source as fx.workflow.fsharp carries it (generated);
+    the format's reading of dotnet fsi's output. Scripts run end to end in tests/Fx.Host.Tests.
+  -->
+  <PropertyGroup>
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="FSharpWorkflowTests.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Fx.Workflows.FSharp\Fx.Workflows.FSharp.fsproj" />
+    <ProjectReference Include="..\..\src\Fx.Workflows\Fx.Workflows.fsproj" />
+    <ProjectReference Include="..\..\extensions\Fx.Ext.WorkflowFSharp\Fx.Ext.WorkflowFSharp.fsproj" />
+    <ProjectReference Include="..\Fx.Kernel.Tests\Fx.Kernel.Tests.fsproj" />
+  </ItemGroup>
+</Project>

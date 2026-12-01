@@ -89,6 +89,14 @@ module WorkflowCatalog =
     let ofRead (read: (WorkflowFile * Result<Json, string list>) list) : WorkflowCatalog =
         let issues = ResizeArray<string * string>()
 
+        // A file may hold several workflows (an F# script defines as many as it likes): a JSON array.
+        let read =
+            read
+            |> List.collect (fun (file, ir) ->
+                match ir with
+                | Ok(Json.Array items) -> items |> List.map (fun item -> file, Ok item)
+                | other -> [ file, other ])
+
         let entries =
             read
             |> List.choose (fun (file, ir) ->
