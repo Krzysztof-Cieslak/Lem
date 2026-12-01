@@ -204,8 +204,8 @@ program validates again, then runs the waves in order, a wave's nodes at once (`
 
 Workflows by name: the host's `<data>/workflows` and, in a trusted project, `.fx/workflows` (the
 project's replaces the host's of the same name; two of one name in one place is an issue). Each file is
-read by the format its extension names (`.json`, built in, or an extension's `workflow-format`;
-Markdown is T305b) into the IR; its `name` is its name in the catalog. Files that do not read
+read by the format its extension names (`.json`, built in, or an extension's `workflow-format`:
+`.md`, the bundled `fx.workflow.markdown`) into the IR; its `name` is its name in the catalog. Files that do not read
 are listed as issues. The catalog is read afresh when asked (`HostWorkflows.load`), so a new file shows
 without a restart.
 
