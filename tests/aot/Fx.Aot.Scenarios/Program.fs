@@ -11,6 +11,7 @@ let private usage =
     + "  rpc-peer           serve the JSON-RPC test service on stdin and stdout\n"
     + "  ext-peer           serve the sample extension on stdin and stdout (extension protocol)\n"
     + "  workflow-peer      serve an F# extension with a workflow node kind on stdin and stdout\n"
+    + "  fake-gh <args>     a fake gh (pull requests, issues, comments) over FX_FAKE_GH's JSON file\n"
     + "  kernel-peer        serve the script kernel on stdin and stdout (kernel protocol)\n"
     + "  envd-peer <workspace> <state>   serve envd on stdin and stdout (environment protocol)\n"
     + "  envd --stdio --workspace <dir> --state <dir> [--shell <name>]   the binary's envd mode, as hosts start it\n"
@@ -58,6 +59,7 @@ let main argv =
     | [ "rpc-peer" ] -> Rpc.Peer.serve ()
     | [ "ext-peer" ] -> Extensions.SampleHost.servePeer ()
     | [ "workflow-peer" ] -> Extensions.WorkflowPeer.serve ()
+    | "fake-gh" :: args -> Extensions.FakeGh.run args
     | [ "kernel-peer" ] -> Kernel.ScriptKernel.serve ()
     | [ "envd-peer"; workspace; state ] -> Envd.servePeer workspace state
     | "envd" :: "--stdio" :: options -> Environments.serveEnvd options

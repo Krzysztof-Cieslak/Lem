@@ -305,6 +305,8 @@ let tests =
                                 "copy.lane"
                                 "workflow.markdown"
                                 "workflow.fsharp"
+                                "outputs"
+                                "outputs.github"
                              ]
                              |> List.map Product.extensionId
                              |> List.sort)

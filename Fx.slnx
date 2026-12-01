@@ -79,6 +79,8 @@
     <Project Path="extensions/Fx.Ext.CopyLane/Fx.Ext.CopyLane.fsproj" />
     <Project Path="extensions/Fx.Ext.WorkflowMarkdown/Fx.Ext.WorkflowMarkdown.fsproj" />
     <Project Path="extensions/Fx.Ext.WorkflowFSharp/Fx.Ext.WorkflowFSharp.fsproj" />
+    <Project Path="extensions/Fx.Ext.Outputs/Fx.Ext.Outputs.fsproj" />
+    <Project Path="extensions/Fx.Ext.OutputsGitHub/Fx.Ext.OutputsGitHub.fsproj" />
     <Project Path="extensions/Fx.Ext.SandboxBubblewrap/Fx.Ext.SandboxBubblewrap.fsproj" />
     <Project Path="extensions/Fx.Ext.SandboxSeatbelt/Fx.Ext.SandboxSeatbelt.fsproj" />
   </Folder>

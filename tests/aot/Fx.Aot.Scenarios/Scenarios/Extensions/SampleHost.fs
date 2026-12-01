@@ -147,7 +147,8 @@ type Loaded =
 
     override this.ToString() = string this.Host
 
-let private bootstrap (env: HostEnv) (candidate: Candidate) : Task<Loaded> =
+/// Bootstraps one candidate in a host environment (tests load native extensions with a real shell).
+let bootstrap (env: HostEnv) (candidate: Candidate) : Task<Loaded> =
     task {
         let current = ref (ExtensionHost.empty (Catalog.create Sample.Points.all))
 
