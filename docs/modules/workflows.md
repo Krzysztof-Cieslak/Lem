@@ -87,6 +87,53 @@ privileged.
   one of a format's extensions with it (`.json` is built in); `fx workflow run|validate <file>` too.
   Problems show as the catalog's issues.
 
+## Markdown workflows (T305b)
+
+`.md` files in the workflow folders are workflows, read by the bundled `fx.workflow.markdown`
+(`extensions/Fx.Ext.WorkflowMarkdown`, a `workflow-format`):
+
+~~~markdown
+---
+description: Fix a failing CI run
+command: true
+inputs:
+  run_id: string
+result: ${{ review.summary }}
+---
+# Fix CI
+
+Keep changes minimal. Never weaken or delete tests.
+
+## logs — Read the failing logs
+
+```sh
+gh run view ${{ inputs.run_id }} --log-failed
+```
+
+## fix
+goal:
+  verify: [{ kind: command, name: test, run: dotnet test }]
+isolation: lane
+
+Make CI pass. The failure: ${{ logs.output }}
+
+## review
+agent: reviewer
+
+Review the change: ${{ fix.diff }}
+~~~
+
+- The **frontmatter** holds the IR's top-level members (`description`, `command`, `inputs`, `budget`,
+  `result`, …); `name` defaults to the file's name.
+- The text before the first `##` heading is the workflow's **instructions** (a leading `# Title` is not).
+- Each **`## <id>` section** (optionally `— title`) is a node: its members as `key: value` lines at its
+  start or a ```yaml fence; a ```sh (`bash`, `shell`) fence is a `run` node's command; its **text** is an
+  agent node's `input` (a task) or a goal node's `objective`, and otherwise notes for people.
+- **`###` sections** inside a `fanOut` or `loop` section are its body's nodes.
+- Nodes may also be given in the frontmatter (`nodes:`). Headings inside fences are text.
+- Problems name the file's lines (`line 12: ...`). A file with neither frontmatter nor sections (a
+  README beside the workflows) is not a workflow and no problem.
+
 ## Expressions
 
 `${{ … }}` in any string of a node's settings or the result, and `when`: paths from `inputs` or a
