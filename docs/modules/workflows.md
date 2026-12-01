@@ -84,7 +84,7 @@ authoring form compiles to one IR, JSON, which a run of kind `workflow` executes
   named `inputs`, `item`, `index`, `iteration`, `previous`, `result`, `isolate`, `patch`, `merge`,
   `cleanup` or `resolve`; `node` gives the body one node
   named `body`.
-- **Refused at load, naming the task**: `decide` (T402), `script` (T403), `output` on nodes other than agents and top-level `outputs` (T405), `on`/`triggers` (T404).
+- **Refused at load, naming the task**: `decide` (T402), `script` (T403), `on`/`triggers` (T404); `output` on a node that is not an agent is a problem (safe outputs are the workflow's `outputs`).
 
 ## Extension points (T304c)
 
@@ -226,6 +226,45 @@ let fixCi =
   work does the same.
 - In F#: `approval "ok" "Ship?" (Some 3600)`, `timer "pause" 60`, `timerUntil "at" "…Z"`; in Markdown, a
   section with `wait:` members.
+
+## Safe outputs (T405)
+
+Workflow agents get no direct write access to systems outside (spec §8.5). A workflow declares the
+outputs its agents may ask for; they are applied after its graph, by an applier, with checks first:
+
+```json
+"outputs": {
+  "create-pull-request": { "max": 1, "approval": true },
+  "add-comment": true,
+  "create-issue": { "target": "github.com/acme/app", "staged": true }
+}
+```
+
+- **Kinds** (`safe-output-kind`, data): an intent schema and a result schema, provider-neutral. Bundled:
+  `fx.outputs` (`create-pull-request`, `create-issue`, `add-comment`, `push-branch`). An unknown kind is a
+  load problem.
+- **Appliers** (`safe-output-applier`, code, privileged: the binary, host config or policy): the kinds
+  they handle, the targets they serve (globs over `host/owner/repo`), and `validate` (problems),
+  `preview` (Markdown) and `apply` (idempotent by key), running with the workspace's shell
+  (`IOutputEnv`). Bundled: `fx.outputs.github` (`github.com/**`, through `gh` and git; see its README). A
+  TypeScript in-memory forge passes the same conformance suite (tests/Fx.Extensions.Tests/SafeOutputs.fs),
+  so another forge or tracker is an extension. There is no generic (webhook) kind.
+- **Where they go** (`outputs/resolve`, recorded before any node runs): `target`, else the workspace's
+  `origin` remote as `host/owner/repo`; the applier is the first that handles the kind and serves the
+  target. None: the run fails at once.
+- **Agents ask**: an agent node of such a workflow gets `fx.outputs.<kind>(intent)` (camelCase; typed by
+  the intent schema; its session's allowed bindings gain `outputs.*`). The intent is checked against the
+  schema and recorded in the workflow's run as a step `outputs/<kind>/<n>` (kind `intent`): `n` up to
+  `max` (default 1), so the run keeps the limit, and the same intent again answers with its slot. Nothing
+  outside changes then. Sessions journal the call (`Outputs.Emit`), so replay answers it.
+- **After the graph**: `outputs/collect` records the intents; each is validated (`/validate`; any problem
+  fails the run before anything is applied), previewed (`/preview`; `staged` stops there), approved by a
+  person when `approval` (a `safeOutput.apply` request on `<kind>/<target>`, `Once`, a durable gate as wait
+  gates are: `/approve`), and applied (`/apply`, key `<run>/outputs/<kind>/<n>`). A refusal is evidence
+  (`not approved`), not a failure; an applier's error fails the run. Every output is evidence of the run's
+  end (kind `safe-output`: status, target, preview or result); replay applies nothing.
+- In F#: `do! outputs [ "create-pull-request", box true; "add-comment", box {| max = 3 |} ]`; in Markdown,
+  `outputs:` in the frontmatter.
 
 ## Expressions
 
