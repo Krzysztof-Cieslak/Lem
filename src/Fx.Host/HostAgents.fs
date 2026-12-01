@@ -130,6 +130,28 @@ type HostAgents(services: AgentServices) =
         SessionHost.state services.Sessions session
         |> Eff.map (fun snapshot -> snapshot.State.Turns + 1, snapshot.Seq)
 
+    /// The turn the next prompt starts, once the session runs no turn. After a host restart the session may
+    /// still be recovering a turn the host stopped during: a prompt sent then would wait in the queue, and
+    /// the session, held after the recovered turn is abandoned, would never start it (spec §5: nothing
+    /// auto-resumes; T213b). So wait for that turn to end first: a prompt to a held session starts a turn.
+    let rec idleTurn (session: string) : Eff<HostEnv, int * int64> =
+        eff {
+            let! snapshot = SessionHost.state services.Sessions session
+
+            match snapshot.State.Running with
+            | None -> return snapshot.State.Turns + 1, snapshot.Seq
+            | Some running ->
+                let! _ =
+                    EventLog.subscribe services.Sessions.Log (Session.stream session) snapshot.Seq (fun recorded ->
+                        eff {
+                            match recorded.Event with
+                            | Fx.Sessions.Event.TurnEnded(t, _, _) when t >= running.Turn -> return false
+                            | _ -> return true
+                        })
+
+                return! idleTurn session
+        }
+
     let awaitTurn (session: string) (after: int64) (turn: int) : Eff<HostEnv, TurnEnd> =
         eff {
             let ended = ref None
@@ -278,7 +300,7 @@ type HostAgents(services: AgentServices) =
                         Invocation.prompt agent inputType.Name outputType.Name outputType.Schema invocation.Input
 
                     while result.IsNone do
-                        let! turn, head = nextTurn invocation.Session
+                        let! turn, head = idleTurn invocation.Session
 
                         let! sent =
                             SessionHost.send
