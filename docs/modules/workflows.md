@@ -51,6 +51,7 @@ authoring form compiles to one IR, JSON, which a run of kind `workflow` executes
 | `goal` | a goal (docs/modules/goals.md; templates in its strings) | `{checkpoint, diff, iterations}` (`diff`: what the goal changed) |
 | `fanOut` | `items` (an expression giving a list), a body (`node`, or `nodes` and `result`), `concurrency` (4), `maxItems` (50), `join` (`all`, `any`, `{atLeast: n}`) | the items' results in item order (`{error}` for a failed item, `null` for a skipped one) |
 | `loop` | a body, `until` (an expression), `max` (3) | the last iteration's result |
+| `wait` | `{approval: <question>, timeout?: <seconds>}` (templates in the question), `{seconds: n}` or `{until: <instant>}` (T306a) | an approval's `{approved, timedOut, reason?, grant?}`, a timer's `{until}` |
 | `sub` | `workflow` (an inline IR; by name with T305), `inputs` (templates) | the workflow's result |
 
   Common: `title`, `needs` (an id or a list), `when` (an expression, bare or as `${{ }}`), `budget`
@@ -83,7 +84,7 @@ authoring form compiles to one IR, JSON, which a run of kind `workflow` executes
   named `inputs`, `item`, `index`, `iteration`, `previous`, `result`, `isolate`, `patch`, `merge`,
   `cleanup` or `resolve`; `node` gives the body one node
   named `body`.
-- **Refused at load, naming the task**: `wait` (T306a), `decide` (T402), `script` (T403), `output` on nodes other than agents and top-level `outputs` (T405), `on`/`triggers` (T404).
+- **Refused at load, naming the task**: `decide` (T402), `script` (T403), `output` on nodes other than agents and top-level `outputs` (T405), `on`/`triggers` (T404).
 
 ## Extension points (T304c)
 
@@ -204,6 +205,27 @@ let fixCi =
   text within a host (an edit compiles again; a file it `#load`s does not invalidate it).
 - **What runs** is the IR: F# code does not run while the workflow runs (functions as nodes would
   need the script's process and journaled results, as T403 plans for TypeScript).
+
+## Wait gates (T306a)
+
+- **`wait: {approval: "Ship ${{ inputs.what }}?", timeout?: 3600}`** asks people: a grant request of
+  `workflow.approval` on `<workflow>/<node>` (the run in its context, `Once` only), shown with the
+  other pending requests (the TUI's cards, `fx workflow run`'s prompts, `grants/pending`) and answered
+  there, or with **`run/answer {run, gate?, approve, reason?}`** (owner; `gate` names the node when more
+  than one is open). Its value: `{approved, timedOut, reason?, grant?}` — a denial is a value, so
+  `when: approve.approved` branches on it; the reason says who denied it. A `timeout` withdraws the
+  request when it passes (`timedOut: true`). A request cancelled another way fails the node.
+- **`wait: {seconds: n}`** (1 s to a year) or **`{until: <RFC 3339 instant>}`**: a timer; its value
+  `{until}`.
+- **Durable.** The gate is recorded first (`<node>/gate`: its question, its request's key
+  `workflow/<run>/<node>`, its deadline from the clock when first met), then the node's step waits
+  (`WaitStep`, the reason `approval: …` or `timer`, shown in run views). Waiting steps are not in doubt
+  after a restart: when the host starts, `Gates.resume` waits again at each gate that was waiting (asking
+  again with the same key gets the same request, or its answer) and ends the step when it opens
+  (`ResumeStep`, `EndStep`); the program waits for the step in the log. Without a restart the node's own
+  work does the same.
+- In F#: `approval "ok" "Ship?" (Some 3600)`, `timer "pause" 60`, `timerUntil "at" "…Z"`; in Markdown, a
+  section with `wait:` members.
 
 ## Expressions
 
@@ -370,7 +392,6 @@ without a restart.
 | Copies of the workspace on another machine (an SSH or cloud environment): a copy provider's work there | T501, T509 |
 | Per-node environments, isolation (worktrees) | T304d |
 | Markdown workflows, `/commands` | T305 |
-| `wait` (approval, timer) | T306a |
 | TypeScript workflows, `fx.workflow.run` | T403 |
 | Safe outputs (`output` nodes) | T405 |
 | Triggers | T404 |
