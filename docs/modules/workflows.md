@@ -55,7 +55,17 @@ authoring form compiles to one IR, JSON, which a run of kind `workflow` executes
 
   Common: `title`, `needs` (an id or a list), `when` (an expression, bare or as `${{ }}`), `budget`
   (carved for agents and goals), `retry` (0-10 more attempts), `continueOnError` (the value is then
-  `{error}`). The workflow's `instructions` join a `TaskRequest`'s `context` and every goal's notes.
+  `{error}`), `env` (below). The workflow's `instructions` join a `TaskRequest`'s `context` and every
+  goal's notes.
+- **Environments** (T304f): `env: "<name>"` runs a node in an environment made from the spec of that name
+  in host or (trusted) project config (`environments`, docs/modules/environments.md): its commands, its
+  agents' sessions and its goals work there, and a fan-out's or loop's body nodes too. A spec without a
+  workspace path works on the project's directory (its own variables, sandbox, network, provider), one
+  with a path on that directory, whose changes stay there. The environment is made (or found again) by a
+  step `<node>/env`, so replay finds it, and is kept, as configured environments are. With `isolation`,
+  the copy's environment is laid over the named spec instead of the workspace's: changes come back as an
+  isolated node's do. Unknown names are problems when the run starts (`Catalogs.EnvExists`; before, at
+  load, any name passes, as copy providers do).
 - **Result**: `result` (templates) is the run's output; without it, every node's value by id.
 - **Types** (T304e): `types: {Name: <JSON Schema>}` declares types (the subset extension nodes use:
   `type`, `properties`, `required`, `additionalProperties: false`, `items`, `enum`; `JsonSchemaLite`, now
@@ -73,8 +83,7 @@ authoring form compiles to one IR, JSON, which a run of kind `workflow` executes
   named `inputs`, `item`, `index`, `iteration`, `previous`, `result`, `isolate`, `patch`, `merge`,
   `cleanup` or `resolve`; `node` gives the body one node
   named `body`.
-- **Refused at load, naming the task**: `wait` (T306a), `decide` (T402), `script` (T403), `output` on nodes other than agents and top-level `outputs` (T405),
-  `env` (T304f), `on`/`triggers` (T404).
+- **Refused at load, naming the task**: `wait` (T306a), `decide` (T402), `script` (T403), `output` on nodes other than agents and top-level `outputs` (T405), `on`/`triggers` (T404).
 
 ## Extension points (T304c)
 
@@ -181,6 +190,7 @@ let fixCi =
 - **Typed agent outputs** (T304e): `agent<'Out>` with your own record of `Expr<_>` asks the agent for
   it (its JSON Schema, derived from the record, is the node's `output`); the agents' own types
   (`TaskResult`, `Review`, `Plan`) ask for nothing.
+- **Environments**: `inEnvironment "box"` (T304f).
 - **Nodes**: `run`, `agent<'Out>`, `goal` (with `Check.command`, `protect`), `node<'Out>`, `sub<'Out>`,
   `fanOut` (a body per item of an `Expr<'Item list>`, typed item and index; its value a list),
   `loop` (iteration, previous, `until` over the result); body nodes in `steps { }`. Modifiers:
@@ -274,8 +284,9 @@ program validates again, then runs the waves in order, a wave's nodes at once (`
   and branch stay as they are) under the host's data directory (`worktrees/<run>/`); changes come back
   as a binary patch applied with `git apply` (`--check` first; a conflict keeps the worktree). Settings:
   `sandbox` (a driver: the copy's environment is confined) and `network` (a policy). It needs a git
-  repository in a local directory. Extensions' providers are named `<id>` or `<extension>/<id>`; remote
-  machines need T304f.
+  repository in a local directory. Extensions' providers are named `<id>` or `<extension>/<id>`; a node's
+  `env` lays the copy's environment over that spec (T304f); copies on another machine are a provider's
+  work there (T501, T509).
 
   **`lane`** (the bundled `fx.copy.lane`, T304g) makes each copy a lane (`lane new`, so `lane ls` shows them
   and the repository's lane notes travel with the work), commits its work on the lane's branch
@@ -356,7 +367,7 @@ without a restart.
 
 | What | Task |
 |---|---|
-| Per-node environments (`env:`), isolation in environments that are not local directories | T304f |
+| Copies of the workspace on another machine (an SSH or cloud environment): a copy provider's work there | T501, T509 |
 | Per-node environments, isolation (worktrees) | T304d |
 | Markdown workflows, `/commands` | T305 |
 | `wait` (approval, timer) | T306a |
