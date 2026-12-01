@@ -69,6 +69,25 @@ authoring form compiles to one IR, JSON, which a run of kind `workflow` executes
   (T304f), an agent node's `output` type and `types` (T304e), `on`/`triggers` (T404).
 
 [object Object]
+## Extension points (T304c)
+
+Extensions add node kinds and file formats, in F# (`Fx.Sdk.WorkflowNodes`, `WorkflowFormats`) or
+TypeScript (`WorkflowNodes`, `WorkflowFormats` in `@fx/sdk`); both are code contributions, not
+privileged.
+
+- **`workflow-node`**: `{node: "<id>" | "<extension>/<id>", settings: {...}}` in a
+  workflow. The kind declares its `settings` and `output` as JSON Schema (a subset: `type`,
+  `properties`, `required`, `additionalProperties: false`, `items`, `enum`; `JsonSchemaLite`). At load,
+  settings are checked against it (a string with `${{ }}` is checked when it runs) and paths into the
+  node's value against its output (typed edges). It runs as a durable step of kind `node`: `Run {run,
+  node, workspace, settings}` (templates filled in; `workspace` is the place's, an isolated node's copy)
+  in the extension's environment gives `{value}` or `{error}` (retry and `continueOnError` apply). Its
+  value is canonicalized.
+- **`workflow-format`** (not privileged): `{description, extensions: [".lines"]}` and `Compile {path,
+  text}` giving `{workflow}` (the IR) or `{problems}`. The catalog reads files whose name ends with
+  one of a format's extensions with it (`.json` is built in); `fx workflow run|validate <file>` too.
+  Problems show as the catalog's issues.
+
 ## Expressions
 
 `${{ … }}` in any string of a node's settings or the result, and `when`: paths from `inputs` or a
