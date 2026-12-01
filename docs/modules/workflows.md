@@ -68,7 +68,6 @@ authoring form compiles to one IR, JSON, which a run of kind `workflow` executes
 - **Refused at load, naming the task**: `wait` (T306a), `decide` (T402), `script` (T403), `output` and top-level `outputs` (T405), `env`
   (T304f), an agent node's `output` type and `types` (T304e), `on`/`triggers` (T404).
 
-[object Object]
 ## Extension points (T304c)
 
 Extensions add node kinds and file formats, in F# (`Fx.Sdk.WorkflowNodes`, `WorkflowFormats`) or
