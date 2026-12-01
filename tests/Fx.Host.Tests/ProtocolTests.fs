@@ -3397,6 +3397,92 @@ let tests =
                 finally
                     stop h
 
+            testCase "workflows: a Markdown workflow in the catalog, started by name, its sections run, replayed"
+            <| fun () ->
+                let p = place "protocol-workflows-markdown"
+                withoutKernel p
+                let dir = IO.Path.Combine(p.Data, "workflows")
+                IO.Directory.CreateDirectory dir |> ignore
+
+                IO.File.WriteAllText(
+                    IO.Path.Combine(dir, "greet.md"),
+                    """---
+description: Greets everyone
+command: true
+inputs:
+  names: array
+result: ${{ done.stdout }}
+---
+# Greet
+
+Be kind.
+
+## each — One greeting per name
+fanOut:
+  items: ${{ inputs.names }}
+  result: ${{ say.stdout }}
+
+### say
+```sh
+echo hello ${{ item }}
+```
+
+## done
+```sh
+echo "${{ each[0] }} and ${{ each[1] }}"
+```
+"""
+                )
+
+                IO.File.WriteAllText(IO.Path.Combine(dir, "broken.md"), "---\nname: broken\n---\nno sections\n")
+
+                let h = start (options p (Model()) [ "model.role.main", Json.String modelId ])
+
+                try
+                    let c = embedded h
+                    let catalog = c.Call(ClientProtocol.workflowList, ())
+
+                    match catalog.Workflows |> List.tryFind (fun w -> w.Name = "greet") with
+                    | Some greet ->
+                        Expect.equal greet.Description (Some "Greets everyone") "from the frontmatter"
+                        Expect.isTrue greet.Command "its own command"
+                        Expect.stringEnds greet.Path "greet.md" "its file"
+                    | None -> failtest $"not in the catalog: {catalog}"
+
+                    Expect.exists
+                        catalog.Issues
+                        (fun i -> i.Path.EndsWith "broken.md" && i.Message.Contains "no nodes")
+                        "its problems"
+
+                    let entry =
+                        c.Call(
+                            ClientProtocol.workflowStart,
+                            {
+                                Key = "w1"
+                                Workflow = Json.String "greet"
+                                Inputs = Json.Object [ "names", Json.Array [ Json.String "ann"; Json.String "bob" ] ]
+                            }
+                        )
+
+                    let state = settle c entry.Run
+
+                    match state.Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete(output, _)) ->
+                        Expect.equal output (Json.String "hello ann and hello bob") "its sections ran"
+                    | other -> failtest $"{other}"
+
+                    match
+                        Json.tryField "workflow" state.Input
+                        |> Option.bind (Json.tryField "instructions")
+                    with
+                    | Some(Json.String text) -> Expect.equal text "Be kind." "its instructions"
+                    | other -> failtest $"instructions: {other}"
+
+                    workflowReplays h entry.Run
+                    c.Close()
+                finally
+                    stop h
+
             test "the client protocol's types are generated from the codecs" {
                 let file: DeclarationFile =
                     {

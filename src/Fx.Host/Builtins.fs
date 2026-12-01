@@ -73,6 +73,8 @@ module Builtins =
                 )
             )
             Package.Native Fx.Ext.CopyLane.CopyLane.extension
+            // Markdown workflows (T305b).
+            Package.Native Fx.Ext.WorkflowMarkdown.WorkflowMarkdown.extension
             Package.Native Fx.Ext.IdentityLocalOsUser.LocalOsUser.extension
             Package.Native Fx.Ext.StoreKeyring.StoreKeyring.extension
             Package.Native Fx.Ext.StoreFile.StoreFile.extension

@@ -256,6 +256,7 @@ let tests =
                                 "sandbox.none"
                                 "copy.worktree"
                                 "copy.lane"
+                                "workflow.markdown"
                              ]
                              |> List.map Product.extensionId
                              |> List.sort)
