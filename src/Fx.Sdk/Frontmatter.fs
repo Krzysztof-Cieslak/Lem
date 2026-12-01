@@ -1,9 +1,9 @@
-namespace Fx.Agents
+namespace Fx.Sdk
 
 open System
 open Fx.Contracts
 
-/// Markdown files with frontmatter (agents, Claude Code's and OpenCode's agent files): the YAML between
+/// Markdown files with frontmatter (agents, Claude Code's and OpenCode's agent files, Markdown workflows): the YAML between
 /// the `---` lines and the body after them. The YAML is the subset these files use: `key: value` maps
 /// nested by indentation, `- item` lists, flow lists and maps (`[a, b]`, `{ a: 1 }`), quoted and plain
 /// scalars, `|` and `>` block scalars, comments. It reads into JSON: numbers, `true`/`false`, `null`/`~`,

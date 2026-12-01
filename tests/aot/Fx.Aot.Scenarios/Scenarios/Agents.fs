@@ -4,6 +4,7 @@
 module Fx.Aot.Scenarios.Agents
 
 open Fx.Contracts
+open Fx.Sdk
 open Fx.Kernel
 open Fx.Agents
 
