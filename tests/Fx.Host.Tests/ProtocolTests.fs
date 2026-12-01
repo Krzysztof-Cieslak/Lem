@@ -4166,7 +4166,11 @@ let twice =
                             "the workspace's environment"
 
                         Expect.equal (Json.tryField "boxed" output) (Some(Json.String "in-the-box")) "box's variable"
-                        Expect.equal (Json.tryField "far" output) (Some(Json.String elsewhere)) "far's directory"
+
+                        (match Json.tryField "far" output with
+                         // macOS: pwd answers /private/var/… for /var/…
+                         | Some(Json.String far) -> Expect.isTrue (far.EndsWith elsewhere) $"far's directory: {far}"
+                         | other -> failtest $"far: {other}")
 
                         Expect.equal
                             (Json.tryField "each" output)
@@ -4302,6 +4306,18 @@ let twice =
                 try
                     let c = embedded h
                     until c run "the gate waits after the restart" (waiting "approve") |> ignore
+
+                    // The host asks again when it starts (Gates.resume): wait for the request before answering.
+                    let reasked () =
+                        (c.Call(GrantsProtocol.pending, ())).Requests
+                        |> List.exists (fun r -> r.Action.Value = "workflow.approval" && r.Context.Run = Some run)
+
+                    let deadline = DateTime.UtcNow.AddSeconds 60.0
+
+                    while not (reasked ()) && DateTime.UtcNow < deadline do
+                        Thread.Sleep 20
+
+                    Expect.isTrue (reasked ()) "asked again after the restart"
 
                     let answered =
                         c.Call(
