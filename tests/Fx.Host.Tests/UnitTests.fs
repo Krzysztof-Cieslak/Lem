@@ -257,6 +257,7 @@ let tests =
                                 "copy.worktree"
                                 "copy.lane"
                                 "workflow.markdown"
+                                "workflow.fsharp"
                              ]
                              |> List.map Product.extensionId
                              |> List.sort)

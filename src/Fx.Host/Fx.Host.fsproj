@@ -68,6 +68,7 @@
     <ProjectReference Include="..\..\extensions\Fx.Ext.CopyWorktree\Fx.Ext.CopyWorktree.fsproj" />
     <ProjectReference Include="..\..\extensions\Fx.Ext.CopyLane\Fx.Ext.CopyLane.fsproj" />
     <ProjectReference Include="..\..\extensions\Fx.Ext.WorkflowMarkdown\Fx.Ext.WorkflowMarkdown.fsproj" />
+    <ProjectReference Include="..\..\extensions\Fx.Ext.WorkflowFSharp\Fx.Ext.WorkflowFSharp.fsproj" />
     <ProjectReference Include="..\..\extensions\Fx.Ext.IdentityLocalOsUser\Fx.Ext.IdentityLocalOsUser.fsproj" />
     <ProjectReference Include="..\..\extensions\Fx.Ext.ModelAnthropic\Fx.Ext.ModelAnthropic.fsproj" />
     <ProjectReference Include="..\..\extensions\Fx.Ext.ModelOpenAI\Fx.Ext.ModelOpenAI.fsproj" />

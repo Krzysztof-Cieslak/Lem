@@ -3483,6 +3483,106 @@ echo "${{ each[0] }} and ${{ each[1] }}"
                 finally
                     stop h
 
+            testCase
+                "workflows: F# workflows (.fsx) in the catalog: compiled with dotnet fsi, started by name, replayed"
+            <| fun () ->
+                let p = place "protocol-workflows-fsharp"
+                withoutKernel p
+                let dir = IO.Path.Combine(p.Data, "workflows")
+                IO.Directory.CreateDirectory dir |> ignore
+
+                IO.File.WriteAllText(
+                    IO.Path.Combine(dir, "greet.fsx"),
+                    """#load "fx.fsx"
+open Fx.Workflows.FSharp
+
+type Inputs = { Names: Expr<Expr<string> list> }
+
+let greet =
+    workflow "greet" {
+        do! description "Greets everyone"
+        do! command
+        let! inputs = inputs<Inputs> ()
+
+        let! each =
+            fanOut "each" inputs.Names (fun name _ ->
+                steps {
+                    let! say = run "say" $"echo hello {name}"
+                    return say.Stdout
+                })
+
+        let! all = run "all" $"echo '{View.item 0 each} and {View.item 1 each}'"
+        return all.Stdout
+    }
+
+let twice =
+    workflow "twice" {
+        let! a = run "a" "echo twice"
+        return a.Stdout
+    }
+"""
+                )
+
+                IO.File.WriteAllText(IO.Path.Combine(dir, "shared.fsx"), "#load \"fx.fsx\"\ntype Shared = { X: int }\n")
+
+                IO.File.WriteAllText(
+                    IO.Path.Combine(dir, "broken.fsx"),
+                    "#load \"fx.fsx\"\nopen Fx.Workflows.FSharp\n\nlet w = workflow \"broken\" { let! a = nope \"a\" in return () }\n"
+                )
+
+                let h = start (options p (Model()) [ "model.role.main", Json.String modelId ])
+
+                try
+                    let c = embedded h
+                    let catalog = c.Call(ClientProtocol.workflowList, ())
+                    let names = catalog.Workflows |> List.map _.Name
+
+                    Expect.containsAll names [ "greet"; "twice" ] "both workflows of the script"
+                    Expect.isFalse (List.contains "shared" names) "a script without workflows is not one"
+                    Expect.isTrue (IO.File.Exists(IO.Path.Combine(dir, "fx.fsx"))) "the library beside the scripts"
+
+                    match catalog.Workflows |> List.tryFind (fun w -> w.Name = "greet") with
+                    | Some greet ->
+                        Expect.equal greet.Description (Some "Greets everyone") "its description"
+                        Expect.isTrue greet.Command "its own command"
+
+                        Expect.equal
+                            (greet.Inputs |> List.map (fun i -> i.Name, i.Type))
+                            [ "names", "array" ]
+                            "typed inputs"
+                    | None -> failtest "no greet"
+
+                    Expect.exists
+                        catalog.Issues
+                        (fun i -> i.Path.EndsWith "broken.fsx" && i.Message.StartsWith "line 4: FS0039")
+                        "a compile error with its line"
+
+                    Expect.isFalse
+                        (catalog.Issues |> List.exists (fun i -> i.Path.EndsWith "shared.fsx"))
+                        "no issue for a helper"
+
+                    let entry =
+                        c.Call(
+                            ClientProtocol.workflowStart,
+                            {
+                                Key = "w1"
+                                Workflow = Json.String "greet"
+                                Inputs = Json.Object [ "names", Json.Array [ Json.String "ann"; Json.String "bob" ] ]
+                            }
+                        )
+
+                    let state = settle c entry.Run
+
+                    match state.Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete(output, _)) ->
+                        Expect.equal output (Json.String "hello ann and hello bob") "the F# workflow ran"
+                    | other -> failtest $"{other}"
+
+                    workflowReplays h entry.Run
+                    c.Close()
+                finally
+                    stop h
+
             test "the client protocol's types are generated from the codecs" {
                 let file: DeclarationFile =
                     {
