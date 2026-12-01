@@ -71,6 +71,7 @@ let private catalogs: Catalogs =
         AgentExists = fun name -> List.contains name [ "implementer"; "reviewer"; "explorer" ]
         CopyProviderExists = fun name -> List.contains name [ "worktree"; "acme.copies/lane" ]
         WorkflowNamed = fun _ -> None
+        EnvExists = fun name -> List.contains name [ "box"; "far" ]
         ExtNode = extNodes
         AgentOutput =
             fun name ->
@@ -218,9 +219,9 @@ let tests =
                           "w":{"wait":{"approval":"ok?"}},
                           "l":{"loop":{}},
                           "pr":{"output":"create-pull-request"},
-                          "e":{"run":"x","env":"cloud"}}}"""
+                          "e":{"run":"x"}}}"""
 
-                for task in [ "T404"; "T405"; "T306a"; "T304f" ] do
+                for task in [ "T404"; "T405"; "T306a" ] do
                     Expect.exists ps (fun p -> p.Contains task) task
             }
 
@@ -265,6 +266,7 @@ let tests =
                         AgentExists = fun _ -> true
                         CopyProviderExists = fun name -> List.contains name [ "worktree"; "acme.copies/lane" ]
                         WorkflowNamed = fun _ -> None
+                        EnvExists = fun name -> List.contains name [ "box"; "far" ]
                         ExtNode = extNodes
                         AgentOutput =
                             fun name ->
@@ -671,5 +673,24 @@ let tests =
                 Expect.exists ps (fun p -> p.Contains "nodes.c.output: no type Nope in types") "an unknown type"
                 Expect.exists ps (fun p -> p.Contains "types.Bad: a JSON Schema") "a type that is not a schema"
                 Expect.exists ps (fun p -> p.Contains "nodes.d.output") "output is a name or a schema"
+            }
+
+            test "environments: env names a spec of config, checked at load; bodies of fan-outs carry it" {
+                let plan =
+                    validate
+                        """{"name":"e","inputs":{"xs":"array"},"nodes":{
+                          "a":{"run":"make","env":"box"},
+                          "b":{"env":"far","fanOut":{"items":"${{ inputs.xs }}","node":{"run":"echo ${{ item }}","env":"box"}}}}}"""
+                    |> ok
+
+                Expect.equal (plan.Workflow.Nodes |> List.map _.Env) [ Some "box"; Some "far" ] "by name"
+
+                let ps =
+                    problems """{"name":"e","nodes":{"a":{"run":"x","env":"cloud"},"b":{"run":"x","env":3}}}"""
+
+                Expect.exists ps (fun p -> p.Contains "nodes.b.env: the name of an environment spec") "a name"
+
+                let unknown = problems """{"name":"e","nodes":{"a":{"run":"x","env":"cloud"}}}"""
+                Expect.exists unknown (fun p -> p.Contains "nodes.a.env: no environment spec cloud") "an unknown spec"
             }
         ]

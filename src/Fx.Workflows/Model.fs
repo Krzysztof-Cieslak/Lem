@@ -168,6 +168,9 @@ and Node =
         /// An agent node's output type (T304e): its name and JSON Schema, a type the workflow declares
         /// (`types`) or one given inline; `None`: the agent's own.
         Output: (string * Json) option
+        /// The environment it works in (T304f): a spec of host or project config, by name; `None`: where
+        /// its graph works (the workspace's, an enclosing node's).
+        Env: string option
     }
 
     member this.Label = this.Title |> Option.defaultValue this.Id
@@ -231,6 +234,8 @@ type Catalogs =
         CopyProviderExists: string -> bool
         /// A workflow of the catalog by name (`sub` by name), as its IR.
         WorkflowNamed: string -> Json option
+        /// Whether config has an environment spec of this name (a node's `env`, T304f).
+        EnvExists: string -> bool
         /// An extension's node kind by name (`node`).
         ExtNode: string -> ExtNodeInfo option
     }

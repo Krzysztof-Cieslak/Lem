@@ -397,6 +397,11 @@ module Validate =
                     expressions nat node
                     |> List.collect (fun (where, parsed) -> readsOf where (Some node.Id) Map.empty parsed)
 
+                match node.Env with
+                | Some name when not (catalogs.EnvExists name) ->
+                    problems.Add $"{nat}.env: no environment spec {name} (host or project config's environments)"
+                | _ -> ()
+
                 match node.Isolation with
                 | Some isolation ->
                     if not (catalogs.CopyProviderExists isolation.Provider) then
@@ -641,6 +646,7 @@ module Validate =
                 CopyProviderExists = fun _ -> true
                 WorkflowNamed = fun _ -> None
                 ExtNode = fun _ -> Some { Settings = None; Output = None }
+                EnvExists = fun _ -> true
             }
 
         let problems = ResizeArray<string>()

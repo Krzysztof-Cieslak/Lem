@@ -13,6 +13,7 @@ let private catalogs: Catalogs =
         AgentOutput = fun _ -> None
         CopyProviderExists = fun name -> name = "lane"
         WorkflowNamed = fun _ -> None
+        EnvExists = fun _ -> true
         ExtNode = fun _ -> None
     }
 

@@ -58,6 +58,7 @@ module Ir =
             "isolation"
             "node"
             "settings"
+            "env"
         ]
 
     /// Names a body's nodes cannot take: what a body's scope already holds.
@@ -77,7 +78,7 @@ module Ir =
             "resolve"
         ]
 
-    let private laterNodeFields = [ "env", "per-node environments (T304f)" ]
+    let private laterNodeFields: (string * string) list = []
 
     let private idPattern =
         Regex("^[A-Za-z_][A-Za-z0-9_-]*$", RegexOptions.CultureInvariant)
@@ -437,6 +438,15 @@ module Ir =
                     problems.Add $"{at}.output: a type the workflow declares (types), or a JSON Schema"
                     None
 
+            // The environment it works in (T304f): a spec of config, by name.
+            let env =
+                match field "env" with
+                | None -> None
+                | Some(Json.String name) when name.Trim() <> "" -> Some(name.Trim())
+                | Some _ ->
+                    problems.Add $"{at}.env: the name of an environment spec (host or project config)"
+                    None
+
             let isolation =
                 let shape =
                     "a provider's name (\"worktree\"), or {provider, settings, resolver, merge: \"apply\" | \"none\"}"
@@ -506,6 +516,7 @@ module Ir =
                         ContinueOnError = continueOnError
                         Isolation = isolation
                         Output = output
+                        Env = env
                     }
             | _ -> Error(List.ofSeq problems)
         | _ -> Error [ $"nodes.{id}: an object" ]
