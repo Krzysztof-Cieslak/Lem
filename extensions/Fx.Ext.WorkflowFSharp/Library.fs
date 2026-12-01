@@ -607,10 +607,93 @@ let private step<'V> (id: string) (members: (string * JsonValue) list) : Step<'V
 let run (id: string) (command: string) : Step<RunValue> =
     step id [ "run", JsonValue.String command ]
 
+/// The JSON Schema of a view type (a record of `Expr<_>`, lists of them): its fields in camelCase, each
+/// required.
+let rec private schemaOfView (t: Type) : JsonValue =
+    let isExpr (t: Type) =
+        t.IsGenericType && t.GetGenericTypeDefinition() = typedefof<Expr<obj>>
+
+    let isList (t: Type) =
+        t.IsGenericType && t.GetGenericTypeDefinition() = typedefof<list<obj>>
+
+    let ofValue (t: Type) : JsonValue =
+        if t = typeof<string> then
+            JsonValue.Object [ "type", JsonValue.String "string" ]
+        elif t = typeof<int> || t = typeof<int64> then
+            JsonValue.Object [ "type", JsonValue.String "integer" ]
+        elif t = typeof<float> || t = typeof<decimal> then
+            JsonValue.Object [ "type", JsonValue.String "number" ]
+        elif t = typeof<bool> then
+            JsonValue.Object [ "type", JsonValue.String "boolean" ]
+        elif isList t then
+            JsonValue.Object
+                [
+                    "type", JsonValue.String "array"
+                    "items", schemaOfView (t.GetGenericArguments()[0])
+                ]
+        elif FSharpType.IsRecord(t, true) then
+            schemaOfView t
+        else
+            JsonValue.Object []
+
+    if isExpr t then
+        ofValue (t.GetGenericArguments()[0])
+    elif FSharpType.IsRecord(t, true) then
+        let fields = FSharpType.GetRecordFields(t, true)
+
+        JsonValue.Object
+            [
+                "type", JsonValue.String "object"
+                "properties",
+                JsonValue.Object(
+                    fields
+                    |> Array.map (fun f -> Naming.camel f.Name, schemaOfView f.PropertyType)
+                    |> List.ofArray
+                )
+                "required",
+                JsonValue.Array(
+                    fields
+                    |> Array.map (fun f -> JsonValue.String(Naming.camel f.Name))
+                    |> List.ofArray
+                )
+            ]
+    else
+        ofValue t
+
+/// Views of the agents' own output types: agents answer with them already.
+let private ownOutputs: Type list =
+    [
+        typeof<TaskResult>
+        typeof<Review>
+        typeof<Plan>
+        typeof<AnyValue>
+        typeof<RunValue>
+        typeof<GoalValue>
+    ]
+
 /// An agent invoked with an input (a string is a task; a record or anonymous record its typed input); its
-/// value is seen as `'Out` (`TaskResult`, `Review`, `Plan`, or your record of `Expr<_>`).
+/// value is seen as `'Out`: the agent's own type (`TaskResult`, `Review`, `Plan`), or your record of
+/// `Expr<_>`, which the agent is then asked for (its JSON Schema is the node's `output`, T304e).
 let agent<'Out> (id: string) (agentName: string) (input: obj) : Step<'Out> =
-    step id [ "agent", JsonValue.String agentName; "input", Value.toJson input ]
+    let output =
+        if
+            List.contains typeof<'Out> ownOutputs
+            || not (FSharpType.IsRecord(typeof<'Out>, true))
+        then
+            []
+        else
+            [
+                "output",
+                JsonValue.Object(
+                    [ "title", JsonValue.String typeof<'Out>.Name ]
+                    @ (match schemaOfView typeof<'Out> with
+                       | JsonValue.Object fields -> fields
+                       | _ -> [])
+                )
+            ]
+
+    step id ([ "agent", JsonValue.String agentName; "input", Value.toJson input ] @ output)
+
 
 /// A check of a goal.
 type Check = JsonValue

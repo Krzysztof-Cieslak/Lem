@@ -60,6 +60,13 @@ type Inputs =
 
 type Shout = { Loud: Expr<string> }
 
+type Classification =
+    {
+        Kind: Expr<string>
+        Confidence: Expr<float>
+        Files: Expr<Expr<string> list>
+    }
+
 [<Tests>]
 let tests =
     testList
@@ -299,5 +306,41 @@ let tests =
                     (Fx.Ext.WorkflowFSharp.WorkflowFSharp.problemsOf "/w/x.fsx" "Unhandled exception. boom\n").Head
                     "the script failed: "
                     "a script that throws"
+            }
+
+            test "agent<'Out> with your own record asks the agent for that type (T304e)" {
+                let triage =
+                    workflow "triage" {
+                        let! c = agent<Classification> "classify" "implementer" "Classify the failure"
+                        let! r = agent<Review> "review" "reviewer" {| diff = "x"; intent = "y" |}
+                        let! _ = run "rerun" "gh run rerun" |> whenever (c.Kind ==. lit "flaky")
+
+                        return
+                            {|
+                                files = c.Files
+                                verdict = r.Verdict
+                            |}
+                    }
+
+                let ir = parse triage
+
+                Expect.equal
+                    (at [ "nodes"; "classify"; "output"; "title" ] ir)
+                    (Some(Json.String "Classification"))
+                    "its name"
+
+                Expect.equal
+                    (at [ "nodes"; "classify"; "output"; "properties"; "confidence"; "type" ] ir)
+                    (Some(Json.String "number"))
+                    "fields typed from the record"
+
+                Expect.equal
+                    (at [ "nodes"; "classify"; "output"; "properties"; "files"; "items"; "type" ] ir)
+                    (Some(Json.String "string"))
+                    "lists"
+
+                Expect.isNone (at [ "nodes"; "review"; "output" ] ir) "the agent's own type: nothing asked"
+                let plan = valid triage
+                Expect.equal plan.Dependencies["rerun"] [ "classify" ] "a typed condition"
             }
         ]
