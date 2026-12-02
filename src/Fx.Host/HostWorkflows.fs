@@ -43,6 +43,8 @@ type WorkflowTools =
         OutputKinds: string -> SafeOutputKind option
         /// The deterministic worker, where the host has one: builds TypeScript builder workflows (T403b).
         Worker: (WorkerCall -> Eff<HostEnv, Result<Json, string>>) option
+        /// Workflows extensions ship (T406), by extension id.
+        Shipped: (string * WorkflowSource) list
     }
 
     override _.ToString() = "workflow tools"
@@ -149,6 +151,9 @@ module HostWorkflows =
             Formats = Fx.Extensions.ExtensionHost.contributions WorkflowFormats.contributionType extensions
             OutputKinds = outputKindsOf extensions
             Worker = None
+            Shipped =
+                Fx.Extensions.ExtensionHost.contributions Workflows.contributionType extensions
+                |> List.map (fun c -> c.Extension, c.Value)
         }
 
     /// The tools with the host's worker (T403b: TypeScript builder workflows are built in it).
@@ -1449,6 +1454,7 @@ module HostWorkflows =
                 Formats = []
                 OutputKinds = services.OutputKinds
                 Worker = Some services.Worker
+                Shipped = []
             }
 
         match Validate.json (catalogs tools) workflow with
@@ -1947,6 +1953,7 @@ module HostWorkflows =
                             Formats = []
                             OutputKinds = services.OutputKinds
                             Worker = Some services.Worker
+                            Shipped = []
                         }
 
                     match
@@ -2010,6 +2017,7 @@ module HostWorkflows =
                                     Formats = []
                                     OutputKinds = services.OutputKinds
                                     Worker = Some services.Worker
+                                    Shipped = []
                                 }
                                 (services.Copies >> Option.isSome)
                                 services.EnvExists)
@@ -2207,6 +2215,23 @@ module HostWorkflows =
     /// any format the host reads (JSON, extensions' formats), read afresh each time.
     let load (tools: WorkflowTools) (data: string) (workspace: string) (trusted: bool) : Eff<HostEnv, WorkflowCatalog> =
         eff {
+            // Extensions' first: the host's and a project's of the same name replace them.
+            let! shipped =
+                tools.Shipped
+                |> Eff.traverse (fun (extension, source) ->
+                    match readerOf tools (IO.Path.GetFileName source.Path) with
+                    | None -> Eff.ret []
+                    | Some read ->
+                        let file =
+                            {
+                                Origin = WorkflowOrigin.Extension extension
+                                Path = extension + "/" + source.Path
+                                Text = source.Text
+                            }
+
+                        read file |> Eff.map (fun ir -> [ file, ir ]))
+                |> Eff.map List.concat
+
             let! host = filesIn tools WorkflowOrigin.Host (IO.Path.Combine(data, "workflows"))
 
             let! project =
@@ -2215,7 +2240,7 @@ module HostWorkflows =
                 else
                     Eff.ret []
 
-            return WorkflowCatalog.ofRead (host @ project)
+            return WorkflowCatalog.ofRead (shipped @ host @ project)
         }
 
     /// A workflow given by name (a JSON string: the catalog's) or as its IR, with its `sub`s by name

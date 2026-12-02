@@ -79,6 +79,8 @@ module Builtins =
             Package.Native Fx.Ext.WorkflowFSharp.WorkflowFSharp.extension
             // Safe outputs (T405): the kinds, and the GitHub applier.
             Package.Native Fx.Ext.Outputs.Outputs.extension
+            // The workflow templates (T406).
+            Package.Native Fx.Ext.WorkflowTemplates.Templates.extension
             Package.Native Fx.Ext.OutputsGitHub.OutputsGitHub.extension
             Package.Native Fx.Ext.IdentityLocalOsUser.LocalOsUser.extension
             Package.Native Fx.Ext.StoreKeyring.StoreKeyring.extension

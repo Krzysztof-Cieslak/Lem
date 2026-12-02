@@ -72,6 +72,7 @@
     <ProjectReference Include="..\..\extensions\Fx.Ext.WorkflowMarkdown\Fx.Ext.WorkflowMarkdown.fsproj" />
     <ProjectReference Include="..\..\extensions\Fx.Ext.WorkflowFSharp\Fx.Ext.WorkflowFSharp.fsproj" />
     <ProjectReference Include="..\..\extensions\Fx.Ext.Outputs\Fx.Ext.Outputs.fsproj" />
+    <ProjectReference Include="..\..\extensions\Fx.Ext.WorkflowTemplates\Fx.Ext.WorkflowTemplates.fsproj" />
     <ProjectReference Include="..\..\extensions\Fx.Ext.OutputsGitHub\Fx.Ext.OutputsGitHub.fsproj" />
     <ProjectReference Include="..\..\extensions\Fx.Ext.IdentityLocalOsUser\Fx.Ext.IdentityLocalOsUser.fsproj" />
     <ProjectReference Include="..\..\extensions\Fx.Ext.ModelAnthropic\Fx.Ext.ModelAnthropic.fsproj" />

@@ -306,6 +306,7 @@ let tests =
                                 "workflow.markdown"
                                 "workflow.fsharp"
                                 "outputs"
+                                "workflow.templates"
                                 "outputs.github"
                              ]
                              |> List.map Product.extensionId

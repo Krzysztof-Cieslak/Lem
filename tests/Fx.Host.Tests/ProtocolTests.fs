@@ -3246,9 +3246,12 @@ let tests =
                     let c = embedded h
                     let catalog = c.Call(ClientProtocol.workflowList, ())
 
-                    Expect.equal (catalog.Workflows |> List.map _.Name) [ "greet"; "twice" ] "the host's workflows"
+                    Expect.equal
+                        (catalog.Workflows |> List.filter (fun w -> w.Origin = "host") |> List.map _.Name)
+                        [ "greet"; "twice" ]
+                        "the host's workflows"
 
-                    match catalog.Workflows with
+                    match catalog.Workflows |> List.filter (fun w -> w.Name = "greet") with
                     | greet :: _ ->
                         Expect.equal greet.Description (Some "Says hello") "its description"
                         Expect.isTrue greet.Command "its own command"
@@ -5274,6 +5277,261 @@ export function graph(w: any) {
                     workflowReplays h entry.Run
                     answering.Cancel()
                     answerer.Wait(TimeSpan.FromSeconds 10.0) |> ignore
+                    c.Close()
+                finally
+                    stop h
+
+            testCase
+                "workflows: the bundled templates are in the catalog and validate; a host's workflow of a name replaces one (T406)"
+            <| fun () ->
+                let p = place "protocol-workflows-templates"
+                withoutKernel p
+                let dir = IO.Path.Combine(p.Data, "workflows")
+                IO.Directory.CreateDirectory dir |> ignore
+
+                IO.File.WriteAllText(
+                    IO.Path.Combine(dir, "ralph.json"),
+                    """{"name":"ralph","description":"The host's own","nodes":{"a":{"run":"echo mine"}}}"""
+                )
+
+                let h = start (options p (Model()) [ "model.role.main", Json.String modelId ])
+
+                try
+                    let c = embedded h
+                    let catalog = c.Call(ClientProtocol.workflowList, ())
+                    let names = catalog.Workflows |> List.map _.Name
+
+                    for name in [ "ralph"; "implement-review-qa"; "implement-parallel"; "spec"; "fix-ci" ] do
+                        Expect.contains names name $"the template {name}"
+
+                    let templateIssues =
+                        catalog.Issues |> List.filter (fun i -> i.Path.Contains "workflow.templates")
+
+                    Expect.isEmpty templateIssues $"the templates read: {templateIssues}"
+
+                    match catalog.Workflows |> List.tryFind (fun w -> w.Name = "ralph") with
+                    | Some ralph ->
+                        Expect.equal ralph.Description (Some "The host's own") "the host's replaces the template"
+                    | None -> failtest "no ralph"
+
+                    for name in [ "implement-review-qa"; "implement-parallel"; "spec"; "fix-ci" ] do
+                        let problems =
+                            c.Call(
+                                ClientProtocol.workflowValidate,
+                                {
+                                    Workflow = Json.String name
+                                    Inputs = None
+                                }
+                            )
+
+                        Expect.isEmpty problems.Problems $"{name} validates"
+
+                    c.Close()
+                finally
+                    stop h
+
+                // Without the host's ralph: every template validates, ralph included.
+                IO.File.Delete(IO.Path.Combine(dir, "ralph.json"))
+                let h = start (options p (Model()) [ "model.role.main", Json.String modelId ])
+
+                try
+                    let c = embedded h
+                    let catalog = c.Call(ClientProtocol.workflowList, ())
+
+                    for name in [ "ralph"; "implement-review-qa"; "implement-parallel"; "spec"; "fix-ci" ] do
+                        let problems =
+                            c.Call(
+                                ClientProtocol.workflowValidate,
+                                {
+                                    Workflow = Json.String name
+                                    Inputs = None
+                                }
+                            )
+
+                        Expect.isEmpty problems.Problems $"{name} validates"
+
+                    match catalog.Workflows |> List.tryFind (fun w -> w.Name = "fix-ci") with
+                    | Some fixCi ->
+                        Expect.isTrue fixCi.Command "a command of its own"
+                        Expect.equal (fixCi.Inputs |> List.map _.Name) [ "run_id"; "check" ] "its inputs"
+                    | None -> failtest "no fix-ci"
+
+                    c.Close()
+                finally
+                    stop h
+
+            testCase
+                "workflows: templates run: implement-review-qa loops until approved, then QA; ralph until its check passes (T406)"
+            <| fun () ->
+                match waitFor 600.0 (Fx.Kernel.Tests.PinnedBun.executable ()) with
+                | Ok _ -> ()
+                | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
+                    failtest $"Bun is not available: {reason}"
+                | Error reason -> skiptest $"Bun is not available: {reason}"
+
+                let p = repository "protocol-workflows-templates-run"
+                let model = Model()
+
+                let finish (summary: string) (output: string) =
+                    $"// intent: finish\nawait {g}.finish({{ kind: \"done\", summary: \"{summary}\", evidence: [{{ kind: \"output\", summary: \"the result\", detail: {output} }}] }})"
+
+                model.AddAll
+                    [
+                        // implement-review-qa: round 1, changes asked for; round 2, approved; then QA.
+                        $"// intent: implement\nawait {g}.fs.write(\"feature.txt\", \"v1\\n\")\nawait {g}.finish({{ kind: \"done\", summary: \"wrote v1\" }})"
+                        finish "reviewed" "{ verdict: \"changes\", summary: \"needs v2\", findings: [] }"
+                        $"// intent: implement again\nawait {g}.fs.write(\"feature.txt\", \"v2\\n\")\nawait {g}.finish({{ kind: \"done\", summary: \"wrote v2\" }})"
+                        finish "reviewed" "{ verdict: \"approve\", summary: \"good\", findings: [] }"
+                        finish "checked" "{ verdict: \"pass\", summary: \"works\", checks: [] }"
+                        // ralph: the first iteration makes the check pass.
+                        $"// intent: do it\nawait {g}.fs.write(\"done.txt\", \"yes\\n\")\nawait {g}.finish({{ kind: \"done\", summary: \"did it\" }})"
+                    ]
+
+                let h = start (options p model [ "model.role.main", Json.String modelId ])
+
+                try
+                    let c = embedded h
+
+                    let entry =
+                        c.Call(
+                            ClientProtocol.workflowStart,
+                            {
+                                Key = "t1"
+                                Workflow = Json.String "implement-review-qa"
+                                Inputs = Json.Object [ "task", Json.String "Write feature.txt" ]
+                                Session = None
+                            }
+                        )
+
+                    let state = settleIn 300.0 c entry.Run
+
+                    match state.Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete(output, _)) ->
+                        Expect.equal (Json.tryField "verdict" output) (Some(Json.String "approve")) "approved"
+                        Expect.equal (Json.tryField "qa" output) (Some(Json.String "pass")) "QA passed"
+                    | other ->
+                        let steps =
+                            state.Steps |> List.map (fun s -> $"{s.Id} {s.Status}") |> String.concat "; "
+
+                        failtest $"{other}; {steps}"
+
+                    Expect.equal (p.Read "feature.txt") "v2\n" "the second round's change"
+
+                    Expect.isTrue
+                        (state.Steps
+                         |> List.exists (fun s -> s.Id.StartsWith "rounds/2" || s.Id.Contains "/2/"))
+                        "a second round"
+
+                    workflowReplays h entry.Run
+
+                    let check =
+                        if OperatingSystem.IsWindows() then
+                            "if (-not (Test-Path done.txt)) { exit 1 }"
+                        else
+                            "test -f done.txt"
+
+                    let ralph =
+                        c.Call(
+                            ClientProtocol.workflowStart,
+                            {
+                                Key = "t2"
+                                Workflow = Json.String "ralph"
+                                Inputs = Json.Object [ "task", Json.String "Make done.txt"; "check", Json.String check ]
+                                Session = None
+                            }
+                        )
+
+                    match (settleIn 300.0 c ralph.Run).Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete(output, _)) ->
+                        Expect.equal (Json.tryField "iterations" output) (Some(Json.int 1)) "one iteration"
+                    | other -> failtest $"{other}"
+
+                    Expect.equal (p.Read "done.txt") "yes\n" "the check's file"
+                    workflowReplays h ralph.Run
+                    c.Close()
+                finally
+                    stop h
+
+            testCase
+                "workflows: the spec template writes requirements, design and tasks, each approved, then implements them (T406)"
+            <| fun () ->
+                match waitFor 600.0 (Fx.Kernel.Tests.PinnedBun.executable ()) with
+                | Ok _ -> ()
+                | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
+                    failtest $"Bun is not available: {reason}"
+                | Error reason -> skiptest $"Bun is not available: {reason}"
+
+                let p = repository "protocol-workflows-templates-spec"
+                let model = Model()
+
+                let write (file: string) (summary: string) =
+                    $"// intent: write\nawait {g}.fs.write(\"{file}\", \"{summary}\\n\")\nawait {g}.finish({{ kind: \"done\", summary: \"{summary}\" }})"
+
+                model.AddAll
+                    [
+                        write "docs/specs/hello/requirements.md" "requirements"
+                        write "docs/specs/hello/design.md" "design"
+                        write "docs/specs/hello/tasks.md" "tasks"
+                        write "hello.txt" "implemented"
+                        $"// intent: review\nawait {g}.finish({{ kind: \"done\", summary: \"reviewed\", evidence: [{{ kind: \"output\", summary: \"the review\", detail: {{ verdict: \"approve\", summary: \"fine\", findings: [] }} }}] }})"
+                    ]
+
+                let h = start (options p model [ "model.role.main", Json.String modelId ])
+
+                try
+                    let c = embedded h
+
+                    let check =
+                        if OperatingSystem.IsWindows() then
+                            "if (-not (Test-Path hello.txt)) { exit 1 }"
+                        else
+                            "test -f hello.txt"
+
+                    let entry =
+                        c.Call(
+                            ClientProtocol.workflowStart,
+                            {
+                                Key = "s1"
+                                Workflow = Json.String "spec"
+                                Inputs =
+                                    Json.Object
+                                        [
+                                            "name", Json.String "hello"
+                                            "request", Json.String "Say hello"
+                                            "check", Json.String check
+                                        ]
+                                Session = None
+                            }
+                        )
+
+                    // settle answers each approval gate as a person would.
+                    let state = settleIn 300.0 c entry.Run
+
+                    match state.Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete(output, _)) ->
+                        Expect.equal (Json.tryField "verdict" output) (Some(Json.String "approve")) "reviewed"
+                    | other ->
+                        let steps =
+                            state.Steps |> List.map (fun s -> $"{s.Id} {s.Status}") |> String.concat "; "
+
+                        failtest $"{other}; {steps}"
+
+                    for file in
+                        [
+                            "docs/specs/hello/requirements.md"
+                            "docs/specs/hello/design.md"
+                            "docs/specs/hello/tasks.md"
+                            "hello.txt"
+                        ] do
+                        Expect.isTrue (IO.File.Exists(p.File file)) $"{file} written"
+
+                    for gate in [ "requirements-ok"; "design-ok"; "tasks-ok" ] do
+                        match Fx.Runs.Run.output gate state with
+                        | Some value ->
+                            Expect.equal (Json.tryField "approved" value) (Some(Json.Bool true)) $"{gate} approved"
+                        | None -> failtest $"no {gate}"
+
+                    workflowReplays h entry.Run
                     c.Close()
                 finally
                     stop h

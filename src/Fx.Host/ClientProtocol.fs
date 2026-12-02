@@ -251,7 +251,7 @@ type WorkflowEntry =
         Inputs: WorkflowInputInfo list
         /// Offered as a command of its own (`/<name>`).
         Command: bool
-        /// `host` or `project`.
+        /// `host`, `project`, or `extension <id>` (a template, T406).
         Origin: string
         Path: string
     }

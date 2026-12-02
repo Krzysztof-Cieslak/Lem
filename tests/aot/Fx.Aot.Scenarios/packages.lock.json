@@ -274,6 +274,13 @@
           "Fx.Sdk": "[0.0.0, )"
         }
       },
+      "fx.ext.workflowtemplates": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Fx.Sdk": "[0.0.0, )"
+        }
+      },
       "fx.extensions": {
         "type": "Project",
         "dependencies": {
@@ -343,6 +350,7 @@
           "Fx.Ext.StoreKeyring": "[0.0.0, )",
           "Fx.Ext.WorkflowFSharp": "[0.0.0, )",
           "Fx.Ext.WorkflowMarkdown": "[0.0.0, )",
+          "Fx.Ext.WorkflowTemplates": "[0.0.0, )",
           "Fx.Extensions": "[0.0.0, )",
           "Fx.Goals": "[0.0.0, )",
           "Fx.Grants.Host": "[0.0.0, )",
