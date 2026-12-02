@@ -779,4 +779,80 @@ let tests =
                     (fun p -> p.Contains "outputs.nope: no safe-output kind nope")
                     "an unknown kind"
             }
+
+            test "TypeScript workflow files: literal metadata, the file as the script; mistakes (T403)" {
+                let file =
+                    """// A workflow.
+export const workflow = {
+  name: 'fix-ci', // its name
+  description: "Fixes CI",
+  inputs: { runId: "string", attempts: { type: "integer", default: 3 }, },
+  budget: { usd: 1.5 },
+  /* a command of its own */ command: true,
+}
+
+export default async (fx, inputs) => {
+  return await fx.run(`gh run view ${inputs.runId}`)
+}
+"""
+
+                match TypeScriptFile.read file with
+                | Ok ir ->
+                    Expect.equal (Json.tryField "name" ir) (Some(Json.String "fix-ci")) "the name"
+                    Expect.equal (Json.tryField "command" ir) (Some(Json.Bool true)) "a command"
+
+                    Expect.equal
+                        (Json.tryField "inputs" ir
+                         |> Option.bind (Json.tryField "attempts")
+                         |> Option.bind (Json.tryField "default"))
+                        (Some(Json.int 3))
+                        "nested literals"
+
+                    Expect.equal
+                        (Json.tryField "script" ir |> Option.bind (Json.tryField "code"))
+                        (Some(Json.String file))
+                        "the file is the script"
+
+                    let plan = Validate.json catalogs ir |> ok
+                    Expect.isSome plan.Workflow.Script "a script workflow"
+                    Expect.isEmpty plan.Workflow.Nodes "no nodes"
+                    Expect.equal (plan.Workflow.Inputs |> List.map _.Name) [ "runId"; "attempts" ] "its inputs"
+                | Error e -> failtest $"{e}"
+
+                let problem (text: string) =
+                    match TypeScriptFile.read text with
+                    | Ok _ -> failtest $"read: {text}"
+                    | Error es -> String.concat "; " es
+
+                Expect.stringContains
+                    (problem "export const workflow = { name: n }\nexport default async () => 1")
+                    "n is an expression"
+                    "an expression in the metadata"
+
+                Expect.stringContains
+                    (problem "export const workflow = { name: \"x\" }")
+                    "no `export default"
+                    "the code"
+
+                Expect.stringContains
+                    (problem "export default async () => 1")
+                    "no `export const workflow"
+                    "the metadata"
+
+                Expect.stringContains
+                    (problem "export const workflow = { name: \"x\", nodes: {} }\nexport default async () => 1")
+                    "workflow.nodes"
+                    "no nodes in a script workflow"
+
+                Expect.exists
+                    (problems
+                        """{"name":"x","script":{"language":"typescript","code":"1"},"nodes":{"a":{"run":"true"}}}""")
+                    (fun p -> p.Contains "a workflow with a script has no nodes")
+                    "script or nodes"
+
+                Expect.exists
+                    (problems """{"name":"x","script":{"language":"python","code":"1"}}""")
+                    (fun p -> p.Contains "script.language: typescript")
+                    "typescript only"
+            }
         ]

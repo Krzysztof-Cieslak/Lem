@@ -1887,24 +1887,36 @@ module HostWorkflows =
 
                 let after = Json.tryField "after" options |> Option.defaultValue (Json.Array [])
 
-                let! _ =
+                // The call, recorded once: what ended before it, and a workflow of the catalog it names,
+                // resolved then (so a replay, or the catalog changing, gives the same).
+                let! recorded =
                     context.Step
                         { RunProgram.step (id + "/call") "call" kind (Json.serializeCanonical after) with
                             Parent = place.Parent
                         }
-                        (fun _ -> Eff.ret (Ok(Json.Object [ "after", after; "kind", Json.String kind ])))
+                        (fun _ ->
+                            eff {
+                                let! resolved =
+                                    match kind, Json.tryField "workflow" spec with
+                                    | "sub", Some(Json.String name) -> services.WorkflowNamed name
+                                    | _ -> Eff.ret None
 
-                // A workflow of the catalog by name, inlined (a run's subs are, when it starts).
-                let! spec =
-                    match kind, Json.tryField "workflow" spec with
-                    | "sub", Some(Json.String name) ->
-                        services.WorkflowNamed name
-                        |> Eff.map (fun found ->
-                            match found, spec with
-                            | Some ir, Json.Object fields ->
-                                Json.Object(fields |> List.map (fun (k, v) -> if k = "workflow" then k, ir else k, v))
-                            | _ -> spec)
-                    | _ -> Eff.ret spec
+                                return
+                                    Ok(
+                                        Json.Object(
+                                            [ "after", after; "kind", Json.String kind ]
+                                            @ (resolved
+                                               |> Option.map (fun ir -> [ "workflow", ir ])
+                                               |> Option.defaultValue [])
+                                        )
+                                    )
+                            })
+
+                let spec =
+                    match recorded |> Result.toOption |> Option.bind (Json.tryField "workflow"), spec with
+                    | Some ir, Json.Object fields ->
+                        Json.Object(fields |> List.map (fun (k, v) -> if k = "workflow" then k, ir else k, v))
+                    | _ -> spec
 
                 match scriptNode kind spec options with
                 | Error e -> return Error e

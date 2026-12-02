@@ -4906,6 +4906,126 @@ export default async (fx: any, inputs: { who: string }) => {
                 finally
                     stop h
 
+            testCase
+                "workflows: a TypeScript workflow of the catalog calls one by name; a restart while its code waits runs no finished step again (T403)"
+            <| fun () ->
+                match waitFor 600.0 (Fx.Kernel.Tests.PinnedBun.executable ()) with
+                | Ok _ -> ()
+                | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
+                    failtest $"Bun is not available: {reason}"
+                | Error reason -> skiptest $"Bun is not available: {reason}"
+
+                let p = place "protocol-workflows-typescript-catalog"
+                let dir = IO.Path.Combine(p.Data, "workflows")
+                IO.Directory.CreateDirectory dir |> ignore
+
+                IO.File.WriteAllText(
+                    IO.Path.Combine(dir, "greet.json"),
+                    """{"name":"greet","inputs":{"who":"string"},"nodes":{"say":{"run":"echo \"hello ${{ inputs.who }}\""}},"result":"${{ say.stdout }}"}"""
+                )
+
+                // Counts its first step's runs in a file, then waits for a timer: the host stops meanwhile.
+                IO.File.WriteAllText(
+                    IO.Path.Combine(dir, "pipeline.ts"),
+                    """export const workflow = {
+  name: "pipeline",
+  description: "A plain-code pipeline",
+  inputs: { who: "string" },
+}
+
+export default async (fx: any, inputs: { who: string }) => {
+  await fx.run("echo once >> count.txt", { id: "count" })
+  const greeting = await fx.workflow("greet", { who: inputs.who })
+  await fx.timer(2)
+  return String(greeting).trim()
+}
+"""
+                )
+
+                let opts = options p (Model()) [ "model.role.main", Json.String modelId ]
+                let h = start opts
+
+                let run =
+                    try
+                        let c = embedded h
+                        let catalog = c.Call(ClientProtocol.workflowList, ())
+
+                        match catalog.Workflows |> List.tryFind (fun w -> w.Name = "pipeline") with
+                        | Some pipeline ->
+                            Expect.equal pipeline.Description (Some "A plain-code pipeline") "its metadata"
+                            Expect.equal (pipeline.Inputs |> List.map _.Name) [ "who" ] "its inputs"
+                        | None -> failtest $"{catalog.Workflows |> List.map _.Name}"
+
+                        let entry =
+                            c.Call(
+                                ClientProtocol.workflowStart,
+                                {
+                                    Key = "w1"
+                                    Workflow = Json.String "pipeline"
+                                    Inputs = Json.Object [ "who", Json.String "ts" ]
+                                    Session = None
+                                }
+                            )
+
+                        // Until the timer waits: the steps before it are done.
+                        let deadline = DateTime.UtcNow.AddSeconds 120.0
+                        let mutable waiting = false
+
+                        while not waiting do
+                            if DateTime.UtcNow > deadline then
+                                failtest "the timer never waited"
+
+                            for request in (c.Call(GrantsProtocol.pending, ())).Requests do
+                                c.Call(
+                                    GrantsProtocol.answer,
+                                    {
+                                        Request = request.Id
+                                        Answer =
+                                            {
+                                                Effect = GrantEffect.Allow
+                                                Scope = ScopeChoice.Host
+                                                Resource = None
+                                                Expires = None
+                                                Reason = None
+                                            }
+                                    }
+                                )
+                                |> ignore
+
+                            let view = c.Call(ClientProtocol.runGet, { Run = entry.Run })
+
+                            waiting <-
+                                view.State.Steps
+                                |> List.exists (fun s ->
+                                    s.Kind = "wait"
+                                    && (match s.Status with
+                                        | Fx.Runs.StepStatus.Waiting _ -> true
+                                        | _ -> false))
+
+                            Thread.Sleep 50
+
+                        c.Close()
+                        entry.Run
+                    finally
+                        stop h
+
+                let h = start opts
+
+                try
+                    let c = embedded h
+                    let state = settleIn 120.0 c run
+
+                    match state.Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete(output, _)) ->
+                        Expect.equal output (Json.String "hello ts") "the sub workflow's value, after the restart"
+                    | other -> failtest $"{other}"
+
+                    Expect.equal (p.Read "count.txt") "once\n" "the finished step did not run again"
+                    workflowReplays h run
+                    c.Close()
+                finally
+                    stop h
+
             test "the client protocol's types are generated from the codecs" {
                 let file: DeclarationFile =
                     {
