@@ -122,6 +122,7 @@ module Live =
                     Prompts = Fx.Keyring.Headless.prompts host = Prompts.Allow
                     Embed = Some embed
                     OpenStores = HostStores.live clock ids
+                    WorkflowFake = None
                     Extensions = []
                     StopTimeout = TimeSpan.FromSeconds 10.0
                 }

@@ -646,7 +646,10 @@ module Headless =
         | Error _ -> false
 
     /// Starts a workflow (`fx workflow run`) and follows it until it ends or stops for a person.
-    let workflow
+    /// Runs a workflow headless: `requireModel` checks a model is set up first when the workflow has
+    /// agents (workflow tests, whose agents are fakes, do not).
+    let workflowWith
+        (requireModel: bool)
         (host: Host)
         (workflow: Json)
         (inputs: Json)
@@ -675,9 +678,10 @@ module Headless =
 
                 // A workflow of commands only needs no model (one by name is looked up first).
                 let needs =
-                    match HostWorkflows.resolve workflows workflow with
-                    | Ok ir -> needsModel ir
-                    | Error _ -> false
+                    requireModel
+                    && (match HostWorkflows.resolve workflows workflow with
+                        | Ok ir -> needsModel ir
+                        | Error _ -> false)
 
                 let! ready =
                     if needs then
@@ -709,3 +713,7 @@ module Headless =
                         io.Show $"workflow {run}"
                         return! follow host by io run cancellation
         }
+
+    /// Runs a workflow headless (a model set up first when it has agents).
+    let workflow host workflow inputs io cancellation =
+        workflowWith true host workflow inputs io cancellation

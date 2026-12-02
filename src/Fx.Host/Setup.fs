@@ -14,6 +14,19 @@ open Fx.Identity
 open Fx.Rpc
 open Fx.Auth
 
+/// A node a workflow test fakes (`fx test`, T408): its path, kind (`run`, `agent`, `goal`, `sub`, `node`),
+/// key (the command line, the agent's name, the workflow's or node kind's name) and its input.
+type FakeCall =
+    {
+        Path: string
+        Kind: string
+        Key: string
+        Input: Json
+    }
+
+    override this.ToString() =
+        $"fake {this.Kind} {this.Key} at {this.Path}"
+
 /// What the host starts with: the world as the entry point read it once (the process's variables, the
 /// current directory, who runs it) and the interpreters of its capabilities. `HostOptions.live`
 /// (Live.fs) has the real ones; tests replace what they script.
@@ -59,6 +72,9 @@ type HostOptions =
         Prompts: bool
         /// envd in the host's process (embedded mode, `EnvdMain.embed`); `None`: piped only.
         Embed: (EmbeddedLaunch -> Task<Result<Embedded, string>>) option
+        /// Workflow tests' fakes (`fx test`, T408): a node's value instead of its work, or `None` to run it.
+        /// While set, safe outputs are neither resolved nor applied.
+        WorkflowFake: (FakeCall -> Result<Json, string> option) option
         /// Opens the event and blob stores at the paths (`HostStores.live`: SQLite and files).
         OpenStores: HostPaths -> StoreDurability -> Result<HostStores, string>
         /// Extensions to load after the built-ins (tests; host-config extensions come later).

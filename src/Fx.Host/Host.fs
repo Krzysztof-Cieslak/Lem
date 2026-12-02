@@ -1270,6 +1270,7 @@ module Host =
                                         ExtensionHost.contributions SafeOutputAppliers.contributionType extensions
                                         |> List.map (SafeOutput.ofContribution workspaceHandle)
                                     Worker = workflowWorker
+                                    Fake = options.WorkflowFake
                                     WorkflowNamed =
                                         fun name ->
                                             eff {

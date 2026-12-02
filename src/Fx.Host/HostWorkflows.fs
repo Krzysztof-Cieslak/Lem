@@ -79,6 +79,8 @@ type WorkflowServices =
         Worker: WorkerCall -> Eff<HostEnv, Result<Json, string>>
         /// A workflow of the catalog by name, its subs inlined (a plain-code workflow's `fx.workflow(name)`).
         WorkflowNamed: string -> Eff<HostEnv, Json option>
+        /// Workflow tests' fakes (T408): a node's value instead of its work.
+        Fake: (FakeCall -> Result<Json, string> option) option
         /// Waits at a gate (T306a) of a run: a person's approval (a grant request) or a timer, as
         /// recorded (`gate`); its value.
         Gate: string -> Json -> Eff<HostEnv, Result<Json, string>>
@@ -767,6 +769,55 @@ module HostWorkflows =
         }
 
     /// Runs one node (its attempts) once its dependencies ended.
+    /// A test's fake for a node (T408): its kind, key and value, if the test fakes it. Fan-outs, loops and
+    /// waits run (their bodies' nodes and gates are what tests script).
+    let private fakeOf
+        (services: WorkflowServices)
+        (place: Place)
+        (node: Node)
+        (scope: Map<string, Json>)
+        : (string * string * Result<Json, string>) option =
+        match services.Fake with
+        | None -> None
+        | Some fake ->
+            let call kind key input =
+                fake
+                    {
+                        Path = place.Prefix + node.Id
+                        Kind = kind
+                        Key = key
+                        Input = input
+                    }
+                |> Option.map (fun answer -> kind, key, answer)
+
+            match node.Kind with
+            | NodeKind.Run line ->
+                let line =
+                    match Expr.template line with
+                    | Ok parts ->
+                        match Expr.render scope parts with
+                        | Json.String s -> s
+                        | other -> Json.serialize other
+                    | Error _ -> line
+
+                call "run" line Json.Null
+            | NodeKind.Agent(name, input, _) -> call "agent" name (Expr.interpolate scope input)
+            | NodeKind.Goal goal -> call "goal" "goal" (Expr.interpolate scope goal)
+            | NodeKind.Sub(workflow, inputs) ->
+                let name =
+                    match workflow with
+                    | Json.String name -> name
+                    | ir ->
+                        match Json.tryField "name" ir with
+                        | Some(Json.String name) -> name
+                        | _ -> "workflow"
+
+                call "sub" name (Expr.interpolate scope inputs)
+            | NodeKind.Ext(kind, settings) -> call "node" kind (Expr.interpolate scope settings)
+            | NodeKind.FanOut _
+            | NodeKind.Loop _
+            | NodeKind.Wait _ -> None
+
     let rec private runNode
         (services: WorkflowServices)
         (context: RunContext<HostEnv>)
@@ -817,7 +868,7 @@ module HostWorkflows =
             | None when not wanted -> return! skip $"when: {node.When.Value}"
             | None ->
                 // One attempt: the value and, for agents, the session it worked in.
-                let attemptIn (place: Place) (k: int) : Eff<HostEnv, Result<Json, string> * string option> =
+                let attemptReal (place: Place) (k: int) : Eff<HostEnv, Result<Json, string> * string option> =
                     // Its commands, goals' diffs and agents work where the place is (an isolated node's worktree).
                     let services =
                         { services with
@@ -1301,6 +1352,18 @@ module HostWorkflows =
                 // A node with an environment of its own (T304f) works there: an environment made from the
                 // named spec of config (`<node>/env`, recorded, so replay finds it), the workspace's directory
                 // unless the spec names another. Copies its work makes are laid over that spec.
+
+                // A test's fake answers instead of the work (T408), recorded as the node's step.
+                let attemptIn (place: Place) (k: int) : Eff<HostEnv, Result<Json, string> * string option> =
+                    let id = if k = 1 then node.Id else $"{node.Id}/retry/{k}"
+                    let stepId = place.Prefix + id
+
+                    match fakeOf services place node scope with
+                    | Some(kind, key, answer) ->
+                        context.Step (step stepId kind label ("fake: " + key)) (fun _ -> Eff.ret answer)
+                        |> Eff.map (fun r -> r, None)
+                    | None -> attemptReal place k
+
                 let placed: Eff<HostEnv, Result<Place, string>> =
                     match node.Env with
                     | None -> Eff.ret (Ok place)
@@ -2043,6 +2106,8 @@ module HostWorkflows =
                         let! resolved =
                             match plan.Workflow.Outputs with
                             | [] -> Eff.ret (Ok Json.Null)
+                            // Under a test's fakes (T408), outputs go nowhere.
+                            | _ when services.Fake.IsSome -> Eff.ret (Ok Json.Null)
                             | _ -> resolveOutputs services context plan.Workflow
 
                         match resolved with
@@ -2084,6 +2149,7 @@ module HostWorkflows =
                                 match ended.Failed, plan.Workflow.Outputs with
                                 | Some _, _
                                 | None, [] -> Eff.ret (Ok [])
+                                | None, _ when services.Fake.IsSome -> Eff.ret (Ok [])
                                 | None, _ -> applyOutputs services context plan.Workflow resolved
 
                             match ended.Failed, applied with

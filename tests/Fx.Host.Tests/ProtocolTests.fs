@@ -243,6 +243,7 @@ let private workflowReplays (h: Host) (run: string) =
             // Plain-code workflows (T403) replay by running their code again: their steps answer from the log.
             Worker = h.WorkflowWorker
             WorkflowNamed = fun _ -> Eff.ret None
+            Fake = h.Options.WorkflowFake
         }
 
     match
@@ -5535,6 +5536,64 @@ export function graph(w: any) {
                     c.Close()
                 finally
                     stop h
+
+            testCase "fx test: the templates' tests pass; a test that does not hold says why (T408)"
+            <| fun () ->
+                let p = place "protocol-fx-test"
+                withoutKernel p
+                let opts = options p (Model()) [ "model.role.main", Json.String modelId ]
+
+                let files =
+                    IO.Directory.GetFiles(
+                        Fx.Kernel.Tests.Repo.path [ "extensions"; "Fx.Ext.WorkflowTemplates"; "tests" ],
+                        "*.test.json"
+                    )
+                    |> Array.sort
+                    |> List.ofArray
+
+                Expect.equal files.Length 5 "a file per template"
+
+                let outcomes =
+                    [
+                        for file in files do
+                            match WorkflowTesting.parse file (IO.File.ReadAllText file) with
+                            | Error problems -> failtest $"{file}: {problems}"
+                            | Ok tests ->
+                                for test in tests do
+                                    (WorkflowTesting.run opts file test CancellationToken.None).GetAwaiter().GetResult()
+                    ]
+
+                let failed =
+                    outcomes
+                    |> List.filter (fun o -> not o.Passed)
+                    |> List.map (fun o -> o.Test + ": " + String.concat "; " o.Problems)
+
+                if not failed.IsEmpty then
+                    failtest (String.concat "\n" failed)
+
+                Expect.isGreaterThanOrEqual outcomes.Length 9 "every test ran"
+
+                // A test that does not hold: each wrong expectation is named.
+                let wrong =
+                    match
+                        WorkflowTesting.parse
+                            "wrong.test.json"
+                            """{"workflow":"fix-ci","inputs":{"run_id":"1"},
+  "fakes":{"commands":{"gh run view 1 --log-failed":{"stdout":"x"}},"agents":{"explorer":{"kind":"flaky","reason":"r"}}},
+  "expect":{"result":{"kind":"real"},"ran":["fix"]}}"""
+                    with
+                    | Ok [ test ] ->
+                        (WorkflowTesting.run opts "wrong.test.json" test CancellationToken.None)
+                            .GetAwaiter()
+                            .GetResult()
+                    | other -> failtest $"{other}"
+
+                Expect.isFalse wrong.Passed "it fails"
+
+                Expect.exists
+                    wrong.Problems
+                    (fun p -> p.Contains "no fake for the command gh run rerun 1 --failed")
+                    $"an unfaked command says so: {wrong.Problems}"
 
             test "the client protocol's types are generated from the codecs" {
                 let file: DeclarationFile =
