@@ -30,6 +30,19 @@ type WorkflowTools =
 
     override _.ToString() = "workflow tools"
 
+/// A plain-code workflow's code for the worker (T403): the run, the code, its inputs, and what each
+/// `fx.*` call does (`Step kind spec options`: a node of its own, durable in the run).
+[<NoEquality; NoComparison>]
+type WorkerCall =
+    {
+        Run: string
+        Code: string
+        Inputs: Json
+        Step: string -> Json -> Json -> Eff<HostEnv, Result<Json, string>>
+    }
+
+    override this.ToString() = $"worker call of {this.Run}"
+
 /// What the workflow program needs from the host.
 [<NoEquality; NoComparison>]
 type WorkflowServices =
@@ -56,6 +69,10 @@ type WorkflowServices =
         Appliers: OutputApplier list
         /// A run's state now (its recorded intents, T405).
         RunState: string -> Eff<HostEnv, Fx.Runs.RunState>
+        /// Runs a plain-code workflow's code in the deterministic worker (T403); its value, or why it failed.
+        Worker: WorkerCall -> Eff<HostEnv, Result<Json, string>>
+        /// A workflow of the catalog by name, its subs inlined (a plain-code workflow's `fx.workflow(name)`).
+        WorkflowNamed: string -> Eff<HostEnv, Json option>
         /// Waits at a gate (T306a) of a run: a person's approval (a grant request) or a timer, as
         /// recorded (`gate`); its value.
         Gate: string -> Json -> Eff<HostEnv, Result<Json, string>>
@@ -1812,6 +1829,140 @@ module HostWorkflows =
                     | None -> return Ok(List.ofSeq evidence)
         }
 
+    /// A plain-code workflow's `fx.*` call as a node (T403): the call's kind and spec, with the node
+    /// options it was given (`title`, `budget`, `retry`, `continueOnError`, `isolation`, `env`, `output`).
+    let private scriptNode (kind: string) (spec: Json) (options: Json) : Result<Json, string> =
+        let extra =
+            match options with
+            | Json.Object fields ->
+                fields
+                |> List.filter (fun (k, _) ->
+                    List.contains
+                        k
+                        [
+                            "title"
+                            "budget"
+                            "retry"
+                            "continueOnError"
+                            "isolation"
+                            "env"
+                            "output"
+                            "context"
+                        ])
+            | _ -> []
+
+        let field (name: string) =
+            Json.tryField name spec |> Option.defaultValue Json.Null
+
+        match kind with
+        | "run"
+        | "goal"
+        | "sub"
+        | "wait" -> Ok(Json.Object([ kind, spec ] @ extra))
+        | "agent" -> Ok(Json.Object([ "agent", field "agent"; "input", field "input" ] @ extra))
+        | "node" -> Ok(Json.Object([ "node", field "node"; "settings", field "settings" ] @ extra))
+        | other -> Error $"fx.{other}: not a kind of step"
+
+    /// Runs a plain-code workflow (T403) in the worker: each `fx.*` call of its code is a node of its own
+    /// (`<id>`, by call order unless named), run as a one-node graph so budgets, isolation, environments,
+    /// gates and agents' safe outputs work as in the IR; `<id>/call` records the calls that ended before it
+    /// (the graph of what ran). A run driven again runs the code again from the top: its finished steps
+    /// answer from the log, as the code is deterministic.
+    let rec private runScript
+        (services: WorkflowServices)
+        (context: RunContext<HostEnv>)
+        (workflow: Workflow)
+        (place: Place)
+        (inputs: Json)
+        (script: WorkflowScript)
+        : Eff<HostEnv, Result<Json, string>> =
+        let types = Json.Object workflow.Types
+
+        let step (kind: string) (spec: Json) (options: Json) : Eff<HostEnv, Result<Json, string>> =
+            eff {
+                let id =
+                    match Json.tryField "id" options with
+                    | Some(Json.String id) -> id
+                    | _ -> ""
+
+                let after = Json.tryField "after" options |> Option.defaultValue (Json.Array [])
+
+                let! _ =
+                    context.Step
+                        { RunProgram.step (id + "/call") "call" kind (Json.serializeCanonical after) with
+                            Parent = place.Parent
+                        }
+                        (fun _ -> Eff.ret (Ok(Json.Object [ "after", after; "kind", Json.String kind ])))
+
+                // A workflow of the catalog by name, inlined (a run's subs are, when it starts).
+                let! spec =
+                    match kind, Json.tryField "workflow" spec with
+                    | "sub", Some(Json.String name) ->
+                        services.WorkflowNamed name
+                        |> Eff.map (fun found ->
+                            match found, spec with
+                            | Some ir, Json.Object fields ->
+                                Json.Object(fields |> List.map (fun (k, v) -> if k = "workflow" then k, ir else k, v))
+                            | _ -> spec)
+                    | _ -> Eff.ret spec
+
+                match scriptNode kind spec options with
+                | Error e -> return Error e
+                | Ok node ->
+                    let ir =
+                        Json.Object
+                            [
+                                "name", Json.String workflow.Name
+                                "nodes", Json.Object [ id, node ]
+                                if not workflow.Types.IsEmpty then
+                                    "types", types
+                            ]
+
+                    let tools =
+                        {
+                            Agents = services.Agents
+                            Nodes = services.Nodes
+                            Formats = []
+                            OutputKinds = services.OutputKinds
+                        }
+
+                    match
+                        Validate.json (catalogsWith tools (services.Copies >> Option.isSome) services.EnvExists) ir
+                    with
+                    | Error problems -> return Error($"step {id}: " + String.concat "; " problems)
+                    | Ok one ->
+                        let graph =
+                            {
+                                Nodes = one.Workflow.Nodes
+                                Dependencies = one.Dependencies
+                                Waves = one.Waves
+                                Result = None
+                            }
+
+                        let! ended =
+                            runGraph
+                                services
+                                context
+                                { workflow with
+                                    Nodes = one.Workflow.Nodes
+                                }
+                                place
+                                graph
+                                (Map.ofList [ "inputs", inputs ])
+
+                        match ended.Failed with
+                        | Some reason -> return Error reason
+                        | None -> return Ok(ended.Scope.TryFind id |> Option.defaultValue Json.Null)
+            }
+
+        services.Worker
+            {
+                Run = context.Run.Id
+                Code = script.Code
+                Inputs = inputs
+                Step = step
+            }
+
     /// The program of runs of kind `workflow`.
     let program (services: WorkflowServices) : RunProgram<HostEnv> =
         RunProgram.create Kind (fun context ->
@@ -1865,14 +2016,36 @@ module HostWorkflows =
                         | Error reason -> return ProgramEnd.Fail("safe outputs: " + reason)
                         | Ok resolved ->
 
-                            let! ended =
-                                runGraph
-                                    services
-                                    context
-                                    plan.Workflow
-                                    (top environment)
-                                    graph
-                                    (Map.ofList [ "inputs", inputs ])
+                            // A plain-code workflow (T403): its code runs in the worker, each `fx.*` call a node.
+                            let! ended, scripted =
+                                match plan.Workflow.Script with
+                                | Some script ->
+                                    runScript services context plan.Workflow (top environment) inputs script
+                                    |> Eff.map (fun outcome ->
+                                        match outcome with
+                                        | Ok value ->
+                                            {
+                                                Ends = Map.empty
+                                                Scope = Map.empty
+                                                Failed = None
+                                            },
+                                            Some value
+                                        | Error reason ->
+                                            {
+                                                Ends = Map.empty
+                                                Scope = Map.empty
+                                                Failed = Some reason
+                                            },
+                                            None)
+                                | None ->
+                                    runGraph
+                                        services
+                                        context
+                                        plan.Workflow
+                                        (top environment)
+                                        graph
+                                        (Map.ofList [ "inputs", inputs ])
+                                    |> Eff.map (fun ended -> ended, None)
 
                             let! applied =
                                 match ended.Failed, plan.Workflow.Outputs with
@@ -1886,9 +2059,10 @@ module HostWorkflows =
                             | None, Ok outputEvidence ->
                                 // Without a result, every node's value by id (a body's single node gives its own).
                                 let output =
-                                    match plan.Workflow.Result with
-                                    | Some _ -> resultOf graph ended
-                                    | None ->
+                                    match scripted, plan.Workflow.Result with
+                                    | Some value, _ -> value
+                                    | None, Some _ -> resultOf graph ended
+                                    | None, None ->
                                         Json.Object(
                                             plan.Workflow.Nodes
                                             |> List.choose (fun n ->
@@ -1903,7 +2077,8 @@ module HostWorkflows =
             })
 
     /// The built-in format: a file holding the IR as JSON.
-    let formats: WorkflowFormat list = [ WorkflowCatalog.json ]
+    let formats: WorkflowFormat list =
+        [ WorkflowCatalog.json; WorkflowCatalog.typescript ]
 
     /// How a file is read into the IR: the built-in JSON, or an extension's format by its file extension.
     let private readerOf

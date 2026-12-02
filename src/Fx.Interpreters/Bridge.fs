@@ -33,6 +33,8 @@ type Bridge<'R> =
         Groups: (string * string) list
         Bindings: HostBinding<'R> list
         Finish: Finishing<'R>
+        /// Asks for a deterministic kernel (the workflow worker, T403).
+        Deterministic: bool
     }
 
     override this.ToString() =
@@ -68,6 +70,7 @@ module Bridge =
             Groups = []
             Bindings = []
             Finish = finish
+            Deterministic = false
         }
 
     /// Adds bindings and the descriptions of their groups.
@@ -95,7 +98,7 @@ module Bridge =
             Bindings = bridge.Bindings |> List.map (fun b -> b.Decl.Path)
             ModuleBase = moduleBase
             Limits = limits
-            Deterministic = false
+            Deterministic = bridge.Deterministic
         }
 
     /// The host's side of the kernel protocol for this bridge: calls dispatched to the bindings,

@@ -26,6 +26,7 @@
     <Compile Include="WorkspaceCopy.fs" />
     <Compile Include="SafeOutput.fs" />
     <Compile Include="HostWorkflows.fs" />
+    <Compile Include="WorkflowWorker.fs" />
     <Compile Include="Host.fs" />
     <Compile Include="Activity.fs" />
     <Compile Include="GrantsCommand.fs" />

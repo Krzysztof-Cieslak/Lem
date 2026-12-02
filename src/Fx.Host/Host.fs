@@ -173,8 +173,12 @@ type Host
         warnings: string list,
         streams: Streams,
         profileOf: string -> Eff<HostEnv, Variants>,
+        workflowWorker: WorkerCall -> Eff<HostEnv, Result<Json, string>>,
         stop: unit -> Task
     ) =
+    /// The deterministic workflow worker (T403): runs plain-code workflows' code (replays use it too).
+    member _.WorkflowWorker = workflowWorker
+
     member _.Options = options
     member _.Config = config
     /// The host's environment, with the lifetime scope of the host.
@@ -1230,6 +1234,17 @@ module Host =
                     |> List.tryFind (fun c -> c.Id = name || c.Extension + "/" + c.Id = name)
                     |> Option.map (WorkspaceCopy.ofContribution workspaceHandle)
 
+            // The deterministic workflow worker (T403): plain-code workflows' code, in the workspace's environment.
+            let workflowWorker (call: WorkerCall) : Eff<HostEnv, Result<Json, string>> =
+                eff {
+                    match kernelPlan variants with
+                    | Error e -> return Error $"no interpreter for the workflow worker: {e}"
+                    | Ok plan ->
+                        match! workspaceHandle with
+                        | Error e -> return Error $"the workspace is not available: {e}"
+                        | Ok handle -> return! WorkflowWorker.run plan handle options.Clock options.Ids call
+                }
+
             let! runs =
                 Eff.provide
                     env
@@ -1251,6 +1266,22 @@ module Host =
                                     Appliers =
                                         ExtensionHost.contributions SafeOutputAppliers.contributionType extensions
                                         |> List.map (SafeOutput.ofContribution workspaceHandle)
+                                    Worker = workflowWorker
+                                    WorkflowNamed =
+                                        fun name ->
+                                            eff {
+                                                let! workflows =
+                                                    HostWorkflows.load
+                                                        (HostWorkflows.tools agentCatalog extensions)
+                                                        paths.Data
+                                                        options.Workspace
+                                                        config.ProjectTrusted
+
+                                                return
+                                                    match HostWorkflows.resolve workflows (Json.String name) with
+                                                    | Ok ir -> Some ir
+                                                    | Error _ -> None
+                                            }
                                     RunState =
                                         fun run ->
                                             match runsHolder.Value with
@@ -1334,6 +1365,7 @@ module Host =
                     List.ofSeq warnings,
                     streams,
                     profileOf,
+                    workflowWorker,
                     release
                 )
         }

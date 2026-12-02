@@ -71,11 +71,32 @@ module RunReplay =
 
     /// How the end the program gives compares with how the run ended.
     let private compare (state: RunState) (ended: ProgramEnd) : Result<ProgramEnd, Divergence> =
+        let cut (json: Json) =
+            let text = Json.serializeCanonical json
+
+            if text.Length > 400 then
+                text.Substring(0, 400) + "…"
+            else
+                text
+
         let differ () =
+            let detail =
+                match ended, state.Status with
+                | ProgramEnd.Complete(output, _), RunStatus.Ended(RunEnd.Complete(recorded, _)) when output <> recorded ->
+                    $": its output {cut output}, the run's {cut recorded}"
+                | ProgramEnd.Complete(_, evidence), RunStatus.Ended(RunEnd.Complete(_, kept)) ->
+                    $": its evidence {evidence}, the run's {kept}"
+                | _ -> ""
+
             Error
                 {
                     Step = None
-                    Reason = "the program ends " + string ended + "; the run is " + string state.Status
+                    Reason =
+                        "the program ends "
+                        + string ended
+                        + "; the run is "
+                        + string state.Status
+                        + detail
                 }
 
         match ended, state.Status with

@@ -240,6 +240,9 @@ let private workflowReplays (h: Host) (run: string) =
             OutputKinds = HostWorkflows.outputKindsOf h.Extensions
             Appliers = []
             RunState = fun _ -> Eff.ret state
+            // Plain-code workflows (T403) replay by running their code again: their steps answer from the log.
+            Worker = h.WorkflowWorker
+            WorkflowNamed = fun _ -> Eff.ret None
         }
 
     match
@@ -271,6 +274,13 @@ let private settleIn (seconds: float) (conn: Client) (run: string) : Fx.Runs.Run
 
     while found.IsNone do
         for request in (c.Call(GrantsProtocol.pending, ())).Requests do
+            // The host scope when the request offers it, else once (an approval gate offers once only).
+            let scope =
+                if List.contains ScopeKind.Host request.Offer then
+                    ScopeChoice.Host
+                else
+                    ScopeChoice.Once
+
             c.Call(
                 GrantsProtocol.answer,
                 {
@@ -278,7 +288,7 @@ let private settleIn (seconds: float) (conn: Client) (run: string) : Fx.Runs.Run
                     Answer =
                         {
                             Effect = GrantEffect.Allow
-                            Scope = ScopeChoice.Host
+                            Scope = scope
                             Resource = None
                             Expires = None
                             Reason = None
@@ -4780,6 +4790,117 @@ let twice =
                         (calls |> Seq.filter (fun s -> s.StartsWith "apply") |> Seq.length)
                         2
                         "replay applies nothing"
+
+                    c.Close()
+                finally
+                    stop h
+
+            testCase
+                "workflows: plain TypeScript code in the deterministic worker: steps, side by side, a failure caught, an approval; Date.now refused; replayed (T403)"
+            <| fun () ->
+                match waitFor 600.0 (Fx.Kernel.Tests.PinnedBun.executable ()) with
+                | Ok _ -> ()
+                | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
+                    failtest $"Bun is not available: {reason}"
+                | Error reason -> skiptest $"Bun is not available: {reason}"
+
+                let p = place "protocol-workflows-typescript"
+                let h = start (options p (Model()) [ "model.role.main", Json.String modelId ])
+
+                let script (code: string) =
+                    Json.Object
+                        [
+                            "name", Json.String "greet"
+                            "inputs", Json.Object [ "who", Json.String "string" ]
+                            "script", Json.Object [ "language", Json.String "typescript"; "code", Json.String code ]
+                        ]
+
+                try
+                    let c = embedded h
+
+                    let code =
+                        """export const workflow = { name: "greet", inputs: { who: "string" } }
+
+export default async (fx: any, inputs: { who: string }) => {
+  const hello = await fx.run(`echo "hello ${inputs.who}"`)
+  const [a, b] = await fx.all([fx.run("echo a", { id: "a" }), fx.run("echo b", { id: "b" })])
+  let failed = ""
+  try {
+    await fx.run("exit 3")
+  } catch (e) {
+    failed = String(e)
+  }
+  const gate = await fx.approval("Ship it?")
+  return { hello: hello.stdout.trim(), both: a.stdout.trim() + b.stdout.trim(), failed, approved: gate.approved }
+}
+"""
+
+                    let entry =
+                        c.Call(
+                            ClientProtocol.workflowStart,
+                            {
+                                Key = "w1"
+                                Workflow = script code
+                                Inputs = Json.Object [ "who", Json.String "world" ]
+                                Session = None
+                            }
+                        )
+
+                    let state = settleIn 300.0 c entry.Run
+
+                    match state.Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete(output, _)) ->
+                        let field name =
+                            Json.tryField name output |> Option.defaultValue Json.Null
+
+                        Expect.equal (field "hello") (Json.String "hello world") "a command's value"
+                        Expect.equal (field "both") (Json.String "ab") "two steps side by side"
+
+                        match field "failed" with
+                        | Json.String failed -> Expect.stringContains failed "exit code 3" "a failure the code caught"
+                        | other -> failtest $"failed: {other}"
+
+                        Expect.equal (field "approved") (Json.Bool true) "the approval"
+                    | other ->
+                        let steps =
+                            state.Steps |> List.map (fun s -> $"{s.Id} {s.Status}") |> String.concat "; "
+
+                        failtest $"{other}; {steps}"
+
+                    let ids = state.Steps |> List.map _.Id
+
+                    for id in [ "s1"; "a"; "b"; "s2"; "s3"; "s1/call"; "a/call" ] do
+                        Expect.contains ids id $"step {id}"
+
+                    match Fx.Runs.Run.output "b/call" state with
+                    | Some call -> Expect.equal (Json.tryField "after" call) (Some(Json.Array [])) "b started beside a"
+                    | None -> failtest "no b/call"
+
+                    match Fx.Runs.Run.output "a/call" state with
+                    | Some call ->
+                        Expect.equal (Json.tryField "after" call) (Some(Json.Array [ Json.String "s1" ])) "a after s1"
+                    | None -> failtest "no a/call"
+
+                    workflowReplays h entry.Run
+
+                    // What would differ on replay is refused.
+                    let clock =
+                        c.Call(
+                            ClientProtocol.workflowStart,
+                            {
+                                Key = "w2"
+                                Workflow =
+                                    script
+                                        "export const workflow = { name: \"t\" }\nexport default async () => Date.now()\n"
+                                Inputs = Json.Object [ "who", Json.String "x" ]
+                                Session = None
+                            }
+                        )
+
+                    match (settleIn 120.0 c clock.Run).Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Failed reason) ->
+                        Expect.stringContains reason "is not available in a workflow" "Date.now() refused"
+                    | other -> failtest $"{other}"
 
                     c.Close()
                 finally
