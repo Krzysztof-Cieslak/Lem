@@ -67,6 +67,8 @@ let tests =
                 let start =
                     { Screens.unconfined 60 18 with
                         Now = (SystemClock.clock.Now()).UnixMicroseconds
+                        // The runs were listed now: the next listing is a while away.
+                        RunsListedAt = (SystemClock.clock.Now()).UnixMicroseconds
                     }
 
                 let running = Eff.run env (Runtime.run inbox interpret start)
@@ -119,6 +121,8 @@ let tests =
                 let start =
                     { Screens.finished 40 14 with
                         Now = (SystemClock.clock.Now()).UnixMicroseconds
+                        // The runs were listed now: the next listing is a while away.
+                        RunsListedAt = (SystemClock.clock.Now()).UnixMicroseconds
                     }
 
                 let footer () = List.last tty.Lines
@@ -168,6 +172,8 @@ let tests =
                 let start =
                     { Screens.finished 80 24 with
                         Now = (SystemClock.clock.Now()).UnixMicroseconds
+                        // The runs were listed now: the next listing is a while away.
+                        RunsListedAt = (SystemClock.clock.Now()).UnixMicroseconds
                     }
 
                 let footer () = List.last tty.Lines
@@ -200,6 +206,8 @@ let tests =
                 let start =
                     { Screens.finished 60 24 with
                         Now = (SystemClock.clock.Now()).UnixMicroseconds
+                        // The runs were listed now: the next listing is a while away.
+                        RunsListedAt = (SystemClock.clock.Now()).UnixMicroseconds
                     }
 
                 let running = Eff.run env (Runtime.run inbox interpret start)
