@@ -280,6 +280,88 @@ let private goal (args: Cli.GoalArgs) : int =
             finally
                 (Host.stop host).Wait(TimeSpan.FromSeconds 60.0) |> ignore
 
+/// `test [paths] [--json]` (T408): runs workflow tests, each in a host of its own; exit 1 when one fails.
+let private test (paths: string list) (json: bool) : int =
+    let facts = facts ()
+
+    let paths =
+        match paths with
+        | [] -> [ IO.Path.Combine(facts.CurrentDirectory, ".fx", "tests") ]
+        | given -> given |> List.map (fun p -> IO.Path.GetFullPath(p, facts.CurrentDirectory))
+
+    match hostOptions facts [] with
+    | Error e -> fail [ e ]
+    | Ok options ->
+        use interrupt = interrupts ()
+        // The test files under a directory (`*.test.json`), or the files given.
+        let files =
+            paths
+            |> List.collect (fun path ->
+                if IO.Directory.Exists path then
+                    IO.Directory.GetFiles(path, "*.test.json", IO.SearchOption.AllDirectories)
+                    |> Array.sort
+                    |> List.ofArray
+                else
+                    [ path ])
+
+        if files.IsEmpty then
+            fail [ "no tests: put *.test.json files in .fx/tests, or name files or directories" ]
+        else
+            let outcomes =
+                [
+                    for file in files do
+                        let relative = IO.Path.GetRelativePath(facts.CurrentDirectory, file)
+
+                        match WorkflowTesting.parse file (IO.File.ReadAllText file) with
+                        | Error problems ->
+                            {
+                                Test = relative
+                                File = relative
+                                Problems = problems
+                                Millis = 0L
+                                Run = None
+                            }
+                        | Ok tests ->
+                            for t in tests do
+                                let outcome =
+                                    (WorkflowTesting.run options relative t interrupt.Token).GetAwaiter().GetResult()
+
+                                if not json then
+                                    if outcome.Passed then
+                                        stdout.WriteLine $"✓ {outcome.Test} ({outcome.Millis} ms)"
+                                    else
+                                        stdout.WriteLine $"✗ {outcome.Test} ({relative})"
+
+                                        for problem in outcome.Problems do
+                                            stdout.WriteLine $"    {problem}"
+
+                                outcome
+                ]
+
+            let failed = outcomes |> List.filter (fun o -> not o.Passed)
+
+            if json then
+                stdout.WriteLine(
+                    Json.serialize (
+                        Json.Array(
+                            outcomes
+                            |> List.map (fun o ->
+                                Json.Object
+                                    [
+                                        "test", Json.String o.Test
+                                        "file", Json.String o.File
+                                        "passed", Json.Bool o.Passed
+                                        "problems", Json.Array(o.Problems |> List.map Json.String)
+                                        "ms", Json.Number(JsonNumber.ofInt64 o.Millis)
+                                    ])
+                        )
+                    )
+                )
+            else
+                stdout.WriteLine $"{outcomes.Length - failed.Length} passed, {failed.Length} failed"
+
+            if failed.IsEmpty then 0 else 1
+
 let private workflow (args: Cli.WorkflowArgs) : int =
     let facts = facts ()
 
@@ -585,6 +667,7 @@ let main argv =
     | Cli.Run args -> run args
     | Cli.Goal args -> goal args
     | Cli.Workflow args -> workflow args
+    | Cli.Test(paths, json) -> test paths json
     | Cli.Trust args -> trust args
     | Cli.Variants view -> variants view
     | Cli.Auth command -> auth command

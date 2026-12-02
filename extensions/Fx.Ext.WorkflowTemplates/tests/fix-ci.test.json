@@ -1,0 +1,82 @@
+[
+  {
+    "name": "fix-ci: a flaky failure is rerun",
+    "workflow": "fix-ci",
+    "inputs": {
+      "run_id": "42"
+    },
+    "fakes": {
+      "commands": {
+        "gh run view 42 --log-failed": {
+          "stdout": "connection reset by peer"
+        },
+        "gh run rerun 42 --failed": {}
+      },
+      "agents": {
+        "explorer": {
+          "kind": "flaky",
+          "reason": "the network"
+        }
+      }
+    },
+    "expect": {
+      "status": "complete",
+      "result": {
+        "kind": "flaky"
+      },
+      "ran": [
+        "logs",
+        "classify",
+        "rerun"
+      ],
+      "skipped": [
+        "fix",
+        "propose"
+      ]
+    }
+  },
+  {
+    "name": "fix-ci: a real failure is fixed and proposed",
+    "workflow": "fix-ci",
+    "inputs": {
+      "run_id": "42"
+    },
+    "fakes": {
+      "commands": {
+        "gh run view 42 --log-failed": {
+          "stdout": "Assert.Equal failed"
+        }
+      },
+      "agents": {
+        "explorer": {
+          "kind": "real",
+          "reason": "a test fails"
+        },
+        "implementer": {
+          "summary": "proposed",
+          "evidence": [],
+          "changes": []
+        }
+      },
+      "goals": {
+        "iterations": 2,
+        "diff": "+fix",
+        "checkpoint": null
+      }
+    },
+    "expect": {
+      "status": "complete",
+      "result": {
+        "kind": "real",
+        "fixed": 2
+      },
+      "ran": [
+        "fix",
+        "propose"
+      ],
+      "skipped": [
+        "rerun"
+      ]
+    }
+  }
+]

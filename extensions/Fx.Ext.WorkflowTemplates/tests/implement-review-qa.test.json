@@ -1,0 +1,92 @@
+[
+  {
+    "name": "implement-review-qa: changes asked once, then approved, then QA",
+    "workflow": "implement-review-qa",
+    "inputs": {
+      "task": "Add a greeting"
+    },
+    "fakes": {
+      "commands": {
+        "git status --short; git diff": {
+          "stdout": "+hello"
+        }
+      },
+      "agents": {
+        "implementer": {
+          "summary": "added it",
+          "evidence": [],
+          "changes": [
+            "hello.txt"
+          ]
+        },
+        "reviewer": [
+          {
+            "verdict": "changes",
+            "summary": "say why",
+            "findings": []
+          },
+          {
+            "verdict": "approve",
+            "summary": "good",
+            "findings": []
+          }
+        ],
+        "qa": {
+          "verdict": "pass",
+          "summary": "it greets",
+          "checks": []
+        }
+      }
+    },
+    "expect": {
+      "status": "complete",
+      "result": {
+        "verdict": "approve",
+        "qa": "pass"
+      },
+      "ran": [
+        "rounds/2/review",
+        "qa"
+      ],
+      "notRan": [
+        "rounds/3/review"
+      ]
+    }
+  },
+  {
+    "name": "implement-review-qa: not approved in three rounds fails it, without QA",
+    "workflow": "implement-review-qa",
+    "inputs": {
+      "task": "Add a greeting"
+    },
+    "fakes": {
+      "commands": {
+        "git status --short; git diff": {
+          "stdout": "+hello"
+        }
+      },
+      "agents": {
+        "implementer": {
+          "summary": "tried",
+          "evidence": [],
+          "changes": []
+        },
+        "reviewer": {
+          "verdict": "changes",
+          "summary": "not yet",
+          "findings": []
+        }
+      }
+    },
+    "expect": {
+      "status": "failed",
+      "failure": "did not hold after 3 iterations",
+      "ran": [
+        "rounds/3/review"
+      ],
+      "notRan": [
+        "qa"
+      ]
+    }
+  }
+]

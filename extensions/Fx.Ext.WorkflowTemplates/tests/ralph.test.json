@@ -1,0 +1,43 @@
+[
+  {
+    "name": "ralph: the task's goal passes its check",
+    "workflow": "ralph",
+    "inputs": {
+      "task": "Make the tests pass",
+      "check": "dotnet test"
+    },
+    "fakes": {
+      "goals": {
+        "iterations": 2,
+        "diff": "a change",
+        "checkpoint": null
+      }
+    },
+    "expect": {
+      "status": "complete",
+      "result": {
+        "iterations": 2
+      },
+      "ran": [
+        "work"
+      ]
+    }
+  },
+  {
+    "name": "ralph: a goal that gets stuck fails the workflow",
+    "workflow": "ralph",
+    "inputs": {
+      "task": "Make the tests pass",
+      "check": "dotnet test"
+    },
+    "fakes": {
+      "goals": {
+        "error": "stuck: the same failures 3 times"
+      }
+    },
+    "expect": {
+      "status": "failed",
+      "failure": "stuck"
+    }
+  }
+]

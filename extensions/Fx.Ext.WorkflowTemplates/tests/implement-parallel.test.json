@@ -1,0 +1,54 @@
+[
+  {
+    "name": "implement-parallel: a step per implementer, each in its worktree, then a review",
+    "workflow": "implement-parallel",
+    "inputs": {
+      "task": "Add two greetings"
+    },
+    "fakes": {
+      "commands": {
+        "git status --short; git diff": {
+          "stdout": "+hello\n+hi"
+        }
+      },
+      "agents": {
+        "planner": {
+          "summary": "two steps",
+          "steps": [
+            {
+              "title": "hello",
+              "detail": "Add hello.txt",
+              "verify": null
+            },
+            {
+              "title": "hi",
+              "detail": "Add hi.txt",
+              "verify": null
+            }
+          ]
+        },
+        "implementer": {
+          "summary": "done",
+          "evidence": [],
+          "changes": []
+        },
+        "reviewer": {
+          "verdict": "approve",
+          "summary": "both fine",
+          "findings": []
+        }
+      }
+    },
+    "expect": {
+      "status": "complete",
+      "result": {
+        "verdict": "approve"
+      },
+      "ran": [
+        "plan",
+        "implement",
+        "review"
+      ]
+    }
+  }
+]

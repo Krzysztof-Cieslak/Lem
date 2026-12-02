@@ -98,6 +98,8 @@ type Command =
     | Goal of GoalArgs
     /// Run a workflow headless, or check one (`workflow run|validate <file>`).
     | Workflow of WorkflowArgs
+    /// Run workflow tests (`test [<file or directory>...] [--json]`, T408).
+    | Test of paths: string list * json: bool
     | Trust of TrustArgs
     | Variants of VariantsView
     /// Log in to model providers, or show the credentials the host uses (`auth …`).
@@ -120,6 +122,7 @@ type Command =
         | Run args -> string args
         | Goal args -> string args
         | Workflow args -> string args
+        | Test(paths, _) -> "test " + String.concat " " paths
         | Trust args -> string args
         | Variants view -> "variants " + string view
         | Auth command -> "auth " + string command
@@ -155,6 +158,8 @@ let usage =
     + "      Works toward an objective until the checks pass, headless, and prints how the goal ended.\n"
     + $"  {bin} workflow run <file.json | name> [--input <name>=<value>]... [--json] [--model <provider/model>] [--variant <slot>=<value>]...\n"
     + "      Runs a workflow (a file, or one of the catalog by name) headless and prints how it ended.\n"
+    + $"  {bin} test [<file.test.json | directory>...] [--json]\n"
+    + "      Runs workflow tests (default: .fx/tests): each in a fresh workspace, its agents, goals and commands faked.\n"
     + $"  {bin} workflow list | validate <file.json | name> [--input <name>=<value>]...\n"
     + "      Checks a workflow: its graph, its expressions and the types of what they read.\n"
     + $"  {bin} trust [<dir>] | --remove [<dir>] | --list\n"
@@ -651,6 +656,15 @@ let parse (args: string list) : Command =
     | "run" :: rest -> parseRun rest
     | "goal" :: rest -> parseGoal rest
     | "workflow" :: "run" :: rest -> parseWorkflow false rest
+    | "test" :: rest when List.contains "--help" rest || List.contains "-h" rest ->
+        Print
+            {
+                ExitCode = 0
+                Stdout =
+                    $"Usage: {Product.binaryName} test [<file.test.json | directory>...] [--json]\nRuns workflow tests (default: .fx/tests): each in a fresh workspace, its agents, goals and commands faked.\n"
+                Stderr = ""
+            }
+    | "test" :: rest -> Test(rest |> List.filter (fun a -> a <> "--json"), List.contains "--json" rest)
     | "workflow" :: "validate" :: rest -> parseWorkflow true rest
     | [ "workflow"; "list" ] ->
         Workflow

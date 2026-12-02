@@ -1,0 +1,82 @@
+[
+  {
+    "name": "spec: each document approved, then implemented and reviewed",
+    "workflow": "spec",
+    "inputs": {
+      "name": "greeting",
+      "request": "Greet the user"
+    },
+    "fakes": {
+      "agents": {
+        "implementer": {
+          "summary": "wrote it",
+          "evidence": [],
+          "changes": []
+        },
+        "reviewer": {
+          "verdict": "approve",
+          "summary": "matches the spec",
+          "findings": []
+        }
+      },
+      "goals": {
+        "iterations": 1,
+        "diff": "+hello",
+        "checkpoint": null
+      }
+    },
+    "expect": {
+      "status": "complete",
+      "result": {
+        "iterations": 1,
+        "verdict": "approve"
+      },
+      "approvals": 3,
+      "ran": [
+        "requirements",
+        "design",
+        "tasks",
+        "implement",
+        "review"
+      ]
+    }
+  },
+  {
+    "name": "spec: refused requirements stop it there",
+    "workflow": "spec",
+    "inputs": {
+      "name": "greeting",
+      "request": "Greet the user"
+    },
+    "approve": false,
+    "fakes": {
+      "agents": {
+        "implementer": {
+          "summary": "wrote it",
+          "evidence": [],
+          "changes": []
+        },
+        "reviewer": {
+          "verdict": "approve",
+          "summary": "fine",
+          "findings": []
+        }
+      },
+      "goals": {
+        "iterations": 1,
+        "diff": "",
+        "checkpoint": null
+      }
+    },
+    "expect": {
+      "approvals": 1,
+      "ran": [
+        "requirements"
+      ],
+      "skipped": [
+        "design",
+        "implement"
+      ]
+    }
+  }
+]
