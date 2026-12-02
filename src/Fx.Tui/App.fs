@@ -1871,9 +1871,11 @@ module App =
             },
             []
         | Msg.Started info ->
+            // The runs are asked for now, so the next time is a while away (`runsEvery`).
             { model with
                 Session = Some info
                 Phase = Phase.Ready
+                RunsListedAt = model.Now
             },
             [ Cmd.ListAgents info.Id; Cmd.ListWorkflows; Cmd.ListRuns ]
         | Msg.Agents agents -> { model with Agents = agents }, []
