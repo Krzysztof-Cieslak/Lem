@@ -132,6 +132,8 @@ let private loop () : Task<string list> =
         let start =
             { Screens.grant 60 18 with
                 Now = (SystemClock.clock.Now()).UnixMicroseconds
+                // The runs were listed now: the next listing (every 20 s) is a while away.
+                RunsListedAt = (SystemClock.clock.Now()).UnixMicroseconds
             }
 
         let running = Eff.run env (Runtime.run inbox interpret start)
