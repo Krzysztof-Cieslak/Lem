@@ -213,6 +213,8 @@ type StartGoal =
     {
         Key: string
         Goal: Fx.Goals.GoalSpec
+        /// The session that starts it (a TUI's), if one does.
+        Session: string option
     }
 
     override this.ToString() = $"{this.Goal} [{this.Key}]"
@@ -224,6 +226,8 @@ type StartWorkflow =
         Key: string
         Workflow: Json
         Inputs: Json
+        /// The session that starts it (a TUI's), if one does.
+        Session: string option
     }
 
     override this.ToString() = $"workflow [{this.Key}]"
@@ -829,6 +833,29 @@ module ClientProtocol =
 
     let runEntry: Codec<RunEntry> = RunIndex.entry
 
+    let runListed: Codec<RunListed> =
+        Codec.record {
+            let! entry = Codec.field "entry" (fun (r: RunListed) -> r.Entry) runEntry
+            and! status = Codec.field "status" (fun r -> r.Status) Codec.string
+            and! usd = Codec.field "usd" (fun r -> r.Usd) Codec.decimal
+            and! createdAt = Codec.field "createdAt" (fun r -> r.CreatedAt) Codec.int64
+            and! endedAt = Codec.optionalField "endedAt" (fun r -> r.EndedAt) Codec.int64
+            and! waiting = Codec.optionalField "waiting" (fun r -> r.Waiting) Codec.string
+
+            return
+                {
+                    Entry = entry
+                    Status = status
+                    Usd = usd
+                    CreatedAt = createdAt
+                    EndedAt = endedAt
+                    Waiting = waiting
+                }
+        }
+        |> Codec.describe
+            "A run of the host and where it is now: its status in a word, what it spent, what it waits on."
+        |> Codec.named "RunListed"
+
     let runView: Codec<RunView> =
         Codec.record {
             let! seq = Codec.field "seq" (fun (v: RunView) -> v.Seq) Codec.int64
@@ -845,7 +872,15 @@ module ClientProtocol =
             and! goal =
                 Codec.field "goal" (fun (p: StartGoal) -> p.Goal) Fx.Goals.GoalCodecs.spec
 
-            return { Key = key; Goal = goal }
+            and! session =
+                Codec.optionalField "session" (fun (p: StartGoal) -> p.Session) Codec.string
+
+            return
+                {
+                    Key = key
+                    Goal = goal
+                    Session = session
+                }
         }
         |> Codec.named "StartGoal"
 
@@ -860,11 +895,15 @@ module ClientProtocol =
             and! inputs =
                 Codec.defaultField "inputs" (fun (p: StartWorkflow) -> p.Inputs) (Json.Object []) Codec.json
 
+            and! session =
+                Codec.optionalField "session" (fun (p: StartWorkflow) -> p.Session) Codec.string
+
             return
                 {
                     Key = key
                     Workflow = workflow
                     Inputs = inputs
+                    Session = session
                 }
         }
         |> Codec.describe
@@ -1168,7 +1207,7 @@ module ClientProtocol =
 
     /// The runs the host created (root runs; children are in their parent's state).
     let runList =
-        Method.define "run/list" Codec.unit (Codec.list runEntry)
+        Method.define "run/list" Codec.unit (Codec.list runListed)
         |> Method.withErrors clientError
 
     let runGet = Method.define "run/get" runRef runView |> Method.withErrors clientError
@@ -1323,6 +1362,7 @@ module ClientProtocol =
             agentEntry.Schema
             runRef.Schema
             runEntry.Schema
+            runListed.Schema
             runView.Schema
             controlRun.Schema
             startGoal.Schema

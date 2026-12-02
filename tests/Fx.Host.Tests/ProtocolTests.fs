@@ -461,6 +461,7 @@ let private runWorkflowIn
                 Key = "w1"
                 Workflow = workflow
                 Inputs = Json.Object [ "items", Json.Array(items |> List.map Json.String) ]
+                Session = None
             }
         )
 
@@ -1480,7 +1481,7 @@ let tests =
                     | Fx.Machines.Accepted _ -> ()
                     | other -> failtest $"{other}"
 
-                    Expect.contains (c.Call(ClientProtocol.runList, ()) |> List.map _.Run) "proto-r1" "listed"
+                    Expect.contains (c.Call(ClientProtocol.runList, ()) |> List.map _.Entry.Run) "proto-r1" "listed"
                     let view = c.Call(ClientProtocol.runGet, { Run = "proto-r1" })
                     Expect.equal view.State.Status Fx.Runs.RunStatus.Active "active"
 
@@ -1685,7 +1686,9 @@ let tests =
                     | other -> failtest $"{other}"
 
                     let agentRuns =
-                        c.Call(ClientProtocol.runList, ()) |> List.filter (fun r -> r.Kind = "agent")
+                        c.Call(ClientProtocol.runList, ())
+                        |> List.map _.Entry
+                        |> List.filter (fun r -> r.Kind = "agent")
 
                     match agentRuns with
                     | [ run ] ->
@@ -1743,10 +1746,28 @@ let tests =
                         | Ok goal -> goal
                         | Error e -> failtest e
 
-                    let entry = c.Call(ClientProtocol.goalStart, { Key = "g1"; Goal = goal })
+                    let entry =
+                        c.Call(
+                            ClientProtocol.goalStart,
+                            {
+                                Key = "g1"
+                                Goal = goal
+                                Session = None
+                            }
+                        )
+
                     Expect.equal entry.Kind "goal" "a goal run"
 
-                    let again = c.Call(ClientProtocol.goalStart, { Key = "g1"; Goal = goal })
+                    let again =
+                        c.Call(
+                            ClientProtocol.goalStart,
+                            {
+                                Key = "g1"
+                                Goal = goal
+                                Session = None
+                            }
+                        )
+
                     Expect.equal again.Run entry.Run "the same key starts nothing new"
 
                     let deadline = DateTime.UtcNow.AddSeconds 300.0
@@ -1890,7 +1911,16 @@ let tests =
                 let run =
                     try
                         let c = embedded h
-                        let entry = c.Call(ClientProtocol.goalStart, { Key = "g1"; Goal = goal })
+
+                        let entry =
+                            c.Call(
+                                ClientProtocol.goalStart,
+                                {
+                                    Key = "g1"
+                                    Goal = goal
+                                    Session = None
+                                }
+                            )
 
                         let stuck =
                             until c entry.Run (fun status ->
@@ -2004,7 +2034,16 @@ let tests =
                         | Ok goal -> goal
                         | Error e -> failtest e
 
-                    let entry = c.Call(ClientProtocol.goalStart, { Key = "g1"; Goal = goal })
+                    let entry =
+                        c.Call(
+                            ClientProtocol.goalStart,
+                            {
+                                Key = "g1"
+                                Goal = goal
+                                Session = None
+                            }
+                        )
+
                     let deadline = DateTime.UtcNow.AddSeconds 300.0
                     let mutable ended = None
 
@@ -2114,6 +2153,7 @@ let tests =
                                 Key = "w1"
                                 Workflow = workflow
                                 Inputs = inputs
+                                Session = None
                             }
                         )
 
@@ -2126,6 +2166,7 @@ let tests =
                                 Key = "w1"
                                 Workflow = workflow
                                 Inputs = inputs
+                                Session = None
                             }
                         )
 
@@ -2183,6 +2224,7 @@ let tests =
                                 Key = "w2"
                                 Workflow = failing
                                 Inputs = Json.Object []
+                                Session = None
                             }
                         )
 
@@ -2238,6 +2280,7 @@ let tests =
                                     Key = "w1"
                                     Workflow = workflow
                                     Inputs = Json.Object []
+                                    Session = None
                                 }
                             )
 
@@ -2386,6 +2429,7 @@ let tests =
                                 Key = "w1"
                                 Workflow = workflow
                                 Inputs = Json.Object []
+                                Session = None
                             }
                         )
 
@@ -2425,7 +2469,9 @@ let tests =
                     Expect.isFalse (List.contains "check/3/body" ids) "the loop stopped when until held"
 
                     let agents =
-                        c.Call(ClientProtocol.runList, ()) |> List.filter (fun r -> r.Kind = "agent")
+                        c.Call(ClientProtocol.runList, ())
+                        |> List.map _.Entry
+                        |> List.filter (fun r -> r.Kind = "agent")
 
                     Expect.isEmpty agents "children are not root runs"
 
@@ -2463,6 +2509,7 @@ let tests =
                                 Key = "any"
                                 Workflow = joins "\"any\"" 10
                                 Inputs = items
+                                Session = None
                             }
                         )
 
@@ -2493,6 +2540,7 @@ let tests =
                                 Key = "all"
                                 Workflow = joins "\"all\"" 10
                                 Inputs = items
+                                Session = None
                             }
                         )
 
@@ -2508,6 +2556,7 @@ let tests =
                                 Key = "many"
                                 Workflow = joins "\"any\"" 2
                                 Inputs = items
+                                Session = None
                             }
                         )
 
@@ -2555,6 +2604,7 @@ let tests =
                                     Key = "w1"
                                     Workflow = workflow
                                     Inputs = Json.Object [ "items", Json.Array [ Json.int 0; Json.int 1 ] ]
+                                    Session = None
                                 }
                             )
 
@@ -2632,6 +2682,7 @@ let tests =
                                 Inputs =
                                     Json.Object
                                         [ "items", Json.Array [ Json.String "a"; Json.String "b"; Json.String "c" ] ]
+                                Session = None
                             }
                         )
 
@@ -2700,6 +2751,7 @@ let tests =
                                 Key = "w2"
                                 Workflow = conflicting
                                 Inputs = Json.Object [ "items", Json.Array [ Json.String "x"; Json.String "y" ] ]
+                                Session = None
                             }
                         )
 
@@ -2876,6 +2928,7 @@ let tests =
                                 Key = "w1"
                                 Workflow = workflow
                                 Inputs = Json.Object [ "items", Json.Array [ Json.String "a"; Json.String "b" ] ]
+                                Session = None
                             }
                         )
 
@@ -2948,6 +3001,7 @@ let tests =
                                 Key = "w1"
                                 Workflow = workflow
                                 Inputs = Json.Object [ "items", Json.Array [ Json.String "x"; Json.String "y" ] ]
+                                Session = None
                             }
                         )
 
@@ -3134,6 +3188,7 @@ let tests =
                                 Key = "w2"
                                 Workflow = review
                                 Inputs = Json.Object []
+                                Session = None
                             }
                         )
 
@@ -3214,6 +3269,7 @@ let tests =
                                 Key = "w1"
                                 Workflow = Json.String "twice"
                                 Inputs = Json.Object []
+                                Session = None
                             }
                         )
 
@@ -3366,6 +3422,7 @@ let tests =
                                 Key = "w0"
                                 Workflow = Json.String "build"
                                 Inputs = Json.Object []
+                                Session = None
                             }
                         )
 
@@ -3414,6 +3471,7 @@ let tests =
                                 Key = "w1"
                                 Workflow = workflow
                                 Inputs = Json.Object [ "who", Json.String "fx" ]
+                                Session = None
                             }
                         )
 
@@ -3505,6 +3563,7 @@ echo "${{ each[0] }} and ${{ each[1] }}"
                                 Key = "w1"
                                 Workflow = Json.String "greet"
                                 Inputs = Json.Object [ "names", Json.Array [ Json.String "ann"; Json.String "bob" ] ]
+                                Session = None
                             }
                         )
 
@@ -3612,6 +3671,7 @@ let twice =
                                 Key = "w1"
                                 Workflow = Json.String "greet"
                                 Inputs = Json.Object [ "names", Json.Array [ Json.String "ann"; Json.String "bob" ] ]
+                                Session = None
                             }
                         )
 
@@ -3663,6 +3723,7 @@ let twice =
                                     Key = "t213b"
                                     Workflow = workflow
                                     Inputs = Json.Object []
+                                    Session = None
                                 }
                             )
 
@@ -3846,6 +3907,7 @@ let twice =
                                 Key = "w1"
                                 Workflow = workflow
                                 Inputs = Json.Object []
+                                Session = None
                             }
                         )
 
@@ -3978,6 +4040,7 @@ let twice =
                                 Key = "w1"
                                 Workflow = workflow
                                 Inputs = Json.Object []
+                                Session = None
                             }
                         )
 
@@ -4037,6 +4100,7 @@ let twice =
                                 Key = "w1"
                                 Workflow = workflow
                                 Inputs = Json.Object []
+                                Session = None
                             }
                         )
 
@@ -4155,6 +4219,7 @@ let twice =
                                 Key = "w0"
                                 Workflow = unknown
                                 Inputs = Json.Object []
+                                Session = None
                             }
                         )
 
@@ -4170,6 +4235,7 @@ let twice =
                                 Key = "w1"
                                 Workflow = workflow
                                 Inputs = Json.Object []
+                                Session = None
                             }
                         )
 
@@ -4310,6 +4376,7 @@ let twice =
                                     Key = "w1"
                                     Workflow = workflow
                                     Inputs = Json.Object []
+                                    Session = None
                                 }
                             )
 
@@ -4384,6 +4451,7 @@ let twice =
                                 Key = "w2"
                                 Workflow = workflow
                                 Inputs = Json.Object [ "what", Json.String "v2" ]
+                                Session = None
                             }
                         )
 
@@ -4453,6 +4521,7 @@ let twice =
                                 Key = "w1"
                                 Workflow = workflow
                                 Inputs = Json.Object []
+                                Session = None
                             }
                         )
 
@@ -4575,6 +4644,7 @@ let twice =
                                 Key = "w0"
                                 Workflow = nowhere
                                 Inputs = Json.Object []
+                                Session = None
                             }
                         )
 
@@ -4594,6 +4664,7 @@ let twice =
                                 Key = "w1"
                                 Workflow = workflow
                                 Inputs = Json.Object []
+                                Session = None
                             }
                         )
 

@@ -861,6 +861,8 @@ export interface RunEntry {
   run: string;
   kind: string;
   title: string;
+  workspace?: string;
+  session?: string;
 }
 
 /** What happened to a run (version 1 of the run's event schema). */
@@ -1021,6 +1023,18 @@ export type RunFeed =
       /** The position of an event: its stream and sequence number. */
       cause?: EventRef;
     };
+
+/** A run of the host and where it is now: its status in a word, what it spent, what it waits on. */
+export interface RunListed {
+  entry: RunEntry;
+  status: string;
+  usd: number;
+  /** Integer. */
+  createdAt: number;
+  /** Integer. */
+  endedAt?: number;
+  waiting?: string;
+}
 
 export interface RunNotice {
   run: string;
@@ -1452,6 +1466,7 @@ export interface StartGoal {
   /** Non-empty. */
   key: string;
   goal: GoalSpec;
+  session?: string;
 }
 
 /** A workflow to start: its IR (docs/modules/workflows.md), or the name of a workflow of the catalog, and its inputs by name. */
@@ -1461,6 +1476,7 @@ export interface StartWorkflow {
   workflow: unknown;
   /** @default {} */
   inputs?: unknown;
+  session?: string;
 }
 
 /** A background job an action started: its id, name and command. */

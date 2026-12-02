@@ -546,7 +546,8 @@ module ClientServer =
             Handler.request ClientProtocol.runList (fun _ () ->
                 effResult {
                     let! _ = caller host client ClientProtocol.runList.Name
-                    return HostRuns.entries host
+                    let! listed = HostRuns.listed host |> Eff.map Ok
+                    return listed
                 })
 
             Handler.request ClientProtocol.runGet (fun _ p ->

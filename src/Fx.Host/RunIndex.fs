@@ -13,9 +13,29 @@ type RunEntry =
         Run: string
         Kind: string
         Title: string
+        /// The workspace it was started in (absent in entries before T215c).
+        Workspace: string option
+        /// The session that started it, if one did (a TUI's `/workflow`, `/goal`).
+        Session: string option
     }
 
     override this.ToString() = $"run {this.Run} ({this.Kind})"
+
+/// A run of the host as `run/list` gives it (T215c): its entry, and where it is now.
+type RunListed =
+    {
+        Entry: RunEntry
+        /// In a word (`running`, `waiting`, `complete`, …): `RunTimeline.status`.
+        Status: string
+        /// Dollars it spent.
+        Usd: decimal
+        CreatedAt: int64
+        EndedAt: int64 option
+        /// What it waits on, if a step waits: the step's label and why.
+        Waiting: string option
+    }
+
+    override this.ToString() = $"{this.Entry} {this.Status}"
 
 /// What the run index records. Kept forever: add cases, never change an old one's JSON without a new
 /// schema version and an upcaster.
@@ -39,12 +59,20 @@ module RunIndex =
             let! run = Codec.field "run" (fun (e: RunEntry) -> e.Run) Codec.string
             and! kind = Codec.field "kind" (fun (e: RunEntry) -> e.Kind) Codec.string
             and! title = Codec.field "title" (fun (e: RunEntry) -> e.Title) Codec.string
+            // Added with the runs sidebar (T215c): absent in earlier entries.
+            and! workspace =
+                Codec.optionalField "workspace" (fun (e: RunEntry) -> e.Workspace) Codec.string
+
+            and! session =
+                Codec.optionalField "session" (fun (e: RunEntry) -> e.Session) Codec.string
 
             return
                 {
                     Run = run
                     Kind = kind
                     Title = title
+                    Workspace = workspace
+                    Session = session
                 }
         }
         |> Codec.describe "A run the host created."

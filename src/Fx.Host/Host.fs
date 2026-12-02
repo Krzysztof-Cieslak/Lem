@@ -1107,6 +1107,8 @@ module Host =
                                         Run = spec.Id
                                         Kind = spec.Kind
                                         Title = spec.Title
+                                        Workspace = Some options.Workspace
+                                        Session = None
                                     }
 
                                 do! RunIndex.add runIndex by entry
