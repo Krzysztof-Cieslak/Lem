@@ -374,6 +374,24 @@ module Pipeline =
         Component.expand [ "exeSuffix", TargetTriple.exeSuffix spec.Target ] path
         |> Result.mapError BadArchive
 
+    /// Runs a command, starting it again (a few times, briefly apart) when Linux says the program is
+    /// busy (`ETXTBSY`): a program just written can still be open for writing in a process another thread
+    /// forked meanwhile, until that process execs.
+    let rec private runFresh<'R when 'R :> IShell and 'R :> IClock and 'R :> IScopeWith<'R>>
+        (attempt: int)
+        (timeout: TimeSpan)
+        (command: Command)
+        : Eff<'R, Result<Output, ShellError> option> =
+        eff {
+            let! outcome = Eff.timeout timeout (Shell.run command)
+
+            match outcome with
+            | Some(Error(NotStarted(_, reason))) when reason.Contains "Text file busy" && attempt < 5 ->
+                do! Clock.sleep (TimeSpan.FromMilliseconds(50.0 * float (attempt + 1)))
+                return! runFresh (attempt + 1) timeout command
+            | other -> return other
+        }
+
     /// Runs the probe in a directory.
     let probe<'R when 'R :> IShell and 'R :> IClock and 'R :> IScopeWith<'R>>
         (settings: InstallerSettings<'R>)
@@ -405,7 +423,7 @@ module Pipeline =
                         Stdin = [||]
                     }
 
-                let! outcome = Eff.timeout settings.ProbeTimeout (Shell.run command)
+                let! outcome = runFresh 0 settings.ProbeTimeout command
 
                 match outcome with
                 | None -> return! Error(ProbeFailed $"{program} did not finish within {settings.ProbeTimeout}")
