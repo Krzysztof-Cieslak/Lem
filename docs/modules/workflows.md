@@ -415,8 +415,21 @@ not fake runs (but sub workflows, fan-outs, loops and gates, which are what is t
   with its reason.
 - Output: `✓`/`✗` per test with what did not hold, then `n passed, m failed`; exit code 1 when one
   failed; `--json` for CI.
-- The templates' tests are `extensions/Fx.Ext.WorkflowTemplates/tests/*.test.json`; the host suite runs
-  them. Agent unit tests and safe-output expectations: T408b.
+- **Agents' fakes are checked** (T408b): against the node's declared `output` type, else the agent's
+  own output type (`TaskResult`, `Review`, …): a fake that does not fit fails its node, saying why.
+- **Safe outputs from fakes** (T408b): an agent's fake may ask for outputs, `"$outputs": [{"kind":
+  "create-pull-request", "intent": {...}}]`: the kind must be one the workflow declares and the intent fit
+  the kind's schema; they are recorded as the agent's are (steps of kind `intent`), never applied.
+  `expect.outputs` checks them by kind: a count, or a list of what each holds; more than the workflow's
+  `max` fails the test.
+- **Agent tests** (T408b): `{"agent": "implementer", "input": {...}, "files": {...}, "model": ["<cell>",
+  {"text": "..."}], "outputs": {...}, "expect": {...}}` runs the agent itself (the one node of a workflow,
+  not faked) on a **scripted model** (`ScriptedModel`: the Claude API's Messages stream, each request the
+  next reply; no key leaves) in the test's workspace: its cells run in the kernel for real.
+  `expect.output` (what its output holds), `expect.files` (`{path: text | null}`, the workspace after),
+  `expect.outputs` (its `fx.outputs` intents when the test declares `outputs`).
+- The templates' tests are `extensions/Fx.Ext.WorkflowTemplates/tests/*.test.json` (`fix-ci` proposes its
+  pull request through `$outputs`); the host suite runs them.
 
 ## Expressions
 
