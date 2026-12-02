@@ -818,6 +818,79 @@ module HostWorkflows =
             | NodeKind.Loop _
             | NodeKind.Wait _ -> None
 
+    /// An agent's fake answer (T408b): checked against the node's declared output type, else the
+    /// agent's own; `$outputs` (`[{kind, intent}]`) split off and checked against the workflow's safe
+    /// outputs and the kinds' intent schemas.
+    let private fakeAgentAnswer
+        (services: WorkflowServices)
+        (workflow: Workflow)
+        (node: Node)
+        (agentName: string)
+        (value: Json)
+        : Result<Json, string> * (string * Json) list =
+        let value, asked =
+            match value with
+            | Json.Object fields ->
+                let outputs =
+                    fields |> List.tryFind (fun (k, _) -> k = "$outputs") |> Option.map snd
+
+                Json.Object(fields |> List.filter (fun (k, _) -> k <> "$outputs")), outputs
+            | other -> other, None
+
+        let typed =
+            match node.Output with
+            | Some(name, schema) ->
+                match JsonSchemaLite.check "output" schema value with
+                | [] -> Ok value
+                | issues ->
+                    let why = issues |> List.map string |> String.concat "; "
+                    Error $"the fake for {agentName} does not fit {name}: {why}"
+            | None ->
+                match Catalog.tryFind agentName services.Agents with
+                | None -> Ok value
+                | Some agent ->
+                    match Catalog.outputOf services.Agents agent with
+                    | None -> Ok value
+                    | Some handoff ->
+                        match handoff.Read value with
+                        | Ok _ -> Ok value
+                        | Error issues ->
+                            Error $"the fake for {agentName} does not fit {handoff.Name}: {Issue.render issues}"
+
+        let intents =
+            match asked with
+            | Some(Json.Array items) ->
+                items
+                |> List.map (fun item ->
+                    match Json.tryField "kind" item, Json.tryField "intent" item with
+                    | Some(Json.String kind), Some intent ->
+                        if not (workflow.Outputs |> List.exists (fun o -> o.Kind = kind)) then
+                            Error $"the fake asks for {kind}, which the workflow does not declare (outputs)"
+                        else
+                            match services.OutputKinds kind with
+                            | None -> Error $"no safe-output kind {kind}"
+                            | Some outputKind ->
+                                match JsonSchemaLite.check "intent" outputKind.Intent intent with
+                                | [] -> Ok(kind, intent)
+                                | issues ->
+                                    let why = issues |> List.map string |> String.concat "; "
+                                    Error $"the fake's {kind} intent does not fit: {why}"
+                    | _ -> Error "$outputs: [{kind, intent}]")
+            | Some _ -> [ Error "$outputs: [{kind, intent}]" ]
+            | None -> []
+
+        match
+            typed,
+            intents
+            |> List.tryPick (fun r ->
+                match r with
+                | Error e -> Some e
+                | Ok _ -> None)
+        with
+        | Error e, _ -> Error e, []
+        | Ok _, Some e -> Error e, []
+        | Ok value, None -> Ok value, intents |> List.choose Result.toOption
+
     let rec private runNode
         (services: WorkflowServices)
         (context: RunContext<HostEnv>)
@@ -1360,8 +1433,33 @@ module HostWorkflows =
 
                     match fakeOf services place node scope with
                     | Some(kind, key, answer) ->
-                        context.Step (step stepId kind label ("fake: " + key)) (fun _ -> Eff.ret answer)
-                        |> Eff.map (fun r -> r, None)
+                        eff {
+                            // An agent's fake fits its output's type, and may ask for safe outputs (`$outputs`).
+                            let answer, intents =
+                                match kind, answer with
+                                | "agent", Ok value -> fakeAgentAnswer services workflow node key value
+                                | _ -> answer, []
+
+                            let! value =
+                                context.Step (step stepId kind label ("fake: " + key)) (fun _ -> Eff.ret answer)
+
+                            // Its intents, recorded in the run as an agent's are (`outputs/<kind>/...`).
+                            for i, (outputKind, intent) in List.indexed intents do
+                                let! _ =
+                                    context.Step
+                                        { RunProgram.step
+                                              $"outputs/{outputKind}/{stepId}/{i + 1}"
+                                              "intent"
+                                              outputKind
+                                              (Json.serializeCanonical intent) with
+                                            Parent = None
+                                        }
+                                        (fun _ -> Eff.ret (Ok intent))
+
+                                ()
+
+                            return value, None
+                        }
                     | None -> attemptReal place k
 
                 let placed: Eff<HostEnv, Result<Place, string>> =
