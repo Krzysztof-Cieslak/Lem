@@ -305,7 +305,7 @@ export default async (fx, inputs) => {
   `fx.race` are `Promise.all` and `race`.
 - **The graph of what ran**: each call's step `<id>/call` records `{kind, after}`, `after` the steps that
   ended since the call before (sorted): calls side by side share them. T307 draws it; the full graph
-  before a run starts is the builder's (T403b).
+  before a run starts is the builder's (below).
 - **Durable, replayed**: a run driven again (a restart, a wait that ended) starts a fresh worker and runs
   the code from the top; finished steps answer from the log, which is why the code must be
   deterministic. `RunReplay.check` replays the same way (`Worker` in the replay services). Exceptions a
@@ -316,6 +316,40 @@ export default async (fx, inputs) => {
   waits for its end: `{ run, output }`. It needs the `workflow.run` grant (once or for the session, as
   the person answers); the run is a child of the session's run when the session is an agent's (its
   budget carved from the agent's), else a root run; sessions journal the call (`Workflows.Run`).
+
+## TypeScript builder workflows (T403b)
+
+A `.ts` file whose `export function graph(w)` (or `export const graph`) describes nodes is a builder
+workflow: its graph is known before it runs (the format's checks, typed edges, the runs panel's graph),
+as the F# library's and Markdown's are.
+
+```ts
+export const workflow = { name: "fix-ci", inputs: { runId: "string" } }
+
+export function graph(w) {
+  const logs = w.run("logs", `gh run view ${w.inputs.runId} --log-failed`)
+  const kind = w.agent("classify", "explorer", { logs: logs.output }, { output: "FailureKind" })
+  w.run("rerun", `gh run rerun ${w.inputs.runId} --failed`, { when: kind.kind.eq("flaky") })
+  const fix = w.goal("fix", { objective: "CI passes", verify: ["dotnet test"] }, { when: kind.kind.eq("real") })
+  w.fanOut("notify", w.inputs.people, (b, person) => b.run("say", `echo ${person}`), { concurrency: 2 })
+  return { iterations: fix.iterations }
+}
+```
+
+- **Built in the worker** (`WorkflowWorker.buildCell`): when the catalog reads the file
+  (`WorkflowTools.Worker`: tools made with a host have it, `HostWorkflows.withWorker`), `graph` runs once in
+  the deterministic worker and gives the IR (the metadata, `nodes`, `result`), which is then checked like
+  any workflow's. A builder that throws is a catalog issue. Without a worker the file is a problem
+  (`TypeScriptFile.isBuilder`).
+- **References**: `w.inputs`, a node's value (what `w.run` and the others return), `item` and `index`
+  in a fan-out's body and `result` in a loop's `until` are references: in strings and JSON they are
+  templates (`${{ logs.output }}`), and `.eq`, `.ne`, `.lt`, `.le`, `.gt`, `.ge`, `.and`, `.or`, `.not` make
+  conditions (`(kind.kind == 'flaky')`) for `when` and `until`.
+- **Nodes**: `run`, `agent`, `goal`, `workflow` (a sub workflow), `approval`, `timer`, `until`, `node`
+  (an extension's kind), `fanOut(id, items, (b, item, index) => ...)` and `loop(id, {max, until: (r) =>
+  ...}, (b) => ...)` (bodies are builders; one node without a result is the body's `node`). Options:
+  `title`, `needs` (nodes or ids), `when`, `budget`, `retry`, `continueOnError`, `isolation`, `env`,
+  `context`, `output`; a fan-out's `concurrency`, `maxItems` and `join`.
 
 ## Expressions
 
