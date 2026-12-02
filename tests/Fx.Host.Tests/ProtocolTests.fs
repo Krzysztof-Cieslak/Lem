@@ -5026,6 +5026,113 @@ export default async (fx: any, inputs: { who: string }) => {
                 finally
                     stop h
 
+            testCase
+                "workflows: fx.workflow.run from a session's cell: asked once a session, run in the worker, its value back (T403)"
+            <| fun () ->
+                match waitFor 600.0 (Fx.Kernel.Tests.PinnedBun.executable ()) with
+                | Ok _ -> ()
+                | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
+                    failtest $"Bun is not available: {reason}"
+                | Error reason -> skiptest $"Bun is not available: {reason}"
+
+                let p = place "protocol-workflow-run"
+                let model = Model()
+
+                let cell (text: string) =
+                    $"// intent: write a workflow\nconst r = await {g}.workflow.run(\"return (await fx.run(\\\"echo {text}\\\")).stdout.trim()\")\nawait {g}.finish({{ kind: \"done\", summary: \"workflow said \" + r.output }})"
+
+                model.AddAll [ cell "hi"; cell "again" ]
+                let h = start (options p model [ "model.role.main", Json.String modelId ])
+
+                try
+                    let c = embedded h
+                    let asked = ResizeArray<string>()
+
+                    // Answers what is asked as a person would: the host's scope where offered, else the session.
+                    let answerAll () =
+                        for request in (c.Call(GrantsProtocol.pending, ())).Requests do
+                            asked.Add request.Action.Value
+
+                            let scope =
+                                if List.contains ScopeKind.Host request.Offer then
+                                    ScopeChoice.Host
+                                elif List.contains ScopeKind.Session request.Offer then
+                                    ScopeChoice.Session
+                                else
+                                    ScopeChoice.Once
+
+                            c.Try(
+                                GrantsProtocol.answer,
+                                {
+                                    Request = request.Id
+                                    Answer =
+                                        {
+                                            Effect = GrantEffect.Allow
+                                            Scope = scope
+                                            Resource = None
+                                            Expires = None
+                                            Reason = None
+                                        }
+                                }
+                            )
+                            |> ignore
+
+                    let creating =
+                        Eff.run
+                            (clientEnv CancellationToken.None)
+                            (Rpc.call c.Peer ClientProtocol.create { Session = Some "s1"; Title = None })
+
+                    let deadline = DateTime.UtcNow.AddSeconds 300.0
+
+                    while not creating.IsCompleted && DateTime.UtcNow < deadline do
+                        answerAll ()
+                        Thread.Sleep 20
+
+                    c.Subscribe("s1", 0L)
+
+                    let turn (n: int) (key: string) (expected: string) =
+                        c.Call(
+                            ClientProtocol.prompt,
+                            {
+                                Session = "s1"
+                                Key = key
+                                Text = "Write a workflow"
+                                Mode = PromptMode.Steer
+                            }
+                        )
+                        |> ignore
+
+                        let ended (notice: SessionNotice) =
+                            match notice.Item with
+                            | Feed.Next { Event = Event.TurnEnded(t, _, _) } -> t = n
+                            | _ -> false
+
+                        let deadline = DateTime.UtcNow.AddSeconds 180.0
+
+                        while not (c.Events |> Seq.exists ended) && DateTime.UtcNow < deadline do
+                            answerAll ()
+                            Thread.Sleep 20
+
+                        match (c.WaitFor ended).Item with
+                        | Feed.Next {
+                                        Event = Event.TurnEnded(_, TurnEnd.Completed(TurnResult.Done(summary, _, _)), _)
+                                    } -> Expect.equal summary expected "the workflow's value reached the cell"
+                        | other -> failtest $"{other}"
+
+                    turn 1 "p1" "workflow said hi"
+                    Expect.equal (asked |> Seq.filter ((=) "workflow.run") |> Seq.length) 1 "asked before it ran"
+                    turn 2 "p2" "workflow said again"
+                    Expect.equal (asked |> Seq.filter ((=) "workflow.run") |> Seq.length) 1 "not again in the session"
+
+                    let workflows =
+                        c.Call(ClientProtocol.runList, ())
+                        |> List.filter (fun r -> r.Entry.Kind = "workflow")
+
+                    Expect.equal (workflows |> List.map _.Status) [ "complete"; "complete" ] "two workflow runs"
+                    c.Close()
+                finally
+                    stop h
+
             test "the client protocol's types are generated from the codecs" {
                 let file: DeclarationFile =
                     {
