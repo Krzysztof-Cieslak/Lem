@@ -131,117 +131,129 @@ type private Env =
 /// doubt and runs again, the first one answers from the log), a child with a carved budget, and the
 /// replay of the finished run from its log.
 let private host =
+    // On a thread-pool thread: FakeClock.Advance needs one (on linux-musl Native AOT the main thread never
+    // runs continuations inline; see AGENTS.md, "Behaviour that differs under Native AOT").
     Scenario.lines "runs-host" (fun () ->
-        let lines = ResizeArray<string>()
-        let clock = FakeClock.Create()
-        let trace = TraceCollector clock.Clock
+        System.Threading.Tasks.Task
+            .Run<string list>(fun () ->
+                let lines = ResizeArray<string>()
+                let clock = FakeClock.Create()
+                let trace = TraceCollector clock.Clock
 
-        let env =
-            {
-                Clock = clock.Clock
-                Trace = trace.Trace
-                Scope = Scope.root
-            }
-
-        let run (effect: Eff<Env, 'T>) : 'T =
-            (Eff.run env effect).GetAwaiter().GetResult()
-
-        let store = InMemoryEventLog<Payload>()
-        let snapshots = InMemorySnapshots()
-        let worked = ResizeArray<string>()
-
-        let step (context: RunContext<Env>) (id: string) (sleep: float) =
-            context.Step (RunProgram.step id "run" id ("sha256:" + id)) (fun handle ->
-                eff {
-                    worked.Add(context.Run.Id + "/" + id + "#" + string handle.Attempt)
-
-                    if sleep > 0.0 then
-                        do! Clock.sleep (System.TimeSpan.FromSeconds sleep)
-
-                    do! handle.Charge { Usd = 0.5m; Tokens = 10L; Steps = 0 }
-                    return Ok(Json.String id)
-                })
-
-        let pipeline =
-            RunProgram.create "pipeline" (fun context ->
-                eff {
-                    let! _ = step context "a" 0.0
-                    let! b = step context "b" 10.0
-
-                    let! child =
-                        context.Child
-                            (RunProgram.step "c" "sub" "c" "sha256:c")
-                            {
-                                Run = context.Run.Id + "-c"
-                                Kind = "leaf"
-                                Title = "c"
-                                Input = Json.Null
-                                Budget = { Budget.unlimited with Usd = Some 2m }
-                            }
-
-                    match b, child with
-                    | Ok output, RunEnd.Complete _ -> return ProgramEnd.Complete(output, [])
-                    | _ -> return ProgramEnd.Fail "no"
-                })
-
-        let leaf =
-            RunProgram.create "leaf" (fun context ->
-                eff {
-                    let! x = step context "x" 0.0
-
-                    match x with
-                    | Ok output -> return ProgramEnd.Complete(output, [])
-                    | Error reason -> return ProgramEnd.Fail reason
-                })
-
-        let start () =
-            run (RunHost.create (RunLog.typed store.Log) snapshots.Store [ pipeline; leaf ] RunSettings.defaults)
-
-        let first = start ()
-
-        let created =
-            run (
-                RunHost.createRun
-                    first
-                    (IdempotencyKey "r1/create")
-                    (Attribution.create "user:alice" "tui")
+                let env =
                     {
-                        Id = "r1"
-                        Kind = "pipeline"
-                        Title = "aot"
-                        Input = Json.Null
-                        Budget = { Budget.unlimited with Usd = Some 10m }
-                        Parent = None
-                        Depth = 0
-                        MaxDepth = 2
+                        Clock = clock.Clock
+                        Trace = trace.Trace
+                        Scope = Scope.root
                     }
-            )
 
-        lines.Add("created: " + string created)
-        run (RunHost.stop first)
-        let second = start ()
-        lines.Add("after restart: " + string (run (RunHost.state second "r1")).State.Status)
-        clock.Advance(System.TimeSpan.FromSeconds 10.0)
+                let run (effect: Eff<Env, 'T>) : 'T =
+                    (Eff.run env effect).GetAwaiter().GetResult()
 
-        for id in [ "r1"; "r1-c" ] do
-            for recorded in store.Events(Run.stream id) |> List.map (EventLog.decode RunLog.schema) do
+                let store = InMemoryEventLog<Payload>()
+                let snapshots = InMemorySnapshots()
+                let worked = ResizeArray<string>()
+
+                let step (context: RunContext<Env>) (id: string) (sleep: float) =
+                    context.Step (RunProgram.step id "run" id ("sha256:" + id)) (fun handle ->
+                        eff {
+                            worked.Add(context.Run.Id + "/" + id + "#" + string handle.Attempt)
+
+                            if sleep > 0.0 then
+                                do! Clock.sleep (System.TimeSpan.FromSeconds sleep)
+
+                            do! handle.Charge { Usd = 0.5m; Tokens = 10L; Steps = 0 }
+                            return Ok(Json.String id)
+                        })
+
+                let pipeline =
+                    RunProgram.create "pipeline" (fun context ->
+                        eff {
+                            let! _ = step context "a" 0.0
+                            let! b = step context "b" 10.0
+
+                            let! child =
+                                context.Child
+                                    (RunProgram.step "c" "sub" "c" "sha256:c")
+                                    {
+                                        Run = context.Run.Id + "-c"
+                                        Kind = "leaf"
+                                        Title = "c"
+                                        Input = Json.Null
+                                        Budget = { Budget.unlimited with Usd = Some 2m }
+                                    }
+
+                            match b, child with
+                            | Ok output, RunEnd.Complete _ -> return ProgramEnd.Complete(output, [])
+                            | _ -> return ProgramEnd.Fail "no"
+                        })
+
+                let leaf =
+                    RunProgram.create "leaf" (fun context ->
+                        eff {
+                            let! x = step context "x" 0.0
+
+                            match x with
+                            | Ok output -> return ProgramEnd.Complete(output, [])
+                            | Error reason -> return ProgramEnd.Fail reason
+                        })
+
+                let start () =
+                    run (
+                        RunHost.create
+                            (RunLog.typed store.Log)
+                            snapshots.Store
+                            [ pipeline; leaf ]
+                            RunSettings.defaults
+                    )
+
+                let first = start ()
+
+                let created =
+                    run (
+                        RunHost.createRun
+                            first
+                            (IdempotencyKey "r1/create")
+                            (Attribution.create "user:alice" "tui")
+                            {
+                                Id = "r1"
+                                Kind = "pipeline"
+                                Title = "aot"
+                                Input = Json.Null
+                                Budget = { Budget.unlimited with Usd = Some 10m }
+                                Parent = None
+                                Depth = 0
+                                MaxDepth = 2
+                            }
+                    )
+
+                lines.Add("created: " + string created)
+                run (RunHost.stop first)
+                let second = start ()
+                lines.Add("after restart: " + string (run (RunHost.state second "r1")).State.Status)
+                clock.Advance(System.TimeSpan.FromSeconds 10.0)
+
+                for id in [ "r1"; "r1-c" ] do
+                    for recorded in store.Events(Run.stream id) |> List.map (EventLog.decode RunLog.schema) do
+                        lines.Add(
+                            string recorded.Seq
+                            + " "
+                            + Json.serializeCanonical (Codecs.event.Encode recorded.Event)
+                        )
+
+                lines.Add("worked: " + String.concat ", " worked)
+                let final = (run (RunHost.state second "r1")).State
+
                 lines.Add(
-                    string recorded.Seq
-                    + " "
-                    + Json.serializeCanonical (Codecs.event.Encode recorded.Event)
+                    "replay: "
+                    + (match run (RunReplay.check pipeline final) with
+                       | Ok ended -> "matched, " + string ended
+                       | Error divergence -> "diverged, " + string divergence)
                 )
 
-        lines.Add("worked: " + String.concat ", " worked)
-        let final = (run (RunHost.state second "r1")).State
-
-        lines.Add(
-            "replay: "
-            + (match run (RunReplay.check pipeline final) with
-               | Ok ended -> "matched, " + string ended
-               | Error divergence -> "diverged, " + string divergence)
-        )
-
-        run (RunHost.stop second)
-        List.ofSeq lines)
+                run (RunHost.stop second)
+                List.ofSeq lines)
+            .GetAwaiter()
+            .GetResult())
 
 let scenarios = [ machine; host ]
