@@ -108,15 +108,33 @@ module RunTimeline =
                 let key = state.Id + "/" + step.Id
                 let isExpanded = child.IsSome && expanded.Contains key
 
+                // A workflow's skipped node is a done step of kind `skip`, its reason in its output.
+                let skippedNode =
+                    match step.Kind, step.Status with
+                    | "skip", StepStatus.Ended(StepOutcome.Done output) ->
+                        match output with
+                        | Fx.Contracts.Json.Object fields ->
+                            match fields |> List.tryFind (fun (k, _) -> k = "skipped") with
+                            | Some(_, Fx.Contracts.Json.String reason) -> Some reason
+                            | _ -> Some ""
+                        | _ -> Some ""
+                    | _ -> None
+
                 let row =
                     {
                         Run = state.Id
                         Step = step.Id
                         Depth = depth
-                        Mark = mark step.Status
+                        Mark =
+                            match skippedNode with
+                            | Some _ -> TimelineMark.Skipped
+                            | None -> mark step.Status
                         Kind = step.Kind
                         Label = step.Label
-                        Detail = detail step
+                        Detail =
+                            match skippedNode with
+                            | Some reason -> "skipped: " + firstLine reason
+                            | None -> detail step
                         Attempt = step.Attempt
                         Usd = step.Spent.Usd
                         StartedAt = step.StartedAt
