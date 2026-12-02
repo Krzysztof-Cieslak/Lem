@@ -187,13 +187,27 @@ module TypeScriptFile =
         | Ok v -> Ok(v, i)
         | Error e -> Error e
 
+    /// Whether a file is a builder workflow (T403b): `export function graph(w)` (or `export const graph`)
+    /// describes its nodes, which the host's worker builds; else plain code (`export default`).
+    let isBuilder (text: string) : bool =
+        Text.RegularExpressions.Regex.IsMatch(
+            text,
+            @"^export\s+(async\s+)?(function\s+graph\b|const\s+graph\b)",
+            Text.RegularExpressions.RegexOptions.Multiline
+        )
+
     /// The IR of a TypeScript workflow file: its metadata (`export const workflow = {...}`), and the file
     /// as its script. It needs `export default` (the function the worker runs).
     let readAt (path: string option) (text: string) : Result<Json, string list> =
         let marker = "export const workflow"
         let at = text.IndexOf(marker, StringComparison.Ordinal)
 
-        if at < 0 then
+        if isBuilder text then
+            Error
+                [
+                    "a builder workflow (export function graph): the host's workflow worker builds it"
+                ]
+        elif at < 0 then
             Error
                 [
                     "no `export const workflow = { name: ... }`: a TypeScript workflow declares its name and inputs"

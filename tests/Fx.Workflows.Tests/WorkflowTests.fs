@@ -855,4 +855,20 @@ export default async (fx, inputs) => {
                     (fun p -> p.Contains "script.language: typescript")
                     "typescript only"
             }
+
+            test "TypeScript builder files are told from plain code (T403b)" {
+                Expect.isTrue
+                    (TypeScriptFile.isBuilder "export const workflow = { name: \"x\" }\nexport function graph(w) {}\n")
+                    "a function"
+
+                Expect.isTrue (TypeScriptFile.isBuilder "export const graph = (w) => {}") "a const"
+
+                Expect.isFalse
+                    (TypeScriptFile.isBuilder "export default async (fx) => { const graph = 1 }")
+                    "plain code"
+
+                match TypeScriptFile.read "export const workflow = { name: \"x\" }\nexport function graph(w) {}\n" with
+                | Error [ e ] -> Expect.stringContains e "the host's workflow worker builds it" "built by the host"
+                | other -> failtest $"{other}"
+            }
         ]
