@@ -37,7 +37,7 @@ Earliest wave in which each task can start (longest dependency chain). Tasks in 
 - **Wave 14:** T133c TUI: Markdown, T134b Yolo approvals, T146c Prompting: values by name, T215b Runs panel: more controls, T215c Runs in the sidebar, T304b Workflow control flow, T304c Workflow extension points, T304h Workflow host tests on Windows, T304e Workflow types, T305a Workflow catalog and runs from the TUI, T306a Wait gates: approval and timer, T307 Runs panel (graph), T403 TS workflow worker, T404 Triggers, T405 Safe outputs, T609 Desktop
 - **Wave 15:** T133b TUI: transcript layout, T148 Command output whole in the kernel, T304d Workflow isolation: worktrees and merge, T305c Workflow inputs in the TUI, T305b Markdown workflows, T306b Wait gates: choice, T403b TypeScript workflow builder, T407 F# workflows (`.fsx`, typed, CE)
 - **Wave 16:** T133e TUI: usage and sidebar, T133f TUI: commands, T133h TUI: scrolling, T133i TUI: full width, T133j TUI: expand one item, T149 Bindings: where the model points, T304g Workspace-copy providers: lane, T304f Workflow nodes' environments, T406 Templates, T407b F# workflows: a pinned .NET SDK, T407c F# code in workflow nodes
-- **Wave 17:** T133g TUI: start screen
+- **Wave 17:** T133g TUI: start screen, T408 `fx test`
 
 **Critical path to dogfooding (T132):** T001 → T003 → T004 → T107 → T108 → T110 → T114 → T117 → T127 → T128 → T129a → T129b → T130 → T132
 
@@ -198,6 +198,7 @@ flowchart LR
     T404["T404 Triggers"]
     T405["T405 Safe outputs"]
     T406["T406 Templates"]
+    T408["T408 `fx test`"]
     T407["T407 F# workflows (`.fsx`, typed, CE)"]
     T407b["T407b F# workflows: a pinned .NET SDK"]
     T407c["T407c F# code in workflow nodes"]
@@ -499,6 +500,8 @@ flowchart LR
   T306a --> T406
   T403 --> T406
   T405 --> T406
+  T406 --> T408
+  T403 --> T408
   T304c --> T407
   T305a --> T407
   T407 --> T407b
@@ -540,7 +543,7 @@ flowchart LR
   classDef done fill:#c8e6c9,stroke:#2e7d32
   classDef inprogress fill:#fff3c4,stroke:#f9a825
   classDef blocked fill:#ffcdd2,stroke:#c62828
-  class T001,T002,T003,T004,T005,T006,T007,T008,T009,T101,T101b,T102,T103,T104,T105,T106,T107,T108,T109,T109b,T110,T111,T112,T113,T113b,T114,T115,T115b,T115c,T116,T117,T118,T119,T120,T121,T122,T123,T124,T125,T126,T127,T127b,T128,T129a,T129b,T130,T131,T132a,T132,T133a,T133d,T133c,T133b,T133e,T133f,T133g,T133h,T133i,T133j,T134,T134b,T135,T137,T138,T139,T140,T141,T142,T143,T144,T145,T146a,T146b,T146c,T148,T147,T149,T150,T151,T152,T153,T154,T155,T201a,T201b,T201c,T202,T203a,T203b,T204a,T204b,T205a,T206,T212a,T212b,T212c,T213,T213b,T214,T215,T215c,T304a,T304b,T304c,T304d,T304g,T304h,T304f,T304e,T305a,T305b,T306a,T403,T403b,T405,T407 done
+  class T001,T002,T003,T004,T005,T006,T007,T008,T009,T101,T101b,T102,T103,T104,T105,T106,T107,T108,T109,T109b,T110,T111,T112,T113,T113b,T114,T115,T115b,T115c,T116,T117,T118,T119,T120,T121,T122,T123,T124,T125,T126,T127,T127b,T128,T129a,T129b,T130,T131,T132a,T132,T133a,T133d,T133c,T133b,T133e,T133f,T133g,T133h,T133i,T133j,T134,T134b,T135,T137,T138,T139,T140,T141,T142,T143,T144,T145,T146a,T146b,T146c,T148,T147,T149,T150,T151,T152,T153,T154,T155,T201a,T201b,T201c,T202,T203a,T203b,T204a,T204b,T205a,T206,T212a,T212b,T212c,T213,T213b,T214,T215,T215c,T304a,T304b,T304c,T304d,T304g,T304h,T304f,T304e,T305a,T305b,T306a,T403,T403b,T405,T406,T407 done
   class T216a inprogress
 ```
 
@@ -713,7 +716,8 @@ flowchart LR
 | T403b | TypeScript workflow builder | T403 | §8.4 | done | `.fx/workflows/*.ts` may export a builder workflow (as the F# library: `node`, `run`, `agent`, `when`, `needs`, typed outputs) compiled to the IR, so its graph is known before it runs; plain-code workflows (T403) keep the graph of what ran.  Done: `export function graph(w)` files built in the deterministic worker at catalog load (`WorkflowTools.Worker`); references become templates and conditions; run, agent, goal, workflow, approval, timer, until, node, fanOut and loop nodes. |
 | T404 | Triggers | T301, T304a | §8.5 | todo | `fx.triggers.core`: manual, cron, webhook (untrusted payload), file, ledger, run; overlap/rate policies. |
 | T405 | Safe outputs | T123, T304a | §8.5 | done | Safe outputs as extension points (plan: workflows-and-goals.md): `safe-output-kind` (provider-neutral intent and result schemas; bundled pull request, issue, comment, branch push) and privileged `safe-output-applier` (validate, preview, idempotent apply, matched by kind and target); `ISafeOutputs` intents with max/schema/staged mode, `fx.outputs.<kind>` bindings for the kinds a workflow declares; deterministic apply stage behind a `safeOutput.apply` grant; `fx.outputs.github` on the public SDK only, and a TypeScript test applier that passes the same tests.  Done: kinds and appliers in both SDKs; `outputs:` with max, target, staged, approval; `fx.outputs.<kind>` recorded in the run (slots keep max); resolve before nodes, validate all, preview, approval gate, idempotent apply, evidence; bundled `fx.outputs` and `fx.outputs.github`; one conformance suite on a TS forge and on GitHub over a fake gh. |
-| T406 | Templates | T214, T304b, T304d, T304e, T305a, T305b, T306a, T403, T405 | §8.6 | todo | `ralph`, `implement-review-qa`, `implement-parallel` (planner → N implementers in their own worktrees → merge → review), `spec`, `fix-ci` templates with `fx test` coverage. |
+| T406 | Templates | T214, T304b, T304d, T304e, T305a, T305b, T306a, T403, T405 | §8.6 | done | `ralph`, `implement-review-qa`, `implement-parallel` (planner → N implementers in their own worktrees → merge → review), `spec`, `fix-ci` templates.  Done: the `workflow` contribution type (extensions ship workflow files; the host's and a project's of a name replace one); `fx.workflow.templates` with the five as Markdown workflows; tested in the host suite (all validate; implement-review-qa, ralph and spec run end to end). `fx test`: T408. |
+| T408 | `fx test` | T406, T403 | §15, §21 | todo | Agent and workflow unit tests on replayed or fake environments (spec §15): `fx test` runs test files (a workflow or agent, scripted model answers and fake commands, expectations on steps and results), deterministic, in CI; the bundled templates get theirs (implement-parallel and fix-ci included). |
 | T407 | F# workflows (`.fsx`, typed, CE) | T304c, T305a | §8.3, §8.4, §6.1, §16 | done | Workflows written as F# scripts in the workflow folders (`.fx/workflows/*.fsx`, `<data>/workflows`), usable by fx like any workflow (the catalog, `/workflow`, `/<name>`, `fx workflow run <name>`, `sub` by name): a `workflow { }` computation expression in a new `Fx.Workflows.FSharp` package (on the SDK only) whose `let!` binds typed node handles, so references between nodes are checked by the F# compiler; a bundled `fsx` workflow format (`workflow-format`, `.fsx`) that compiles the script with `dotnet fsi` (fx is Native AOT and cannot carry the F# compiler: a pinned .NET SDK component, installed with a person's grant like Bun, or a matching installed one), the package from fx's own local feed, and caches the IR by the script's content; compile errors as the catalog's issues with file and line. Plan: [docs/plans/t407-fsharp-workflows.md](docs/plans/t407-fsharp-workflows.md). |
  Done: the library is carried as source and written beside scripts as `fx.fsx` (no packages, no network); scripts run with an installed `dotnet fsi`; workflow formats became privileged and compile in a format environment (the host's files and shell). Left: T407b, T407c. |
 | T407b | F# workflows: a pinned .NET SDK | T407, T211 | §6.1, §8.4 | todo | F# workflows run with `dotnet fsi` from an installed .NET SDK today; a pinned SDK component (installed by the components phase with a person's grant, as Bun is) so `.fsx` workflows work where no SDK is installed, with the format's message saying how to allow it. |

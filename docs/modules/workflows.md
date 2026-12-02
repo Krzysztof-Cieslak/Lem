@@ -351,6 +351,26 @@ export function graph(w) {
   `title`, `needs` (nodes or ids), `when`, `budget`, `retry`, `continueOnError`, `isolation`, `env`,
   `context`, `output`; a fan-out's `concurrency`, `maxItems` and `join`.
 
+## Templates (T406, spec §8.6)
+
+fx ships workflows in the catalog (`fx.workflow.templates`, Markdown workflows through the **`workflow`
+contribution type**: an extension's workflow files, `{path, text}`, read by the format of their
+extension). A host's or a trusted project's workflow of the same name replaces one: copy a template to
+`.fx/workflows/` to adapt it.
+
+| Template | Inputs | What it does |
+|---|---|---|
+| `ralph` | `task`, `check` | A goal: the task until `check` passes, each iteration fresh with a handoff (10 at most) |
+| `implement-review-qa` | `task` | A loop (3 rounds at most): `implementer`, the diff (`git status --short; git diff`), `reviewer`, until it approves; then `qa` |
+| `implement-parallel` | `task` | `planner`; a fan-out of `implementer`s over its steps, each in a worktree (`implementer` resolves conflicts); `reviewer` on the whole |
+| `spec` | `name`, `request`, `check?` | `docs/specs/<name>/` requirements, design and tasks, each behind an approval gate; a goal implements them until `check` passes (the specs protected); `reviewer` |
+| `fix-ci` | `run_id`, `check?` | `gh run view --log-failed`; `explorer` classifies it (`FailureKind`); flaky: `gh run rerun --failed`; real: a goal fixes it and an `implementer` proposes a pull request (`create-pull-request`, approved first) |
+
+Catalog entries from extensions have the origin `extension <id>`; `WorkflowTools.Shipped` holds them.
+Tests: the host suite checks every template validates against the built-in agents and runs
+`implement-review-qa`, `ralph` and `spec` end to end with a scripted model; `fx test` (T408) will give
+each its own tests.
+
 ## Expressions
 
 `${{ … }}` in any string of a node's settings or the result, and `when`: paths from `inputs` or a
