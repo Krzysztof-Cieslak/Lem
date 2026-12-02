@@ -28,6 +28,7 @@ module Ir =
             "command"
             "types"
             "outputs"
+            "script"
         ]
 
     /// Node kinds of later tasks.
@@ -677,8 +678,38 @@ module Ir =
                         problems.AddRange es
                         noLimits
 
+            // A plain-code workflow (T403): `script: {language: "typescript", code, path?}`.
+            let script =
+                match Json.tryField "script" json with
+                | None -> None
+                | Some(Json.Object _ as s) ->
+                    match Json.tryField "language" s, Json.tryField "code" s with
+                    | Some(Json.String "typescript"), Some(Json.String code) when code.Trim() <> "" ->
+                        Some
+                            {
+                                Language = "typescript"
+                                Code = code
+                                Path =
+                                    match Json.tryField "path" s with
+                                    | Some(Json.String p) -> Some p
+                                    | _ -> None
+                            }
+                    | Some(Json.String other), _ when other <> "typescript" ->
+                        problems.Add $"script.language: typescript (not {other})"
+                        None
+                    | _ ->
+                        problems.Add "script: {language: \"typescript\", code}"
+                        None
+                | Some _ ->
+                    problems.Add "script: {language: \"typescript\", code}"
+                    None
+
             let nodes =
                 match Json.tryField "nodes" json with
+                | None when script.IsSome -> []
+                | Some _ when script.IsSome ->
+                    problems.Add "nodes: a workflow with a script has no nodes (its `fx.*` calls are its steps)"
+                    []
                 | Some(Json.Object []) ->
                     problems.Add "nodes: a workflow needs at least one node"
                     []
@@ -825,6 +856,7 @@ module Ir =
                         Nodes = nodes
                         Types = types
                         Outputs = outputs
+                        Script = script
                         Result = Json.tryField "result" json
                         Command =
                             match Json.tryField "command" json with

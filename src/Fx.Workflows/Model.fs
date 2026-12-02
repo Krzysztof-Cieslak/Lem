@@ -210,6 +210,19 @@ type OutputDecl =
 
     override this.ToString() = $"{this.Kind} (max {this.Max})"
 
+/// A plain-code workflow's code (T403).
+type WorkflowScript =
+    {
+        /// `typescript`.
+        Language: string
+        Code: string
+        /// The file it came from, for messages.
+        Path: string option
+    }
+
+    override this.ToString() =
+        $"{this.Language} ({this.Code.Length} chars)"
+
 /// A workflow (spec §8.3): what every authoring form compiles to.
 type Workflow =
     {
@@ -229,6 +242,9 @@ type Workflow =
         Types: (string * Json) list
         /// Safe outputs its agents may ask for (T405).
         Outputs: OutputDecl list
+        /// A plain-code workflow (T403): its TypeScript, run by the deterministic worker; then it has no
+        /// nodes, and each `fx.*` call of the code is a node of its own as it runs.
+        Script: WorkflowScript option
     }
 
     override this.ToString() =

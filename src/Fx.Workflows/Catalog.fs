@@ -79,6 +79,13 @@ module WorkflowCatalog =
                     | Error e -> Error [ string e ]
         }
 
+    /// The TypeScript format (T403): a plain-code workflow, its metadata from `export const workflow`.
+    let typescript: WorkflowFormat =
+        {
+            Extension = ".ts"
+            Read = TypeScriptFile.read
+        }
+
     /// The format that reads a file, by its extension.
     let formatOf (formats: WorkflowFormat list) (path: string) : WorkflowFormat option =
         formats
