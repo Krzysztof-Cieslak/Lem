@@ -306,3 +306,14 @@ module WorkflowFormats =
                                     Error [ Issue.create "a workflow format runs in a format environment" ]
                                 ))
         }
+
+/// The `workflow` contribution type (T406): workflows an extension ships, as files of a format the host
+/// reads (`.md`, `.json`, `.ts`, an extension's): data. The catalog lists them below the host's and a
+/// trusted project's, which replace one of the same name.
+[<RequireQualifiedAccess>]
+module Workflows =
+    let contributionType: ContributionType<WorkflowSource> =
+        ContributionType.data
+            "workflow"
+            "A workflow the extension ships: a file's name (its extension says its format) and its text."
+            WorkflowFormats.source

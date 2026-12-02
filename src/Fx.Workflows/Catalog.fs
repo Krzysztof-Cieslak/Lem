@@ -10,11 +10,15 @@ type WorkflowOrigin =
     | Host
     /// A trusted project's `.fx/workflows`.
     | Project
+    /// An extension's `workflow` contribution (T406: the bundled templates); the host's and a project's of
+    /// the same name replace it.
+    | Extension of id: string
 
     override this.ToString() =
         match this with
         | Host -> "host"
         | Project -> "project"
+        | Extension id -> "extension " + id
 
 /// A workflow file the catalog read: where it is, and its text.
 type WorkflowFile =

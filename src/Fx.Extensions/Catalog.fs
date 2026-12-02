@@ -30,6 +30,7 @@ module Catalog =
             ContributionType.info WorkspaceCopies.contributionType
             ContributionType.info WorkflowNodes.contributionType
             ContributionType.info WorkflowFormats.contributionType
+            ContributionType.info Workflows.contributionType
             ContributionType.info SafeOutputKinds.contributionType
             ContributionType.info SafeOutputAppliers.contributionType
             ContributionType.info ExtensionRuntimes.contributionType
