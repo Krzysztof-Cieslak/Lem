@@ -25,6 +25,12 @@ type TestExpectation =
         NotRan: string list
         /// How many approvals were asked.
         Approvals: int option
+        /// An agent test's output holds these members (T408b).
+        Output: Json option
+        /// Files of the workspace after the run: their text, or `null` for none (T408b).
+        Files: (string * Json) list
+        /// Safe-output intents by kind: how many, or a list of what each holds (T408b).
+        Outputs: (string * Json) list
     }
 
 /// A workflow test (`fx test`, T408): a workflow (by name, or its IR), its inputs, the files its
@@ -48,6 +54,10 @@ type WorkflowTest =
         RealCommands: bool
         /// Whether approval gates are approved.
         Approve: bool
+        /// An agent test's agent (T408b): it runs, its model answers with `Model`.
+        Agent: string option
+        /// The scripted model's replies: cells (or `{text}`), in order.
+        Model: ScriptedModel.Reply list
         Expect: TestExpectation
     }
 
@@ -94,7 +104,19 @@ module WorkflowTesting =
         | _ -> []
 
     let private known =
-        [ "name"; "workflow"; "inputs"; "files"; "fakes"; "approve"; "expect" ]
+        [
+            "name"
+            "workflow"
+            "inputs"
+            "files"
+            "fakes"
+            "approve"
+            "expect"
+            "agent"
+            "input"
+            "model"
+            "outputs"
+        ]
 
     /// One test of a file's JSON (`fallback` names it when it has no `name`).
     let parseOne (fallback: string) (json: Json) : Result<WorkflowTest, string list> =
@@ -110,13 +132,62 @@ module WorkflowTesting =
             let fakes = Json.tryField "fakes" json |> Option.defaultValue (Json.Object [])
             let expect = Json.tryField "expect" json |> Option.defaultValue (Json.Object [])
 
+            let agent = text "agent" json
+
+            // An agent test (T408b): the agent as the one node of a workflow; its output the result.
             let workflow =
-                match Json.tryField "workflow" json with
-                | Some(Json.String name) when name.Trim() <> "" -> Json.String name
-                | Some(Json.Object _ as ir) -> ir
-                | _ ->
-                    problems.Add "workflow: a workflow's name, or its IR"
+                match Json.tryField "workflow" json, agent with
+                | Some(Json.String name), None when name.Trim() <> "" -> Json.String name
+                | Some(Json.Object _ as ir), None -> ir
+                | None, Some agent ->
+                    Json.Object
+                        [
+                            "name", Json.String("test-" + agent)
+                            "nodes",
+                            Json.Object
+                                [
+                                    "agent",
+                                    Json.Object
+                                        [
+                                            "agent", Json.String agent
+                                            "input", Json.tryField "input" json |> Option.defaultValue (Json.String "")
+                                        ]
+                                ]
+                            "result", Json.String "${{ agent }}"
+                            match Json.tryField "outputs" json with
+                            | Some outputs -> "outputs", outputs
+                            | None -> ()
+                        ]
+                | Some _, Some _ ->
+                    problems.Add "a test is of a workflow or of an agent, not both"
                     Json.Null
+                | _ ->
+                    problems.Add "workflow: a workflow's name, or its IR (or agent: an agent's name)"
+                    Json.Null
+
+            let model =
+                match Json.tryField "model" json with
+                | Some(Json.Array items) ->
+                    items
+                    |> List.choose (fun item ->
+                        match item with
+                        | Json.String code -> Some(ScriptedModel.Reply.Cell code)
+                        | Json.Object _ ->
+                            match text "text" item with
+                            | Some reply -> Some(ScriptedModel.Reply.Text reply)
+                            | None ->
+                                problems.Add "model: a cell's code, or {text}"
+                                None
+                        | _ ->
+                            problems.Add "model: a cell's code, or {text}"
+                            None)
+                | Some _ ->
+                    problems.Add "model: a list of replies"
+                    []
+                | None -> []
+
+            if agent.IsSome && model.IsEmpty then
+                problems.Add "model: an agent test scripts its model's replies"
 
             let approvals =
                 match Json.tryField "approvals" expect with
@@ -149,6 +220,8 @@ module WorkflowTesting =
                             (match Json.tryField "approve" json with
                              | Some(Json.Bool b) -> b
                              | _ -> true)
+                        Agent = agent
+                        Model = model
                         Expect =
                             {
                                 Status = text "status" expect
@@ -158,6 +231,9 @@ module WorkflowTesting =
                                 Skipped = strings "skipped" expect
                                 NotRan = strings "notRan" expect
                                 Approvals = approvals
+                                Output = Json.tryField "output" expect
+                                Files = members "files" expect
+                                Outputs = members "outputs" expect
                             }
                     }
         | _ -> Error [ "a test: an object" ]
@@ -254,6 +330,7 @@ module WorkflowTesting =
                     | Some(_, value) -> Some(commandValue value)
                     | None when test.RealCommands -> None
                     | None -> Some(Error $"no fake for the command {call.Key} (fakes.commands)")
+                | "agent" when test.Agent = Some call.Key && call.Path = "agent" -> None
                 | "agent" ->
                     match test.Agents |> List.tryFind (fun (name, _) -> name = call.Key) with
                     | Some(_, Json.Array answers) ->
@@ -293,7 +370,12 @@ module WorkflowTesting =
         | _ -> Json.canonicalize expected = Json.canonicalize actual
 
     /// What is wrong with a run, by a test's expectations; none when it holds them.
-    let check (expect: TestExpectation) (state: Fx.Runs.RunState) (approvals: int) : string list =
+    let check
+        (expect: TestExpectation)
+        (state: Fx.Runs.RunState)
+        (approvals: int)
+        (files: (string * string option) list)
+        : string list =
         let names (outcome: Fx.Runs.Step -> bool) =
             state.Steps |> List.filter outcome |> List.map _.Id
 
@@ -362,6 +444,67 @@ module WorkflowTesting =
 
             match expect.Approvals with
             | Some want when want <> approvals -> $"approvals: expected {want} asked, {approvals} were"
+            | _ -> ()
+
+            // An agent test's output: the run's result, the agent's output.
+            match expect.Output, state.Status with
+            | Some want, Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete(output, _)) when not (holds want output) ->
+                $"output: expected it to hold {Json.serializeCanonical want}, it is {Json.serializeCanonical output}"
+            | Some _, Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete _) -> ()
+            | Some _, _ -> $"output: the agent did not finish ({status})"
+            | None, _ -> ()
+
+            for name, want in expect.Files do
+                match want, files |> List.tryFind (fun (n, _) -> n = name) |> Option.bind snd with
+                | Json.Null, Some _ -> $"files: {name} exists"
+                | Json.Null, None -> ()
+                | Json.String text, Some actual when actual.Replace("\r\n", "\n") = text -> ()
+                | Json.String text, Some actual ->
+                    let found = Json.quote (actual.Replace("\r\n", "\n"))
+                    let wanted = Json.quote text
+                    $"files: {name} is {found}, not {wanted}"
+                | Json.String _, None -> $"files: no {name}"
+                | _, _ -> $"files: {name}: expected its text, or null"
+
+            // Safe-output intents (recorded by agents, or by fakes' `$outputs`), by kind.
+            let intents (kind: string) =
+                state.Steps
+                |> List.filter (fun s -> s.Kind = "intent" && s.Id.StartsWith("outputs/" + kind + "/"))
+                |> List.sortBy _.Seq
+                |> List.choose (fun s ->
+                    match s.Status with
+                    | Fx.Runs.StepStatus.Ended(Fx.Runs.StepOutcome.Done value) -> Some value
+                    | _ -> None)
+
+            for kind, want in expect.Outputs do
+                let have = intents kind
+
+                match want with
+                | Json.Array items when items.Length <> have.Length ->
+                    $"outputs: expected {items.Length} {kind}, {have.Length} were asked for"
+                | Json.Array items ->
+                    for i, (w, h) in List.indexed (List.zip items have) do
+                        if not (holds w h) then
+                            $"outputs: {kind} {i + 1} is {Json.serializeCanonical h}, not holding {Json.serializeCanonical w}"
+                | count ->
+                    match Codec.int.Decode count with
+                    | Ok n when n <> have.Length -> $"outputs: expected {n} {kind}, {have.Length} were asked for"
+                    | Ok _ -> ()
+                    | Error _ -> $"outputs.{kind}: a count, or a list of what each holds"
+
+            // The workflow's limits hold for fakes too: at most `max` of a kind.
+            match Json.tryField "workflow" state.Input |> Option.bind (Json.tryField "outputs") with
+            | Some(Json.Object declared) ->
+                for kind, decl in declared do
+                    let max =
+                        match Json.tryField "max" decl |> Option.map Codec.int.Decode with
+                        | Some(Ok n) -> n
+                        | _ -> 1
+
+                    let asked = (intents kind).Length
+
+                    if asked > max then
+                        $"outputs: the workflow allows at most {max} {kind}, {asked} were asked for"
             | _ -> ()
         ]
 
@@ -517,6 +660,22 @@ module WorkflowTesting =
                                     WorkflowFake = Some(fakes test)
                                 }
 
+                            // An agent test's model: the script, as one of the Claude API's catalog (no key leaves).
+                            let options =
+                                if test.Model.IsEmpty then
+                                    options
+                                else
+                                    { options with
+                                        Http = fst (ScriptedModel.http options.Clock test.Model options.Http)
+                                        Explicit =
+                                            (options.Explicit
+                                             |> List.filter (fun (slot, _) -> slot <> "model.role.main"))
+                                            @ [ "model.role.main", Json.String ScriptedModel.ModelId ]
+                                        Keyring = Fx.Effects.Fakes.InMemoryKeyring(65536).Keyring
+                                        HostVariables =
+                                            Fx.Effects.Fakes.InMemoryVariables.create [ "ANTHROPIC_API_KEY", "fx-test" ]
+                                    }
+
                             match! Eff.ofTask (fun () -> Commands.trust options workspace) with
                             | Error e -> return! outcome [ $"trusting the test's workspace: {e}" ] None
                             | Ok _ ->
@@ -587,7 +746,16 @@ module WorkflowTesting =
 
                                             eff {
                                                 let! state = settle 500
-                                                return! outcome (check test.Expect state approvals) (Some ended.Run)
+
+                                                // The files the test expects something of, as the run left them.
+                                                let! files =
+                                                    test.Expect.Files
+                                                    |> Eff.traverse (fun (name, _) ->
+                                                        Fs.readText (Path.Combine(workspace, name))
+                                                        |> Eff.map (fun read -> name, Result.toOption read))
+
+                                                return!
+                                                    outcome (check test.Expect state approvals files) (Some ended.Run)
                                             }
 
                                     do! Eff.ofTask (fun () -> task { do! Host.stop host })

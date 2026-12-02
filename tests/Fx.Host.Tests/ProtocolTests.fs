@@ -5595,6 +5595,77 @@ export function graph(w: any) {
                     (fun p -> p.Contains "no fake for the command gh run rerun 1 --failed")
                     $"an unfaked command says so: {wrong.Problems}"
 
+            testCase
+                "fx test: fakes fit their types and ask for safe outputs; an agent test runs the agent on a scripted model (T408b)"
+            <| fun () ->
+                let p = place "protocol-fx-test-b"
+                let opts = options p (Model()) [ "model.role.main", Json.String modelId ]
+
+                let runOne (json: string) =
+                    match WorkflowTesting.parse "t.test.json" json with
+                    | Ok [ test ] ->
+                        (WorkflowTesting.run opts "t.test.json" test CancellationToken.None).GetAwaiter().GetResult()
+                    | other -> failtest $"{other}"
+
+                let fixCi (implementer: string) (expect: string) =
+                    runOne
+                        $"""{{"workflow":"fix-ci","inputs":{{"run_id":"7"}},
+  "fakes":{{"commands":{{"gh run view 7 --log-failed":{{"stdout":"boom"}}}},
+           "agents":{{"explorer":{{"kind":"real","reason":"a bug"}},"implementer":{implementer}}},
+           "goals":{{"iterations":1,"diff":"","checkpoint":null}}}},
+  "expect":{expect}}}"""
+
+                // A fake that does not fit the agent's output type fails its node, saying why.
+                let misfit =
+                    fixCi
+                        """{"evidence":[],"changes":[]}"""
+                        """{"status":"failed","failure":"the fake for implementer does not fit TaskResult"}"""
+
+                Expect.isTrue misfit.Passed $"a misfit is caught: {misfit.Problems}"
+
+                // Intents of a kind the workflow does not declare fail the node.
+                let undeclared =
+                    fixCi
+                        """{"summary":"s","evidence":[],"changes":[],"$outputs":[{"kind":"create-issue","intent":{"title":"x"}}]}"""
+                        """{"status":"failed","failure":"which the workflow does not declare"}"""
+
+                Expect.isTrue undeclared.Passed $"an undeclared kind is caught: {undeclared.Problems}"
+
+                // More intents than the workflow allows: the test fails, saying so.
+                let tooMany =
+                    fixCi
+                        """{"summary":"s","evidence":[],"changes":[],"$outputs":[{"kind":"create-pull-request","intent":{"title":"a"}},{"kind":"create-pull-request","intent":{"title":"b"}}]}"""
+                        """{"status":"complete"}"""
+
+                Expect.exists
+                    tooMany.Problems
+                    (fun p -> p.Contains "at most 1 create-pull-request, 2 were asked for")
+                    $"max: {tooMany.Problems}"
+
+                // An agent test: the implementer, its model scripted, in a fresh workspace.
+                match waitFor 600.0 (Fx.Kernel.Tests.PinnedBun.executable ()) with
+                | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
+                    failtest $"Bun is not available: {reason}"
+                | Error reason -> skiptest $"Bun is not available: {reason}"
+                | Ok _ -> ()
+
+                let agentTest (expectFile: string) =
+                    runOne
+                        $"""{{"agent":"implementer","input":{{"task":"Write hello.txt"}},
+  "files":{{"README.md":"# app\n"}},
+  "model":["// intent: write it\nawait {g}.fs.write(\"hello.txt\", \"hi\\n\")\nawait {g}.finish({{ kind: \"done\", summary: \"wrote hello.txt\", evidence: [{{ kind: \"output\", summary: \"the result\", detail: {{ summary: \"wrote hello.txt\", evidence: [], changes: [\"hello.txt\"] }} }}] }})"],
+  "expect":{{"status":"complete","output":{{"summary":"wrote hello.txt"}},"files":{{"hello.txt":{expectFile},"gone.txt":null}}}}}}"""
+
+                let passing = agentTest "\"hi\\n\""
+                Expect.isTrue passing.Passed $"the agent test passes: {passing.Problems}"
+
+                let wrong = agentTest "\"bye\\n\""
+
+                Expect.exists
+                    wrong.Problems
+                    (fun p -> p.Contains "files: hello.txt is")
+                    $"a wrong file says so: {wrong.Problems}"
+
             test "the client protocol's types are generated from the codecs" {
                 let file: DeclarationFile =
                     {
