@@ -36,6 +36,7 @@
     <Compile Include="Approvals.fs" />
     <Compile Include="Headless.fs" />
     <Compile Include="Commands.fs" />
+    <Compile Include="ScriptedModel.fs" />
     <Compile Include="WorkflowTesting.fs" />
     <Compile Include="GitHead.fs" />
     <Compile Include="ClientProtocol.fs" />

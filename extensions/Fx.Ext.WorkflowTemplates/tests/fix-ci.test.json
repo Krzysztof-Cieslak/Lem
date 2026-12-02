@@ -55,7 +55,16 @@
         "implementer": {
           "summary": "proposed",
           "evidence": [],
-          "changes": []
+          "changes": [],
+          "$outputs": [
+            {
+              "kind": "create-pull-request",
+              "intent": {
+                "title": "Fix the failing test",
+                "body": "A test failed: a test fails."
+              }
+            }
+          ]
         }
       },
       "goals": {
@@ -76,7 +85,14 @@
       ],
       "skipped": [
         "rerun"
-      ]
+      ],
+      "outputs": {
+        "create-pull-request": [
+          {
+            "title": "Fix the failing test"
+          }
+        ]
+      }
     }
   }
 ]
