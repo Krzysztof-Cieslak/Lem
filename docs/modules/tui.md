@@ -300,7 +300,25 @@ Switching sessions ends the subscriptions of the one shown before the next start
 and notices of any session but the one shown are dropped (`Following`): the model is the next
 session's alone. Grants stay (they are the host's).
 
-docs/modules/runs.md:19:| The machine | `Run.fs` (`Run.evolve`, `handle`, `react`, `recover`, `machine`, `output`, `isWaiting`; `Rejections`) |,docs/modules/runs.md:45:| `Recover` | `StepInDoubt` for each step that was running (not waiting, no child) | |,docs/modules/runs.md:52:- **Waiting steps and steps with a child are durable**: recovery leaves them as they are. Only a plain,docs/modules/runs.md:53:  running step is in doubt after a restart.,docs/modules/runs.md:104:| `Drive { Run; Recovering }` | creation, `Resumed`, and recovery (with the steps in doubt): start or wake the run's program; the host keeps one program per run |,docs/modules/runs.md:105:| `ArmWall at` | creation and a raise of `wallSeconds`, when there is a deadline; recovery |,docs/modules/runs.md:106:| `CreateChild spec` | `ChildCarved`; recovery, for children of live steps that have not reported (a child that exists already refuses `run.created`, which the host takes as done) |,docs/modules/runs.md:108:| `ReportEnd { Parent; Run; End; Spent }` | any end of a child run; recovery of an ended child (keys make it harmless) |,docs/modules/runs.md:129:  client). The host drives a run's program on `Drive` (creation, `Resumed`, recovery), **one drive at a,docs/modules/runs.md:137:  - So a program driven again (after a restart, a pause, a raise) runs from the top and only the steps that,docs/modules/runs.md:145:  run's end `run/<id>/end/<head>`, recovery `run/<id>#<head>/recover`, a child's creation,docs/modules/runs.md:147:- **Recovery.** Intents are not durable. An actor that starts on a log recovers (`Run.recover`): the drive,docs/modules/runs.md:148:  first sends `Recover` (the steps that were running are in doubt), then drives the program with them in,docs/modules/runs.md:149:  `Recovering`; a step in doubt runs again as a new attempt when the program asks for it, unless the,
+## The runs panel (spec §19.3, T215)
+
+`/runs` opens it in the transcript's place; it has the keyboard until `Esc` closes it.
+
+- **The list**: the host's runs (`run/list`), newest first: title, kind, status (once followed) and id.
+  `↑` `↓` select, `Enter` opens one.
+- **A run's timeline**: its title and kind, status, what it spent of its budget and how long it has run;
+  then its steps (`RunTimeline.rows`, in `Fx.Runs`: pure, from runs' states), in the order they started,
+  children under their parents: a mark (`✓` done, `✗` failed, `⊘` skipped, the spinner while running,
+  `◻` waiting, `?` in doubt), the label, why it waits, failed or was skipped (else its kind), its cost
+  and its time. A step with a child run (an agent, a goal, a sub workflow) has `▸`: `Enter` or `→` shows
+  the child's steps under it (following its log), `←` hides them.
+- **Controls**: `p` pauses, `r` resumes, `c` cancels the run (`run/pause`, `run/resume`, `run/cancel`);
+  on a step waiting for approval, `y` approves and `n` refuses (`run/answer`). `Esc` goes back to the
+  list.
+- Runs opened here are followed quietly (`FollowedRun.Quiet`): their steps make no notices, as those of
+  workflows started here do.
+- Attach, fork, relaunch and raising a budget from here: T215b. The graph layout (`Tab`): T307.
+
 ## Cards: what the person is asked (spec §19.4)
 
 The first open card has the keyboard; `(1 of N)` says more wait (batched, oldest first). Permissions
