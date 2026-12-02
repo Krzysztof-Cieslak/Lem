@@ -32,12 +32,13 @@ describe("a deterministic kernel", () => {
     expect((await run(false, "1")).info.caps.deterministic).toBe(false);
   });
 
-  for (const [what, code] of [
+  const cases: [string, string][] = [
     ["Math.random()", "Math.random()"],
     ["Date.now()", "Date.now()"],
     ["new Date() without a time", "new Date()"],
     ["Date()", "Date()"],
-  ]) {
+  ];
+  for (const [what, code] of cases) {
     test(`refuses ${what}`, async () => {
       const { outcome } = await run(true, code);
       expect(outcome.kind).toBe("runtimeError");
