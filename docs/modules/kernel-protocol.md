@@ -77,6 +77,10 @@ The host is the client. Its `initialize` params carry the member `kernel` (`Kern
   T201a): when a cell's output is cut, the kernel also returns all of it as `output.whole` if it has
   at most that many characters; a kernel that does not know the limit returns none (nothing is
   misread).
+- `deterministic` (optional, T403; absent is `false`): the host asks for a deterministic kernel, the
+  workflow worker's. The bun-ts kernel then gives cells no timers, `fetch`, `performance` or `crypto`;
+  `Date.now()`, `new Date()` without a time, `Date()` and `Math.random()` throw; `import()` rejects. It
+  says so in `caps.deterministic`.
 
 The result carries `kernel` (`KernelInfo`): the chosen `version`, the cells' `language`, `caps`
 (`InterpreterCaps`, spec §6.2) and free-form `details` (runtime versions):

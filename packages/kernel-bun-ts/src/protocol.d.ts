@@ -380,6 +380,8 @@ export interface KernelSetup {
   bindings: string[];
   moduleBase?: string;
   limits: KernelLimits;
+  /** @default false */
+  deterministic?: boolean;
 }
 
 /** A kernel's state, in its own format. */

@@ -113,6 +113,14 @@ module Codecs =
 
             and! limits = Codec.field "limits" (fun s -> s.Limits) kernelLimits
 
+            // Added with the workflow worker (T403): absent means false, so other hosts' setups read the same.
+            and! deterministic =
+                Codec.fieldOf
+                    { Field.withDefault "deterministic" false Codec.bool with
+                        Encode = fun value -> if value then Some(Json.Bool true) else None
+                    }
+                    (fun (s: KernelSetup) -> s.Deterministic)
+
             return
                 {
                     Versions = versions
@@ -120,6 +128,7 @@ module Codecs =
                     Bindings = bindings
                     ModuleBase = moduleBase
                     Limits = limits
+                    Deterministic = deterministic
                 }
         }
         |> Codec.describe "The host's `kernel` member of the `initialize` params."

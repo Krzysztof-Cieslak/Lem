@@ -191,6 +191,7 @@ let tests =
                         Bindings = [ "shell.run" ]
                         ModuleBase = Some "/work"
                         Limits = KernelProtocol.defaultLimits
+                        Deterministic = false
                     }
 
                 roundTrip

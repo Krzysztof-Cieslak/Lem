@@ -39,6 +39,9 @@ type KernelSetup =
         /// The directory relative imports in cells resolve against, if the language has them.
         ModuleBase: string option
         Limits: KernelLimits
+        /// Asks for a deterministic kernel (the workflow worker, T403): no clock, randomness, timers,
+        /// imports or network, so the same cells with the same host answers give the same results.
+        Deterministic: bool
     }
 
     override this.ToString() =

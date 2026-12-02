@@ -397,6 +397,7 @@ let setup: KernelSetup =
         Bindings = bindings
         ModuleBase = None
         Limits = limits
+        Deterministic = false
     }
 
 /// The marker a kernel adds where it left out output: at most this many characters.

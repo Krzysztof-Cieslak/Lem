@@ -224,12 +224,13 @@ export class Kernel {
     this.setup = setup;
     this.limits = setup.limits;
     if (setup.moduleBase) this.moduleBase = setup.moduleBase;
+    if (setup.deterministic) this.makeDeterministic();
     this.context[setup.global] = this.makeGlobal(setup.bindings);
     this.checker = this.makeChecker(setup.global);
     return {
       version,
       language: "typescript",
-      caps: { snapshot: false, asyncHostCalls: "await", deterministic: false },
+      caps: { snapshot: false, asyncHostCalls: "await", deterministic: setup.deterministic === true },
       details: {
         bun: Bun.version,
         typescript: (process.versions as Record<string, string | undefined>).typescript ?? null,
@@ -250,6 +251,36 @@ export class Kernel {
   }
 
   /** The global: `shell.run` becomes `<global>.shell.run(...args)`, plus `finish` and `activity`. */
+  /**
+   * The deterministic mode (the workflow worker, T403): what would make a run of the same cells with the
+   * same host answers differ is not there. No timers, `fetch`, `performance` or `crypto` on the context;
+   * `Date.now()`, `new Date()` without a time and `Math.random()` throw; `import()` rejects (`runCell`).
+   */
+  private makeDeterministic(): void {
+    for (const name of ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "fetch", "Request", "Response", "performance", "crypto"]) {
+      delete (this.context as Record<string, unknown>)[name];
+    }
+    vm.runInContext(
+      `(() => {
+        const refuse = (what) => () => { throw new Error(what + " is not available in a workflow: a run replayed after a restart would differ"); };
+        Math.random = refuse("Math.random()");
+        const RealDate = Date;
+        globalThis.Date = new Proxy(RealDate, {
+          construct(target, args, newTarget) {
+            if (args.length === 0) refuse("new Date() without a time")();
+            return Reflect.construct(target, args, newTarget);
+          },
+          apply() { return refuse("Date()")(); },
+          get(target, key, receiver) {
+            if (key === "now") return refuse("Date.now()");
+            return Reflect.get(target, key, receiver);
+          },
+        });
+      })()`,
+      this.context,
+    );
+  }
+
   private makeGlobal(bindings: string[]): object {
     const root: Record<string, unknown> = Object.create(null);
     for (const binding of bindings) {
@@ -471,7 +502,10 @@ export class Kernel {
     const clock = new CellClock(params.timeoutMs, () => this.interrupt(cell, timedOut()));
     cell.clock = clock;
     try {
-      const script = new vm.Script(js, { filename, importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER } as vm.ScriptOptions);
+      // A deterministic kernel imports nothing: `import()` rejects (no loader).
+      const script = this.setup?.deterministic
+        ? new vm.Script(js, { filename })
+        : new vm.Script(js, { filename, importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER } as vm.ScriptOptions);
       // displayErrors: false keeps Node-style source excerpts of the transpiled code out of `stack`.
       const options = { displayErrors: false, ...(params.timeoutMs ? { timeout: params.timeoutMs } : {}) };
       const execute = () => script.runInContext(this.context, options) as { value: unknown } | Promise<{ value: unknown }>;

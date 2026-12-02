@@ -162,6 +162,7 @@ let private codecs () : string list =
                     Bindings = [ "shell.run" ]
                     ModuleBase = None
                     Limits = KernelProtocol.defaultLimits
+                    Deterministic = false
                 }
             roundTrip
                 "output"
@@ -276,6 +277,7 @@ let private setup =
             { KernelProtocol.defaultLimits with
                 OutputChars = 40
             }
+        Deterministic = false
     }
 
 /// The conversation both scenarios have with the script kernel.

@@ -95,6 +95,7 @@ module Bridge =
             Bindings = bridge.Bindings |> List.map (fun b -> b.Decl.Path)
             ModuleBase = moduleBase
             Limits = limits
+            Deterministic = false
         }
 
     /// The host's side of the kernel protocol for this bridge: calls dispatched to the bindings,
