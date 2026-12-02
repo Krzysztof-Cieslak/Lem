@@ -269,7 +269,8 @@ serving host (`fx attach`).
 **Streaming** (T130): the host wraps CodeAct's runner (`Streams.runner`) so each turn's model access
 taps its responses (`ChatStream.tap`): text deltas and tool calls started go to the session's
 `session/context` subscribers (`Host.Streams`). Not durable: the reply is recorded in the context log
-when complete.
+when complete. A `session/context` request subscribes to the stream before it replays the log, so
+nothing written after the request is handled is missed (T129c).
 
 ## Service credentials and `fx auth`
 

@@ -278,17 +278,16 @@ module ClientServer =
                                     { Session = p.Session; Item = item }
                                 |> Eff.map Result.isOk)
 
-                    // What the model writes, in the order it wrote it, until the subscription ends.
+                    // What the model writes, in the order it wrote it, until the subscription ends. Subscribed
+                    // before the log is replayed: pieces are not durable, and one published while the replay
+                    // runs (or before the race starts its branches, under load) would be lost (T129c).
+                    let pieces = System.Threading.Channels.Channel.CreateUnbounded<StreamingNotice>()
+
+                    use _ =
+                        host.Streams.Subscribe(p.Session, fun notice -> pieces.Writer.TryWrite notice |> ignore)
+
                     let streamed: Eff<HostEnv, int64> =
                         eff {
-                            let pieces = System.Threading.Channels.Channel.CreateUnbounded<StreamingNotice>()
-
-                            use _ =
-                                host.Streams.Subscribe(
-                                    p.Session,
-                                    fun notice -> pieces.Writer.TryWrite notice |> ignore
-                                )
-
                             let! token = Eff.cancellation
 
                             while true do
