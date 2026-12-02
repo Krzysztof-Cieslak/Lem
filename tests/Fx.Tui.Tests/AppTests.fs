@@ -234,7 +234,7 @@ let tests =
                             }
 
                         let _, cmds = App.update (Msg.Started info) (App.init setup 80 24 start)
-                        Expect.equal cmds [ Cmd.ListAgents "s9"; Cmd.ListWorkflows ] "agent/list"
+                        Expect.equal cmds [ Cmd.ListAgents "s9"; Cmd.ListWorkflows; Cmd.ListRuns ] "agent/list"
                     }
 
                     test "Enter steers what was typed; Tab queues it" {
@@ -1131,6 +1131,7 @@ let tests =
                             cmds
                             [
                                 Cmd.StartWorkflow(
+                                    (model.Session |> Option.map _.Id),
                                     "tui/run1/workflow/1",
                                     "greet",
                                     Fx.Contracts.Json.Object
@@ -1149,6 +1150,7 @@ let tests =
                             cmds
                             [
                                 Cmd.StartWorkflow(
+                                    (model.Session |> Option.map _.Id),
                                     "tui/run1/workflow/2",
                                     "greet",
                                     Fx.Contracts.Json.Object [ "who", Fx.Contracts.Json.String "you" ]
@@ -1219,7 +1221,14 @@ let tests =
 
                         Expect.equal
                             cmds
-                            [ Cmd.StartGoal("tui/run1/goal/1", "make the tests pass", "dotnet test") ]
+                            [
+                                Cmd.StartGoal(
+                                    model.Session |> Option.map _.Id,
+                                    "tui/run1/goal/1",
+                                    "make the tests pass",
+                                    "dotnet test"
+                                )
+                            ]
                             "the goal"
 
                         Expect.isTrue (Editor.isEmpty model.Editor) "the prompt is cleared"
@@ -1439,7 +1448,7 @@ let tests =
 
                         Expect.equal
                             cmds
-                            [ Cmd.ListAgents s.Id; Cmd.ListWorkflows; Cmd.Approvals s.Id ]
+                            [ Cmd.ListAgents s.Id; Cmd.ListWorkflows; Cmd.ListRuns; Cmd.Approvals s.Id ]
                             "the session's agents and the workflows, and the mode with the environment"
 
                         let granted: Grant =
@@ -1587,18 +1596,7 @@ let tests =
                 Expect.contains cmds Cmd.ListRuns "asks for the runs"
 
                 let model, _ =
-                    play
-                        model
-                        [
-                            Msg.RunList
-                                [
-                                    {
-                                        Run = "wf-1"
-                                        Kind = "workflow"
-                                        Title = "fix-ci"
-                                    }
-                                ]
-                        ]
+                    play model [ Msg.RunList [ RunListItem.create "wf-1" "workflow" "fix-ci" ] ]
 
                 let model, cmds = play model [ key KeyCode.Enter ]
                 Expect.equal (model.RunsPanel |> Option.bind _.Open) (Some "wf-1") "its timeline"
@@ -1638,5 +1636,30 @@ let tests =
                 Expect.isNone (model.RunsPanel |> Option.bind _.Open) "Esc: back to the list"
                 let model, _ = play model [ key KeyCode.Escape ]
                 Expect.isNone model.RunsPanel "Esc again: closed"
+            }
+
+            test
+                "sidebar runs: the workspace's workflows and goals, active ones followed quietly, a summary when narrow" {
+                let _, model = ready ()
+                let model, cmds = App.update (Msg.RunList(Screens.hostRuns model.Now)) model
+
+                Expect.equal
+                    (cmds |> List.map string |> List.sort)
+                    [ "follow goal-3"; "follow wf-42" ]
+                    "follows the workspace's active runs only"
+
+                let active, ended = App.sidebarRuns model
+                Expect.equal (active |> List.map _.Run) [ "goal-3"; "wf-42" ] "active, newest first"
+                Expect.equal (ended |> List.map _.Run) [ "wf-40" ] "the last that ended"
+
+                let ticked, cmds = App.update (Msg.Tick(model.Now + 21_000_000L)) model
+                Expect.contains cmds Cmd.ListRuns "asked for again now and then"
+                let _, cmds = App.update (Msg.Tick(ticked.Now + 1_000_000L)) ticked
+                Expect.isFalse (List.contains Cmd.ListRuns cmds) "not at every tick"
+            }
+
+            test "sidebar runs: goldens (wide sidebar, narrow footer)" {
+                Golden.expect "runs-sidebar-130x24.txt" (Screens.render (Screens.runsSidebar 130 24))
+                Golden.expect "runs-footer-80x24.txt" (Screens.render (Screens.runsSidebar 80 24))
             }
         ]

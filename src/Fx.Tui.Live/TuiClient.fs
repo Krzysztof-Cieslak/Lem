@@ -290,7 +290,7 @@ module TuiClient =
                         }
 
                 sent inbox "override" result
-            | Cmd.StartGoal(key, objective, verify) ->
+            | Cmd.StartGoal(session, key, objective, verify) ->
                 let noLimits: Fx.Runs.Budget =
                     {
                         Usd = None
@@ -312,7 +312,16 @@ module TuiClient =
                         Iteration = noLimits
                     }
 
-                let! result = Rpc.call peer ClientProtocol.goalStart { Key = key; Goal = goal }
+                let! result =
+                    Rpc.call
+                        peer
+                        ClientProtocol.goalStart
+                        {
+                            Key = key
+                            Goal = goal
+                            Session = session
+                        }
+
                 sent inbox "goal" result
             | Cmd.ListRuns ->
                 match! Rpc.call peer ClientProtocol.runList () with
@@ -322,9 +331,16 @@ module TuiClient =
                             runs
                             |> List.map (fun r ->
                                 {
-                                    Run = r.Run
-                                    Kind = r.Kind
-                                    Title = r.Title
+                                    Run = r.Entry.Run
+                                    Kind = r.Entry.Kind
+                                    Title = r.Entry.Title
+                                    Workspace = r.Entry.Workspace
+                                    Session = r.Entry.Session
+                                    Status = r.Status
+                                    Usd = r.Usd
+                                    CreatedAt = r.CreatedAt
+                                    EndedAt = r.EndedAt
+                                    Waiting = r.Waiting
                                 }
                                 : RunListItem)
                         )
@@ -384,7 +400,7 @@ module TuiClient =
                         )
                     )
                 | Error e -> inbox.Post(Msg.Sent("workflow/list", Error(string e)))
-            | Cmd.StartWorkflow(key, name, inputs) ->
+            | Cmd.StartWorkflow(session, key, name, inputs) ->
                 match!
                     Rpc.call
                         peer
@@ -393,6 +409,7 @@ module TuiClient =
                             Key = key
                             Workflow = Json.String name
                             Inputs = inputs
+                            Session = session
                         }
                 with
                 | Error e -> inbox.Post(Msg.Sent("workflow " + name, Error(string e)))

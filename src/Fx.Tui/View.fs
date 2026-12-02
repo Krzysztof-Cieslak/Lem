@@ -270,8 +270,31 @@ module View =
                         shown)
                 []
 
+        // Without the sidebar, the workspace's active runs in a few words (T215c).
+        let runs =
+            if sidebar then
+                []
+            else
+                match App.sidebarRuns model |> fst with
+                | [] -> []
+                | active ->
+                    let waiting = active |> List.filter (fun r -> r.Waiting.IsSome) |> List.length
+
+                    let count =
+                        if active.Length = 1 then
+                            "1 run"
+                        else
+                            $"{active.Length} runs"
+
+                    let style = if waiting > 0 then t.Warning else t.Accent
+
+                    [
+                        s style ("● " + count + (if waiting > 0 then $" · {waiting} waiting" else "") + "  ")
+                    ]
+
         let right =
             scrolled
+            @ runs
             @ (if shown.IsEmpty then
                    []
                else
@@ -1564,6 +1587,60 @@ module View =
 
     /// The sidebar of a wide terminal: the session's title, how full the context is and what the
     /// session cost; the workspace and its branch at the bottom.
+    /// The sidebar's runs (T215c): the workspace's active workflows and goals (a mark, the title, what
+    /// it spent and for how long; what it waits on under it), then the last that ended, in `room` rows.
+    let private sidebarRunRows (model: Model) (inner: int) (room: int) : Row list =
+        let t = theme model
+        let active, ended = App.sidebarRuns model
+
+        if (active.IsEmpty && ended.IsEmpty) || room < 4 then
+            []
+        else
+            let entry (r: RunListItem) : Row list =
+                let mark, style =
+                    match r.Status with
+                    | "complete" -> "✓", t.Success
+                    | "failed"
+                    | "impossible" -> "✗", t.Error
+                    | "cancelled" -> "✗", t.Muted
+                    | "paused" -> "⏸", t.Muted
+                    | "waiting"
+                    | "blocked"
+                    | "stuck"
+                    | "budget limited" -> "◻", t.Warning
+                    | _ -> spinner model.Now, t.Accent
+
+                let right =
+                    match r.EndedAt with
+                    | Some ended -> duration (max 0L (model.Now - ended)) + " ago"
+                    | None ->
+                        let spent = if r.Usd > 0m then dollars r.Usd + "  " else ""
+                        spent + duration (max 0L (model.Now - r.CreatedAt))
+
+                let titleStyle = if r.EndedAt.IsSome then t.Muted else t.Text
+
+                [
+                    Row.spread inner [ s style (mark + " "); s titleStyle r.Title ] [ s t.Muted right ]
+                    match r.Waiting with
+                    | Some what when r.EndedAt.IsNone -> Row.fit inner [ s t.Warning ("  ◻ " + what) ]
+                    | _ -> ()
+                ]
+
+            let header =
+                Row.spread inner [ s (Style.withBold t.Text) "Runs" ] [ s t.Muted "/runs" ]
+
+            let body = (active @ ended) |> List.collect entry
+            let fits = max 0 (room - 2)
+
+            let body =
+                if body.Length <= fits then
+                    body
+                else
+                    let shown = List.truncate (max 0 (fits - 1)) body
+                    shown @ [ Row.fit inner [ s t.Muted $"+ more · /runs" ] ]
+
+            Row.empty :: header :: body
+
     let sidebar (model: Model) (width: int) (height: int) : Row list =
         let t = theme model
         let usage = Timeline.usage model.Timeline
@@ -1609,6 +1686,7 @@ module View =
             | None -> shortPath path
 
         let bottom = [ line t.Muted workspace; Row.empty ]
+        let top = top @ sidebarRunRows model inner (height - top.Length - bottom.Length)
         let top = List.truncate (max 0 (height - bottom.Length)) top
         let filler = List.replicate (max 0 (height - top.Length - bottom.Length)) Row.empty
 

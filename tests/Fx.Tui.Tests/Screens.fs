@@ -540,16 +540,8 @@ let private runsOpened (width: int) (height: int) (opened: bool) : Model =
     let list =
         Msg.RunList
             [
-                {
-                    Run = "goal-3"
-                    Kind = "goal"
-                    Title = "docs build again"
-                }
-                {
-                    Run = "wf-42"
-                    Kind = "workflow"
-                    Title = "fix-ci"
-                }
+                RunListItem.create "goal-3" "goal" "docs build again"
+                RunListItem.create "wf-42" "workflow" "fix-ci"
             ]
 
     let opening =
@@ -567,6 +559,56 @@ let private runsOpened (width: int) (height: int) (opened: bool) : Model =
             [ reset root ]
 
     ready s width height (msgs @ typing "/runs" @ [ key KeyCode.Enter; list ] @ opening)
+
+/// The workspace's runs (T215c) as `run/list` gives them: a waiting workflow and a running goal of this
+/// workspace, one that ended, and runs the sidebar leaves out (another workspace's, an agent's).
+let hostRuns (now: int64) : RunListItem list =
+    let minute = 60L * 1_000_000L
+
+    let item run kind title workspace status usd created ended waiting : RunListItem =
+        {
+            Run = run
+            Kind = kind
+            Title = title
+            Workspace = Some workspace
+            Session = None
+            Status = status
+            Usd = usd
+            CreatedAt = created
+            EndedAt = ended
+            Waiting = waiting
+        }
+
+    [
+        item
+            "wf-42"
+            "workflow"
+            "fix-ci"
+            setup.Workspace
+            "waiting"
+            3.1m
+            (now - 62L * minute)
+            None
+            (Some "approval: Open PR?")
+        item "goal-3" "goal" "docs build again" setup.Workspace "running" 0.4m (now - 12L * minute) None None
+        item
+            "wf-40"
+            "workflow"
+            "lint-fix"
+            setup.Workspace
+            "complete"
+            0.2m
+            (now - 30L * minute)
+            (Some(now - 4L * minute))
+            None
+        item "wf-9" "workflow" "elsewhere" "/other/project" "running" 0m (now - minute) None None
+        item "agent-1" "agent" "reviewer for s" setup.Workspace "running" 0m (now - minute) None None
+    ]
+
+/// The sidebar's runs (T215c) on a wide terminal, or the footer's summary on a narrow one.
+let runsSidebar (width: int) (height: int) : Model =
+    let s, msgs = finishedTurn ()
+    ready s width height (msgs @ [ Msg.RunList(hostRuns s.Now) ])
 
 /// The runs panel (T215): the host's runs, newest first.
 let runs (width: int) (height: int) : Model = runsOpened width height false

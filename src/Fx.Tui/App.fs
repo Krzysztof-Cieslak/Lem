@@ -247,6 +247,15 @@ type RunListItem =
         Run: string
         Kind: string
         Title: string
+        /// Where it was started, and by which session (T215c).
+        Workspace: string option
+        Session: string option
+        /// Its status in a word, what it spent, when it started and ended, what it waits on.
+        Status: string
+        Usd: decimal
+        CreatedAt: int64
+        EndedAt: int64 option
+        Waiting: string option
     }
 
     override this.ToString() =
@@ -269,6 +278,23 @@ type RunsPanel =
         match this.Open with
         | Some run -> "runs panel: " + run
         | None -> $"runs panel ({this.Entries.Length})"
+
+[<RequireQualifiedAccess>]
+module RunListItem =
+    /// A run known by its id, kind and title only.
+    let create (run: string) (kind: string) (title: string) : RunListItem =
+        {
+            Run = run
+            Kind = kind
+            Title = title
+            Workspace = None
+            Session = None
+            Status = ""
+            Usd = 0m
+            CreatedAt = 0L
+            EndedAt = None
+            Waiting = None
+        }
 
 [<RequireQualifiedAccess>]
 module RunsPanel =
@@ -361,13 +387,13 @@ type Cmd =
     /// Ask for the host's sessions (they arrive as `Msg.Sessions`).
     | ListSessions
     /// Start a goal (`goal/start`): its objective and the command that verifies it.
-    | StartGoal of key: string * objective: string * verify: string
+    | StartGoal of session: string option * key: string * objective: string * verify: string
     /// Ask for the agents the session may invoke (they arrive as `Msg.Agents`).
     | ListAgents of session: string
     /// Ask for the workflows of the catalog (they arrive as `Msg.Workflows`).
     | ListWorkflows
     /// Start a workflow of the catalog with its inputs (`workflow/start`), then follow its run.
-    | StartWorkflow of key: string * name: string * inputs: Json
+    | StartWorkflow of session: string option * key: string * name: string * inputs: Json
     /// Ask how the session's commands are decided (it arrives as `Msg.Approvals`).
     | Approvals of session: string
     /// A person switches the session to `ask`, `auto` or `yolo` (`session/setApprovals`).
@@ -393,13 +419,13 @@ type Cmd =
         | ListSessions -> "list sessions"
         | ListAgents session -> "list agents of " + session
         | ListWorkflows -> "list workflows"
-        | StartWorkflow(key, name, _) -> $"start workflow {name} ({key})"
+        | StartWorkflow(_, key, name, _) -> $"start workflow {name} ({key})"
         | Approvals session -> "approvals of " + session
         | SetApprovals(session, mode) -> $"approvals {mode} for {session}"
         | Interrupt(_, key) -> $"interrupt ({key})"
         | Answer(_, key, request, _) -> $"answer {request} ({key})"
         | AnswerGrant(request, answer) -> $"grant {request.Value}: {answer}"
-        | StartGoal(key, _, _) -> $"start a goal ({key})"
+        | StartGoal(_, key, _, _) -> $"start a goal ({key})"
         | ListRuns -> "list runs"
         | FollowRun run -> "follow " + run
         | ControlRun(run, action, key) -> $"{action} {run} ({key})"
@@ -558,6 +584,10 @@ type Model =
         Approvals: ApprovalsInfo option
         /// The runs panel (`/runs`, T215), while it is open: it has the keyboard.
         RunsPanel: RunsPanel option
+        /// The host's runs as `run/list` last gave them (the sidebar's and the footer's, T215c).
+        HostRuns: RunListItem list
+        /// When they were last asked for.
+        RunsListedAt: int64
         Quitting: bool
     }
 
@@ -606,6 +636,8 @@ module App =
             Selected = 0
             Approvals = None
             RunsPanel = None
+            HostRuns = []
+            RunsListedAt = 0L
             Quitting = false
             Palette = None
         }
@@ -981,7 +1013,9 @@ module App =
                 let key = $"{model.Setup.Keys}/workflow/{model.Count + 1}"
 
                 notice $"workflow {name}: starting" { model with Count = model.Count + 1 },
-                [ Cmd.StartWorkflow(key, name, Json.Object given) ]
+                [
+                    Cmd.StartWorkflow(model.Session |> Option.map _.Id, key, name, Json.Object given)
+                ]
 
     let private run (command: TuiCommand) (argument: string) (model: Model) : Model * Cmd list =
         let model = { model with Palette = None }
@@ -1056,7 +1090,9 @@ module App =
                 let key = $"{model.Setup.Keys}/goal/{model.Count + 1}"
 
                 notice $"goal: {objective.Trim()} (checked by `{verify.Trim()}`)" { model with Count = model.Count + 1 },
-                [ Cmd.StartGoal(key, objective.Trim(), verify.Trim()) ]
+                [
+                    Cmd.StartGoal(model.Session |> Option.map _.Id, key, objective.Trim(), verify.Trim())
+                ]
             | _ -> error "type the objective and its check: /goal <objective> -- <check command>" model, []
         | CommandAction.Workflow when argument.Trim() = "" ->
             if model.Workflows.IsEmpty then
@@ -1503,6 +1539,58 @@ module App =
         | _ -> None
 
     /// A key, when nothing is selected.
+    /// How often the host's runs are asked for again (microseconds).
+    let private runsEvery = 20L * 1_000_000L
+
+    /// The host's workflows and goals started in this session's workspace (T215c): what the sidebar
+    /// and the footer show.
+    let workspaceRuns (model: Model) : RunListItem list =
+        let workspace =
+            model.Session
+            |> Option.map _.Workspace
+            |> Option.defaultValue model.Setup.Workspace
+
+        model.HostRuns
+        |> List.filter (fun r -> (r.Kind = "workflow" || r.Kind = "goal") && r.Workspace = Some workspace)
+
+    /// A run as the sidebar shows it, live when it is followed: status, dollars, end, what it waits on.
+    let runNow (model: Model) (item: RunListItem) : RunListItem =
+        match model.Runs.TryFind item.Run |> Option.bind _.State with
+        | Some state ->
+            { item with
+                Status = Fx.Runs.RunTimeline.status state
+                Usd = state.Budget.Spent.Usd
+                CreatedAt = state.CreatedAt
+                EndedAt = state.EndedAt
+                Waiting =
+                    state.Steps
+                    |> List.tryPick (fun s ->
+                        match s.Status with
+                        | Fx.Runs.StepStatus.Waiting reason when reason.StartsWith "approval: " -> Some reason
+                        | Fx.Runs.StepStatus.Waiting reason -> Some(s.Label + ": " + reason)
+                        | _ -> None)
+            }
+        | None -> item
+
+    /// The workspace's runs for the sidebar (T215c): the active ones (this session's first, newest
+    /// first), then the last three that ended.
+    let sidebarRuns (model: Model) : RunListItem list * RunListItem list =
+        let session = model.Session |> Option.map _.Id
+        let runs = workspaceRuns model |> List.map (runNow model)
+
+        let active =
+            runs
+            |> List.filter (fun r -> r.EndedAt.IsNone)
+            |> List.sortBy (fun r -> (if r.Session = session && session.IsSome then 0 else 1), -r.CreatedAt)
+
+        let ended =
+            runs
+            |> List.filter (fun r -> r.EndedAt.IsSome)
+            |> List.sortByDescending (fun r -> r.EndedAt)
+            |> List.truncate 3
+
+        active, ended
+
     /// The rows of the run the panel shows (T215), from the runs followed.
     let runRows (model: Model) : Fx.Runs.TimelineRow list =
         match model.RunsPanel |> Option.bind _.Open with
@@ -1772,7 +1860,11 @@ module App =
                 | Some at when model.Now - at > 3L * second -> { model with ExitArmed = None }
                 | _ -> model
 
-            model, []
+            // The host's runs, asked for again now and then: runs other clients start show up (T215c).
+            if model.Session.IsSome && model.Now - model.RunsListedAt > runsEvery then
+                { model with RunsListedAt = model.Now }, [ Cmd.ListRuns ]
+            else
+                model, []
         | Msg.Starting what ->
             { model with
                 Phase = Phase.Starting what
@@ -1783,7 +1875,7 @@ module App =
                 Session = Some info
                 Phase = Phase.Ready
             },
-            [ Cmd.ListAgents info.Id; Cmd.ListWorkflows ]
+            [ Cmd.ListAgents info.Id; Cmd.ListWorkflows; Cmd.ListRuns ]
         | Msg.Agents agents -> { model with Agents = agents }, []
         | Msg.Workflows workflows -> { model with Workflows = workflows }, []
         | Msg.WorkflowStarted(run, name) ->
@@ -1792,7 +1884,7 @@ module App =
                 { model with
                     Runs = model.Runs.Add(run, FollowedRun.create name)
                 },
-            []
+            [ Cmd.ListRuns ]
         | Msg.Run(run, item) ->
             match model.Runs.TryFind run with
             | None -> model, []
@@ -1808,18 +1900,30 @@ module App =
                 | Some text when not followed.Quiet -> notice text model, []
                 | _ -> model, []
         | Msg.RunList runs ->
-            match model.RunsPanel with
-            | Some panel ->
+            let model =
                 { model with
+                    HostRuns = runs
+                    RunsListedAt = model.Now
                     RunsPanel =
-                        Some
+                        model.RunsPanel
+                        |> Option.map (fun panel ->
                             { panel with
                                 Entries = runs |> List.rev
                                 Loading = false
-                            }
-                },
-                []
-            | None -> model, []
+                            })
+                }
+
+            // The active runs of this workspace are followed (quietly): the sidebar shows them live.
+            let follow =
+                workspaceRuns model
+                |> List.filter (fun r -> r.EndedAt.IsNone && not (model.Runs.ContainsKey r.Run))
+
+            { model with
+                Runs =
+                    follow
+                    |> List.fold (fun runs r -> Map.add r.Run (FollowedRun.quiet r.Title) runs) model.Runs
+            },
+            follow |> List.map (fun r -> Cmd.FollowRun r.Run)
         | Msg.StartFailed reason ->
             { model with
                 Phase = Phase.Stopped reason
