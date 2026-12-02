@@ -29,6 +29,8 @@ let private fake (calls: ConcurrentQueue<AgentCall>) (allowed: string list optio
         Allowed = allowed
         Outputs = []
         Emit = fun kind _ -> EffResult.error $"no safe output {kind} here"
+        RunWorkflow = fun _ -> EffResult.error "no workflows here"
+        Workflows = false
         Invoke =
             fun call ->
                 calls.Enqueue call

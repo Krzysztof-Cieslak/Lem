@@ -231,6 +231,8 @@ type HandsInfo =
         Allowed: string list option
         /// The safe outputs the session could ask for (T405; absent when none).
         Outputs: OutputInfo list
+        /// Whether its cells had `workflow.run` (T403; absent when not).
+        Workflows: bool
     }
 
     override this.ToString() =
@@ -301,6 +303,14 @@ module HandsInfo =
             and! allowed =
                 Codec.optionalField "allowed" (fun (h: HandsInfo) -> h.Allowed) (Codec.list Codec.string)
 
+            // Added with plain-code workflows (T403): absent when false, so earlier journals read the same.
+            and! workflows =
+                Codec.fieldOf
+                    { Field.withDefault "workflows" false Codec.bool with
+                        Encode = fun value -> if value then Some(Json.Bool true) else None
+                    }
+                    (fun (h: HandsInfo) -> h.Workflows)
+
             // Added with safe outputs (T405): absent when none, so earlier journals read the same.
             and! outputs =
                 let outputs = Codec.list AgentCodecs.output
@@ -330,6 +340,7 @@ module HandsInfo =
                     Agents = agents
                     Allowed = allowed
                     Outputs = outputs
+                    Workflows = workflows
                 }
         }
 
@@ -357,6 +368,7 @@ module HandsInfo =
             Agents = hands.Agents.List
             Allowed = hands.Agents.Allowed
             Outputs = hands.Agents.Outputs
+            Workflows = hands.Agents.Workflows
         }
 
     /// The variables commands get, by name, with empty values (replay runs no command).
@@ -666,6 +678,17 @@ type RecordedCodeAct<'R, 'K
                                     kind,
                                     AgentCodecs.emitted.Encode,
                                     fun () -> agents.Emit kind intent (inner env)
+                                )
+                    RunWorkflow =
+                        fun request ->
+                            fun env ->
+                                journal.RunActing(
+                                    lane,
+                                    Ops.WorkflowRun,
+                                    Inputs.json request,
+                                    "workflow",
+                                    AgentCodecs.emitted.Encode,
+                                    fun () -> agents.RunWorkflow request (inner env)
                                 )
                 }
             Guard =

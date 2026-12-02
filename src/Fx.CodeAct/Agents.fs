@@ -98,6 +98,11 @@ type Agents<'K> =
         /// Records a safe output's intent in the workflow's run (applied after the workflow): what was
         /// recorded, or why not.
         Emit: string -> Json -> Eff<'K, Result<Json, string>>
+        /// Runs a workflow the model wrote (`fx.workflow.run`, T403): `{code, inputs}` in, `{run, output}`
+        /// out once it ends, or why it did not complete.
+        RunWorkflow: Json -> Eff<'K, Result<Json, string>>
+        /// Whether the session's cells get `workflow.run` (T403): sessions of a host that has the worker.
+        Workflows: bool
     }
 
     override this.ToString() = $"agents ({this.List.Length})"
@@ -112,6 +117,8 @@ module Agents =
             Invoke = fun call -> EffResult.error $"no agent {call.Agent} here"
             Outputs = []
             Emit = fun kind _ -> EffResult.error $"no safe output {kind} here"
+            RunWorkflow = fun _ -> EffResult.error "no workflows here"
+            Workflows = false
         }
 
     /// Whether a binding's path is allowed (exact paths, or `group.*`).
@@ -298,6 +305,8 @@ module AgentBindings =
         [
             "agents",
             "Specialized agents (spec §7): each call runs the agent in a child session of its own, with only the input you give it, and returns its typed result."
+            "workflow",
+            "Workflows you write (spec §8.4): `workflow.run(code, inputs?)` runs TypeScript as a workflow in a deterministic worker: each `fx.*` call of the code (`fx.run`, `fx.agent`, `fx.goal`, `fx.workflow`, `fx.approval`, `fx.timer`, `fx.all`) is a durable step of its run. No Date.now, Math.random, timers, imports or network in the code."
             "outputs",
             "Safe outputs your workflow declares (spec §8.5): each call records an intent (a pull request, an issue, a comment); the workflow applies them after it ends, so nothing outside changes now."
         ]
@@ -608,6 +617,20 @@ module AgentBindings =
                     | None -> Eff.ret (invalid "intent: required")
         }
 
+    /// `fx.workflow.run(code, inputs?)` (T403): runs a workflow the model wrote (TypeScript, the body of
+    /// `async (fx, inputs) => { ... }` or a file with `export default`) in the deterministic worker, and
+    /// waits for its end: `{ run, output }`.
+    let runWorkflow<'K> (agents: SessionAgents<'K>) : HostBinding<'K> =
+        HostBinding.create2
+            "workflow.run"
+            "Runs a workflow you write: TypeScript, the body of `async (fx, inputs) => { ... }` (or a file with `export const workflow` and `export default`). Each fx.* call is a durable step: fx.run(command), fx.agent(name, input), fx.goal({objective, verify}), fx.workflow(name, inputs), fx.approval(question), fx.timer(seconds), fx.all([...]). Returns { run, output } once it ends."
+            (Arg.required "code" "The workflow's TypeScript." Codec.string,
+             Arg.withDefault "inputs" "The workflow's inputs (its `inputs`)." (Json.Object []) Codec.json)
+            Codec.json
+            (fun (code, inputs) ->
+                agents.Hands.RunWorkflow(Json.Object [ "code", Json.String code; "inputs", inputs ])
+                |> Eff.map (Result.mapError (fun reason -> HostCallError.Failed("workflowFailed", reason, None))))
+
     /// The agents bindings of a session, for the agents its hands list now, and its safe outputs.
     let all<'K when 'K :> IIds>
         (session: string)
@@ -619,4 +642,9 @@ module AgentBindings =
             | [] -> []
             | listed -> list agents :: (listed |> List.map (invoke session agents kind))
 
-        invokes @ (agents.Hands.Outputs |> List.map (output agents))
+        invokes
+        @ (agents.Hands.Outputs |> List.map (output agents))
+        @ (if agents.Hands.Workflows then
+               [ runWorkflow agents ]
+           else
+               [])

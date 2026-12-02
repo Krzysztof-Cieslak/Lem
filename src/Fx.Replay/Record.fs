@@ -155,6 +155,10 @@ module Ops =
     [<Literal>]
     let OutputEmit = "Outputs.Emit"
 
+    /// A workflow the model wrote, run to its end (T403), journaled with how it ended.
+    [<Literal>]
+    let WorkflowRun = "Workflows.Run"
+
     [<Literal>]
     let ReadFile = "Fs.ReadFile"
 

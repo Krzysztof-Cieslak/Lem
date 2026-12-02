@@ -1094,8 +1094,46 @@ module Permissions =
 
     /// The core bindings' rules (`fs.list` and `fs.stat` show names and sizes, not content: they need
     /// nothing).
+    /// `workflow.run` (T403): a workflow the model wrote runs only with a person's grant (asked once a
+    /// session, as a person chooses).
+    let workflowRunRule: BindingRule =
+        {
+            Binding = "workflow.run"
+            Needs =
+                fun _ _ call ->
+                    let preview =
+                        match arg Codec.string 0 call with
+                        | Some code ->
+                            if code.Length > 2000 then
+                                code.Substring(0, 2000) + "…"
+                            else
+                                code
+                        | None -> ""
+
+                    CallNeeds.Needs
+                        [
+                            {
+                                Action = ActionName.create "workflow.run"
+                                Resource = "typescript"
+                                Place = ""
+                                Summary = "Run a workflow this session's model wrote"
+                                Evidence =
+                                    [
+                                        {
+                                            Label = "the workflow's code"
+                                            Text = preview
+                                        }
+                                    ]
+                                Suggestions = []
+                                Listed = false
+                                InWorkspace = false
+                            }
+                        ]
+        }
+
     let core: BindingRule list =
         [
+            workflowRunRule
             shellRun
             jobsStart
             fsWriteRule

@@ -668,6 +668,98 @@ type HostAgents(services: AgentServices) =
             | _ -> return Error $"this session may ask for no safe outputs ({kind})"
         }
 
+    /// Runs a workflow a session's model wrote (`fx.workflow.run`, T403) and waits for its end: a run of
+    /// kind `workflow` whose IR is the code (`script`); a child of the session's run when it is an agent's
+    /// (its budget carved from the agent's), else a root run. Its inputs are declared from those given.
+    member _.RunWorkflow (session: string) (request: Json) : Eff<HostEnv, Result<Json, string>> =
+        eff {
+            let code =
+                match Json.tryField "code" request with
+                | Some(Json.String code) -> code
+                | _ -> ""
+
+            let inputs = Json.tryField "inputs" request |> Option.defaultValue (Json.Object [])
+
+            let! id = Ids.newId
+            let run = "workflow-" + string id
+
+            // A file (metadata and `export default`) as the catalog reads it; else the body of a function.
+            let ir =
+                if code.Contains "export const workflow" then
+                    Fx.Workflows.TypeScriptFile.read code
+                else
+                    Ok(
+                        Json.Object
+                            [
+                                "name", Json.String("adhoc-" + run.Substring(max 0 (run.Length - 8)))
+                                "inputs",
+                                Json.Object(
+                                    match inputs with
+                                    | Json.Object fields -> fields |> List.map (fun (k, _) -> k, Json.String "any")
+                                    | _ -> []
+                                )
+                                "script", Json.Object [ "language", Json.String "typescript"; "code", Json.String code ]
+                            ]
+                    )
+
+            match ir with
+            | Error problems -> return Error(String.concat "; " problems)
+            | Ok ir ->
+                let input = Json.Object [ "workflow", ir; "inputs", inputs ]
+
+                let title =
+                    match Json.tryField "name" ir with
+                    | Some(Json.String name) -> name
+                    | _ -> "workflow"
+
+                let! created =
+                    match runOfSession.TryGetValue session with
+                    | true, parent ->
+                        RunHost.send
+                            (runs ())
+                            parent
+                            (IdempotencyKey("run/" + parent + "/workflow/" + run))
+                            by
+                            (Fx.Runs.Command.StartChild(
+                                {
+                                    Id = "workflow/" + run
+                                    Parent = None
+                                    Kind = "workflow"
+                                    Label = title
+                                    Input = run
+                                    Reserve = Spend.zero
+                                },
+                                {
+                                    Run = run
+                                    Kind = "workflow"
+                                    Title = title
+                                    Input = input
+                                    Budget = Budget.unlimited
+                                }
+                            ))
+                    | _ ->
+                        services.CreateRoot
+                            by
+                            {
+                                Id = run
+                                Kind = "workflow"
+                                Title = title
+                                Input = input
+                                Budget = Budget.unlimited
+                                Parent = None
+                                Depth = 0
+                                MaxDepth = RunDefaults.MaxDepth
+                            }
+
+                match created with
+                | Rejected rejection -> return Error(string rejection)
+                | Stopped -> return Error "the run host stopped"
+                | Accepted _ ->
+                    match! RunHost.awaitEnd (runs ()) run with
+                    | RunEnd.Complete(output, _) -> return Ok(Json.Object [ "output", output; "run", Json.String run ])
+                    | other -> return Error $"the workflow {run} ended {other}"
+        }
+
     /// The hands' agents of a session's turn: whom it may invoke, what its own agent may use, and the
     /// safe outputs its workflow lets it ask for.
     member this.ForSession (env: HostEnv) (session: string) : Agents<'K> =
@@ -685,6 +777,8 @@ type HostAgents(services: AgentServices) =
             Invoke = fun call -> fun _ -> Eff.run env (this.Invoke call)
             Outputs = outputs
             Emit = fun kind intent -> fun _ -> Eff.run env (this.Emit session kind intent)
+            RunWorkflow = fun request -> fun _ -> Eff.run env (this.RunWorkflow session request)
+            Workflows = true
         }
 
     override _.ToString() = "host agents"

@@ -593,6 +593,7 @@ module Replay =
         (list: Fx.CodeAct.AgentInfo list)
         (allowed: string list option)
         (outputs: Fx.CodeAct.OutputInfo list)
+        (workflows: bool)
         : Fx.CodeAct.Agents<'K> =
         {
             List = list
@@ -621,6 +622,18 @@ module Replay =
                             kind
                             Fx.CodeAct.AgentCodecs.emitted
                             env.Scope.Cancellation
+            RunWorkflow =
+                fun request ->
+                    fun env ->
+                        answer
+                            segment
+                            lane
+                            Ops.WorkflowRun
+                            (Inputs.json request)
+                            "workflow"
+                            Fx.CodeAct.AgentCodecs.emitted
+                            env.Scope.Cancellation
+            Workflows = workflows
         }
 
     /// The hands' background jobs (T143) answer as recorded: no process starts. A job's state and

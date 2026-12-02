@@ -94,6 +94,11 @@ module Actions =
                 [ ScopeKind.Once; ScopeKind.Session ]
                 "Apply a run's safe output, `<type>/<target>` (spec §8.5)."
             def
+                "workflow.run"
+                ResourceKind.Name
+                [ ScopeKind.Once; ScopeKind.Session ]
+                "Run a workflow a session's model wrote (`fx.workflow.run`, spec §8.4): its code in the deterministic worker."
+            def
                 "workflow.approval"
                 ResourceKind.Name
                 [ ScopeKind.Once ]
