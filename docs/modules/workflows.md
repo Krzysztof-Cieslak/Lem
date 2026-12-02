@@ -368,8 +368,55 @@ extension). A host's or a trusted project's workflow of the same name replaces o
 
 Catalog entries from extensions have the origin `extension <id>`; `WorkflowTools.Shipped` holds them.
 Tests: the host suite checks every template validates against the built-in agents and runs
-`implement-review-qa`, `ralph` and `spec` end to end with a scripted model; `fx test` (T408) will give
-each its own tests.
+`implement-review-qa`, `ralph` and `spec` end to end with a scripted model; each template has `fx test`
+files (`extensions/Fx.Ext.WorkflowTemplates/tests`, run by the host suite). `implement-review-qa` fails
+when the reviewer has not approved after three rounds (its loop's `until` does not hold).
+
+## Workflow tests: `fx test` (T408, spec §15)
+
+`fx test [<file.test.json | directory>...] [--json]` runs workflow tests (default: `.fx/tests`), each in a
+host of its own: a fresh workspace (a git repository with the project's `.fx` and the test's `files`), a
+fresh data directory (the host's `workflows` and `agents`; installed components shared), and the test's
+**fakes** instead of the work. Deterministic and offline: nothing needs a model, and nothing the test does
+not fake runs (but sub workflows, fan-outs, loops and gates, which are what is tested).
+
+```json
+{
+  "name": "fix-ci: a flaky failure is rerun",
+  "workflow": "fix-ci",
+  "inputs": { "run_id": "42" },
+  "files": { "src/app.fs": "..." },
+  "fakes": {
+    "commands": { "gh run view 42 --log-failed": { "stdout": "connection reset" }, "gh run rerun 42 *": {} },
+    "agents": { "explorer": { "kind": "flaky", "reason": "the network" },
+                "reviewer": [ { "verdict": "changes" }, { "verdict": "approve" } ] },
+    "goals": { "iterations": 1, "diff": "", "checkpoint": null },
+    "nodes": { "fix": { "error": "stuck" } }
+  },
+  "approve": true,
+  "expect": { "status": "complete", "result": { "kind": "flaky" }, "ran": ["rerun"], "skipped": ["fix"],
+              "notRan": [], "approvals": 0 }
+}
+```
+
+- A file holds one test or a list. `workflow` is a name of the catalog (the project's, the host's, the
+  templates) or an IR.
+- **Fakes** (`HostOptions.WorkflowFake`, `WorkflowTesting.fakes`): a node's value instead of its work,
+  recorded as its step, so the run replays. By node path (`rounds/2/review`) or id first (`nodes`: any
+  kind; `{"error": "..."}` fails it); then commands by glob (`*` any text; `{stdout, stderr, exitCode}`,
+  an exit code other than 0 fails the node), agents by name (one answer for every call, or a list in
+  order), and every goal (`goals`). A command, agent, goal or extension node without a fake fails with
+  what to add (`realCommands: true` runs commands for real). Under fakes, safe outputs are neither
+  resolved nor applied.
+- **Approvals** are approved, or refused with `"approve": false`.
+- **Expectations**: `status` (`RunTimeline.status`), `failure` (text the reason holds), `result` (the
+  members it holds, recursively), `ran` / `skipped` / `notRan` (a node's id or path; a step ending in
+  `/<name>` counts), `approvals` (how many were asked). A failure the test does not expect is reported
+  with its reason.
+- Output: `✓`/`✗` per test with what did not hold, then `n passed, m failed`; exit code 1 when one
+  failed; `--json` for CI.
+- The templates' tests are `extensions/Fx.Ext.WorkflowTemplates/tests/*.test.json`; the host suite runs
+  them. Agent unit tests and safe-output expectations: T408b.
 
 ## Expressions
 
