@@ -84,7 +84,7 @@ authoring form compiles to one IR, JSON, which a run of kind `workflow` executes
   named `inputs`, `item`, `index`, `iteration`, `previous`, `result`, `isolate`, `patch`, `merge`,
   `cleanup` or `resolve`; `node` gives the body one node
   named `body`.
-- **Refused at load, naming the task**: `decide` (T402), `script` (T403), `on`/`triggers` (T404); `output` on a node that is not an agent is a problem (safe outputs are the workflow's `outputs`).
+- **Refused at load, naming the task**: `decide` (T402), `script` nodes (inline TypeScript in an IR workflow: later, with T407c), `on`/`triggers` (T404); `output` on a node that is not an agent is a problem (safe outputs are the workflow's `outputs`).
 
 ## Extension points (T304c)
 
@@ -265,6 +265,57 @@ outputs its agents may ask for; they are applied after its graph, by an applier,
   end (kind `safe-output`: status, target, preview or result); replay applies nothing.
 - In F#: `do! outputs [ "create-pull-request", box true; "add-comment", box {| max = 3 |} ]`; in Markdown,
   `outputs:` in the frontmatter.
+
+## TypeScript workflows (T403)
+
+A workflow can be plain code: TypeScript run by the **deterministic workflow worker** (spec §8.4).
+
+```ts
+// .fx/workflows/fix-ci.ts
+export const workflow = { name: "fix-ci", inputs: { runId: "string" }, budget: { usd: 15 } }
+
+export default async (fx, inputs) => {
+  const logs = await fx.run(`gh run view ${inputs.runId} --log-failed`)
+  const kind = await fx.agent("explorer", { logs: logs.stdout }, { output: "FailureKind" })
+  if (kind.kind === "flaky") return fx.run(`gh run rerun ${inputs.runId} --failed`)
+  const [fix, review] = await fx.all([fx.goal({ objective: "CI passes", verify: ["dotnet test"] }), fx.agent("reviewer", {})])
+  await fx.approval("Open the PR?")
+}
+```
+
+- **The IR**: `script: {language: "typescript", code, path?}` instead of `nodes` (not both). The metadata
+  (`name`, `description`, `inputs`, `budget`, `instructions`, `command`, `types`, `outputs`) is the IR's,
+  so the catalog, `/workflow`, `fx workflow run|validate`, inputs, budgets and safe outputs work as for
+  any workflow.
+- **Files**: `.ts` files of the catalog (`TypeScriptFile.read`): `export const workflow = { ... }` is an
+  object literal (no expressions: the catalog reads it without running the file), and `export default` the
+  function the worker runs (`async (fx, inputs) => ...`).
+- **The worker** (`WorkflowWorker`): the bun-ts kernel in its deterministic mode (kernel-protocol.md:
+  no timers, `fetch`, `performance`, `crypto`; `Date.now()`, `new Date()`, `Math.random()` throw;
+  `import()` rejects), started for the run in the workspace's environment with the workspace read-only
+  and no network (`WorkflowWorker.overrides`). The code is one cell: a prelude (the `fx` API), the code
+  with its `export`s removed, and the run; its value comes back through `done`.
+- **Each `fx.*` call is a node of the run**: `run(command)`, `agent(name, input)`, `goal(spec)`,
+  `workflow(name | IR, inputs)` (a sub workflow; one of the catalog by name is resolved once and recorded),
+  `approval(question, {timeout})`, `timer(seconds)`, `until(instant)`, `node(kind, settings)`; options
+  take the node members `title`, `budget`, `retry`, `continueOnError`, `isolation`, `env`, `output` and
+  `id`. Each runs as a one-node graph (so isolation, environments, gates, agents' typed outputs and safe
+  outputs behave as in the IR) under its id: `s1`, `s2`, … by call order, or the `id` given (two calls
+  with one id fail). A failed node throws in the code (catch it, or the run fails with it); `fx.all` and
+  `fx.race` are `Promise.all` and `race`.
+- **The graph of what ran**: each call's step `<id>/call` records `{kind, after}`, `after` the steps that
+  ended since the call before (sorted): calls side by side share them. T307 draws it; the full graph
+  before a run starts is the builder's (T403b).
+- **Durable, replayed**: a run driven again (a restart, a wait that ended) starts a fresh worker and runs
+  the code from the top; finished steps answer from the log, which is why the code must be
+  deterministic. `RunReplay.check` replays the same way (`Worker` in the replay services). Exceptions a
+  step throws (a replay's divergence, a run that cannot go on) leave the worker as they are, not as
+  errors the code could catch.
+- **Model-written workflows**: `fx.workflow.run(code, inputs?)` in a session's cell runs TypeScript (the
+  body of `async (fx, inputs) => { ... }`, or a file with `export const workflow`) as a workflow and
+  waits for its end: `{ run, output }`. It needs the `workflow.run` grant (once or for the session, as
+  the person answers); the run is a child of the session's run when the session is an agent's (its
+  budget carved from the agent's), else a root run; sessions journal the call (`Workflows.Run`).
 
 ## Expressions
 
