@@ -14,6 +14,21 @@ open Fx.Goals
 open Fx.Workflows
 open Fx.Sdk
 
+/// A plain-code workflow's code for the worker (T403): the run, the code, its inputs, and what each
+/// `fx.*` call does (`Step kind spec options`: a node of its own, durable in the run).
+[<NoEquality; NoComparison>]
+type WorkerCall =
+    {
+        Run: string
+        Code: string
+        Inputs: Json
+        Step: string -> Json -> Json -> Eff<HostEnv, Result<Json, string>>
+        /// Builds a builder workflow's IR (T403b) instead of running code: `graph(w)` in the worker.
+        Build: bool
+    }
+
+    override this.ToString() = $"worker call of {this.Run}"
+
 /// What workflows use of the host beyond runs (T304c): the agents, and extensions' node kinds and
 /// workflow formats.
 [<NoEquality; NoComparison>]
@@ -26,22 +41,11 @@ type WorkflowTools =
         Formats: Contributed<WorkflowFormatter> list
         /// Extensions' safe-output kinds by name (T405).
         OutputKinds: string -> SafeOutputKind option
+        /// The deterministic worker, where the host has one: builds TypeScript builder workflows (T403b).
+        Worker: (WorkerCall -> Eff<HostEnv, Result<Json, string>>) option
     }
 
     override _.ToString() = "workflow tools"
-
-/// A plain-code workflow's code for the worker (T403): the run, the code, its inputs, and what each
-/// `fx.*` call does (`Step kind spec options`: a node of its own, durable in the run).
-[<NoEquality; NoComparison>]
-type WorkerCall =
-    {
-        Run: string
-        Code: string
-        Inputs: Json
-        Step: string -> Json -> Json -> Eff<HostEnv, Result<Json, string>>
-    }
-
-    override this.ToString() = $"worker call of {this.Run}"
 
 /// What the workflow program needs from the host.
 [<NoEquality; NoComparison>]
@@ -144,7 +148,12 @@ module HostWorkflows =
             Nodes = fun name -> nodes |> List.tryFind (fun c -> c.Id = name || c.Extension + "/" + c.Id = name)
             Formats = Fx.Extensions.ExtensionHost.contributions WorkflowFormats.contributionType extensions
             OutputKinds = outputKindsOf extensions
+            Worker = None
         }
+
+    /// The tools with the host's worker (T403b: TypeScript builder workflows are built in it).
+    let withWorker (worker: WorkerCall -> Eff<HostEnv, Result<Json, string>>) (tools: WorkflowTools) : WorkflowTools =
+        { tools with Worker = Some worker }
 
     /// What validation knows of the host: its agents and extension node kinds, and (in a run) its
     /// workspace-copy providers.
@@ -1439,6 +1448,7 @@ module HostWorkflows =
                 Nodes = services.Nodes
                 Formats = []
                 OutputKinds = services.OutputKinds
+                Worker = Some services.Worker
             }
 
         match Validate.json (catalogs tools) workflow with
@@ -1936,6 +1946,7 @@ module HostWorkflows =
                             Nodes = services.Nodes
                             Formats = []
                             OutputKinds = services.OutputKinds
+                            Worker = Some services.Worker
                         }
 
                     match
@@ -1973,6 +1984,7 @@ module HostWorkflows =
                 Code = script.Code
                 Inputs = inputs
                 Step = step
+                Build = false
             }
 
     /// The program of runs of kind `workflow`.
@@ -1997,6 +2009,7 @@ module HostWorkflows =
                                     Nodes = services.Nodes
                                     Formats = []
                                     OutputKinds = services.OutputKinds
+                                    Worker = Some services.Worker
                                 }
                                 (services.Copies >> Option.isSome)
                                 services.EnvExists)
@@ -2098,6 +2111,21 @@ module HostWorkflows =
         (name: string)
         : (WorkflowFile -> Eff<HostEnv, Result<Json, string list>>) option =
         match WorkflowCatalog.formatOf formats name with
+        // A TypeScript builder workflow (T403b): `graph(w)` built in the deterministic worker.
+        | Some format when format.Extension = ".ts" && tools.Worker.IsSome ->
+            Some(fun file ->
+                if TypeScriptFile.isBuilder file.Text then
+                    tools.Worker.Value
+                        {
+                            Run = "build/" + IO.Path.GetFileName file.Path
+                            Code = file.Text
+                            Inputs = Json.Null
+                            Step = fun _ _ _ -> Eff.ret (Error "a builder workflow's graph has no steps to run")
+                            Build = true
+                        }
+                    |> Eff.map (Result.mapError (fun e -> [ $"{file.Path}: {e}" ]))
+                else
+                    Eff.ret (format.Read file.Text))
         | Some format -> Some(fun file -> Eff.ret (format.Read file.Text))
         | None ->
             tools.Formats

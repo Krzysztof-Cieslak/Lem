@@ -1257,7 +1257,10 @@ module Host =
                                 {
                                     Workspace = workspaceHandle
                                     Agents = agentCatalog
-                                    Nodes = (HostWorkflows.tools agentCatalog extensions).Nodes
+                                    Nodes =
+                                        ((HostWorkflows.tools agentCatalog extensions
+                                          |> HostWorkflows.withWorker workflowWorker))
+                                            .Nodes
                                     Open = openEnvironment
                                     Copies = copyProviders
                                     CreateEnvironment = copyEnvironment
@@ -1272,7 +1275,8 @@ module Host =
                                             eff {
                                                 let! workflows =
                                                     HostWorkflows.load
-                                                        (HostWorkflows.tools agentCatalog extensions)
+                                                        ((HostWorkflows.tools agentCatalog extensions
+                                                          |> HostWorkflows.withWorker workflowWorker))
                                                         paths.Data
                                                         options.Workspace
                                                         config.ProjectTrusted

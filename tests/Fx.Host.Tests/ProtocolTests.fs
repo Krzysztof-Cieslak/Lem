@@ -5133,6 +5133,151 @@ export default async (fx: any, inputs: { who: string }) => {
                 finally
                     stop h
 
+            testCase
+                "workflows: a TypeScript builder workflow is built in the worker: its graph known before it runs (T403b)"
+            <| fun () ->
+                match waitFor 600.0 (Fx.Kernel.Tests.PinnedBun.executable ()) with
+                | Ok _ -> ()
+                | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
+                    failtest $"Bun is not available: {reason}"
+                | Error reason -> skiptest $"Bun is not available: {reason}"
+
+                let p = place "protocol-workflows-typescript-builder"
+                let dir = IO.Path.Combine(p.Data, "workflows")
+                IO.Directory.CreateDirectory dir |> ignore
+
+                IO.File.WriteAllText(
+                    IO.Path.Combine(dir, "built.ts"),
+                    """export const workflow = { name: "built", description: "Built", inputs: { who: "string", names: "array" } }
+
+export function graph(w: any) {
+  const hello = w.run("hello", `echo "hello ${w.inputs.who}"`)
+  const after = w.run("after", `echo "code ${hello.exitCode}"`, { when: hello.exitCode.eq(0) })
+  w.run("never", "echo never", { when: hello.exitCode.ne(0) })
+  const each = w.fanOut("each", w.inputs.names, (b: any, item: any) => b.run("say", `echo "hi ${item}"`), { concurrency: 2 })
+  return { after: after.stdout, each }
+}
+"""
+                )
+
+                IO.File.WriteAllText(
+                    IO.Path.Combine(dir, "broken.ts"),
+                    "export const workflow = { name: \"broken\" }\nexport function graph(w: any) { throw new Error(\"no graph\") }\n"
+                )
+
+                let h = start (options p (Model()) [ "model.role.main", Json.String modelId ])
+
+                try
+                    let c = embedded h
+
+                    // A person answers what is asked meanwhile (the worker's first start installs Bun).
+                    let answering = new CancellationTokenSource()
+
+                    let answerer =
+                        Tasks.Task.Run(fun () ->
+                            while not answering.IsCancellationRequested do
+                                for request in (c.Call(GrantsProtocol.pending, ())).Requests do
+                                    c.Try(
+                                        GrantsProtocol.answer,
+                                        {
+                                            Request = request.Id
+                                            Answer =
+                                                {
+                                                    Effect = GrantEffect.Allow
+                                                    Scope =
+                                                        if List.contains ScopeKind.Host request.Offer then
+                                                            ScopeChoice.Host
+                                                        else
+                                                            ScopeChoice.Once
+                                                    Resource = None
+                                                    Expires = None
+                                                    Reason = None
+                                                }
+                                        }
+                                    )
+                                    |> ignore
+
+                                Thread.Sleep 50)
+
+                    let catalog = c.Call(ClientProtocol.workflowList, ())
+                    let names = catalog.Workflows |> List.map _.Name
+                    Expect.contains names "built" $"the builder workflow is in the catalog: {catalog}"
+                    Expect.isFalse (List.contains "broken" names) "a builder that throws is not"
+
+                    match catalog.Workflows |> List.tryFind (fun w -> w.Name = "built") with
+                    | Some built -> Expect.equal (built.Inputs |> List.map _.Name) [ "who"; "names" ] "its inputs"
+                    | None -> ()
+
+                    // The graph is known before it runs: its nodes and their edges.
+                    let plan =
+                        c.Call(
+                            ClientProtocol.workflowValidate,
+                            {
+                                Workflow = Json.String "built"
+                                Inputs = None
+                            }
+                        )
+
+                    Expect.isEmpty plan.Problems "it validates"
+
+                    let entry =
+                        c.Call(
+                            ClientProtocol.workflowStart,
+                            {
+                                Key = "b1"
+                                Workflow = Json.String "built"
+                                Inputs =
+                                    Json.Object
+                                        [
+                                            "who", Json.String "builder"
+                                            "names", Json.Array [ Json.String "ann"; Json.String "bob" ]
+                                        ]
+                                Session = None
+                            }
+                        )
+
+                    let state = settleIn 180.0 c entry.Run
+
+                    match state.Status with
+                    | Fx.Runs.RunStatus.Ended(Fx.Runs.RunEnd.Complete(output, _)) ->
+                        Expect.equal
+                            (Json.tryField "after" output
+                             |> Option.map (fun v ->
+                                 match v with
+                                 | Json.String s -> s.Trim()
+                                 | other -> string other))
+                            (Some "code 0")
+                            "a template from another node, after it"
+
+                        match Json.tryField "each" output with
+                        | Some(Json.Array items) -> Expect.equal items.Length 2 "the fan-out over an input"
+                        | other -> failtest $"each: {other}"
+                    | other -> failtest $"{other}"
+
+                    match state.Steps |> List.tryFind (fun s -> s.Id = "never") with
+                    | Some step -> Expect.stringContains (string step.Status) "skipped" "the condition held false"
+                    | None -> failtest "no never step"
+
+                    match Json.tryField "workflow" state.Input |> Option.bind (Json.tryField "nodes") with
+                    | Some(Json.Object nodes) ->
+                        Expect.equal
+                            (nodes |> List.map fst |> List.sort)
+                            [ "after"; "each"; "hello"; "never" ]
+                            "its nodes, in the IR"
+
+                        Expect.equal
+                            (nodes |> List.find (fun (k, _) -> k = "after") |> snd |> Json.tryField "when")
+                            (Some(Json.String "(hello.exitCode == 0)"))
+                            "a condition as an expression"
+                    | other -> failtest $"{other}"
+
+                    workflowReplays h entry.Run
+                    answering.Cancel()
+                    answerer.Wait(TimeSpan.FromSeconds 10.0) |> ignore
+                    c.Close()
+                finally
+                    stop h
+
             test "the client protocol's types are generated from the codecs" {
                 let file: DeclarationFile =
                     {

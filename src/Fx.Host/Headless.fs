@@ -660,7 +660,9 @@ module Headless =
                 let by = ClientSession.attribution signedIn
                 let env = Host.within host cancellation
 
-                let tools = HostWorkflows.tools host.Agents.Catalog host.Extensions
+                let tools =
+                    (HostWorkflows.tools host.Agents.Catalog host.Extensions
+                     |> HostWorkflows.withWorker host.WorkflowWorker)
 
                 let! workflows =
                     Eff.run
@@ -693,7 +695,8 @@ module Headless =
                         Eff.run
                             env
                             (HostWorkflows.start
-                                (HostWorkflows.tools host.Agents.Catalog host.Extensions)
+                                ((HostWorkflows.tools host.Agents.Catalog host.Extensions
+                                  |> HostWorkflows.withWorker host.WorkflowWorker))
                                 workflows
                                 (HostRuns.create host key)
                                 by

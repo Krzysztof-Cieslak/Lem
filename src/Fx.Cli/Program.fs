@@ -318,7 +318,8 @@ let private workflow (args: Cli.WorkflowArgs) : int =
                         (Fx.Effects.Eff.run
                             (Host.within host CancellationToken.None)
                             (HostWorkflows.load
-                                (HostWorkflows.tools host.Agents.Catalog host.Extensions)
+                                ((HostWorkflows.tools host.Agents.Catalog host.Extensions
+                                  |> HostWorkflows.withWorker host.WorkflowWorker))
                                 host.Options.Paths.Data
                                 host.Options.Workspace
                                 host.Config.ProjectTrusted))
@@ -331,7 +332,8 @@ let private workflow (args: Cli.WorkflowArgs) : int =
                             (Fx.Effects.Eff.run
                                 (Host.within host CancellationToken.None)
                                 (HostWorkflows.readFile
-                                    (HostWorkflows.tools host.Agents.Catalog host.Extensions)
+                                    ((HostWorkflows.tools host.Agents.Catalog host.Extensions
+                                      |> HostWorkflows.withWorker host.WorkflowWorker))
                                     path
                                     text))
                                 .GetAwaiter()
@@ -362,7 +364,8 @@ let private workflow (args: Cli.WorkflowArgs) : int =
                         elif args.Validate then
                             match
                                 HostWorkflows.check
-                                    (HostWorkflows.tools host.Agents.Catalog host.Extensions)
+                                    ((HostWorkflows.tools host.Agents.Catalog host.Extensions
+                                      |> HostWorkflows.withWorker host.WorkflowWorker))
                                     workflows
                                     json
                                     inputs

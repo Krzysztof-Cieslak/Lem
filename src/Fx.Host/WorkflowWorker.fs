@@ -76,6 +76,103 @@ const __fxrun = async (main: any) => {
 };
 """
 
+    /// The builder's prelude (T403b): `graph(w)` describes nodes; what it reads of nodes, inputs, items
+    /// and results are references, which become templates (`${{ path }}`) in strings and JSON, and
+    /// conditions with `.eq`, `.ne`, `.lt`, `.le`, `.gt`, `.ge`, `.and`, `.or`, `.not`.
+    let builderPrelude: string =
+        """// The workflow builder's prelude (T403b).
+const __quote = (s: string) => "'" + s.replace(/\\/g, "\\\\").replace(/'/g, "\\'") + "'";
+const __text = (v: any): string => {
+  if (v !== null && typeof v === "object" && typeof v.__expr === "string") return v.__expr;
+  if (typeof v === "string") return __quote(v);
+  if (v === null || v === undefined) return "null";
+  return String(v);
+};
+const __cond = (expr: string): any => ({
+  __expr: expr,
+  and: (o: any) => __cond(`(${expr} && ${__text(o)})`),
+  or: (o: any) => __cond(`(${expr} || ${__text(o)})`),
+  not: () => __cond(`!(${expr})`),
+  toString: () => "${{ " + expr + " }}",
+  toJSON: () => "${{ " + expr + " }}",
+});
+const __ref = (path: string): any =>
+  new Proxy({}, {
+    get(_t: any, key: any) {
+      if (key === Symbol.toPrimitive || key === "toString" || key === "toJSON" || key === "valueOf") return () => "${{ " + path + " }}";
+      if (key === "__expr") return path;
+      if (typeof key === "symbol" || key === "then") return undefined;
+      const ops: Record<string, string> = { eq: "==", ne: "!=", lt: "<", le: "<=", gt: ">", ge: ">=" };
+      if (key in ops) return (v: any) => __cond(`(${path} ${ops[key]} ${__text(v)})`);
+      if (key === "and") return (o: any) => __cond(`(${path} && ${__text(o)})`);
+      if (key === "or") return (o: any) => __cond(`(${path} || ${__text(o)})`);
+      if (key === "not") return () => __cond(`!(${path})`);
+      return __ref(/^[0-9]+$/.test(key) ? `${path}[${key}]` : `${path}.${key}`);
+    },
+  });
+const __plain = (v: any): any => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+const __options = (o: any = {}) => {
+  const out: any = {};
+  for (const k of ["title", "budget", "retry", "continueOnError", "isolation", "env", "context", "output"]) {
+    if (o[k] !== undefined) out[k] = __plain(o[k]);
+  }
+  if (o.needs !== undefined) out.needs = (Array.isArray(o.needs) ? o.needs : [o.needs]).map((n: any) => (typeof n === "string" ? n : n.__expr));
+  if (o.when !== undefined) out.when = typeof o.when === "string" ? o.when : o.when.__expr;
+  return out;
+};
+const __builder = (nodes: Record<string, any>) => {
+  const add = (id: string, node: any, options?: any) => {
+    if (id in nodes) throw new Error(`node ${id}: two nodes have this id`);
+    nodes[id] = { ...__plain(node), ...__options(options) };
+    return __ref(id);
+  };
+  const body = (make: (b: any, ...refs: any[]) => any, refs: any[]) => {
+    const inner: Record<string, any> = {};
+    const result = make(__builder(inner), ...refs);
+    const ids = Object.keys(inner);
+    if (result === undefined && ids.length === 1) return { node: inner[ids[0]] };
+    return { nodes: inner, ...(result === undefined ? {} : { result: __plain(result) }) };
+  };
+  return {
+    inputs: __ref("inputs"),
+    run: (id: string, command: string, o?: any) => add(id, { run: String(command) }, o),
+    agent: (id: string, agent: string, input: any, o?: any) => add(id, { agent, input }, o),
+    goal: (id: string, goal: any, o?: any) => add(id, { goal }, o),
+    workflow: (id: string, workflow: any, inputs?: any, o?: any) => add(id, { sub: { workflow, inputs: inputs ?? {} } }, o),
+    approval: (id: string, question: string, o: any = {}) =>
+      add(id, { wait: { approval: String(question), ...(o.timeout ? { timeout: o.timeout } : {}) } }, o),
+    timer: (id: string, seconds: number, o?: any) => add(id, { wait: { seconds } }, o),
+    until: (id: string, instant: string, o?: any) => add(id, { wait: { until: instant } }, o),
+    node: (id: string, kind: string, settings?: any, o?: any) => add(id, { node: kind, settings: settings ?? {} }, o),
+    fanOut: (id: string, items: any, make: (b: any, item: any, index: any) => any, o?: any) =>
+      add(
+        id,
+        {
+          fanOut: {
+            items: typeof items === "string" ? items : "${{ " + items.__expr + " }}",
+            ...body(make, [__ref("item"), __ref("index")]),
+            ...(o?.concurrency !== undefined ? { concurrency: o.concurrency } : {}),
+            ...(o?.maxItems !== undefined ? { maxItems: o.maxItems } : {}),
+            ...(o?.join !== undefined ? { join: o.join } : {}),
+          },
+        },
+        o,
+      ),
+    loop: (id: string, loop: { max?: number; until: (result: any) => any }, make: (b: any) => any, o?: any) => {
+      const until = loop.until(__ref("result"));
+      return add(id, { loop: { ...(loop.max ? { max: loop.max } : {}), until: typeof until === "string" ? until : until.__expr, ...body(make, []) } }, o);
+    },
+  };
+};
+const __fxbuild = async (workflow: any, graph: any) => {
+  if (typeof workflow !== "object" || workflow === null) throw new Error("export const workflow = { name: ... }: the workflow's metadata");
+  if (typeof graph !== "function") throw new Error("export function graph(w) { ... }: the workflow's nodes");
+  const nodes: Record<string, any> = {};
+  const result = graph(__builder(nodes));
+  await (globalThis as any).__fxhost.done({ ...__plain(workflow), nodes, ...(result === undefined ? {} : { result: __plain(result) }) });
+};
+"""
+
     let private exports = Regex(@"^export\s+(?!default\b)", RegexOptions.Multiline)
 
     /// The cell the worker runs: the prelude, the code (a file's `export`s removed, its default export the
@@ -88,6 +185,14 @@ const __fxrun = async (main: any) => {
                 "const __main = async (fx: any, inputs: any) => {\n" + code + "\n};"
 
         prelude inputs + "\n" + body + "\nawait __fxrun(__main);\n"
+
+    /// The cell that builds a builder workflow's IR (T403b): the builder's prelude, the file (its `export`s
+    /// removed), then `graph` called with the builder; the IR comes back through `done`.
+    let buildCell (code: string) : string =
+        builderPrelude
+        + "\n"
+        + exports.Replace(code, "")
+        + "\nawait __fxbuild(typeof workflow === \"undefined\" ? undefined : workflow, typeof graph === \"undefined\" ? undefined : graph);\n"
 
     /// What the worker's sandbox takes away: writes to the workspace and the network.
     let overrides: SandboxOverrides =
@@ -186,7 +291,11 @@ const __fxrun = async (main: any) => {
                         let cellRun: CellRun =
                             {
                                 CellId = "workflow"
-                                Code = cell call.Code call.Inputs
+                                Code =
+                                    if call.Build then
+                                        buildCell call.Code
+                                    else
+                                        cell call.Code call.Inputs
                                 Intent = Some "run the workflow"
                                 TimeoutMs = None
                                 Check = false
