@@ -28,6 +28,25 @@ let private field = CopyCommands.field
 let private git = CopyCommands.git
 let private gitOk = CopyCommands.gitOk
 
+/// One worktree command sequence at a time per repository (by its top directory), across the host's
+/// workflows: git's worktree bookkeeping (`.git/worktrees`) is not safe against a `prune` beside an `add`.
+let private gates =
+    System.Collections.Concurrent.ConcurrentDictionary<string, System.Threading.SemaphoreSlim>(
+        StringComparer.OrdinalIgnoreCase
+    )
+
+let private oneAtATime (top: string) (effect: Eff<ICopyEnv, 'T>) : Eff<ICopyEnv, 'T> =
+    fun env ->
+        task {
+            let gate = gates.GetOrAdd(top, (fun _ -> new System.Threading.SemaphoreSlim(1, 1)))
+            do! gate.WaitAsync(env.Scope.Cancellation)
+
+            try
+                return! effect env
+            finally
+                gate.Release() |> ignore
+        }
+
 /// The provider; `root` is where worktrees go unless a workflow's settings say otherwise.
 let provider (root: string) : WorkspaceCopy =
     let fail (message: string) : Eff<ICopyEnv, 'T> =
@@ -68,12 +87,17 @@ let provider (root: string) : WorkspaceCopy =
                         | _ -> root
 
                     let path = IO.Path.Combine(root, source.Run, name)
-                    // A half-made worktree of an attempt cut short is replaced.
-                    let! _ = git top [] "" [ "worktree"; "remove"; "--force"; path ]
-                    let! _ = git top [] "" [ "worktree"; "prune" ]
-
+                    // A half-made worktree of an attempt cut short is replaced. One at a time per
+                    // repository: a prune beside another item's add removes its half-made admin directory.
                     let! _ =
-                        gitOk top [] "" [ "worktree"; "add"; "--detach"; path; baseCommit ] |> orFail
+                        oneAtATime
+                            top
+                            (eff {
+                                let! _ = git top [] "" [ "worktree"; "remove"; "--force"; path ]
+                                let! _ = git top [] "" [ "worktree"; "prune" ]
+                                return! gitOk top [] "" [ "worktree"; "add"; "--detach"; path; baseCommit ]
+                            })
+                        |> orFail
 
                     let! relative = CopyCommands.subdirectory dir |> orFail
 
@@ -180,12 +204,12 @@ let provider (root: string) : WorkspaceCopy =
                 <| eff {
                     // A copy whose changes did not come back stays for people to look at.
                     if not kept then
+                        let repository = field "repository" copy.State
+
                         let! _ =
-                            git
-                                (field "repository" copy.State)
-                                []
-                                ""
-                                [ "worktree"; "remove"; "--force"; field "path" copy.State ]
+                            oneAtATime
+                                repository
+                                (git repository [] "" [ "worktree"; "remove"; "--force"; field "path" copy.State ])
 
                         ()
                 }
