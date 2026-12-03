@@ -53,6 +53,7 @@ authoring form compiles to one IR, JSON, which a run of kind `workflow` executes
 | `loop` | a body, `until` (an expression), `max` (3) | the last iteration's result |
 | `wait` | `{approval: <question>, timeout?: <seconds>}` (templates in the question), `{seconds: n}` or `{until: <instant>}` (T306a) | an approval's `{approved, timedOut, reason?, grant?}`, a timer's `{until}` |
 | `sub` | `workflow` (an inline IR; by name with T305), `inputs` (templates) | the workflow's result |
+| `script` | `{language: "typescript", code, input?}` (`code`: the body of `async (input) => {...}`; `input`: its input's JSON Schema), the node's `input` (templates), `output` (a type, as an agent's) (T407c) | what the code returns, checked against `output` |
 
   Common: `title`, `needs` (an id or a list), `when` (an expression, bare or as `${{ }}`), `budget`
   (carved for agents and goals), `retry` (0-10 more attempts), `continueOnError` (the value is then
@@ -84,7 +85,22 @@ authoring form compiles to one IR, JSON, which a run of kind `workflow` executes
   named `inputs`, `item`, `index`, `iteration`, `previous`, `result`, `isolate`, `patch`, `merge`,
   `cleanup` or `resolve`; `node` gives the body one node
   named `body`.
-- **Refused at load, naming the task**: `decide` (T402), `script` nodes (inline TypeScript in an IR workflow: later, with T407c), `on`/`triggers` (T404); `output` on a node that is not an agent is a problem (safe outputs are the workflow's `outputs`).
+- **Script nodes** (T407c): code as a node, its value what the code returns. TypeScript is inline:
+
+  ```json
+  "count": { "script": { "language": "typescript", "code": "return input.split('\n').length",
+                         "input": { "type": "string" } },
+             "input": "${{ logs.stdout }}", "output": { "type": "integer" } }
+  ```
+
+  `code` is the body of `async (input) => {...}`; `script.input` is the JSON Schema of its input, the
+  node's `input` (templates) the value, `output` the value's type (a declared type's name, or a schema),
+  so `${{ count }}` is an integer to the nodes that read it. It runs in the deterministic workflow worker
+  (no clock, randomness, network or workspace writes) and its value is journaled: replay answers it from
+  the log and runs no code. Other languages name a file, a function in it and the file's digest
+  (`{language, path, function, digest}`, not `code`); none has a runtime yet (T407d), so such a node
+  fails when it runs. Script nodes take no `isolation` or `context`.
+- **Refused at load, naming the task**: `decide` (T402), `on`/`triggers` (T404); `output` on a node that is not an agent or a script node is a problem (safe outputs are the workflow's `outputs`).
 
 ## Extension points (T304c)
 
@@ -350,6 +366,11 @@ export function graph(w) {
   ...}, (b) => ...)` (bodies are builders; one node without a result is the body's `node`). Options:
   `title`, `needs` (nodes or ids), `when`, `budget`, `retry`, `continueOnError`, `isolation`, `env`,
   `context`, `output`; a fan-out's `concurrency`, `maxItems` and `join`.
+- **Script nodes** (T407c): `w.script(id, input, fn, options?)` is a script node whose code calls `fn`
+  with the input (`return (<fn's text>)(input);`); references in the input are templates, so
+  `w.script("count", logs.stdout, (s) => s.split("\n").length, { output: { type: "integer" } })` counts a
+  command's lines. `fn`'s text is copied into the workflow, so it must not close over outer variables
+  (only its argument); a built-in (`[native code]`) is refused.
 
 ## Templates (T406, spec §8.6)
 
@@ -378,7 +399,8 @@ when the reviewer has not approved after three rounds (its loop's `until` does n
 host of its own: a fresh workspace (a git repository with the project's `.lem` and the test's `files`), a
 fresh data directory (the host's `workflows` and `agents`; installed components shared), and the test's
 **fakes** instead of the work. Deterministic and offline: nothing needs a model, and nothing the test does
-not fake runs (but sub workflows, fan-outs, loops and gates, which are what is tested).
+not fake runs (but sub workflows, fan-outs, loops, gates and script nodes, which are what is tested; a
+script node is faked by id in `nodes` like any node).
 
 ```json
 {
@@ -451,7 +473,9 @@ values as JSON). No functions and no side effects: evaluation is deterministic, 
   shapes, an agent's output type from the catalog (e.g. `review.kind` → `Review has no field kind (its
   fields: verdict, summary, findings)`), and `{error}` for `continueOnError` nodes; paths into an input
   against its declared type;
-- agents exist; a goal node's goal reads and passes `Goal.validate`.
+- agents exist; a goal node's goal reads and passes `Goal.validate`;
+- a script node's literal input fits its input type (`script.input`; templates are checked when it runs),
+  and paths into its value are checked against its `output` type (T407c).
 
 A valid workflow has a `Plan`: each node's dependencies, and **waves**: a node's wave is one more than
 its latest dependency's, nodes in a wave in the order written.
@@ -471,6 +495,7 @@ program validates again, then runs the waves in order, a wave's nodes at once (`
 | `<node>`, then `<node>/<index>/<body node>` | `fanOut`, then the body's kinds | the fan-out's step does its items' work: each item's body runs under its prefix, at most `concurrency` at once; the join decides its end |
 | `<node>`, then `<node>/<iteration>/<body node>` | `loop`, then the body's kinds | iterations until `until` holds; reaching `max` fails it |
 | `<node>` | `sub` (a child run of kind `workflow`, `workflow-<run>-<node>`) | the workflow, its inputs checked, its budget carved |
+| `<node>` | `script` | the code's value: its input checked against its type, the code run (`WorkflowServices.Script`), the value checked against `output` before it is recorded (T407c) |
 
 - A node whose dependency was skipped is skipped; one whose dependency failed with
   `continueOnError` runs. A failure (after retries) without `continueOnError` fails the workflow
@@ -582,12 +607,14 @@ without a restart.
 ## Testing
 
 - `tests/Lem.Workflows.Tests`: expressions and templates, parsing, waves, typed edges, graph problems,
-  refused kinds, inputs.
+  refused kinds, inputs, script nodes (their shape, typed input and value, mistakes).
 - `tests/Lem.Host.Tests` (`workflows:`): commands, an agent reading a command's value and the
   instructions, a skipped branch, a goal and its diff, a failure continued, the result, replay; a failing
   node retried and failing the workflow; `workflow/start` twice with one key; `workflow/validate`; a
   host restart mid-workflow: done nodes stay done, the command cut short runs again; `lem workflow run`'s
-  path (`Headless.workflow`).
+  path (`Headless.workflow`); script nodes (T407c): a value counted from a command's output and read by
+  the next node, replayed with services that run no code, a value of the wrong type (failing, or
+  `{error}` with `continueOnError`), a builder's `w.script`, `Date.now()` refused.
 - `tests/Lem.Cli.Tests`: `lem workflow` arguments.
 
 ## Left for later
@@ -598,5 +625,6 @@ without a restart.
 | Per-node environments, isolation (worktrees) | T304d |
 | Markdown workflows, `/commands` | T305 |
 | TypeScript workflows, `lem.workflow.run` | T403 |
+| Script nodes in other languages (F# step functions: `path`, `function`, `digest`), a runtime kept per run (`EndScripts`) | T407d |
 | Safe outputs (`output` nodes) | T405 |
 | Triggers | T404 |
