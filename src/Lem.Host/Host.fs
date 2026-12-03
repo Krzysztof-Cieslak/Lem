@@ -302,6 +302,16 @@ module Host =
         | Some spec -> spec
         | None -> defaultSpec options.Embed.IsSome options.Workspace
 
+    /// The directories of the host's `PATH`, where components with a `system` method are looked for
+    /// (spec §6.1).
+    let systemPath (variables: (string * string) list) : string list =
+        variables
+        |> List.tryFind (fun (name, _) -> String.Equals(name, "PATH", StringComparison.OrdinalIgnoreCase))
+        |> Option.map (fun (_, value) ->
+            value.Split(IO.Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+            |> List.ofArray)
+        |> Option.defaultValue []
+
     /// A small, fixed environment for the installer's probes (runtimes.md): the variables a program
     /// needs to start, never the host's credentials or injection vectors.
     let probeEnvironment (variables: (string * string) list) : EnvVars =
@@ -615,6 +625,7 @@ module Host =
                     let settings =
                         { InstallerSettings.create paths.Runtimes Name approve with
                             ProbeEnv = probeEnvironment options.Variables
+                            SystemPath = systemPath options.Variables
                         }
 
                     let! installer =
