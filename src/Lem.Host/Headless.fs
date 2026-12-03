@@ -666,7 +666,8 @@ module Headless =
 
                 let tools =
                     (HostWorkflows.tools host.Agents.Catalog host.Extensions
-                     |> HostWorkflows.withWorker host.WorkflowWorker)
+                     |> HostWorkflows.withWorker host.WorkflowWorker
+                     |> HostWorkflows.withRequire host.RequireComponents)
 
                 let! workflows =
                     Eff.run
@@ -701,7 +702,8 @@ module Headless =
                             env
                             (HostWorkflows.start
                                 ((HostWorkflows.tools host.Agents.Catalog host.Extensions
-                                  |> HostWorkflows.withWorker host.WorkflowWorker))
+                                  |> HostWorkflows.withWorker host.WorkflowWorker
+                                  |> HostWorkflows.withRequire host.RequireComponents))
                                 workflows
                                 (HostRuns.create host key)
                                 by

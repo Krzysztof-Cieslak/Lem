@@ -44,6 +44,9 @@ let tests =
                                 FsRead = Lem.Effects.Live.LocalFs.read
                                 Fs = Lem.Effects.Live.LocalFs.write
                                 Shell = (loaded.Env :> IShell).Shell
+                                Require =
+                                    fun _ _ ->
+                                        System.Threading.Tasks.Task.FromResult(Error "no components in this test")
                             }
 
                         within (Eff.run loaded.Env (FormatEnv.within formatEnv effect))
