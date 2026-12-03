@@ -125,6 +125,14 @@ What the sessions showed of fx itself, and the tasks that fix it:
 The archive (`~/.local/share/fx-evals`) keeps every trial. Once these land, the baseline is a fresh
 full run of both suites on the new build (not a resumed one: one build per baseline).
 
+## Closed (December 2, 2026)
+
+T216a closes with the pilot and the partial baseline above, without the fresh full run. SWE-bench
+Verified and Terminal-Bench 2.0 no longer give the model comparisons we need: other harnesses
+publish numbers on newer suites. Later evals run Terminal-Bench 4 and 4.1 instead. What T216a
+leaves stays in use: the Harbor agent and scripts in `evals/harbor`, the archive of every trial,
+and the fixes the sessions led to (T149–T155).
+
 ## Known limits
 
 - Images with a C library older than glibc 2.34, or musl, fail at install, a harness error rather
