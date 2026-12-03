@@ -22,6 +22,15 @@ let private ready () : Session * Model =
 
     s, fst (play (App.init setup 80 24 start) ([ Msg.Started info; Msg.Env env ] @ msgs))
 
+/// An input of a workflow: required when it has no default.
+let private input (name: string) (kind: string) (dflt: Json option) : WorkflowInput =
+    {
+        Name = name
+        Type = kind
+        Description = ""
+        Default = dflt
+    }
+
 let private screen (model: Model) = Frame.text (View.view model)
 
 /// The rows the transcript shows (of a settled model whose banner fits): under the banner, as many
@@ -1116,7 +1125,11 @@ let tests =
                             {
                                 Name = "greet"
                                 Description = "Says hello"
-                                Inputs = [ "who", "string", true; "times", "integer", false ]
+                                Inputs =
+                                    [
+                                        input "who" "string" None
+                                        input "times" "integer" (Some(Fx.Contracts.Json.int 1))
+                                    ]
                                 Command = true
                             }
 
@@ -1140,7 +1153,7 @@ let tests =
                             ]
                             "started by name, inputs as JSON or text"
 
-                        let _, cmds = play model (typing "/workflow greet" @ [ key KeyCode.Enter ])
+                        let _, cmds = play model (typing "/workflow greet times=2" @ [ key KeyCode.Enter ])
                         Expect.equal cmds [] "nothing started without its required input"
 
                         // Its own command (`command: true`).
@@ -1159,9 +1172,131 @@ let tests =
                             "/greet"
                     }
 
-                    test "a started workflow's steps and end show as it runs" {
+                    test "picking a workflow opens a form for its inputs: defaults filled in, checked as typed" {
                         let _, model = ready ()
-                        let model, _ = App.update (Msg.WorkflowStarted("run-1", "greet")) model
+
+                        let deploy: WorkflowChoice =
+                            {
+                                Name = "deploy"
+                                Description = "Ships it"
+                                Inputs =
+                                    [
+                                        input "target" "string" None
+                                        input "replicas" "integer" (Some(Fx.Contracts.Json.int 2))
+                                        input "dry" "boolean" (Some(Fx.Contracts.Json.Bool true))
+                                        input "labels" "object" (Some(Fx.Contracts.Json.Object []))
+                                    ]
+                                Command = true
+                            }
+
+                        let model, _ = App.update (Msg.Workflows [ deploy ]) model
+                        let model, _ = play model (typing "/workflow" @ [ key KeyCode.Enter ])
+                        let model, cmds = play model [ key KeyCode.Enter ]
+                        Expect.equal cmds [] "nothing started yet"
+
+                        let form =
+                            match model.Form with
+                            | Some form -> form
+                            | None -> failtest "no form"
+
+                        Expect.equal
+                            (form.Fields |> List.map _.Editor.Text)
+                            [ ""; "2"; "true"; "{}" ]
+                            "one field per input, defaults filled in"
+
+                        // Enter with the required field empty goes to it and says so.
+                        let model, cmds = play model [ key KeyCode.Enter ]
+                        Expect.equal cmds [] "not started"
+
+                        Expect.equal
+                            (model.Notice |> Option.map _.Text)
+                            (Some "target: required")
+                            "says what is missing"
+
+                        // A number field takes only numbers.
+                        let model, _ =
+                            play model (typing "prod" @ [ key KeyCode.Tab; key KeyCode.Backspace ] @ typing "x")
+
+                        Expect.equal
+                            (model.Form.Value.Fields |> List.map WorkflowForm.value |> List.item 1)
+                            (Error "not a whole number")
+                            "checked as typed"
+
+                        let model, cmds = play model [ key KeyCode.Enter ]
+                        Expect.equal cmds [] "not started with a wrong value"
+                        Expect.equal model.Form.Value.Selected 1 "the wrong field selected"
+
+                        // A boolean switches with Space; JSON is checked as its type.
+                        let model, _ =
+                            play
+                                model
+                                ([ key KeyCode.Backspace ]
+                                 @ typing "3"
+                                 @ [
+                                     key KeyCode.Tab
+                                     key (KeyCode.Char " ")
+                                     key KeyCode.Tab
+                                     key KeyCode.Backspace
+                                 ]
+                                 @ typing "\"team\":")
+
+                        Expect.equal
+                            (model.Form.Value.Fields |> List.map WorkflowForm.value |> List.item 3)
+                            (Error "not JSON")
+                            "not an object yet"
+
+                        let model, _ = play model (typing "\"web\"}")
+
+                        let model, cmds = play model [ key KeyCode.Enter ]
+                        Expect.isNone model.Form "closed"
+
+                        Expect.equal
+                            cmds
+                            [
+                                Cmd.StartWorkflow(
+                                    (model.Session |> Option.map _.Id),
+                                    "tui/run1/workflow/1",
+                                    "deploy",
+                                    Fx.Contracts.Json.Object
+                                        [
+                                            "target", Fx.Contracts.Json.String "prod"
+                                            "replicas", Fx.Contracts.Json.int 3
+                                            "dry", Fx.Contracts.Json.Bool false
+                                            "labels",
+                                            Fx.Contracts.Json.Object [ "team", Fx.Contracts.Json.String "web" ]
+                                        ]
+                                )
+                            ]
+                            "started with the values typed (defaults left to the host)"
+
+                        // Its own command without inputs opens the form too; Esc closes it.
+                        let model, _ = play model (typing "/deploy" @ [ key KeyCode.Enter ])
+                        Expect.isSome model.Form "/deploy opens the form"
+                        let model, _ = play model [ key KeyCode.Escape ]
+                        Expect.isNone model.Form "Esc closes it"
+
+                        // Defaults left as they are stay the host's to fill.
+                        let model, _ = play model (typing "/deploy" @ [ key KeyCode.Enter ] @ typing "dev")
+                        let _, cmds = play model [ key KeyCode.Enter ]
+
+                        Expect.equal
+                            cmds
+                            [
+                                Cmd.StartWorkflow(
+                                    (model.Session |> Option.map _.Id),
+                                    "tui/run1/workflow/2",
+                                    "deploy",
+                                    Fx.Contracts.Json.Object [ "target", Fx.Contracts.Json.String "dev" ]
+                                )
+                            ]
+                            "only what was changed"
+                    }
+
+                    test "a workflow started here opens in the runs panel; its steps make no notices" {
+                        let _, model = ready ()
+                        let model, cmds = App.update (Msg.WorkflowStarted("run-1", "greet")) model
+                        Expect.equal (model.RunsPanel |> Option.bind _.Open) (Some "run-1") "its timeline"
+                        Expect.equal cmds [ Cmd.ListRuns ] "the runs asked for again"
 
                         let spec: Fx.Runs.RunSpec =
                             {
@@ -1208,9 +1343,8 @@ let tests =
                             |> List.mapi (fun i state -> Fx.Store.Feed.Reset { Seq = int64 (i + 1); State = state })
                             |> List.fold (fun (m: Model) item -> fst (App.update (Msg.Run("run-1", item)) m)) model
 
-                        match folded.Notice with
-                        | Some n -> Expect.stringContains (string n) "workflow greet: ✓ say" "the step"
-                        | None -> failtest "no notice"
+                        Expect.isNone folded.Notice "no notices"
+                        Expect.equal (App.runRows folded |> List.map _.Step) [ "say" ] "its step in the panel"
                     }
 
                     test "/goal starts a goal with its check; without one it says how" {
@@ -1601,7 +1735,7 @@ let tests =
                 let model, cmds = play model [ key KeyCode.Enter ]
                 Expect.equal (model.RunsPanel |> Option.bind _.Open) (Some "wf-1") "its timeline"
                 Expect.contains cmds (Cmd.FollowRun "wf-1") "follows it"
-                Expect.isTrue model.Runs["wf-1"].Quiet "quietly: no notices"
+                Expect.isTrue (model.Runs.ContainsKey "wf-1") "followed"
 
                 let root, _ = Screens.runStates model.Now
                 let root = { root with Id = "wf-1" }

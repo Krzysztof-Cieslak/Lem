@@ -393,6 +393,45 @@ let palette (width: int) (height: int) : Model =
     let s, msgs = finishedTurn ()
     ready s width height (msgs @ [ ctrl 'p'; yield! typing "se" ])
 
+/// The form for a workflow's inputs (T305c) over a finished turn: a required text typed, a number that
+/// is not one, a boolean and JSON as their defaults left them.
+let workflowForm (width: int) (height: int) : Model =
+    let s, msgs = finishedTurn ()
+
+    let input (name: string) (kind: string) (description: string) (dflt: Json option) : WorkflowInput =
+        {
+            Name = name
+            Type = kind
+            Description = description
+            Default = dflt
+        }
+
+    let deploy: WorkflowChoice =
+        {
+            Name = "deploy"
+            Description = "Ships the build to an environment"
+            Inputs =
+                [
+                    input "target" "string" "Where it goes" None
+                    input "replicas" "integer" "How many to run" (Some(Json.int 2))
+                    input "dry-run" "boolean" "" (Some(Json.Bool true))
+                    input "labels" "object" "" (Some(Json.Object [ "team", Json.String "web" ]))
+                ]
+            Command = true
+        }
+
+    ready
+        s
+        width
+        height
+        (msgs
+         @ [ Msg.Workflows [ deploy ] ]
+         @ typing "/workflow deploy"
+         @ [ key KeyCode.Enter ]
+         @ typing "staging"
+         @ [ key KeyCode.Tab ]
+         @ typing "x")
+
 /// A workflow's run and its goal's child run, as the runs panel shows them (T215).
 let runStates (now: int64) : Fx.Runs.RunState * Fx.Runs.RunState =
     let second = 1_000_000L
@@ -777,6 +816,7 @@ let all: (string * (int -> int -> Model)) list =
         "markdown", markdown
         "usage", usage
         "palette", palette
+        "workflow-form", workflowForm
         "slash", slash
         "scrolled", scrolled
         "selected", selected

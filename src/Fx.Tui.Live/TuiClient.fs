@@ -394,7 +394,15 @@ module TuiClient =
                                 {
                                     Name = w.Name
                                     Description = w.Description |> Option.defaultValue ""
-                                    Inputs = w.Inputs |> List.map (fun i -> i.Name, i.Type, i.Default.IsNone)
+                                    Inputs =
+                                        w.Inputs
+                                        |> List.map (fun i ->
+                                            {
+                                                Name = i.Name
+                                                Type = i.Type
+                                                Description = i.Description |> Option.defaultValue ""
+                                                Default = i.Default
+                                            })
                                     Command = w.Command
                                 })
                         )

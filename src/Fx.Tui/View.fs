@@ -162,6 +162,7 @@ module View =
         let hints =
             match App.cards model with
             | _ when model.Palette.IsSome -> [ "↑↓ select"; "Enter run"; "Esc close" ]
+            | _ when model.Form.IsSome -> [ "Tab next"; "Enter start"; "Esc cancel" ]
             | _ when model.Selection.IsSome ->
                 match App.selected model with
                 | Some item when Items.isOpen model.Folds item -> [ "↑↓ move"; "Enter collapse"; "Esc done" ]
@@ -1060,6 +1061,96 @@ module View =
             ]
             |> panel t width t.Accent
 
+    /// The form for a workflow's inputs (T305c): one row per field (its name, its type, what is written,
+    /// and what is wrong with it), the selected field's description, the keys.
+    let workflowForm (model: Model) : Row list =
+        let t = theme model
+        let width = model.Width
+
+        match model.Form with
+        | None -> []
+        | Some form ->
+            let nameWidth =
+                form.Fields
+                |> List.map (fun f -> Text.width f.Input.Name)
+                |> List.fold max 4
+                |> min 24
+
+            let fields =
+                form.Fields
+                |> List.indexed
+                |> List.collect (fun (i, field) ->
+                    let chosen = i = form.Selected
+                    let style = if chosen then t.Selected else t.Text
+                    let text = field.Editor.Text
+
+                    let value =
+                        if chosen && field.Input.Type <> "boolean" then
+                            let cursor = min text.Length field.Editor.Cursor
+
+                            [
+                                s t.Text (text.Substring(0, cursor))
+                                s t.Accent "▏"
+                                s t.Text (text.Substring cursor)
+                            ]
+                        elif text = "" && not field.Input.Required then
+                            [ s t.Muted "(its default)" ]
+                        else
+                            [ s t.Text text ]
+
+                    let problem =
+                        match WorkflowForm.value field with
+                        | Ok _ -> []
+                        | Error "required" -> [ s t.Warning "required " ]
+                        | Error problem -> [ s t.Error ("✗ " + problem + " ") ]
+
+                    let left =
+                        [
+                            s style ((if chosen then "› " else "  ") + Text.pad nameWidth field.Input.Name)
+                            s t.Muted ("  " + Text.pad 8 (WorkflowForm.kind field.Input) + " ")
+                        ]
+                        @ value
+
+                    // The problem beside the field where both fit, else under it.
+                    if Row.width left + 1 + Row.width problem <= width - 2 then
+                        [ Row.spread (width - 2) left problem ]
+                    elif problem.IsEmpty then
+                        [ left ]
+                    else
+                        [ left; indent 4 :: problem ])
+
+            let about =
+                match List.tryItem form.Selected form.Fields with
+                | Some field when field.Input.Description <> "" -> [ [ s t.Muted ("  " + field.Input.Description) ] ]
+                | _ -> []
+
+            let keys =
+                match List.tryItem form.Selected form.Fields with
+                | Some field when field.Input.Type = "boolean" -> "tab next · space switches · enter start · esc cancel"
+                | _ -> "tab next · enter start · esc cancel"
+
+            [
+                Row.spread
+                    (width - 2)
+                    [ s (Style.withBold t.Text) ("Workflow " + form.Workflow.Name) ]
+                    [ s t.Muted "esc  " ]
+                if form.Workflow.Description <> "" then
+                    [ s t.Muted form.Workflow.Description ]
+                Row.empty
+                yield! fields
+                yield! about
+                Row.empty
+                [ s t.Muted keys ]
+            ]
+            |> List.map (Row.fit (width - 2))
+            |> panel t width t.Accent
+
+    /// What takes the place of what is asked while it is open: the palette, or a workflow's form.
+    let private overlay (model: Model) : Row list =
+        match palette model with
+        | [] -> workflowForm model
+        | rows -> rows
+
     /// What a `/` prompt or an `@` being typed may name, and mentions of agents the session does not have.
     let suggestions (model: Model) : Row list =
         let t = theme model
@@ -1464,9 +1555,9 @@ module View =
         let width = model.Width
         let height = model.Height
         let banner = banner model
-        // The palette, while it is open, takes the place of what is asked.
+        // The palette or a workflow's form, while it is open, takes the place of what is asked.
         let asked =
-            match palette model with
+            match overlay model with
             | [] -> asked model
             | rows -> rows
 
@@ -1568,7 +1659,13 @@ module View =
         let cursor =
             match App.cards model with
             // The palette and the selection have the keyboard.
-            | _ when model.Palette.IsSome || model.Selection.IsSome || model.RunsPanel.IsSome -> None
+            | _ when
+                model.Palette.IsSome
+                || model.Form.IsSome
+                || model.Selection.IsSome
+                || model.RunsPanel.IsSome
+                ->
+                None
             | card :: _ when
                 (match card with
                  | Card.Question _ -> false
@@ -1704,6 +1801,7 @@ module View =
         (match model.Phase with
          | Phase.Stopped _ -> false
          | _ -> true)
+        && model.RunsPanel.IsNone
         && st.Running.IsNone
         && st.Queue.IsEmpty
         && st.Inbox.IsEmpty
@@ -1767,9 +1865,9 @@ module View =
         let room = height - banner.Length - footer.Length
         let below = [ Row.empty; keys ] @ (if notes.IsEmpty then [] else Row.empty :: notes)
 
-        // The palette, while it is open, takes the place of the name.
+        // The palette or a workflow's form, while it is open, takes the place of the name.
         let top =
-            match palette inner with
+            match overlay inner with
             | [] ->
                 let name = model.Setup.Product
 
@@ -1810,7 +1908,11 @@ module View =
         let editorTop = banner.Length + above + top.Length + status.Length
 
         let cursor =
-            if model.Palette.IsSome || editorTop + cursorRow >= height - footer.Length then
+            if
+                model.Palette.IsSome
+                || model.Form.IsSome
+                || editorTop + cursorRow >= height - footer.Length
+            then
                 None
             else
                 Some(editorTop + cursorRow, min (width - 1) (left + cursorColumn))

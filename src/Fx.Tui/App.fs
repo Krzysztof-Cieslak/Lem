@@ -146,100 +146,189 @@ type AgentChoice =
 
     override this.ToString() = "@" + this.Name
 
+/// An input of a workflow of the catalog (`workflow/list`).
+type WorkflowInput =
+    {
+        Name: string
+        /// `string`, `number`, `integer`, `boolean`, `object`, `array` or `any`.
+        Type: string
+        Description: string
+        /// Its value when none is given; an input without one is required.
+        Default: Json option
+    }
+
+    member this.Required = this.Default.IsNone
+
+    override this.ToString() = $"input {this.Name} ({this.Type})"
+
 /// A workflow of the catalog (`workflow/list`): what `/workflow` offers.
 type WorkflowChoice =
     {
         Name: string
         Description: string
-        /// Its inputs: name, type, and whether it must be given.
-        Inputs: (string * string * bool) list
+        Inputs: WorkflowInput list
         /// Offered as a command of its own (`/<name>`).
         Command: bool
     }
 
     override this.ToString() = "workflow " + this.Name
 
-/// A workflow's run the TUI started and follows (until the runs panel, T215): its state as folded from
-/// its log, and the steps already shown.
+/// A field of a workflow's inputs form: the input and what is written in it.
+type FormField =
+    {
+        Input: WorkflowInput
+        Editor: Editor
+    }
+
+    override this.ToString() = "field " + this.Input.Name
+
+/// The form for a workflow's inputs (T305c), open while it has the keyboard: one field per input, its
+/// default filled in.
+type WorkflowForm =
+    {
+        Workflow: WorkflowChoice
+        Fields: FormField list
+        /// The field being written.
+        Selected: int
+    }
+
+    override this.ToString() = "form " + this.Workflow.Name
+
+[<RequireQualifiedAccess>]
+module WorkflowForm =
+    /// How a value is written in a field: a string as it is, anything else as JSON.
+    let text (value: Json) : string =
+        match value with
+        | Json.String text -> text
+        | other -> string other
+
+    let create (workflow: WorkflowChoice) : WorkflowForm =
+        {
+            Workflow = workflow
+            Fields =
+                workflow.Inputs
+                |> List.map (fun input ->
+                    {
+                        Input = input
+                        Editor = Editor.ofText (input.Default |> Option.map text |> Option.defaultValue "")
+                    })
+            Selected = 0
+        }
+
+    /// What a field takes, in a word.
+    let kind (input: WorkflowInput) : string =
+        match input.Type with
+        | "string" -> "text"
+        | "number" -> "number"
+        | "integer" -> "integer"
+        | "boolean" -> "boolean"
+        | "object" -> "object"
+        | "array" -> "array"
+        | _ -> "JSON"
+
+    let private isInteger (text: string) =
+        let digits = if text.StartsWith '-' then text.Substring 1 else text
+        digits <> "" && digits |> Seq.forall (fun c -> c >= '0' && c <= '9')
+
+    /// What a field gives, checked against its input's type: `Ok None` leaves the input to its default
+    /// (the default as filled in, or an optional field left empty); `Error` says what is wrong.
+    let value (field: FormField) : Result<Json option, string> =
+        let input = field.Input
+        let written = field.Editor.Text
+        let trimmed = written.Trim()
+
+        let empty = if input.Type = "string" then written = "" else trimmed = ""
+
+        let json (check: Json -> bool) (problem: string) =
+            match Json.parse trimmed with
+            | Ok value when check value -> Ok(Some value)
+            | Ok _ -> Error problem
+            | Error _ -> Error "not JSON"
+
+        if input.Default |> Option.exists (fun d -> text d = written) then
+            Ok None
+        elif empty then
+            if input.Required then Error "required" else Ok None
+        else
+            match input.Type with
+            | "string" -> Ok(Some(Json.String written))
+            | "number" ->
+                match Json.parse trimmed with
+                | Ok(Json.Number _ as number) -> Ok(Some number)
+                | _ -> Error "not a number"
+            | "integer" ->
+                match Json.parse trimmed with
+                | Ok(Json.Number _ as number) when isInteger trimmed -> Ok(Some number)
+                | _ -> Error "not a whole number"
+            | "boolean" ->
+                match trimmed with
+                | "true" -> Ok(Some(Json.Bool true))
+                | "false" -> Ok(Some(Json.Bool false))
+                | _ -> Error "true or false"
+            | "object" ->
+                json
+                    (function
+                    | Json.Object _ -> true
+                    | _ -> false)
+                    "not a JSON object"
+            | "array" ->
+                json
+                    (function
+                    | Json.Array _ -> true
+                    | _ -> false)
+                    "not a JSON array"
+            // `any` (and a type this TUI does not know): JSON, else text.
+            | _ ->
+                match Json.parse trimmed with
+                | Ok value -> Ok(Some value)
+                | Error _ -> Ok(Some(Json.String written))
+
+    /// The inputs to start the workflow with, or the fields that are wrong (their index and problem).
+    let inputs (form: WorkflowForm) : Result<Json, (int * string) list> =
+        let results = form.Fields |> List.map value
+
+        match
+            results
+            |> List.indexed
+            |> List.choose (fun (i, result) ->
+                match result with
+                | Error problem -> Some(i, problem)
+                | Ok _ -> None)
+        with
+        | [] ->
+            List.zip form.Fields results
+            |> List.choose (fun (field, result) ->
+                match result with
+                | Ok(Some value) -> Some(field.Input.Name, value)
+                | _ -> None)
+            |> Json.Object
+            |> Ok
+        | problems -> Error problems
+
+/// A run the TUI follows (T215): workflows started here, runs opened in the runs panel and the
+/// workspace's active runs. Its state as folded from its log; the runs panel and the sidebar show it
+/// (its steps make no notices, T305c).
 type FollowedRun =
     {
         Name: string
         State: Fx.Runs.RunState option
-        Shown: Set<string>
-        /// Followed for the runs panel only (T215): its steps make no notices.
-        Quiet: bool
     }
 
     override this.ToString() = "followed " + this.Name
 
 [<RequireQualifiedAccess>]
 module FollowedRun =
-    let create (name: string) : FollowedRun =
-        {
-            Name = name
-            State = None
-            Shown = Set.empty
-            Quiet = false
-        }
+    let create (name: string) : FollowedRun = { Name = name; State = None }
 
-    /// A run followed for the runs panel (T215): no notices.
-    let quiet (name: string) : FollowedRun = { create name with Quiet = true }
-
-    /// Folds an item of the run's log: the run as it is now, and a line for people when a step or the
-    /// run ended.
-    let fold (item: Feed<Fx.Runs.RunState, Fx.Runs.Event>) (run: FollowedRun) : FollowedRun * string option =
+    /// Folds an item of the run's log: the run as it is now.
+    let fold (item: Feed<Fx.Runs.RunState, Fx.Runs.Event>) (run: FollowedRun) : FollowedRun =
         let state =
             match item, run.State with
             | Feed.Reset snapshot, _ -> snapshot.State
             | Feed.Next recorded, Some state -> Fx.Runs.Run.evolve state recorded.Event
             | Feed.Next recorded, None -> Fx.Runs.Run.evolve Fx.Runs.Run.initial recorded.Event
 
-        let ended =
-            state.Steps
-            |> List.filter (fun s ->
-                match s.Status with
-                | Fx.Runs.StepStatus.Ended _ -> not (run.Shown.Contains(s.Id + "#" + string s.Attempt))
-                | _ -> false)
-
-        let shown =
-            ended
-            |> List.fold (fun (acc: Set<string>) s -> acc.Add(s.Id + "#" + string s.Attempt)) run.Shown
-
-        let stepLine =
-            ended
-            |> List.tryLast
-            |> Option.map (fun s ->
-                match s.Status with
-                | Fx.Runs.StepStatus.Ended(Fx.Runs.StepOutcome.Failed reason) ->
-                    $"workflow {run.Name}: ✗ {s.Label}: {reason}"
-                | Fx.Runs.StepStatus.Ended(Fx.Runs.StepOutcome.Skipped _) ->
-                    $"workflow {run.Name}: - {s.Label} skipped"
-                | _ -> $"workflow {run.Name}: ✓ {s.Label}")
-
-        let wasEnded =
-            match run.State with
-            | Some { Status = Fx.Runs.RunStatus.Ended _ } -> true
-            | _ -> false
-
-        let endLine =
-            match state.Status with
-            | Fx.Runs.RunStatus.Ended how when not wasEnded ->
-                match how with
-                | Fx.Runs.RunEnd.Complete _ -> Some $"workflow {run.Name}: complete"
-                | Fx.Runs.RunEnd.Failed reason -> Some $"workflow {run.Name}: failed: {reason}"
-                | Fx.Runs.RunEnd.Cancelled reason -> Some $"workflow {run.Name}: cancelled: {reason}"
-                | Fx.Runs.RunEnd.Impossible _ -> Some $"workflow {run.Name}: impossible"
-            | Fx.Runs.RunStatus.Stuck signal when run.State |> Option.forall (fun s -> s.Status <> state.Status) ->
-                Some $"workflow {run.Name}: stuck: {signal}"
-            | Fx.Runs.RunStatus.Blocked _ when run.State |> Option.forall (fun s -> s.Status <> state.Status) ->
-                Some $"workflow {run.Name}: blocked: it needs a person"
-            | _ -> None
-
-        { run with
-            State = Some state
-            Shown = shown
-        },
-        Option.orElse stepLine endLine
+        { run with State = Some state }
 
 /// A run of the host, as `run/list` gives it (T215).
 type RunListItem =
@@ -542,7 +631,8 @@ type Model =
         Agents: AgentChoice list
         /// The workflows of the catalog: `/workflow` and their own commands.
         Workflows: WorkflowChoice list
-        /// The runs of workflows started here, followed until they end.
+        /// The runs followed: workflows started here, runs the runs panel opened, the workspace's active
+        /// runs.
         Runs: Map<string, FollowedRun>
         Streaming: Writing option
         Editor: Editor
@@ -578,6 +668,8 @@ type Model =
         Answering: Set<string>
         /// The command palette or a picker, while it is open.
         Palette: Palette option
+        /// The form for a workflow's inputs (T305c), while it is open: it has the keyboard.
+        Form: WorkflowForm option
         /// The option selected in the first card.
         Selected: int
         /// How the session's commands are decided, once the host said.
@@ -640,6 +732,7 @@ module App =
             RunsListedAt = 0L
             Quitting = false
             Palette = None
+            Form = None
         }
 
     let private notice (text: string) (model: Model) =
@@ -948,14 +1041,43 @@ module App =
             |> List.map (fun w -> w.Name, w.Description)
         )
 
+    /// Starts a workflow of the catalog with its inputs; its run opens in the runs panel once it started.
+    let private launch (name: string) (inputs: Json) (model: Model) : Model * Cmd list =
+        let key = $"{model.Setup.Keys}/workflow/{model.Count + 1}"
+
+        notice
+            $"workflow {name}: starting"
+            { model with
+                Count = model.Count + 1
+                Form = None
+            },
+        [ Cmd.StartWorkflow(model.Session |> Option.map _.Id, key, name, inputs) ]
+
+    let private findWorkflow (name: string) (model: Model) : Result<WorkflowChoice, Model * Cmd list> =
+        match model.Workflows |> List.tryFind (fun w -> w.Name = name) with
+        | Some workflow -> Ok workflow
+        | None ->
+            let known = model.Workflows |> List.map _.Name |> String.concat ", "
+            Error(error $"no workflow {name} (known: {known})" model, [ Cmd.ListWorkflows ])
+
+    /// A workflow picked without inputs written: the form for its inputs (T305c), or started at once
+    /// when it has none.
+    let private pickWorkflow (name: string) (model: Model) : Model * Cmd list =
+        match findWorkflow name model with
+        | Error result -> result
+        | Ok workflow when workflow.Inputs.IsEmpty -> launch name (Json.Object []) model
+        | Ok workflow ->
+            { model with
+                Form = Some(WorkflowForm.create workflow)
+            },
+            []
+
     /// Starts a workflow of the catalog with inputs written `key=value` (a value is JSON, else text);
     /// says which inputs it needs when one is missing.
     let private startWorkflow (name: string) (written: string) (model: Model) : Model * Cmd list =
-        match model.Workflows |> List.tryFind (fun w -> w.Name = name) with
-        | None ->
-            let known = model.Workflows |> List.map _.Name |> String.concat ", "
-            error $"no workflow {name} (known: {known})" model, [ Cmd.ListWorkflows ]
-        | Some workflow ->
+        match findWorkflow name model with
+        | Error result -> result
+        | Ok workflow ->
             let pairs =
                 written.Split(' ', StringSplitOptions.RemoveEmptyEntries)
                 |> Array.toList
@@ -988,16 +1110,16 @@ module App =
 
             let missing =
                 workflow.Inputs
-                |> List.filter (fun (input, _, required) ->
-                    required && not (given |> List.exists (fun (k, _) -> k = input)))
+                |> List.filter (fun input ->
+                    input.Required && not (given |> List.exists (fun (k, _) -> k = input.Name)))
 
             let usage =
                 workflow.Inputs
-                |> List.map (fun (input, kind, required) ->
-                    if required then
-                        $"{input}=<{kind}>"
+                |> List.map (fun input ->
+                    if input.Required then
+                        $"{input.Name}=<{input.Type}>"
                     else
-                        $"[{input}=<{kind}>]")
+                        $"[{input.Name}=<{input.Type}>]")
                 |> String.concat " "
 
             if not bad.IsEmpty then
@@ -1005,17 +1127,12 @@ module App =
             elif not missing.IsEmpty then
                 let names =
                     missing
-                    |> List.map (fun (input, kind, _) -> $"{input} ({kind})")
+                    |> List.map (fun input -> $"{input.Name} ({input.Type})")
                     |> String.concat ", "
 
                 error $"workflow {name} needs {names}: /workflow {name} {usage}" model, []
             else
-                let key = $"{model.Setup.Keys}/workflow/{model.Count + 1}"
-
-                notice $"workflow {name}: starting" { model with Count = model.Count + 1 },
-                [
-                    Cmd.StartWorkflow(model.Session |> Option.map _.Id, key, name, Json.Object given)
-                ]
+                launch name (Json.Object given) model
 
     let private run (command: TuiCommand) (argument: string) (model: Model) : Model * Cmd list =
         let model = { model with Palette = None }
@@ -1115,9 +1232,10 @@ module App =
             let space = trimmed.IndexOf ' '
 
             if space < 0 then
-                startWorkflow trimmed "" model
+                pickWorkflow trimmed model
             else
                 startWorkflow (trimmed.Substring(0, space)) (trimmed.Substring(space + 1)) model
+        | CommandAction.RunWorkflow name when argument.Trim() = "" -> pickWorkflow name model
         | CommandAction.RunWorkflow name -> startWorkflow name argument model
         | CommandAction.Exit -> { model with Quitting = true }, [ Cmd.Quit ]
 
@@ -1264,6 +1382,84 @@ module App =
                     Query = palette.Query + Text.firstLine text
                     Selected = 0
                 }
+        | _ -> model, []
+
+    /// The keys of a workflow's inputs form (T305c): `Tab`/`↓` and `Shift+Tab`/`↑` move between fields,
+    /// `Enter` starts the workflow when every field holds a value of its type (else it goes to the first
+    /// wrong one), `Esc` closes the form. A boolean is switched with `Space`, `←` `→` (or `t`/`f`); other
+    /// fields are edited as the prompt is, on one line.
+    let private formKey (form: WorkflowForm) (key: Key) (model: Model) : Model * Cmd list =
+        let set (form: WorkflowForm) = { model with Form = Some form }, []
+        let count = form.Fields.Length
+
+        let move (delta: int) =
+            set
+                { form with
+                    Selected = (form.Selected + delta + count) % (max 1 count)
+                }
+
+        let field = List.tryItem form.Selected form.Fields
+
+        let write (editor: Editor) =
+            set
+                { form with
+                    Fields =
+                        form.Fields
+                        |> List.mapi (fun i f -> if i = form.Selected then { f with Editor = editor } else f)
+                }
+
+        let boolean = field |> Option.exists (fun f -> f.Input.Type = "boolean")
+
+        let editor = field |> Option.map _.Editor |> Option.defaultValue Editor.empty
+
+        match key.Code, key.Ctrl, key.Alt with
+        | KeyCode.Escape, false, false -> { model with Form = None }, []
+        | KeyCode.Enter, false, false ->
+            match WorkflowForm.inputs form with
+            | Ok inputs -> launch form.Workflow.Name inputs model
+            | Error((i, problem) :: _) ->
+                let name =
+                    List.tryItem i form.Fields |> Option.map _.Input.Name |> Option.defaultValue ""
+
+                error
+                    $"{name}: {problem}"
+                    { model with
+                        Form = Some { form with Selected = i }
+                    },
+                []
+            | Error [] -> model, []
+        | KeyCode.Tab, false, false when key.Shift -> move -1
+        | KeyCode.Up, false, false -> move -1
+        | KeyCode.Tab, false, false
+        | KeyCode.Down, false, false -> move 1
+        | (KeyCode.Char " " | KeyCode.Left | KeyCode.Right), false, false when boolean ->
+            write (Editor.ofText (if editor.Text.Trim() = "true" then "false" else "true"))
+        | KeyCode.Char("t" | "y"), false, false when boolean -> write (Editor.ofText "true")
+        | KeyCode.Char("f" | "n"), false, false when boolean -> write (Editor.ofText "false")
+        | (KeyCode.Backspace | KeyCode.Delete), false, false when boolean -> write Editor.empty
+        | _, _, _ when boolean -> model, []
+        | KeyCode.Paste text, _, _ ->
+            write (Editor.insert (text.Replace("\r\n", " ").Replace('\n', ' ').Replace('\r', ' ')) editor)
+        | KeyCode.Backspace, false, false
+        | KeyCode.Char "h", true, false -> write (Editor.backspace editor)
+        | KeyCode.Backspace, _, true
+        | KeyCode.Char "w", true, false -> write (Editor.deleteWord editor)
+        | KeyCode.Delete, false, false -> write (Editor.delete editor)
+        | KeyCode.Left, false, false
+        | KeyCode.Char "b", true, false -> write (Editor.left editor)
+        | KeyCode.Right, false, false
+        | KeyCode.Char "f", true, false -> write (Editor.right editor)
+        | KeyCode.Left, true, _
+        | KeyCode.Left, _, true -> write (Editor.wordLeft editor)
+        | KeyCode.Right, true, _
+        | KeyCode.Right, _, true -> write (Editor.wordRight editor)
+        | KeyCode.Home, _, _
+        | KeyCode.Char "a", true, false -> write (Editor.home editor)
+        | KeyCode.End, _, _
+        | KeyCode.Char "e", true, false -> write (Editor.``end`` editor)
+        | KeyCode.Char "u", true, false -> write (Editor.killToStart editor)
+        | KeyCode.Char "k", true, false -> write (Editor.killToEnd editor)
+        | KeyCode.Char c, false, false -> write (Editor.insert c editor)
         | _ -> model, []
 
     /// The command palette over everything.
@@ -1614,7 +1810,7 @@ module App =
                 model, []
             else
                 { model with
-                    Runs = model.Runs.Add(run, FollowedRun.quiet title)
+                    Runs = model.Runs.Add(run, FollowedRun.create title)
                 },
                 [ Cmd.FollowRun run ]
 
@@ -1715,6 +1911,8 @@ module App =
     let private keyed (key: Key) (model: Model) : Model * Cmd list =
         match model.Palette, key.Code, key.Ctrl with
         | Some palette, _, _ when not (key.Code = KeyCode.Char "c" && key.Ctrl) -> paletteKey palette key model
+        | None, _, _ when model.Form.IsSome && not (key.Code = KeyCode.Char "c" && key.Ctrl) ->
+            formKey model.Form.Value key model
         | None, _, _ when model.RunsPanel.IsSome && not (key.Code = KeyCode.Char "c" && key.Ctrl) ->
             runsKey model.RunsPanel.Value key model
         | None, KeyCode.Char "p", true -> openPalette { model with ExitArmed = None }, []
@@ -1881,26 +2079,31 @@ module App =
         | Msg.Agents agents -> { model with Agents = agents }, []
         | Msg.Workflows workflows -> { model with Workflows = workflows }, []
         | Msg.WorkflowStarted(run, name) ->
-            notice
-                $"workflow {name}: started"
-                { model with
-                    Runs = model.Runs.Add(run, FollowedRun.create name)
-                },
+            // Its run opens in the runs panel (T305c): its steps show there, not as notices.
+            let panel = model.RunsPanel |> Option.defaultValue RunsPanel.empty
+
+            { model with
+                Runs =
+                    if model.Runs.ContainsKey run then
+                        model.Runs
+                    else
+                        model.Runs.Add(run, FollowedRun.create name)
+                RunsPanel =
+                    Some
+                        { panel with
+                            Open = Some run
+                            Selected = 0
+                        }
+            },
             [ Cmd.ListRuns ]
         | Msg.Run(run, item) ->
             match model.Runs.TryFind run with
             | None -> model, []
             | Some followed ->
-                let next, line = FollowedRun.fold item followed
-
-                let model =
-                    { model with
-                        Runs = model.Runs.Add(run, next)
-                    }
-
-                match line with
-                | Some text when not followed.Quiet -> notice text model, []
-                | _ -> model, []
+                { model with
+                    Runs = model.Runs.Add(run, FollowedRun.fold item followed)
+                },
+                []
         | Msg.RunList runs ->
             let model =
                 { model with
@@ -1923,7 +2126,7 @@ module App =
             { model with
                 Runs =
                     follow
-                    |> List.fold (fun runs r -> Map.add r.Run (FollowedRun.quiet r.Title) runs) model.Runs
+                    |> List.fold (fun runs r -> Map.add r.Run (FollowedRun.create r.Title) runs) model.Runs
             },
             follow |> List.map (fun r -> Cmd.FollowRun r.Run)
         | Msg.StartFailed reason ->
