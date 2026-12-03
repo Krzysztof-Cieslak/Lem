@@ -237,7 +237,7 @@ module WorkflowForm =
         let written = field.Editor.Text
         let trimmed = written.Trim()
 
-        let empty = if input.Type = "string" then written = "" else trimmed = ""
+        let empty = trimmed = ""
 
         let json (check: Json -> bool) (problem: string) =
             match Json.parse trimmed with

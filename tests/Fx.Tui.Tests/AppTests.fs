@@ -1043,6 +1043,13 @@ let tests =
                         Expect.stringContains (screen model) "┃ hello" "the transcript"
                     }
 
+                    test "a workflow started on the start screen shows the runs panel" {
+                        let model = Screens.fresh 80 24
+                        let model, _ = play model [ Msg.WorkflowStarted("run-1", "greet") ]
+                        Expect.isFalse (View.isStart model) "the runs panel, not the start screen"
+                        Expect.stringContains (screen model) "▸ run-1" "the run's timeline"
+                    }
+
                     test "a permission waiting shows the usual screen" {
                         Expect.isFalse (View.isStart (Screens.grant 80 24)) "the card"
                     }
@@ -1212,6 +1219,14 @@ let tests =
                             (model.Notice |> Option.map _.Text)
                             (Some "target: required")
                             "says what is missing"
+
+                        // Spaces alone are not a value for a required input.
+                        let spaces, _ = play model (typing "  ")
+
+                        Expect.equal
+                            (spaces.Form.Value.Fields |> List.map WorkflowForm.value |> List.head)
+                            (Error "required")
+                            "spaces are empty"
 
                         // A number field takes only numbers.
                         let model, _ =

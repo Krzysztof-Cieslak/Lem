@@ -1104,20 +1104,29 @@ module View =
                         | Error "required" -> [ s t.Warning "required " ]
                         | Error problem -> [ s t.Error ("✗ " + problem + " ") ]
 
-                    let left =
+                    let head =
                         [
                             s style ((if chosen then "› " else "  ") + Text.pad nameWidth field.Input.Name)
                             s t.Muted ("  " + Text.pad 8 (WorkflowForm.kind field.Input) + " ")
                         ]
-                        @ value
 
-                    // The problem beside the field where both fit, else under it.
-                    if Row.width left + 1 + Row.width problem <= width - 2 then
-                        [ Row.spread (width - 2) left problem ]
+                    // The selected field's value under its name where it does not fit beside it, so what
+                    // is typed and the cursor stay in sight.
+                    let rows =
+                        if chosen && Row.width (head @ value) > width - 2 then
+                            [ head; indent 4 :: value ]
+                        else
+                            [ head @ value ]
+
+                    let last = List.last rows
+
+                    // The problem beside the field's last row where both fit, else under it.
+                    if Row.width last + 1 + Row.width problem <= width - 2 then
+                        List.take (rows.Length - 1) rows @ [ Row.spread (width - 2) last problem ]
                     elif problem.IsEmpty then
-                        [ left ]
+                        rows
                     else
-                        [ left; indent 4 :: problem ])
+                        rows @ [ indent 4 :: problem ])
 
             let about =
                 match List.tryItem form.Selected form.Fields with
