@@ -126,6 +126,18 @@ The wrap is computed on the host because it is pure (`SandboxDriver.Wrap`): what
 environment (which of the policy's paths exist, envd's shell, the probe's findings) comes in the
 request. The same works for environments on other machines (T501): the probe runs there through envd.
 
+## Install scripts (T211b)
+
+The host's installer runs a component's install script (spec §6.1 `Script`) only confined, in the
+sandbox of the environment whose components need it: `Envs.install` probes the environment's sandbox
+before its components, registers it under the holder `environment:<id>` (`ScriptSandboxes`) while
+they install, and the installer's `ScriptSandboxes.policy` wraps the script with
+`ScriptSandboxes.confine`: the environment's policy with the install's staging directory as the only
+writable path (the workspace too is read-only) and the network allowed. A sandbox that confines
+nothing refuses scripts, saying how to turn the sandbox on; a package manager (a pinned component)
+runs there as it is. Holders with no environment (an extension's components at the host's start) run
+no scripts.
+
 ## The contract (`Lem.Sdk`)
 
 ```fsharp
@@ -371,5 +383,5 @@ natively (`--only sandbox-`).
 | Protected paths from goals (`protect: ["tests/**"]`): globs that name a directory become its path; others need a check of the diff | T212 |
 | The user's home on other machines (home-relative denied paths there), drivers probing over the environment protocol | T501 |
 | Choosing a sandbox per environment in the TUI | when people ask |
-| Sandboxed `Script` installs; sandboxing extension processes | T211b; with the extension host |
+| Sandboxing extension processes | with the extension host |
 | Plugins: nsjail, gVisor | — |
