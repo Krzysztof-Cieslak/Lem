@@ -236,7 +236,11 @@ let releaseIndex =
         let requires =
             [
                 {
-                    Ref = { Id = "dotnet-sdk"; Version = "11.0.101" }
+                    Ref =
+                        {
+                            Id = "dotnet-sdk"
+                            Version = "11.0.101"
+                        }
                     By = "scenario"
                 }
             ]
@@ -651,5 +655,4 @@ let http =
             return List.ofSeq lines
         })
 
-let scenarios =
-    [ model; planner; releaseIndex; archives; installer; local; http ]
+let scenarios = [ model; planner; releaseIndex; archives; installer; local; http ]
