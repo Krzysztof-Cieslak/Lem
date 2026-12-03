@@ -44,8 +44,9 @@ let fixCi =
 lem is Native AOT and cannot carry the F# compiler, so a bundled `fsx` workflow format (a `workflow-format`
 contribution for `.fsx`) compiles scripts out of process:
 
-- **`dotnet fsi`** from a **pinned .NET SDK component** (installed by the components phase with a
-  person's grant, as Bun is), or an installed SDK of a matching version.
+- **`dotnet fsi`** from a **pinned .NET SDK component** (as built in T407b: an SDK of the system in
+  range, or .NET's archive from its release index, installed when the format first needs it once its
+  first install is allowed).
 - **The package from lem's own feed**: `Lem.Workflows.FSharp` (and the SDK it uses) ship with lem as
   `.nupkg` files in its data directory; the format runs the script through a small driver that adds that
   source, `#load`s the script, finds its `Workflow` values by reflection, and prints their IR. No network.
