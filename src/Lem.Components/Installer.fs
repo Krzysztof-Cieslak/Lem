@@ -246,7 +246,7 @@ type InstallerIntent =
     | Inspect of spec: InstallSpec
     | Ask of request: ApprovalRequest
     | Fetch of spec: InstallSpec
-    | Build of spec: InstallSpec * archive: FetchedArchive
+    | Build of spec: InstallSpec * archive: FetchedArchive * holder: string
     | Sweep of round: int
 
     override this.ToString() =
@@ -255,7 +255,7 @@ type InstallerIntent =
         | Inspect spec -> $"inspect {spec.Key}"
         | Ask request -> $"ask to install {request}"
         | Fetch spec -> $"fetch {spec.Key}"
-        | Build(spec, _) -> $"build {spec.Key}"
+        | Build(spec, _, _) -> $"build {spec.Key}"
         | Sweep round -> $"sweep (round {round})"
 
 /// The installer machine (spec §6.1, environment side). One actor per install root and process;
@@ -510,7 +510,7 @@ module Installer =
                 | _ -> None)
         | InstallerEvent.Fetched(key, archive) ->
             match stepIs state key InstallStep.Building with
-            | Some p -> [ InstallerIntent.Build(p.Spec, archive) ]
+            | Some p -> [ InstallerIntent.Build(p.Spec, archive, p.Holder) ]
             | None -> []
         | InstallerEvent.PruneStarted round -> [ InstallerIntent.Sweep round ]
         | InstallerEvent.Found _
@@ -538,7 +538,7 @@ module Installer =
                     | InstallStep.Inspecting, _ -> Some(InstallerIntent.Inspect p.Spec)
                     | InstallStep.AwaitingApproval, _ -> Some(InstallerIntent.Ask(approval p))
                     | InstallStep.Fetching, _ -> Some(InstallerIntent.Fetch p.Spec)
-                    | InstallStep.Building, Some archive -> Some(InstallerIntent.Build(p.Spec, archive))
+                    | InstallStep.Building, Some archive -> Some(InstallerIntent.Build(p.Spec, archive, p.Holder))
                     // `Fetched` records the archive with the step, so this does not happen.
                     | InstallStep.Building, None -> None
                 | _ -> None)
