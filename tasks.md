@@ -31,7 +31,7 @@ Earliest wave in which each task can start (longest dependency chain). Tasks in 
 - **Wave 8:** T115b Bun extension host in the host, T127 CodeAct strategy, T201a Values: blobs and output overflow, T510 First cloud env (E2B)
 - **Wave 9:** T115c Extension packages in the CLI host, T127b CodeAct grants, T128 Crash recovery, T131 Record + replay, T135 CodeAct: a kernel that stays, T150 Refusals end the turn, T201b Values: handles and history, T203a Readable results, T205a Step snapshots and per-cell diffs, T206 Steering + compaction, T604 Memory, T605 MCP bridge
 - **Wave 10:** T129a Host composition + headless run, T138 Environments: chosen variables, T139 Cells: large arguments, T141 Cells: outcomes that say why, T143 Background jobs, T151 File bindings without a sandbox, T201c Values: context pins, T203b Smart previews, T204a Anchored edits, T205b Activity and two-phase undo, T212a Run machine, T213 Agents, T217 Eval harness
-- **Wave 11:** T129b Client protocol + `fx serve`, T140 Cells: text without escaping, T142 Shell results with structure, T145 Jobs: notices for ends nobody saw, T155 A turn's time budget, T202 Repo search, T212b Run host, T213b Agent runs after a host restart, T216a Harbor baseline, T218 SWE-bench + TB2, T219 Capability tests, T220 Public dashboard, T608 Agent teams
+- **Wave 11:** T129b Client protocol + `fx serve`, T140 Cells: text without escaping, T142 Shell results with structure, T145 Jobs: notices for ends nobody saw, T155 A turn's time budget, T202 Repo search, T212b Run host, T213b Agent runs after a host restart, T216a Harbor baseline, T218 Terminal-Bench 4 + 4.1, T219 Capability tests, T220 Public dashboard, T608 Agent teams
 - **Wave 12:** T129c Client protocol: session/context under load, T130 Minimal TUI, T132a Headless approvals, T146b Retyped-text hint, T153 Cells: slips caught before they run, T204b Edit guard, T212c `run/*` protocol, T214 Goals, T507 Multi-client + inbox, T606 ACP adapter
 - **Wave 13:** T132 Milestone: fx builds fx, T133a TUI: ask once, T133d TUI: colours and themes, T134 Approval modes, T146a Kernel-first prompting, T147 A cell's working directory, T152 Edit guard: text the model typed, T154 Retyped-text hint: not for an edit's old text, T214b Goals: progress plan and commits, T214c Goals: protected paths in the sandbox, T215 Runs panel (timeline), T303 Decisions panel, T304a Workflow IR + executor, T508 Web client
 - **Wave 14:** T133c TUI: Markdown, T134b Yolo approvals, T146c Prompting: values by name, T215b Runs panel: more controls, T215c Runs in the sidebar, T304b Workflow control flow, T304c Workflow extension points, T304h Workflow host tests on Windows, T304e Workflow types, T305a Workflow catalog and runs from the TUI, T306a Wait gates: approval and timer, T307 Runs panel (graph), T403 TS workflow worker, T404 Triggers, T405 Safe outputs, T609 Desktop
@@ -168,7 +168,7 @@ flowchart LR
     T216a["T216a Harbor baseline"]
     T216["T216 Benchmark env provider"]
     T217["T217 Eval harness"]
-    T218["T218 SWE-bench + TB2"]
+    T218["T218 Terminal-Bench 4 + 4.1"]
     T219["T219 Capability tests"]
     T220["T220 Public dashboard"]
   end
@@ -680,9 +680,9 @@ flowchart LR
 | T215b | Runs panel: more controls | T215 | §19.3 | todo | From the runs panel: attach to a step's session, fork and relaunch a run, raise its budget (a `budget.raise` grant, as `run/extendBudget`); the timeline projection (`RunTimeline`) shared with other clients (Fable, the web UI). |
 | T215c | Runs in the sidebar | T215 | §19.3 | done | The TUI's sidebar shows the workspace's workflows and goals (active ones live, this session's first, what one waits on; the last three that ended), the footer a summary without it; `run/list` gives each run's status, spend and what it waits on, and runs record their workspace and starting session. |
 | T216a | Harbor baseline | T129a | §15 | done | Closed without the full baseline: SWE-bench Verified and Terminal-Bench 2.0 no longer give the model comparisons we need; later evals run newer suites (Terminal-Bench 4, 4.1). fx as a Harbor agent (`evals/harbor`: the published binary uploaded into each task's container, `fx run -p` headless with yolo approvals, the data directory kept with the trial, tokens and cost from the event store); fixed stratified subsets; a 20-task pilot with measured cost per task, then a first baseline of the current defaults on Claude Opus 5.5 (TB2 in full, SWE-bench Verified on the 50-task dev subset or in full), next to other harnesses' published numbers for the same model. Plan: `docs/plans/t216a-harbor-baseline.md`. |
-| T216 | Benchmark env provider | T010, T112 | §15 | todo | Docker-based benchmark-task environment provider for SWE-bench / Terminal-Bench containers. |
+| T216 | Benchmark env provider | T010, T112 | §15 | todo | Docker-based benchmark-task environment provider for Terminal-Bench containers. |
 | T217 | Eval harness | T106, T131, T216 | §15 | todo | Suite runner over profile matrices, metrics as folds over logs, `fx eval`, `fx test`, eval profiles restricted to API-key routes. |
-| T218 | SWE-bench + TB2 | T217 | §15 | todo | SWE-bench Verified and Terminal-Bench 2.0 suites wired up; baseline runs for both action surfaces, checked against T216a's Harbor numbers for the same profile. |
+| T218 | Terminal-Bench 4 + 4.1 | T217 | §15 | todo | Terminal-Bench 4 and 4.1 suites wired up; baseline runs for both action surfaces, next to other harnesses' published numbers for the same model. (Was SWE-bench Verified and Terminal-Bench 2.0: they no longer give the model comparisons we need, see T216a.) |
 | T219 | Capability tests | T217 | §15 | todo | NOOA-style capability/stress tests for harness features (pass-by-reference, finish validation, previews, …). |
 | T220 | Public dashboard | T217 | §15 | todo | Continuous publishing of scores, profiles and cost for every eval run. |
 

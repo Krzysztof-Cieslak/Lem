@@ -978,7 +978,7 @@ type JudgmentPoint<'Input,'Outcome> =
 - **Observability:** event logs, local OpenTelemetry spans (run → step → session → turn → call), prompt and seen-range viewer. **No telemetry leaves the machine.**
 - **Eval modes:** exact replay, partial replay, counterfactual forks, suite runs, pipeline comparisons.
   - **Exact replay** re-runs a session's turns on an environment (`ReplayEnv`) that answers from the session's journal: every capability call of its turns, hands and kernel processes, inputs as digests and values by blob hash, never secret values. The session's log is its input; what the turns write and send (context and step logs, model requests) is checked against the recording, and the first difference is reported. Code replays only if its path depends on what capabilities answered, never on timing. Module spec: `docs/modules/replay.md`.
-- **First suites:** **SWE-bench Verified**, **Terminal-Bench 2.0**, **capability tests** (NOOA-style) via a benchmark-task environment provider.
+- **First suites:** **Terminal-Bench 4** and **4.1**, **capability tests** (NOOA-style) via a benchmark-task environment provider.
 - **Metrics (folds over logs):** success, tokens, cost, latency, turns, failed cells; interruptions, decision cards/hour, grant requests/hour; read ratio, unseen edits, retyped values; goal success, false completions, tampering, stuck rate; per-agent and per-node metrics; judgment calibration; install failures.
 - **Continuous public dashboard:** scores, profiles and cost for every run.
 - Tools: simulated user; `fx eval`, `fx replay`, `fx judgments report`; `fx test` (agent/workflow unit tests on replay/fake environments).
