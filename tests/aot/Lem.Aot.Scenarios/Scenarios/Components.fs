@@ -181,6 +181,76 @@ let planner =
                 )
         ])
 
+let releaseIndex =
+    Scenario.lines "components-release-index" (fun () ->
+        let index =
+            """{"releases":[{"sdks":[{"version":"11.0.101","files":[
+                {"rid":"linux-x64","name":"sdk.tar.gz","url":"https://example.test/sdk-linux-x64.tar.gz","hash":"ABCD"},
+                {"rid":"linux-x64","name":"sdk.zip","url":"https://example.test/sdk-linux-x64.zip","hash":"EF01"},
+                {"rid":"win-arm64","name":"sdk.zip","url":"https://example.test/sdk-win-arm64.zip","hash":"2345"}]}]}]}"""
+                .Replace("ABCD", String.replicate 64 "AB")
+
+        let spec (select: string) : ReleaseIndexSpec =
+            {
+                Index = "https://example.test/release-metadata/${major}.${minor}/releases.json"
+                Select = select
+                UrlField = "url"
+                DigestField = "hash"
+                Algorithm = DigestAlgorithm.Sha512
+                Format = ArchiveFormat.TarGz
+                Strip = 0
+                Trust = IndexTrust.VendorIndex
+                Digest = None
+            }
+
+        let selectors =
+            [
+                "releases[*].sdks[version=11.0.101].files[rid=linux-x64][name$=.tar.gz]"
+                "releases[*].sdks[*].files[rid=linux-x64]"
+                "releases[*].sdks[*].files[rid=osx-x64]"
+                "releases[*].sdks[*].files[rid=win-arm64]"
+                "releases[rid"
+            ]
+
+        let sdk =
+            Component.create
+                "dotnet-sdk"
+                (semver "11.0.101")
+                [
+                    {
+                        Platforms = []
+                        Method =
+                            System
+                                {
+                                    Probe = [ "dotnet"; "--version" ]
+                                    Constraint = "11.0.101"
+                                }
+                    }
+                    {
+                        Platforms = []
+                        Method =
+                            ReleaseIndex(spec "releases[*].sdks[version=${version}].files[rid=${rid}][name$=.tar.gz]")
+                    }
+                ]
+
+        let requires =
+            [
+                {
+                    Ref = { Id = "dotnet-sdk"; Version = "11.0.101" }
+                    By = "scenario"
+                }
+            ]
+
+        [
+            for select in selectors do
+                $"{select}: {show (ReleaseIndex.select (spec select) index)}"
+            for target in TargetTriple.all do
+                $"rid of {target}: {TargetTriple.toRid target}"
+            match Planner.plan PlanSettings.defaults [ sdk ] requires [ windows; linux ] with
+            | Ok lockfile -> yield! (Lockfile.render lockfile).Split('\n') |> List.ofArray |> List.map escape
+            | Error errors -> yield! errors |> List.map (fun e -> "error " + escape (string e))
+        ])
+
 /// A sink that records what an extraction writes.
 let private recording () : ResizeArray<string> * ExtractSink =
     let written = ResizeArray<string>()
@@ -581,4 +651,5 @@ let http =
             return List.ofSeq lines
         })
 
-let scenarios = [ model; planner; archives; installer; local; http ]
+let scenarios =
+    [ model; planner; releaseIndex; archives; installer; local; http ]
