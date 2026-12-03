@@ -82,21 +82,14 @@ type Join =
         | Any -> "any"
         | AtLeast n -> $"at least {n}"
 
-/// A script node (T407c): code run as a node, its value its result. TypeScript is inline (`code`, the
-/// body of `async (input) => { ... }`); other languages name a file, a function in it and the file's
-/// digest.
+/// A script node (T407c): TypeScript run as a node, its value its result. Other languages are later
+/// (T407d).
 type ScriptNode =
     {
-        /// `typescript`, or another language a runtime serves.
+        /// `typescript`.
         Language: string
-        /// The inline code (TypeScript): the body of an async function of `input`.
-        Code: string option
-        /// The file the function is in (other languages), relative to the workflow.
-        Path: string option
-        /// The function the node calls in that file.
-        Function: string option
-        /// The file's digest (`sha256:<hex>`), so the node runs the code it was written against.
-        Digest: string option
+        /// The code: the body of an async function of `input`.
+        Code: string
         /// The JSON Schema its input must match.
         InputType: Json option
         /// Its input (templates in its strings).
