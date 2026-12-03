@@ -635,6 +635,7 @@ module Headless =
                    | Lem.Workflows.NodeKind.Goal _ -> true
                    | Lem.Workflows.NodeKind.Run _
                    | Lem.Workflows.NodeKind.Wait _
+                   | Lem.Workflows.NodeKind.Script _
                    | Lem.Workflows.NodeKind.Ext _ -> false
                    | Lem.Workflows.NodeKind.FanOut f -> inNodes f.Body.Nodes
                    | Lem.Workflows.NodeKind.Loop l -> inNodes l.Body.Nodes

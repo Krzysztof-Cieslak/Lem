@@ -32,8 +32,7 @@ module Ir =
         ]
 
     /// Node kinds of later tasks.
-    let private laterKinds =
-        [ "decide", "judgments (T402)"; "script", "script nodes (T403)" ]
+    let private laterKinds = [ "decide", "judgments (T402)" ]
 
     let private nodeFields =
         [
@@ -57,6 +56,7 @@ module Ir =
             "env"
             "output"
             "wait"
+            "script"
         ]
 
     /// Names a body's nodes cannot take: what a body's scope already holds.
@@ -145,6 +145,89 @@ module Ir =
         Codecs.budget.Decode json
         |> Result.mapError (fun issues -> [ $"{at}: {Issue.render issues}" ])
 
+    let private digestPattern =
+        Regex("^sha256:[0-9a-f]{64}$", RegexOptions.CultureInvariant)
+
+    /// A script node (T407c): `{language: "typescript", code, input?}`, the code the body of
+    /// `async (input) => { ... }`; another language names a file, a function in it and the file's digest
+    /// (`{language, path, function, digest, input?}`). `script.input` is the JSON Schema of its input, the
+    /// node's `input` (templates) the value.
+    let private scriptNode (at: string) (script: Json) (input: Json) (problems: ResizeArray<string>) : NodeKind option =
+        let members =
+            match script with
+            | Json.Object members -> members
+            | _ -> []
+
+        for k, _ in members do
+            if not (List.contains k [ "language"; "code"; "path"; "function"; "digest"; "input" ]) then
+                problems.Add $"{at}.script: unknown member {k} (language, code, path, function, digest, input)"
+
+        let text (name: string) =
+            match Json.tryField name script with
+            | None -> None
+            | Some(Json.String s) when s.Trim() <> "" -> Some s
+            | Some _ ->
+                problems.Add $"{at}.script.{name}: text"
+                None
+
+        let inputType =
+            match Json.tryField "input" script with
+            | None -> None
+            | Some(Json.Object _ as schema) -> Some schema
+            | Some _ ->
+                problems.Add $"{at}.script.input: the JSON Schema of its input"
+                None
+
+        let code = text "code"
+        let path = text "path"
+        let fn = text "function"
+        let digest = text "digest"
+
+        match text "language" with
+        | None ->
+            problems.Add $"{at}.script.language: the code's language (typescript)"
+            None
+        | Some language ->
+            let count = problems.Count
+
+            if language = "typescript" then
+                if code.IsNone then
+                    problems.Add $"{at}.script.code: the TypeScript, the body of async (input) => {{ ... }}"
+
+                for name, value in [ "path", path; "function", fn; "digest", digest ] do
+                    if value.IsSome then
+                        problems.Add $"{at}.script.{name}: TypeScript script nodes are inline (code)"
+            else
+                if code.IsSome then
+                    problems.Add
+                        $"{at}.script.code: only TypeScript is inline; {language} names path, function and digest"
+
+                if path.IsNone then
+                    problems.Add $"{at}.script.path: the {language} file, relative to the workflow"
+
+                if fn.IsNone then
+                    problems.Add $"{at}.script.function: the function the node calls"
+
+                match digest with
+                | Some d when digestPattern.IsMatch d -> ()
+                | _ -> problems.Add $"{at}.script.digest: the file's digest (sha256:<64 lowercase hex>)"
+
+            if problems.Count > count then
+                None
+            else
+                Some(
+                    NodeKind.Script
+                        {
+                            Language = language
+                            Code = code
+                            Path = path
+                            Function = fn
+                            Digest = digest
+                            InputType = inputType
+                            Input = input
+                        }
+                )
+
     let rec private node (id: string) (json: Json) : Result<Node, string list> =
         match json with
         | Json.Object fields ->
@@ -168,11 +251,11 @@ module Ir =
                 | None -> problems.Add $"{at}: unknown member {k}"
 
             let kinds =
-                [ "run"; "agent"; "goal"; "fanOut"; "loop"; "sub"; "node"; "wait" ]
+                [ "run"; "agent"; "goal"; "fanOut"; "loop"; "sub"; "node"; "wait"; "script" ]
                 @ (laterKinds |> List.map fst)
                 |> List.filter has
-                // An agent node's `output` names its type (T304e), not a safe output.
-                |> List.filter (fun k -> not (k = "output" && has "agent"))
+                // An agent or script node's `output` names its type (T304e, T407c), not a safe output.
+                |> List.filter (fun k -> not (k = "output" && (has "agent" || has "script")))
 
             let kind =
                 match kinds with
@@ -396,12 +479,21 @@ module Ir =
                     | _ ->
                         problems.Add $"{at}.node: the name of an extension's node kind (<id> or <extension>/<id>)"
                         None
+                | [ "script" ] ->
+                    match field "script" with
+                    | Some(Json.Object _ as s) ->
+                        scriptNode at s (field "input" |> Option.defaultValue Json.Null) problems
+                    | _ ->
+                        problems.Add
+                            $"{at}.script: {{language, code}} (TypeScript) or {{language, path, function, digest}}"
+
+                        None
                 | [ later ] ->
                     let task = laterKinds |> List.find (fun (k, _) -> k = later) |> snd
                     problems.Add $"{at}: {task} are not built yet"
                     None
                 | [] ->
-                    problems.Add $"{at}: names no kind (run, agent, goal, fanOut, loop, sub or node)"
+                    problems.Add $"{at}: names no kind (run, agent, goal, fanOut, loop, sub, node, wait or script)"
                     None
                 | many ->
                     problems.Add $"""{at}: names several kinds ({String.concat ", " many})"""
@@ -410,11 +502,14 @@ module Ir =
             if has "settings" && not (has "node") then
                 problems.Add $"{at}.settings: only extension nodes (node) take settings"
 
-            if has "input" && not (has "agent") then
-                problems.Add $"{at}.input: only agent nodes take an input"
+            if has "input" && not (has "agent" || has "script") then
+                problems.Add $"{at}.input: only agent and script nodes take an input"
 
             if has "context" && not (has "agent") then
                 problems.Add $"{at}.context: only agent nodes have a context"
+
+            if has "isolation" && has "script" then
+                problems.Add $"{at}.isolation: a script node works in no workspace copy; isolate the nodes it reads"
 
             let needs =
                 match field "needs" with
@@ -467,14 +562,14 @@ module Ir =
                         problems.AddRange es
                         None
 
-            // An agent node's output type (T304e): a type the workflow declares, by name (resolved once the
+            // An agent or script node's output type (T304e, T407c): a type the workflow declares, by name (resolved once the
             // workflow's types are read), or a JSON Schema given here.
             let output =
                 match field "output" with
                 | None -> None
-                | Some _ when not (has "agent") ->
+                | Some _ when not (has "agent" || has "script") ->
                     problems.Add
-                        $"{at}.output: only agent nodes have an output type; safe outputs are the workflow's `outputs` (T405)"
+                        $"{at}.output: only agent and script nodes have an output type; safe outputs are the workflow's `outputs` (T405)"
 
                     None
                 | Some(Json.String name) when name.Trim() <> "" -> Some(name, Json.Null)

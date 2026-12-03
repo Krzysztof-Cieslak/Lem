@@ -82,6 +82,29 @@ type Join =
         | Any -> "any"
         | AtLeast n -> $"at least {n}"
 
+/// A script node (T407c): code run as a node, its value its result. TypeScript is inline (`code`, the
+/// body of `async (input) => { ... }`); other languages name a file, a function in it and the file's
+/// digest.
+type ScriptNode =
+    {
+        /// `typescript`, or another language a runtime serves.
+        Language: string
+        /// The inline code (TypeScript): the body of an async function of `input`.
+        Code: string option
+        /// The file the function is in (other languages), relative to the workflow.
+        Path: string option
+        /// The function the node calls in that file.
+        Function: string option
+        /// The file's digest (`sha256:<hex>`), so the node runs the code it was written against.
+        Digest: string option
+        /// The JSON Schema its input must match.
+        InputType: Json option
+        /// Its input (templates in its strings).
+        Input: Json
+    }
+
+    override this.ToString() = "script " + this.Language
+
 /// What a node does.
 [<RequireQualifiedAccess>]
 type NodeKind =
@@ -102,6 +125,8 @@ type NodeKind =
     | Ext of kind: string * settings: Json
     /// A wait gate (T306a).
     | Wait of WaitGate
+    /// Code run as a node (T407c): its value is the code's result, journaled.
+    | Script of ScriptNode
 
     member this.Name =
         match this with
@@ -113,6 +138,7 @@ type NodeKind =
         | Sub _ -> "sub"
         | Ext(kind, _) -> "node " + kind
         | Wait _ -> "wait"
+        | Script _ -> "script"
 
     override this.ToString() = this.Name
 
@@ -182,8 +208,8 @@ and Node =
         ContinueOnError: bool
         /// Its work happens in its own worktree (each item's, on a fan-out).
         Isolation: Isolation option
-        /// An agent node's output type (T304e): its name and JSON Schema, a type the workflow declares
-        /// (`types`) or one given inline; `None`: the agent's own.
+        /// An agent or script node's output type (T304e, T407c): its name and JSON Schema, a type the
+        /// workflow declares (`types`) or one given inline; `None`: the agent's own (any value for a script).
         Output: (string * Json) option
         /// The environment it works in (T304f): a spec of host or project config, by name; `None`: where
         /// its graph works (the workspace's, an enclosing node's).
