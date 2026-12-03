@@ -1294,6 +1294,22 @@ module Host =
                                             | None -> invalidOp "the run host is not ready"
                                     Gate = Gates.outcome grants
                                     DestroyEnvironment = fun id -> Envs.destroy id |> Eff.map ignore
+                                    // Script nodes (T407c): TypeScript in the deterministic worker; other
+                                    // languages have no runtime yet (T407d).
+                                    Script =
+                                        fun call ->
+                                            match call.Script.Language, call.Script.Code with
+                                            | "typescript", Some code ->
+                                                workflowWorker
+                                                    {
+                                                        Run = call.Run
+                                                        Code = code
+                                                        Inputs = call.Input
+                                                        Step = fun _ _ _ -> Eff.ret (Error "a script node has no steps")
+                                                        Mode = WorkerMode.Node
+                                                    }
+                                            | language, _ -> Eff.ret (Error $"no runtime for {language} script nodes")
+                                    EndScripts = fun _ -> Eff.ret ()
                                 }
                             HostGoals.program
                                 {

@@ -194,6 +194,21 @@ const __lembuild = async (workflow: any, graph: any) => {
         + exports.Replace(code, "")
         + "\nawait __lembuild(typeof workflow === \"undefined\" ? undefined : workflow, typeof graph === \"undefined\" ? undefined : graph);\n"
 
+    /// The cell of a script node (T407c): a minimal prelude, the code as the body of
+    /// `async (input) => {...}`, called with the node's input; its value (`null` for none) comes back through `done`. It has no
+    /// steps: a script node is one step of its workflow.
+    let nodeCell (code: string) (input: Json) : string =
+        """// A script node (T407c).
+const __node = async (input: any): Promise<any> => {
+"""
+        + code
+        + """
+};
+await (globalThis as any).__lemhost.done((await __node("""
+        + Json.serialize input
+        + """)) ?? null);
+"""
+
     /// What the worker's sandbox takes away: writes to the workspace and the network.
     let overrides: SandboxOverrides =
         {
@@ -292,10 +307,10 @@ const __lembuild = async (workflow: any, graph: any) => {
                             {
                                 CellId = "workflow"
                                 Code =
-                                    if call.Build then
-                                        buildCell call.Code
-                                    else
-                                        cell call.Code call.Inputs
+                                    match call.Mode with
+                                    | WorkerMode.Build -> buildCell call.Code
+                                    | WorkerMode.Node -> nodeCell call.Code call.Inputs
+                                    | WorkerMode.Code -> cell call.Code call.Inputs
                                 Intent = Some "run the workflow"
                                 TimeoutMs = None
                                 Check = false

@@ -305,7 +305,7 @@ module WorkflowTesting =
 
     /// The fakes of a test, as the host takes them (`HostOptions.WorkflowFake`): nodes by path or id
     /// first, then commands by glob, agents by name and goals; what is not faked fails the node (but
-    /// sub workflows, which run, and commands with `realCommands`).
+    /// sub workflows and script nodes, which run, and commands with `realCommands`).
     let fakes (test: WorkflowTest) : FakeCall -> Result<Json, string> option =
         let calls = Collections.Concurrent.ConcurrentDictionary<string, int>()
 
@@ -355,7 +355,9 @@ module WorkflowTesting =
                         | Some reason -> Some(Error reason)
                         | None -> Some(Ok value)
                     | None -> Some(Error $"no fake for the goal at {call.Path} (fakes.goals or fakes.nodes)")
-                | "sub" -> None
+                // Sub workflows run; so do script nodes (T407c): deterministic code, no workspace writes.
+                | "sub"
+                | "script" -> None
                 | kind -> Some(Error $"no fake for the {kind} {call.Key} at {call.Path} (fakes.nodes)")
 
     /// Whether `actual` holds `expected`: objects member by member (recursively), anything else exactly.
@@ -673,7 +675,8 @@ module WorkflowTesting =
                                             @ [ "model.role.main", Json.String ScriptedModel.ModelId ]
                                         Keyring = Lem.Effects.Fakes.InMemoryKeyring(65536).Keyring
                                         HostVariables =
-                                            Lem.Effects.Fakes.InMemoryVariables.create [ "ANTHROPIC_API_KEY", "lem-test" ]
+                                            Lem.Effects.Fakes.InMemoryVariables.create
+                                                [ "ANTHROPIC_API_KEY", "lem-test" ]
                                     }
 
                             match! Eff.ofTask (fun () -> Commands.trust options workspace) with
