@@ -609,6 +609,8 @@ export default workflow({ name: "implement-review-qa", input: c.object({ task: c
 
 **Script nodes** put code in any of the three forms as a node of its own: `count: { script: { language: typescript, code: "return input.split('\n').length" }, input: "${{ logs.stdout }}", output: { type: integer } }` (`w.script(id, input, fn)` in a TypeScript builder). The code runs in the deterministic workflow worker; its input and value are typed (checked at load and when it runs), and its value is **journaled**: replay reads it from the log and never runs the code again. Other languages (F# functions in `.fsx` workflows) come later and run in their own runtime.
 
+**F# workflows (T407, T407b)** are `.fsx` scripts compiled to the IR with `dotnet fsi` of a pinned .NET SDK component that the F# format contributes: an SDK of the system in range, else .NET's archive from its release index, installed for the format through the host's installer (`IFormatEnv.Require`); a first install nobody allowed beforehand is refused with how to allow it, never asked for while a catalog compiles.
+
 ### 8.5 Triggers and safe outputs
 
 - **Triggers** (extensions): manual, cron, webhook (payload = **untrusted data**), file events, ledger events, run events; concurrency/overlap/rate-cap/deadline policies. **GitHub-event triggers are out of scope for now.**

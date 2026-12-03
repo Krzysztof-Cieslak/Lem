@@ -216,11 +216,22 @@ let fixCi =
   `titled`, `needs`, `whenever`, `retry`, `continueOnError`, `costing`, `isolated`, `isolatedWith`,
   `resuming`. Settings: `do! description`, `do! command`, `do! budget`, `do! instructions`.
 - **Running scripts.** lem is Native AOT and carries no F# compiler: the format runs
-  `dotnet fsi --quiet <script>` (the .NET SDK must be installed) with `LEM_WORKFLOWS_EXPORT=1`, and
+  `dotnet fsi --quiet <script>` of the pinned .NET SDK (T407b, below) with `LEM_WORKFLOWS_EXPORT=1`, and
   the library prints `LEM-WORKFLOW <IR>` for each workflow defined. A script may define several
   workflows; one that defines none (shared types other scripts load) is not a workflow; compile errors
   are the catalog's issues with their lines (`line 4: FS0039: …`). The IR is cached by the script's
   text within a host (an edit compiles again; a file it `#load`s does not invalidate it).
+- **The .NET SDK (T407b).** `lem.workflow.fsharp` contributes a component, `dotnet-sdk` 11.0.100: a
+  `system` method first (`dotnet --version` on the host's `PATH` in `~11.0.100`: used as it is,
+  nothing installed, no grant), then .NET's archive for the target from its release index
+  (`release-metadata/11.0/releases.json`, `releases[*].sdks[version=…].files[rid=…]`, a zip on
+  Windows and a tar.gz elsewhere, SHA-512 from the index). The format asks for it with
+  `FormatEnv.require` (`IFormatEnv.Require`): the host plans it from the definitions in effect and
+  installs it with its installer, held by the format's extension (`extension:lem.workflow.fsharp`).
+  Nobody is asked while a catalog compiles: a first install not allowed beforehand is refused, and the
+  script's catalog issue says how to allow it (`lem grants allow component.install dotnet-sdk@*`); the
+  next read installs it. Scripts then run with the SDK's `dotnet` and its variables (no telemetry,
+  no first-run banner).
 - **What runs** is the IR: F# code does not run while the workflow runs (functions as nodes would
   need the script's process and journaled results, as T403 plans for TypeScript).
 
