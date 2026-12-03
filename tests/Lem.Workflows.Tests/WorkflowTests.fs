@@ -610,6 +610,82 @@ let tests =
                     "settings belong to node"
             }
 
+
+            test "script nodes: inline TypeScript, typed input and output, mistakes (T407c)" {
+                let plan =
+                    validate
+                        """{"name":"x","nodes":{
+                          "logs":{"run":"printf 'a\\nb'"},
+                          "count":{"script":{"language":"typescript","code":"return input.split('\\n').length","input":{"type":"string"}},"input":"${{ logs.stdout }}","output":{"type":"integer"}},
+                          "report":{"run":"echo ${{ count }}","when":"count > 1"}}}"""
+                    |> ok
+
+                Expect.equal plan.Dependencies["count"] [ "logs" ] "its input reads logs"
+                Expect.equal plan.Dependencies["report"] [ "count" ] "report reads count"
+
+                match (plan.Node "count").Kind with
+                | NodeKind.Script s ->
+                    Expect.equal s.Language "typescript" "the language"
+                    Expect.equal s.Code (Some "return input.split('\\n').length") "the code"
+                    Expect.equal s.Input (Json.String "${{ logs.stdout }}") "the input"
+                    Expect.isSome s.InputType "the input's type"
+                | other -> failtest $"{other}"
+
+                Expect.equal
+                    (plan.Node "count").Output
+                    (Some("countOutput", json """{"type":"integer"}"""))
+                    "the output type"
+
+                let ps =
+                    problems
+                        """{"name":"x","nodes":{
+                          "count":{"script":{"language":"typescript","code":"return 1"},"output":{"type":"integer"}},
+                          "b":{"run":"echo ${{ count.lines }}"}}}"""
+
+                Expect.exists ps (fun p -> p.Contains "count.lines") "an integer has no fields"
+
+                Expect.exists
+                    (problems
+                        """{"name":"x","nodes":{"a":{"script":{"language":"typescript","code":"return input","input":{"type":"integer"}},"input":"three"}}}""")
+                    (fun p -> p.Contains "nodes.a.input: integer")
+                    "a literal input of the wrong type"
+
+                Expect.exists
+                    (problems """{"name":"x","nodes":{"a":{"script":{"language":"typescript"}}}}""")
+                    (fun p -> p.Contains "nodes.a.script.code")
+                    "missing code"
+
+                Expect.exists
+                    (problems
+                        """{"name":"x","nodes":{"a":{"script":{"language":"typescript","code":"return 1"},"isolation":"worktree"}}}""")
+                    (fun p -> p.Contains "nodes.a.isolation")
+                    "no isolation"
+
+                Expect.exists
+                    (problems
+                        """{"name":"x","nodes":{"a":{"script":{"language":"typescript","code":"return 1"},"context":"fresh"}}}""")
+                    (fun p -> p.Contains "nodes.a.context")
+                    "no context"
+
+                let fsharp =
+                    problems
+                        """{"name":"x","nodes":{"a":{"script":{"language":"fsharp","code":"1","digest":"md5:x"}}}}"""
+
+                for part in [ "script.code"; "script.path"; "script.function"; "script.digest" ] do
+                    Expect.exists fsharp (fun p -> p.Contains part) part
+
+                let digest = "sha256:" + String.replicate 64 "a"
+
+                Expect.isOk
+                    (validate
+                        $"""{{"name":"x","nodes":{{"a":{{"script":{{"language":"fsharp","path":"steps.fsx","function":"count","digest":"{digest}"}}}}}}}}""")
+                    "another language names a file, a function and a digest"
+
+                Expect.exists
+                    (problems """{"name":"x","nodes":{"a":{"run":"x","input":1}}}""")
+                    (fun p -> p.Contains "only agent and script nodes take an input")
+                    "input belongs to agent and script"
+            }
             test "JSON Schema (the subset nodes use): read for typed edges, values checked" {
                 let s =
                     json
@@ -772,7 +848,11 @@ let tests =
                 Expect.exists ps (fun p -> p.Contains "outputs.a.max: from 1 to 50") "max"
                 Expect.exists ps (fun p -> p.Contains "outputs.b.stage: unknown") "a typo"
                 Expect.exists ps (fun p -> p.Contains "outputs.c: true, or") "a value"
-                Expect.exists ps (fun p -> p.Contains "nodes.x.output: only agent nodes") "output on a command"
+
+                Expect.exists
+                    ps
+                    (fun p -> p.Contains "nodes.x.output: only agent and script nodes")
+                    "output on a command"
 
                 Expect.exists
                     (problems """{"name":"o","outputs":{"nope":true},"nodes":{"x":{"run":"true"}}}""")

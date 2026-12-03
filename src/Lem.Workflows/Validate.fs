@@ -197,6 +197,7 @@ module Validate =
             | NodeKind.Ext(_, settings) -> holes (at + ".settings") (Expr.templates settings)
             | NodeKind.Wait(WaitGate.Approval(question, _)) -> holes (at + ".wait.approval") [ Expr.template question ]
             | NodeKind.Wait(WaitGate.Timer _) -> ()
+            | NodeKind.Script s -> holes (at + ".input") (Expr.templates s.Input)
             match node.When with
             | Some w -> at + ".when", Expr.condition w |> Result.map List.singleton
             | None -> ()
@@ -305,6 +306,11 @@ module Validate =
                 )
             | NodeKind.Loop l -> resultOf catalogs l.Body
             | NodeKind.Sub _ -> anySchema
+            // A script node's value has its declared type (T407c), or any.
+            | NodeKind.Script _ ->
+                match node.Output with
+                | Some(_, schema) -> JsonSchemaLite.read schema
+                | None -> anySchema
 
         withError node value
 
@@ -469,6 +475,15 @@ module Validate =
                 let more =
                     match node.Kind with
                     | NodeKind.Wait _ -> []
+                    | NodeKind.Script s ->
+                        // Its input against its declared type (templates are checked when it runs).
+                        match s.InputType with
+                        | Some inputType ->
+                            for p in JsonSchemaLite.check $"{nat}.input" inputType s.Input do
+                                problems.Add p
+                        | None -> ()
+
+                        []
                     | NodeKind.Ext(kind, settings) ->
                         match catalogs.ExtNode kind with
                         | None -> problems.Add $"{nat}.node: no extension node kind {kind}"
