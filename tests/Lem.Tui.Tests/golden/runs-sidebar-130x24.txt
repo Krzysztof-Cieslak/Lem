@@ -1,0 +1,27 @@
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                │
+┃ replace deprecated Http.retry with RetryPolicy in billing                                     │ billing
+                                                                                                │
+  I'll look at the call sites first.                                                            │ Context
+  ◇ Read     src/Billing/Client.fs                                                        ✓ 0.2s│ nothing yet
+  ◆ Edit     src/Billing/Client.fs                                                        ✓ 0.3s│
+  ◇ Run      dotnet test tests/Billing                                                     ✗ 48s│ Runs                     /runs
+      exit 1                                                                                    │ ⠴ docs build ag… $0.40  12m00s
+  ◇ Cell     rerun the tests                                                               ✓ 46s│ ◻ fix-ci          $3.10  1h02m
+  ▸ 1 cell (3 lines)                                            [Ctrl+O expand · Shift+↑ select]│   ◻ approval: Open PR?
+                                                                                                │ ✓ lint-fix           4m00s ago
+  ✓ Done  Migrated 37 call sites to RetryPolicy.                                                │
+    Evidence  dotnet test tests/Billing → 214 passed                                            │
+    Verify    dotnet test tests/Billing                                                         │
+  ▣ lem · anthropic/claude-sonnet-5-5 · 1m39s                                                   │
+                                                                                                │
+                                                                                                │
+                                                                                                │
+                                                                                                │
+                                                                                                │
+                                                                                                │
+┃ ›                                                                                             │
+┃ anthropic/claude-sonnet-5-5 · env: default (local) · sandbox: off                             │ …/src/billing:main
+lem · …/src/billing:main · session …00000000                Enter send · Ctrl+P commands  ● idle│
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+cursor 21,4

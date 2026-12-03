@@ -10,4 +10,4 @@ vouched: 2026-11-28T08:29:52Z
 lines: 1-244
 ---
 
-The pinned-Bun cache key hashes tests/Fx.Kernel.Tests/PinnedBun.fs, which holds the pin; move the key with the pin.
+The pinned-Bun cache key hashes tests/Lem.Kernel.Tests/PinnedBun.fs, which holds the pin; move the key with the pin.

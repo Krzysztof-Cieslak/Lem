@@ -1,8 +1,8 @@
 # T147: a cell's working directory
 
 Dogfooding (T132): work happens in lane worktrees under the workspace
-(`.lane/trees/<lane>/`), so nearly every host call carries a prefix: `fx.fs.read(`${W}/src/…`)`,
-`fx.shell.run(…, { cwd: W })`, `fx.repo.grep(…, { path: `${W}/src`, hidden: true })`, in 100 and
+(`.lane/trees/<lane>/`), so nearly every host call carries a prefix: `lem.fs.read(`${W}/src/…`)`,
+`lem.shell.run(…, { cwd: W })`, `lem.repo.grep(…, { path: `${W}/src`, hidden: true })`, in 100 and
 more cells per session. Forgetting it reads or edits the parent checkout instead of the lane.
 
 The task: a directory that relative paths and commands resolve against, set from a cell and reset
@@ -26,11 +26,11 @@ check the real path. This plan settles how ranges and shown paths relate to it.
 
 ## Decisions
 
-The person who owns fx took the proposed answers to the open questions below ("go with
+The person who owns lem took the proposed answers to the open questions below ("go with
 defaults"): direct tools follow the directory, it stays inside the workspace, and the bindings are
-`fx.cd` / `fx.cwd` at the top level.
+`lem.cd` / `lem.cwd` at the top level.
 
-1. **Setting it: `fx.cd(path?)`**, a host binding, plus `fx.cwd()` to read it. `path` resolves
+1. **Setting it: `lem.cd(path?)`**, a host binding, plus `lem.cwd()` to read it. `path` resolves
    against the current working directory. It must be a directory inside the workspace (`notFound`,
    `notADirectory`, and `outsideWorkspace` refusals). Without an argument it goes back to the
    workspace. It returns the new directory, relative to the workspace (`"."` for the workspace).
@@ -57,7 +57,7 @@ defaults"): direct tools follow the directory, it stays inside the workspace, an
 4. **What the model sees is relative to the working directory** (`WorkingDir.present`, the inverse,
    applied only to the value handed back to the kernel). Paths in results become relative to the
    working directory: `src/a.fs`; `../other/x` for workspace paths outside it, as a shell prints
-   them; absolute outside the workspace, as now. Without this, `fx.fs.read(match.path)` after a
+   them; absolute outside the workspace, as now. Without this, `lem.fs.read(match.path)` after a
    `repo.grep` would get the prefix twice. A range is passed back by name to `editRange` and
    resolves where it came from. The fields this covers: `FileText.path`, `FileRange.path`,
    `GrepMatch.path` (and its context's), `GrepFile.path`, `FileEntry.path`, `RepoFiles.files`,
@@ -75,19 +75,19 @@ defaults"): direct tools follow the directory, it stays inside the workspace, an
 7. **The model is told.** When the working directory is not the workspace, each cell's receipt
    starts with one line, `[cwd: .lane/trees/t147-cell-cwd]`, recorded with the receipt so it is
    never re-rendered. The bindings' declarations say "Relative to the working directory (the
-   workspace unless fx.cd changed it)". The kernel-first prompt gets one sentence on `fx.cd`. The
+   workspace unless lem.cd changed it)". The kernel-first prompt gets one sentence on `lem.cd`. The
    prompt change re-records goldens (`instructions-*.md`, `prompt.md`, `session-v1.jsonl`).
 8. **Direct tools follow it too** (open question 1): `read`, `edit` and `bash` go through the same
    `call`, and a transcript that mixes two bases would be confusing.
-9. **Replay.** `fx.cd` is a host call, journaled like the others, so replay reaches the same state
+9. **Replay.** `lem.cd` is a host call, journaled like the others, so replay reaches the same state
    by running the same calls. The rewrite is pure. The cell's working directory is journaled with
    its receipt for point 5.
 
 ## Work, in commits
 
-1. `WorkingDir` (Fx.CodeAct): `resolveDir`, `rewrite`, `present`, pure, with unit tests per
+1. `WorkingDir` (Lem.CodeAct): `resolveDir`, `rewrite`, `present`, pure, with unit tests per
    binding: relative, `..`, absolute, outside the workspace, Windows separators and case.
-2. `fx.cd` / `fx.cwd` bindings and the per-launch state in `SessionKernel`. The rewrite goes before
+2. `lem.cd` / `lem.cwd` bindings and the per-launch state in `SessionKernel`. The rewrite goes before
    `Permissions.attribute` / `hands.Guard`, and `present` on the result. Tests: the grants and
    sandbox guards see workspace paths (a protected path reached by `../.git/x` from a lane still
    asks; an excluded file read relative to the working directory is still refused).
@@ -112,5 +112,5 @@ defaults"): direct tools follow the directory, it stays inside the workspace, an
    (the task's title says "a cell's")? Proposed: they follow it (point 8).
 2. Inside the workspace only (point 1), or also outside it with grants? Proposed: inside only; the
    lanes that motivated this are inside it.
-3. Name: `fx.cd`/`fx.cwd` at the top level, or `fx.shell.cd` / `fx.fs.cd`? Proposed: top level,
+3. Name: `lem.cd`/`lem.cwd` at the top level, or `lem.shell.cd` / `lem.fs.cd`? Proposed: top level,
    since it affects every group.

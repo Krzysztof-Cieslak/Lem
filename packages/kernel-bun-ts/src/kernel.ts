@@ -1,4 +1,4 @@
-// The bun-ts kernel (`fx.interpreter.bun-ts`, docs/modules/interpreters.md), the reference kernel of
+// The bun-ts kernel (`lem.interpreter.bun-ts`, docs/modules/interpreters.md), the reference kernel of
 // the kernel protocol (docs/modules/kernel-protocol.md): TypeScript cells on the pinned Bun. Cells are transpiled with `Bun.Transpiler({ loader: "tsx", replMode: true })` and
 // evaluated in one persistent `node:vm` context: replMode hoists top-level declarations to `var`s on
 // the context (they persist across cells) and wraps the cell in an async IIFE returning `{ value }`

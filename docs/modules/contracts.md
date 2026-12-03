@@ -1,15 +1,15 @@
-# Module spec: contracts (`src/Fx.Contracts`)
+# Module spec: contracts (`src/Lem.Contracts`)
 
 Typed contracts (spec §4.1): our own JSON, and `Codec<'T>`, one value that gives a type's schema,
 encoder, validating decoder and bounded preview. Everything that crosses a boundary builds on it:
 wire protocols (T107), events and their hashes (T105), variants and profile hashes (T106), generated
 TypeScript (T102), kernel values (T116, T201) and model wire adapters (T118 and later).
 
-- **Dependencies:** FSharp.Core only (Fx.Prelude may be added). No System.Text.Json, spans or reflection,
+- **Dependencies:** FSharp.Core only (Lem.Prelude may be added). No System.Text.Json, spans or reflection,
   so the code stays Fable-compatible (spec §20) and Native AOT-safe.
-- **Tests:** `tests/Fx.Contracts.Tests` (Expecto + FsCheck properties and golden files) and the
+- **Tests:** `tests/Lem.Contracts.Tests` (Expecto + FsCheck properties and golden files) and the
   `contracts-*` scenarios of the JIT-vs-native diff (`Contracts.fs` and `ContractsLarge.fs` in
-  `tests/aot/Fx.Aot.Scenarios/Scenarios/`).
+  `tests/aot/Lem.Aot.Scenarios/Scenarios/`).
 
 ## Files
 
@@ -130,12 +130,12 @@ for the model adapters (T118 and later).
 
 `Codecs.schema` is the wire form of `Schema` itself, so schemas cross processes and languages unchanged:
 tagged by `kind` (one case per `SchemaKind`, each with its facets and an optional `description`), strict.
-`@fx/sdk`'s TypeScript codecs build values of it, and cross-language fixtures compare them with the F#
+`@lem/sdk`'s TypeScript codecs build values of it, and cross-language fixtures compare them with the F#
 codecs' schemas ([sdk.md](sdk.md)).
 
 `Schema.render` gives a TypeScript-like expression (`{ path: string; line?: integer }`) and
 `Schema.typeName` a short name for messages and previews (`Match[]`, `string | null`).
-TypeScript declarations (`.d.ts`) are generated from schemas by `Fx.Contracts.TypeScript`
+TypeScript declarations (`.d.ts`) are generated from schemas by `Lem.Contracts.TypeScript`
 ([typescript.md](typescript.md)).
 
 ## Codecs
@@ -269,7 +269,7 @@ target.
 
 ## Performance
 
-`tools/Fx.Contracts.Bench` measures encoding, decoding (from a `Json` value) and previewing a 4-case
+`tools/Lem.Contracts.Bench` measures encoding, decoding (from a `Json` value) and previewing a 4-case
 union, a 24-case union and a 48-field record (median of 7 runs per value; command in AGENTS.md). The
 `Contracts benchmark` workflow runs it on an idle runner when the contracts change. On a GitHub
 `ubuntu-24.04` runner (4 cores, .NET 11.0.0, JIT):
@@ -314,8 +314,8 @@ yet; when the web client needs one (T508), shim those with `#if FABLE_COMPILER`.
 
 ## Testing
 
-- `dotnet test --solution Fx.slnx` runs the suite. `PROPERTY_TESTS=10000` runs more cases per property.
-- JSON Schema output is checked against `tests/Fx.Contracts.Tests/golden/*.json`. After an intended
+- `dotnet test --solution Lem.slnx` runs the suite. `PROPERTY_TESTS=10000` runs more cases per property.
+- JSON Schema output is checked against `tests/Lem.Contracts.Tests/golden/*.json`. After an intended
   change, run the tests with `UPDATE_GOLDEN=1` and review the diff.
 - Properties: write-read round trips (compact and indented), canonical idempotence and member-order
   independence, exact number normalization, codec round trips (records, unions, recursive types,

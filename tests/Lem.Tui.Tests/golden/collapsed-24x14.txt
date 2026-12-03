@@ -1,0 +1,17 @@
+────────────────────────
+
+┃ how do I use opus by
+┃ default?
+
+  Set model.role.main in
+  ◇ Cell     che… ✓ 1.0s
+  ▸ 1 c… [Ctrl+O expand]
+
+  ✓ Done  Created ~/.lem
+  ▣ lem · anthropic/cla…
+
+┃ ›
+┃ anthropic/claude-sonn…
+lem · …/src/bill… ● idle
+────────────────────────
+cursor 11,4

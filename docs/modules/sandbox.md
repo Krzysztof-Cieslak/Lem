@@ -1,24 +1,24 @@
-# Module spec: sandbox drivers (`Fx.Sdk` `Sandbox.fs`; `fx.sandbox.none|bubblewrap|seatbelt`)
+# Module spec: sandbox drivers (`Lem.Sdk` `Sandbox.fs`; `lem.sandbox.none|bubblewrap|seatbelt`)
 
 Spec: §9.1 (sandbox drivers: none, bubblewrap + seccomp, Seatbelt, opt-in; Windows has only `none` in
 v1, AppContainer later), §7.1 (attenuation enforced twice: types and sandbox), §8.2 (protected paths
 are sandbox-enforced where a sandbox is on), §16.4–16.5 (built-ins, privileged contributions), §18
 (sandbox drivers are the process boundary when a host turns one on), §19.5 (the "unsandboxed" banner
 when a requested sandbox cannot run). Tasks: T113, T137 (opt-in).
-Code: the contract in [`src/Fx.Sdk/Sandbox.fs`](../../src/Fx.Sdk/Sandbox.fs); the host's side in
-[`src/Fx.Environments/Sandbox.fs`](../../src/Fx.Environments/Sandbox.fs) (choice, policy, sandboxed
+Code: the contract in [`src/Lem.Sdk/Sandbox.fs`](../../src/Lem.Sdk/Sandbox.fs); the host's side in
+[`src/Lem.Environments/Sandbox.fs`](../../src/Lem.Environments/Sandbox.fs) (choice, policy, sandboxed
 shell and terminals) and `Envs.fs` (the install step); the bindings' mirror in
-[`src/Fx.CodeAct/SandboxGuard.fs`](../../src/Fx.CodeAct/SandboxGuard.fs); the drivers in
-[`extensions/Fx.Ext.SandboxNone`](../../extensions/Fx.Ext.SandboxNone),
-[`extensions/Fx.Ext.SandboxBubblewrap`](../../extensions/Fx.Ext.SandboxBubblewrap) and
-[`extensions/Fx.Ext.SandboxSeatbelt`](../../extensions/Fx.Ext.SandboxSeatbelt) (their READMEs have the
+[`src/Lem.CodeAct/SandboxGuard.fs`](../../src/Lem.CodeAct/SandboxGuard.fs); the drivers in
+[`extensions/Lem.Ext.SandboxNone`](../../extensions/Lem.Ext.SandboxNone),
+[`extensions/Lem.Ext.SandboxBubblewrap`](../../extensions/Lem.Ext.SandboxBubblewrap) and
+[`extensions/Lem.Ext.SandboxSeatbelt`](../../extensions/Lem.Ext.SandboxSeatbelt) (their READMEs have the
 details).
-Tests: `tests/Fx.Sdk.Tests/SandboxTests.fs` (the contract), `tests/Fx.Ext.SandboxBubblewrap.Tests` and
-`tests/Fx.Ext.SandboxSeatbelt.Tests` (command lines, the seccomp program, profiles, probes),
-`tests/Fx.Environments.Tests` (the conformance suite on every built-in driver; choosing a driver;
-sandboxed local environments), `tests/Fx.CodeAct.Tests/LiveTests.fs` (the bun-ts kernel sandboxed, and a
-read-only reviewer), `tests/Fx.Extensions.Tests` (the packages load; a project cannot contribute
-drivers), `tests/Fx.Host.Tests` (the default runs unsandboxed without a warning; `auto` from the host's
+Tests: `tests/Lem.Sdk.Tests/SandboxTests.fs` (the contract), `tests/Lem.Ext.SandboxBubblewrap.Tests` and
+`tests/Lem.Ext.SandboxSeatbelt.Tests` (command lines, the seccomp program, profiles, probes),
+`tests/Lem.Environments.Tests` (the conformance suite on every built-in driver; choosing a driver;
+sandboxed local environments), `tests/Lem.CodeAct.Tests/LiveTests.fs` (the bun-ts kernel sandboxed, and a
+read-only reviewer), `tests/Lem.Extensions.Tests` (the packages load; a project cannot contribute
+drivers), `tests/Lem.Host.Tests` (the default runs unsandboxed without a warning; `auto` from the host's
 config confines or warns; a required driver that cannot run fails the run; a project cannot select
 `sandbox.driver`; the sandboxed run and T135's kernel opt in), and the `sandbox-*` scenarios of the
 JIT-vs-native diff. Tests that need a sandbox select `sandbox.driver` themselves: the default never
@@ -50,11 +50,11 @@ sandbox, with permission prompts as the control, and Windows v1 runs unsandboxed
 
 - `sandbox.driver` defaults to **`none`**. It stays privileged: the host's config or the command line
   (`--variant sandbox.driver=auto`) turn the sandbox on, never a project's config or a session.
-- The drivers stay bundled (`fx.sandbox.bubblewrap`, `fx.sandbox.seatbelt`, `fx.sandbox.none`) and
+- The drivers stay bundled (`lem.sandbox.bubblewrap`, `lem.sandbox.seatbelt`, `lem.sandbox.none`) and
   work as before when a host chooses them.
 - **Never fall back silently** still holds for a sandbox that was asked for: a driver the host names
   that cannot run fails the environment; `auto` falls back to `none` with a warning that says why.
-- The default carries **no warning**: clients show `sandbox: off` (the TUI's info line, `fx run`'s
+- The default carries **no warning**: clients show `sandbox: off` (the TUI's info line, `lem run`'s
   environment line); the banner and `warning:` lines are for a requested sandbox that cannot run.
 - The general fix for tools that keep state under `~`, a copy-on-write home per environment, is T512
   (below, "Known limits").
@@ -82,7 +82,7 @@ included, read-only; the network as the spec says. What breaks is in "Known limi
 The host ([host.md](host.md)) lists the three drivers among its built-ins (bubblewrap and Seatbelt
 before none, so `auto` takes the OS's driver), registers `SandboxSlots.all` in its slot registry
 (`HostSlots.core`), and gives `EnvsHost` the drivers in effect: every session's environment gets the
-host's choice, and its kernel and commands run in it. `fx run` prints the environment once at the
+host's choice, and its kernel and commands run in it. `lem run` prints the environment once at the
 start (`env: default (local) · sandbox: off`, or the driver), then its warnings: a sandbox the host
 asked for that cannot run says so and why (`warning: runs unsandboxed: the sandbox the host asked for
 cannot run here (…)`).
@@ -126,7 +126,7 @@ The wrap is computed on the host because it is pure (`SandboxDriver.Wrap`): what
 environment (which of the policy's paths exist, envd's shell, the probe's findings) comes in the
 request. The same works for environments on other machines (T501): the probe runs there through envd.
 
-## The contract (`Fx.Sdk`)
+## The contract (`Lem.Sdk`)
 
 ```fsharp
 type SandboxPolicy =
@@ -249,7 +249,7 @@ policy, never a sandbox: "this session's policy does not let it read …/.ssh/id
 Windows and macOS a root holds the paths that differ from it only in case, so a credential location
 in another case is not taken for a path outside every root. A path outside every writable root
 resolves as usual in envd (links followed), as a command's would. Why: in the Harbor runs (November
-29), with the sandbox off, `fx.fs.write("/tmp/t.py", …)` was refused as "the sandbox does not let
+29), with the sandbox off, `lem.fs.write("/tmp/t.py", …)` was refused as "the sandbox does not let
 this session change /tmp/t.py (read-only)" while `shell.run` wrote the same file; 56 of 526 sessions
 hit it and went around it through the shell, losing the bindings' edits, ranges and edit guard.
 
@@ -267,9 +267,9 @@ policy; with `none` nothing but deny grants, policy and the bindings' guardrail 
 
 | Driver | OS | How | Details |
 |---|---|---|---|
-| `none` (`fx.sandbox.none`) | all | the process as it is | [README](../../extensions/Fx.Ext.SandboxNone/README.md) |
-| `bubblewrap` (`fx.sandbox.bubblewrap`) | Linux | `bwrap` (all namespaces, the network only when allowed, the system read-only with the policy's paths mounted over it, a private `/tmp`, `--die-with-parent`, `--disable-userns`) and a seccomp filter built as data per architecture | [README](../../extensions/Fx.Ext.SandboxBubblewrap/README.md) |
-| `seatbelt` (`fx.sandbox.seatbelt`) | macOS | `/usr/bin/sandbox-exec` with a deny-by-default profile built from the policy (paths as parameters) | [README](../../extensions/Fx.Ext.SandboxSeatbelt/README.md) |
+| `none` (`lem.sandbox.none`) | all | the process as it is | [README](../../extensions/Lem.Ext.SandboxNone/README.md) |
+| `bubblewrap` (`lem.sandbox.bubblewrap`) | Linux | `bwrap` (all namespaces, the network only when allowed, the system read-only with the policy's paths mounted over it, a private `/tmp`, `--die-with-parent`, `--disable-userns`) and a seccomp filter built as data per architecture | [README](../../extensions/Lem.Ext.SandboxBubblewrap/README.md) |
+| `seatbelt` (`lem.sandbox.seatbelt`) | macOS | `/usr/bin/sandbox-exec` with a deny-by-default profile built from the policy (paths as parameters) | [README](../../extensions/Lem.Ext.SandboxSeatbelt/README.md) |
 
 **Making bubblewrap work** (what the probe says when it cannot): install it (`apt install bubblewrap`,
 …); on Ubuntu 23.10 and later let it create user namespaces with an AppArmor profile
@@ -287,7 +287,7 @@ the thread that asked for it.
 
 ## Conformance suite v1
 
-`SandboxConformance.tests subject` (`tests/Fx.Environments.Tests/Conformance`) is a function from a
+`SandboxConformance.tests subject` (`tests/Lem.Environments.Tests/Conformance`) is a function from a
 driver (with its extension environment, and whether it must be available here) to tests. It builds a
 scratch machine (a workspace with protected paths, a home with a key, the product's data directory
 with an environment's home and a component, a directory outside), probes the driver there, and runs
@@ -364,7 +364,7 @@ natively (`--only sandbox-`).
 
 | What | Task |
 |---|---|
-| `fx.sandbox.appcontainer` on Windows, which `auto` then picks there | T511 |
+| `lem.sandbox.appcontainer` on Windows, which `auto` then picks there | T511 |
 | A copy-on-write home per environment (the real home as a read-only lower layer, a private upper layer, credential paths as whiteouts), so tools that keep state under `~` work in the sandbox without per-tool variables; bubblewrap's `--overlay` needs 0.10 (Ubuntu 24.04 has 0.9), Seatbelt cannot remap paths | T512 |
 | Network allowlists (`allowlist:<name>`), credential injection, per-call attribution: the egress proxy | with the egress proxy (spec §18) |
 | Agents' `sandbox:` from their definitions into `KernelPlan.Sandbox`; child sessions | T213 |

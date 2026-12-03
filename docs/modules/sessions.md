@@ -1,12 +1,12 @@
-# Sessions (`Fx.Sessions`, `Fx.Sessions.Host`)
+# Sessions (`Lem.Sessions`, `Lem.Sessions.Host`)
 
 Spec: §5 (with §4.4–4.5, §8.1, §12.1–12.2, §13, §15, §17 and §19.2, §19.5). Tasks: T125, T128 (recovering
 turns). Builds on
 [machines.md](machines.md), [store.md](store.md), [variants.md](variants.md) and [contracts.md](contracts.md).
-Code: [`src/Fx.Sessions`](../../src/Fx.Sessions) (the machine and its JSON; shared with clients) and
-[`src/Fx.Sessions.Host`](../../src/Fx.Sessions.Host) (actors on the event store, the turn-runner boundary,
+Code: [`src/Lem.Sessions`](../../src/Lem.Sessions) (the machine and its JSON; shared with clients) and
+[`src/Lem.Sessions.Host`](../../src/Lem.Sessions.Host) (actors on the event store, the turn-runner boundary,
 profiles, subscriptions).
-Tests: `tests/Fx.Sessions.Tests`, `tests/Fx.Sessions.Host.Tests`, and the `sessions-*` scenarios of the
+Tests: `tests/Lem.Sessions.Tests`, `tests/Lem.Sessions.Host.Tests`, and the `sessions-*` scenarios of the
 JIT-vs-native diff.
 
 A session is a conversation with the agent: inputs from any number of clients, turns that a strategy runs
@@ -27,8 +27,8 @@ A session is a conversation with the agent: inputs from any number of clients, t
 
 ## The machine
 
-`Session.machine kinds : Machine<SessionCommand, Event, SessionState, Intent>`. `Fx.Sessions` references only
-FSharp.Core, Fx.Machines and Fx.Contracts (Fable; `ArchitectureTests` reads the compiled metadata).
+`Session.machine kinds : Machine<SessionCommand, Event, SessionState, Intent>`. `Lem.Sessions` references only
+FSharp.Core, Lem.Machines and Lem.Contracts (Fable; `ArchitectureTests` reads the compiled metadata).
 
 - **Commands carry their sender and time.** `Handle` is pure and sees only the command, so a
   `SessionCommand` is `{ Command; By; At }`. The host builds it from the envelope's attribution and the clock,
@@ -151,14 +151,14 @@ A request is opened with `OpenRequest spec` (a `RequestSpec`):
 `kind`; times are integers.
 
 - **Version 1** of the event schema is `SessionLog.schema` (`EventSchema.create Codecs.event`).
-  `tests/Fx.Sessions.Tests/golden/events-v1.jsonl` keeps what it wrote for a scenario that appends every kind of
+  `tests/Lem.Sessions.Tests/golden/events-v1.jsonl` keeps what it wrote for a scenario that appends every kind of
   event; it is written once and never rewritten (`Golden.kept`). A change to an event's JSON is a new schema
   version with an upcaster, and that file must still read.
 - The snapshot schema (`SessionLog.snapshot`, `session` v2 since T143 changed what `TurnEnded(Waiting)`
   waits for): bump its version when `SessionState`'s JSON or `evolve`'s meaning changes.
 - `Resolution.Expired(Some json)` is the tag `expiredWithAnswer`, so a default answer of `null` stays exact
   (optional fields cannot tell `null` from absent); `Evidence.Detail` is `null` for none.
-- TypeScript: `tests/Fx.Sessions.Host.Tests/golden/session.d.ts`, generated from the codecs and type-checked by
+- TypeScript: `tests/Lem.Sessions.Host.Tests/golden/session.d.ts`, generated from the codecs and type-checked by
   `bun scripts/declarations.ts` (T109 moves it into the SDK's generated files).
 
 ## The host
@@ -230,11 +230,11 @@ type TurnRunner<'R> =
 
 ## Testing
 
-- `tests/Fx.Sessions.Tests`: one test per rule of the machine; properties over random scripts (the state is the
+- `tests/Lem.Sessions.Tests`: one test per rule of the machine; properties over random scripts (the state is the
   fold of the log through its JSON, a state restored from its JSON decides alike, inputs are numbered by their
   events and delivered at most once, turns follow each other, requests are settled at most once, never idle with
   work it could start); version 1's events read back; the Fable architecture test.
-- `tests/Fx.Sessions.Host.Tests`: one scenario per guarantee (steer and queue, concurrent clients serialized and
+- `tests/Lem.Sessions.Host.Tests`: one scenario per guarantee (steer and queue, concurrent clients serialized and
   attributed, duplicates after restarts and from before a snapshot, interrupts, requests answered once, expiry,
   restart mid-turn (abandoned, or recovered by a strategy that asks first, once over two restarts), forks, subscribers with snapshot + tail, overrides and their races, runner failures); replay
   tests (a conversation and random scripts give the same logs, outcomes, turns, snapshots and trace on every run;

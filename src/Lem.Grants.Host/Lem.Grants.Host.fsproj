@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The grants log on the host (spec §13): the machine and its event schema, grant stores over the
+    host's event store (the built-in host-local store) and the actor over any store, the service that
+    agents check and request through (IGrants) and people answer, grant and revoke through, and the
+    `grants/*` client protocol's methods and handlers. Pure apart from the Eff capabilities it is
+    handed: the EFF analyzers apply to every file. Spec: docs/modules/grants.md.
+  -->
+  <ItemGroup>
+    <Compile Include="GrantMachine.fs" />
+    <Compile Include="GrantStoreLog.fs" />
+    <Compile Include="GrantsService.fs" />
+    <Compile Include="GrantsProtocol.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Lem.Grants\Lem.Grants.fsproj" />
+    <ProjectReference Include="..\Lem.Sdk\Lem.Sdk.fsproj" />
+    <ProjectReference Include="..\Lem.Machines\Lem.Machines.fsproj" />
+    <ProjectReference Include="..\Lem.Machines.Host\Lem.Machines.Host.fsproj" />
+    <ProjectReference Include="..\Lem.Store\Lem.Store.fsproj" />
+    <ProjectReference Include="..\Lem.Rpc\Lem.Rpc.fsproj" />
+  </ItemGroup>
+</Project>

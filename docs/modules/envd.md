@@ -1,14 +1,14 @@
-# envd core (`Fx.Envd`, `Fx.Envd.Live`)
+# envd core (`Lem.Envd`, `Lem.Envd.Live`)
 
 Spec: §3 (host = brain, envd = hands, one binary; embedded mode), §9 (environments, bootstrap), §5
 (snapshots per step), §6.5–6.6 (shell, values in envd), §17 (environment protocol), §18. Task: T111.
 Builds on [eff.md](eff.md) (capabilities), [rpc.md](rpc.md) (JSON-RPC, channels), [store.md](store.md)
 (blobs) and [docs/spikes/pty.md](../spikes/pty.md) (terminals).
-Code: [`src/Fx.Envd`](../../src/Fx.Envd) (pure: capabilities, protocol, envd's state and handlers, the
-host's proxies) and [`src/Fx.Envd.Live`](../../src/Fx.Envd.Live) (interpreters and the composition
-root). Entry point: `fx envd --stdio` (hidden from the usage; hosts start it).
-Tests: `tests/Fx.Envd.Tests` (over fakes), `tests/Fx.Envd.Live.Tests` (real files, processes,
-terminals and git; in process and as an `fx envd --stdio` child), and the `envd-*` scenarios of the
+Code: [`src/Lem.Envd`](../../src/Lem.Envd) (pure: capabilities, protocol, envd's state and handlers, the
+host's proxies) and [`src/Lem.Envd.Live`](../../src/Lem.Envd.Live) (interpreters and the composition
+root). Entry point: `lem envd --stdio` (hidden from the usage; hosts start it).
+Tests: `tests/Lem.Envd.Tests` (over fakes), `tests/Lem.Envd.Live.Tests` (real files, processes,
+terminals and git; in process and as an `lem envd --stdio` child), and the `envd-*` scenarios of the
 JIT-vs-native diff.
 
 envd is a mode of the single binary that runs inside an environment and serves its capabilities over
@@ -20,7 +20,7 @@ the interpreters envd runs.
 ```
 host code ── Fs / FsOps / Shell / Terminal / Blobs / Snapshots ──┐
                                                                  │ EnvClient (proxies)
-                                     Fx.Rpc: in process | stdio  │ JSON-RPC + binary channels
+                                     Lem.Rpc: in process | stdio  │ JSON-RPC + binary channels
                                                                  ▼
                                    EnvdServer handlers ── Envd (processes, output logs, watches)
                                                                  │
@@ -32,10 +32,10 @@ host code ── Fs / FsOps / Shell / Terminal / Blobs / Snapshots ──┐
 | Capability | Record | Interpreters |
 |---|---|---|
 | Files (existing) | `FsRead`, `Fs` | `LocalFs`; `InMemoryFs`; proxy |
-| envd's file operations | `FsOps`, `IFsOps` | `LocalFsOps` (Fx.Envd.Live); `FsOpsOver.create` (generic, over any `FsRead`/`Fs`: the fake); proxy |
-| Files beneath roots (T113b) | `EnvdFiles` (`EnvdServices.Beneath roots`) | `LocalBeneath` (Fx.Envd.Live); proxy (`EnvClient.beneath roots`) |
+| envd's file operations | `FsOps`, `IFsOps` | `LocalFsOps` (Lem.Envd.Live); `FsOpsOver.create` (generic, over any `FsRead`/`Fs`: the fake); proxy |
+| Files beneath roots (T113b) | `EnvdFiles` (`EnvdServices.Beneath roots`) | `LocalBeneath` (Lem.Envd.Live); proxy (`EnvClient.beneath roots`) |
 | Processes (existing) | `Shell` (pipes) | `LocalShell`; `ScriptedShell`; proxy |
-| Terminals (existing) | `Terminal` (`Fx.Pty`) | `LocalTerminal` (wrapped by `TerminalSetup`); proxy |
+| Terminals (existing) | `Terminal` (`Lem.Pty`) | `LocalTerminal` (wrapped by `TerminalSetup`); proxy |
 | Blobs (existing) | `Blobs` | `FileBlobStore`; `InMemoryBlobs`; proxy; `BlobCache.over` |
 | Workspace snapshots | `Snapshots`, `ISnapshots`, `SnapshotRef` | `GitSnapshots` (over `Shell` + `Fs`); `Snapshot.unavailable`; proxy |
 | Spill files | `Spill`, `SpillFile` (envd-internal) | `LocalSpill`; `Spill.inMemory` |
@@ -112,7 +112,7 @@ decides where a path leads.
   them with every request, and so does `fs/search` (`repo.grep` and `repo.files` use it, T202): a search
   whose root goes through a link is refused, and the walk never follows one. Watches do not take it.
 - **Tests**: the Fs and FsOps conformance suites pass beneath a root (directly, in process and through
-  `fx envd --stdio`, with and without the one-call walk), and `BeneathConformance` covers links: on the
+  `lem envd --stdio`, with and without the one-call walk), and `BeneathConformance` covers links: on the
   way, deeper down, at the end, a directory swapped for a link between two calls, dot segments, and paths
   outside the roots.
   `Close` drops what is pending and `Next` returns `None` from then on: the OS keeps reporting changes
@@ -189,7 +189,7 @@ brackets; all definitions in `EnvProtocol`):
   leaves them running. Containment is the sandbox drivers' ([sandbox.md](sandbox.md)): with bubblewrap
   a sandboxed process dies with envd (`--die-with-parent`, a pid namespace per process).
 - **Processes start on one thread that lives as long as envd** (`ProcessStarter`, in `LocalShell` and in
-  `Fx.Pty`'s `LocalTerminal`; T135). On Linux, `--die-with-parent` (`PR_SET_PDEATHSIG`) ties a process to
+  `Lem.Pty`'s `LocalTerminal`; T135). On Linux, `--die-with-parent` (`PR_SET_PDEATHSIG`) ties a process to
   the *thread* that forked it, not to envd: started from a thread-pool thread, a sandboxed process got
   SIGKILL when the pool retired that thread after 20 seconds idle, which killed sessions' kernels between
   turns. Never start a process another way (the conformance suites start one from a thread that ends
@@ -245,7 +245,7 @@ changed (T205a, codeact.md "Changed files").
 
 ## envd's composition root
 
-`fx envd --stdio [--workspace <dir>] [--state <dir>] [--shell pwsh|powershell|sh] [--retain <bytes>]`
+`lem envd --stdio [--workspace <dir>] [--state <dir>] [--shell pwsh|powershell|sh] [--retain <bytes>]`
 (`EnvdMain`):
 
 - the workspace defaults to the current directory and must exist (exit 2 otherwise);
@@ -261,12 +261,12 @@ changed (T205a, codeact.md "Changed files").
 
 ## Testing
 
-- `FsOpsConformance` (`tests/Fx.Envd.Tests/Conformance`) and `SnapshotsConformance`
-  (`tests/Fx.Envd.Live.Tests`) are new suites; `ShellConformance` (`tests/Fx.Effects.Live.Tests`) and
-  `TerminalConformance` (`tests/Fx.Pty.Tests`) turned the local tests into suites. With
+- `FsOpsConformance` (`tests/Lem.Envd.Tests/Conformance`) and `SnapshotsConformance`
+  (`tests/Lem.Envd.Live.Tests`) are new suites; `ShellConformance` (`tests/Lem.Effects.Live.Tests`) and
+  `TerminalConformance` (`tests/Lem.Pty.Tests`) turned the local tests into suites. With
   `FsConformance` and `BlobsConformance` they run against the live interpreters, the proxies over
   fakes in process, and the proxies over envd built from the live interpreters, in process and as an
-  `fx envd --stdio` child (the binary next to the tests): transport parity. Each suite has a long
+  `lem envd --stdio` child (the binary next to the tests): transport parity. Each suite has a long
   session (300 calls in a row on one connection, more than its 256 channels, failures included).
 - Channels: after every kind of transfer (succeeded, failed, aborted, cancelled) neither end of the
   connection counts a channel (`Peer.OpenChannels`): over fakes at both ends, and with the live
@@ -279,8 +279,8 @@ changed (T205a, codeact.md "Changed files").
 
 ## Left to later tasks
 
-- **T112** (done, [environments.md](environments.md)): the provider contract, `fx.env.local` (embedded
-  mode: `EnvdMain.embed`; piped: `fx envd --stdio` through the provider), the host's `shell.windows`
+- **T112** (done, [environments.md](environments.md)): the provider contract, `lem.env.local` (embedded
+  mode: `EnvdMain.embed`; piped: `lem envd --stdio` through the provider), the host's `shell.windows`
   variant passed as `--shell`, and the base environment of envd's processes (`EnvdOptions.Environment`,
   `BaseEnvironment`: the host's variables without credentials). Reconnecting transports (WebSocket,
   Dialback) are T501 and T504.

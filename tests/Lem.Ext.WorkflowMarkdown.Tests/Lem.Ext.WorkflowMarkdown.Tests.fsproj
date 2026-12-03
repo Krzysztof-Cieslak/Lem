@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Tests of the lem.workflow.markdown package: Markdown workflows compiled to the workflow IR (the
+    frontmatter, instructions, sections as nodes, fences, text as inputs and objectives, bodies of
+    fan-outs and loops, problems with their lines), each IR checked by the workflows' own validation.
+  -->
+  <ItemGroup>
+    <Compile Include="MarkdownTests.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\extensions\Lem.Ext.WorkflowMarkdown\Lem.Ext.WorkflowMarkdown.fsproj" />
+    <ProjectReference Include="..\..\src\Lem.Workflows\Lem.Workflows.fsproj" />
+  </ItemGroup>
+</Project>

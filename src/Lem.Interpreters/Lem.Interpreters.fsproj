@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Interpreters on the host's side (spec §6.2–6.6): the host bridge (bindings as data with codecs,
+    their dispatch, `finish` validated by codecs and checks), the core bindings over the environment's
+    capabilities (shell, files, envd's file operations), interpreters' assets extracted with hash
+    checks, and launching a kernel through its runtime. Pure: no I/O of its own, everything through
+    capabilities. Interpreters themselves are extensions (`InterpreterProvider` in Lem.Sdk).
+    Spec: docs/modules/interpreters.md.
+  -->
+
+  <ItemGroup>
+    <Compile Include="HostBinding.fs" />
+    <Compile Include="Bridge.fs" />
+    <Compile Include="TextEdits.fs" />
+    <Compile Include="Searches.fs" />
+    <Compile Include="CoreBindings.fs" />
+    <Compile Include="Assets.fs" />
+    <Compile Include="Interpreter.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Lem.Prelude\Lem.Prelude.fsproj" />
+    <ProjectReference Include="..\Lem.Contracts\Lem.Contracts.fsproj" />
+    <ProjectReference Include="..\Lem.Effects\Lem.Effects.fsproj" />
+    <ProjectReference Include="..\Lem.Store\Lem.Store.fsproj" />
+    <ProjectReference Include="..\Lem.Sdk\Lem.Sdk.fsproj" />
+    <ProjectReference Include="..\Lem.Kernel\Lem.Kernel.fsproj" />
+    <ProjectReference Include="..\Lem.Envd\Lem.Envd.fsproj" />
+  </ItemGroup>
+</Project>

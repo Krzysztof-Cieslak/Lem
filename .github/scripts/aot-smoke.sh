@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Smoke tests of the Native AOT binary of src/Fx.Cli on the target it was published for: CI's os and
-# targets jobs run one check per step after `dotnet publish src/Fx.Cli` and
-# `dotnet publish tests/aot/Fx.Aot.Scenarios` with `--runtime <rid>`.
+# Smoke tests of the Native AOT binary of src/Lem.Cli on the target it was published for: CI's os and
+# targets jobs run one check per step after `dotnet publish src/Lem.Cli` and
+# `dotnet publish tests/aot/Lem.Aot.Scenarios` with `--runtime <rid>`.
 #
 #   .github/scripts/aot-smoke.sh <check> <rid>
 #
@@ -20,8 +20,8 @@ rid=${2:?usage: aot-smoke.sh <check> <rid>}
 IN=${IN:-}
 exe=""
 [[ "$rid" == win-* ]] && exe=".exe"
-name=$($IN dotnet msbuild src/Fx.Cli -getProperty:AssemblyName | tr -d '\r')
-dir="artifacts/publish/Fx.Cli/release_$rid"
+name=$($IN dotnet msbuild src/Lem.Cli -getProperty:AssemblyName | tr -d '\r')
+dir="artifacts/publish/Lem.Cli/release_$rid"
 bin="$dir/$name"
 
 case "$check" in
@@ -53,7 +53,7 @@ case "$check" in
     rm -rf "$work" && mkdir -p "$work/home" "$work/project"
     home="$work/home"
     [[ "$rid" == win-* ]] && home="$(cygpath -w "$home")"
-    # The product's home variable (FX_HOME for the product name fx).
+    # The product's home variable (LEM_HOME for the product name lem).
     variable="$(tr '[:lower:]' '[:upper:]' <<< "$name")_HOME"
     # No model credentials, then a key that is never sent (the run stops before any model call).
     if [[ -n "$IN" ]]; then
@@ -90,7 +90,7 @@ case "$check" in
     [[ "$code" == 1 ]]
     grep -q "needs a person's approval" "$work/run.txt"
     grep -q "grants allow component.install bun@" "$work/run.txt"
-    # `fx grants`: nobody answered, so no grant was made; one made beforehand is listed, then revoked.
+    # `lem grants`: nobody answered, so no grant was made; one made beforehand is listed, then revoked.
     "${run[@]}" "$bin" grants list | tr -d '\r' > "$work/grants.txt"
     cat "$work/grants.txt"
     grep -qx "no grants" "$work/grants.txt"
@@ -114,7 +114,7 @@ case "$check" in
     rm -rf "$alone" && mkdir -p "$alone" && cp "$bin$exe" "$alone/"
     info=$($IN "$alone/$name" --build-info | tr -d '\r')
     echo "$info"
-    version=$($IN dotnet msbuild src/Fx.Sqlite -getProperty:FxSqliteVersion | tr -d '\r')
+    version=$($IN dotnet msbuild src/Lem.Sqlite -getProperty:LemSqliteVersion | tr -d '\r')
     grep -q "^sqlite $version " <<< "$info"
     ;;
 
@@ -123,7 +123,7 @@ case "$check" in
       echo "### Native AOT binaries, $rid"
       echo "| Binary | Bytes |"
       echo "|---|---:|"
-      for file in "Fx.Cli/release_$rid/$name" "Fx.Aot.Scenarios/release_$rid/Fx.Aot.Scenarios"; do
+      for file in "Lem.Cli/release_$rid/$name" "Lem.Aot.Scenarios/release_$rid/Lem.Aot.Scenarios"; do
         echo "| $(basename "$file") | $(wc -c < "artifacts/publish/$file$exe" | tr -d ' ') |"
       done
     } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"

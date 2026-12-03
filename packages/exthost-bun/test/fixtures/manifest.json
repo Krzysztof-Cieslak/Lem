@@ -1,6 +1,6 @@
 {
   "manifest": {
-    "id": "fx.exthost.bun",
+    "id": "lem.exthost.bun",
     "version": "1.0.0",
     "description": "The Bun extension host: the extension runtime bun, which runs TypeScript extensions on the pinned Bun.",
     "sdk": "0.1",

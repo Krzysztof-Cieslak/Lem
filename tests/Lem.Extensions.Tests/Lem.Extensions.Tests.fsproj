@@ -1,0 +1,52 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <Compile Include="RegistryTests.fs" />
+    <Compile Include="LaunchTests.fs" />
+    <Compile Include="BootstrapTests.fs" />
+    <Compile Include="ServerTests.fs" />
+    <Compile Include="Parity\ParitySuite.fs" />
+    <Compile Include="Parity\ServerConformance.fs" />
+    <!-- The pinned Bun, shared with the kernel tests. -->
+    <Compile Include="..\Lem.Kernel.Tests\Repo.fs" Link="Bun\Repo.fs" />
+    <Compile Include="..\Lem.Kernel.Tests\PinnedBun.fs" Link="Bun\PinnedBun.fs" />
+    <Compile Include="TypeScriptSample.fs" />
+    <Compile Include="BunRuntime.fs" />
+    <Compile Include="WorkflowExtensions.fs" />
+    <Compile Include="SafeOutputs.fs" />
+    <Compile Include="PackagedSample.fs" />
+    <Compile Include="ParityTests.fs" />
+    <Compile Include="ArchitectureTests.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Expecto.FsCheck" />
+    <PackageReference Include="FsCheck" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Lem.Extensions\Lem.Extensions.fsproj" />
+    <ProjectReference Include="..\..\src\Lem.Effects.Live\Lem.Effects.Live.fsproj" />
+    <!-- Every extension package, so the architecture tests can read their assemblies. -->
+    <ProjectReference Include="..\..\extensions\Lem.Ext.Sample\Lem.Ext.Sample.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.RuntimeBun\Lem.Ext.RuntimeBun.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.ExthostBun\Lem.Ext.ExthostBun.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.ModelOpenAI\Lem.Ext.ModelOpenAI.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.ModelCanonical\Lem.Ext.ModelCanonical.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.InterpreterBunTs\Lem.Ext.InterpreterBunTs.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.ModelAnthropic\Lem.Ext.ModelAnthropic.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.EgressExclusions\Lem.Ext.EgressExclusions.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.EnvLocal\Lem.Ext.EnvLocal.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.IdentityLocalOsUser\Lem.Ext.IdentityLocalOsUser.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.AuthStandard\Lem.Ext.AuthStandard.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.StoreKeyring\Lem.Ext.StoreKeyring.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.StoreFile\Lem.Ext.StoreFile.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.StoreEphemeral\Lem.Ext.StoreEphemeral.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.SandboxNone\Lem.Ext.SandboxNone.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.SandboxBubblewrap\Lem.Ext.SandboxBubblewrap.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.SandboxSeatbelt\Lem.Ext.SandboxSeatbelt.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.Outputs\Lem.Ext.Outputs.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.OutputsGitHub\Lem.Ext.OutputsGitHub.fsproj" />
+    <!-- SampleHost, and the ext-peer child process (its apphost and assembly are copied next to the tests). -->
+    <ProjectReference Include="..\aot\Lem.Aot.Scenarios\Lem.Aot.Scenarios.fsproj" />
+  </ItemGroup>
+</Project>

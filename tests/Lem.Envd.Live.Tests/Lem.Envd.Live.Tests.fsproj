@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <!-- The capability suites, shared: envd's proxies pass the same tests as the interpreters they stand for. -->
+    <Compile Include="..\Lem.Effects.Tests\Conformance\FsConformance.fs" Link="Conformance\FsConformance.fs" />
+    <Compile Include="..\Lem.Effects.Live.Tests\Conformance\ShellConformance.fs" Link="Conformance\ShellConformance.fs" />
+    <Compile Include="..\Lem.Pty.Tests\Conformance\TerminalConformance.fs" Link="Conformance\TerminalConformance.fs" />
+    <Compile Include="..\Lem.Store.Tests\Conformance\BlobsConformance.fs" Link="Conformance\BlobsConformance.fs" />
+    <Compile Include="..\Lem.Envd.Tests\Conformance\FsOpsConformance.fs" Link="Conformance\FsOpsConformance.fs" />
+    <Compile Include="Harness.fs" />
+    <Compile Include="BeneathConformance.fs" />
+    <Compile Include="SnapshotsConformance.fs" />
+    <Compile Include="LiveTests.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Lem.Envd.Live\Lem.Envd.Live.fsproj" />
+    <!-- The lem binary: its apphost and assembly are copied next to the tests, which start its envd mode. -->
+    <ProjectReference Include="..\..\src\Lem.Cli\Lem.Cli.fsproj" />
+  </ItemGroup>
+</Project>

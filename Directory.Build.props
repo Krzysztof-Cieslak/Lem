@@ -2,19 +2,19 @@
   <!--
     Shared settings for every project in the repository.
 
-    FxProductName is the single build-time naming constant (spec §20 "Naming"). The binary
-    name, `.fx/` and `~/.fx` directories, kernel global, SDK package names, `FX_*` environment
+    LemProductName is the single build-time naming constant (spec §20 "Naming"). The binary
+    name, `.lem/` and `~/.lem` directories, kernel global, SDK package names, `LEM_*` environment
     prefix and protocol namespaces all derive from it through the generated
-    `Fx.ProductConstants` module and `Fx.Product` (src/Fx.Prelude). Never hardcode the name
+    `Lem.ProductConstants` module and `Lem.Product` (src/Lem.Prelude). Never hardcode the name
     anywhere else.
   -->
   <PropertyGroup Label="Product">
-    <FxProductName>fx</FxProductName>
-    <!-- The name with a leading capital (Product.pascalName), for NuGet package ids: <FxPascalName>.Sdk. -->
-    <FxPascalName>$(FxProductName.Substring(0, 1).ToUpperInvariant())$(FxProductName.Substring(1))</FxPascalName>
+    <LemProductName>lem</LemProductName>
+    <!-- The name with a leading capital (Product.pascalName), for NuGet package ids: <LemPascalName>.Sdk. -->
+    <LemPascalName>$(LemProductName.Substring(0, 1).ToUpperInvariant())$(LemProductName.Substring(1))</LemPascalName>
     <Version>0.0.0</Version>
-    <Product>$(FxProductName)</Product>
-    <Authors>$(FxProductName) contributors</Authors>
+    <Product>$(LemProductName)</Product>
+    <Authors>$(LemProductName) contributors</Authors>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
   </PropertyGroup>
 

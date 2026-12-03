@@ -7,9 +7,9 @@ Tasks it touches: T206 (steering + compaction), T201 (values & references), T213
 T304 (workflows), T402 (judgments). Builds on [prompt.md](../modules/prompt.md) and
 [codeact.md](../modules/codeact.md).
 
-**Question.** Should fx stop sending the whole growing conversation until it fills the window and then
+**Question.** Should lem stop sending the whole growing conversation until it fills the window and then
 compacting it, and instead pick the right context on every turn with a fast decision model such as
-TypeSafe's Jev? If so, should that be the default way fx works, or an option behind an extension point?
+TypeSafe's Jev? If so, should that be the default way lem works, or an option behind an extension point?
 
 **Answer.** Make context construction an **extension point** (`ContextPolicy`), keep today's append-only
 render with threshold compaction as the default policy, and ship **judgment-driven selection as a second
@@ -90,7 +90,7 @@ completion ate the savings. Measure cost per delivered result, not tokens saved.
 - Reading a cached prefix costs about **0.1×** the input price; writing a new one costs up to **1.25×**
   on Anthropic (OpenAI-style automatic caching has no write premium). Clearing context always forces a
   write; Anthropic's context editing has `clear_at_least` for exactly this reason.
-- In fx, every `Collapsed` range and every new frame is a rewrite boundary, and **replies after it lose
+- In lem, every `Collapsed` range and every new frame is a rewrite boundary, and **replies after it lose
   their reasoning parts** ([prompt.md](../modules/prompt.md#stability-and-its-documented-boundaries)).
 - A rebuild pays off when, with $N$ turns left,
 
@@ -103,12 +103,12 @@ completion ate the savings. Measure cost per delivered result, not tokens saved.
   the verdict; batch removals behind a minimum amount freed; make removals recoverable; judge in the
   background, off the critical path.
 
-## 5. How this fits fx
+## 5. How this fits lem
 
-| Needed | In fx |
+| Needed | In lem |
 |---|---|
 | A full record kept apart from the prompt | The log is the source of truth; the prompt is a pure render (§1.4, §5) — built |
-| Reversible removal | `Collapsed` keeps the originals (built); `fx.recall` and `Out[n]` (T201, todo) |
+| Reversible removal | `Collapsed` keeps the originals (built); `lem.recall` and `Out[n]` (T201, todo) |
 | One-line stubs as the judge's input | Values by reference with bounded `Preview`s (§6.6; codec previews built, `Value` handles T201) |
 | Compaction | Threshold, overflow and model-asked compaction in the CodeAct strategy, cache-sharing summary requests, background preparation (T206, in review) |
 | A pluggable judge | §14 judgment points: `Off/Shadow/Advise/Enforce`, batched questions, several backends, labels (T402, todo) |
@@ -118,7 +118,7 @@ completion ate the savings. Measure cost per delivered result, not tokens saved.
 Two consequences:
 
 1. **Tool-output bloat is mostly designed away.** Once T201 lands, large outputs stay in the kernel as
-   values and the model sees previews, so per-item pruning is worth less in fx than in Claude Code. What
+   values and the model sees previews, so per-item pruning is worth less in lem than in Claude Code. What
    builds up instead is cell source, previews, replies and reasoning. Measure where history tokens go
    before investing.
 2. **Keep the prefix rule.** Re-choosing history every turn conflicts with it through both cache cost
@@ -165,7 +165,7 @@ same type with no model. A variant slot `context.policy`, settable per role (mai
 iteration, workflow node), selects the policy.
 
 This is the shape §5 already anticipates: T206 keeps compaction in the CodeAct strategy and moves it to
-the bundled `fx.compaction` (§16.4) once strategies are extension contributions. `ContextPolicy` is a
+the bundled `lem.compaction` (§16.4) once strategies are extension contributions. `ContextPolicy` is a
 proposal for that contribution.
 
 ### 6.2 Built-in policies
@@ -228,7 +228,7 @@ Each step has an exit criterion.
   path; recall rate and wrong-collapse rate; facts surviving a handoff; reasoning parts lost to rewrite
   boundaries; spread of the judge's answers across repeated calls.
 - **Baselines:** `append-compact`, `masking`, LLM summaries.
-- **Method:** exact replay of real fx sessions, counterfactual forks at compaction and handoff points,
+- **Method:** exact replay of real lem sessions, counterfactual forks at compaction and handoff points,
   then SWE-bench Verified and Terminal-Bench 2.0.
 
 ## 9. Risks
@@ -241,11 +241,11 @@ Each step has an exit criterion.
 | One vendor, data leaving the machine, Jev in early access | Pluggable `IJudge`; egress hooks; explicit configuration; our own classifier |
 | Unstable answers (±0.14) | Average votes; margins around thresholds; judge each item once |
 | Freezing the interface too early | Derive `ContextPolicy` from two implementations (step 1) |
-| Smaller payoff in fx, where values stay in the kernel | Measure first (step 0); start with handoff |
+| Smaller payoff in lem, where values stay in the kernel | Measure first (step 0); start with handoff |
 
 ## 10. Open questions
 
-1. How much of a long fx session is cell source and replies, compared with receipts and previews?
+1. How much of a long lem session is cell source and replies, compared with receipts and previews?
 2. Should an epoch handoff of the main session look like a fork or a new frame to the user?
 3. How should the reasoning-loss penalty be priced: fixed, per model, or learned from evals?
 4. Should handoff packets use the visibility ladder (hide, preview, summary, full) from the start, or

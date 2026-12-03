@@ -1,26 +1,26 @@
-# Module spec: service credentials (`Fx.Sdk/Auth.fs`, `Fx.Sdk/Credentials.fs`, `Fx.Auth`, `fx.auth.standard`, `fx.store.*`)
+# Module spec: service credentials (`Lem.Sdk/Auth.fs`, `Lem.Sdk/Credentials.fs`, `Lem.Auth`, `lem.auth.standard`, `lem.store.*`)
 
 Spec: §11.1 (service credentials: `AuthMethod`, `CredentialStore`, `SecretSource`), §11.3
 (`AuthFlow`, `ResolvedAuth`, `AuthMethod`, `StoredCredential`; built-in methods; the host is the single
 refresher), §11.4 (stores `keyring`, `file`, `ephemeral`, plugins; `secret:` references from store, env,
 command and plugin sources), §11.5 (privileged identity and secret extensions only from host config or
-policy), §10.1–10.2 (providers name their auth methods), §16.4 (`fx.auth.standard`,
-`fx.store.keyring|file|ephemeral`), §18 (credentials are host-only; secrets are referenced, never
+policy), §10.1–10.2 (providers name their auth methods), §16.4 (`lem.auth.standard`,
+`lem.store.keyring|file|ephemeral`), §18 (credentials are host-only; secrets are referenced, never
 inline). Task: T121, on T007's keyrings ([docs/spikes/keychains.md](../spikes/keychains.md)).
-Code: [`src/Fx.Sdk/Credentials.fs`](../../src/Fx.Sdk/Credentials.fs) and
-[`src/Fx.Sdk/Auth.fs`](../../src/Fx.Sdk/Auth.fs) (the contracts, public),
-[`src/Fx.Effects`](../../src/Fx.Effects) (`IKeyring`, `IPrivateFiles`, `IHostVariables`, `SecretText`),
-[`src/Fx.Auth`](../../src/Fx.Auth) (the host's side: store choice, `secret:` resolver, auth service,
-`auth` commands), the live interpreters `LocalKeyring`/`LocalPrivateFiles` ([`src/Fx.Keyring`](../../src/Fx.Keyring))
-and `SystemVariables` ([`src/Fx.Effects.Live`](../../src/Fx.Effects.Live)), and the built-ins
-[`fx.auth.standard`](../../extensions/Fx.Ext.AuthStandard),
-[`fx.store.keyring`](../../extensions/Fx.Ext.StoreKeyring),
-[`fx.store.file`](../../extensions/Fx.Ext.StoreFile) and
-[`fx.store.ephemeral`](../../extensions/Fx.Ext.StoreEphemeral).
-Tests: `tests/Fx.Auth.Tests` (the credential-store conformance suite in `Conformance/`, the stores, the
+Code: [`src/Lem.Sdk/Credentials.fs`](../../src/Lem.Sdk/Credentials.fs) and
+[`src/Lem.Sdk/Auth.fs`](../../src/Lem.Sdk/Auth.fs) (the contracts, public),
+[`src/Lem.Effects`](../../src/Lem.Effects) (`IKeyring`, `IPrivateFiles`, `IHostVariables`, `SecretText`),
+[`src/Lem.Auth`](../../src/Lem.Auth) (the host's side: store choice, `secret:` resolver, auth service,
+`auth` commands), the live interpreters `LocalKeyring`/`LocalPrivateFiles` ([`src/Lem.Keyring`](../../src/Lem.Keyring))
+and `SystemVariables` ([`src/Lem.Effects.Live`](../../src/Lem.Effects.Live)), and the built-ins
+[`lem.auth.standard`](../../extensions/Lem.Ext.AuthStandard),
+[`lem.store.keyring`](../../extensions/Lem.Ext.StoreKeyring),
+[`lem.store.file`](../../extensions/Lem.Ext.StoreFile) and
+[`lem.store.ephemeral`](../../extensions/Lem.Ext.StoreEphemeral).
+Tests: `tests/Lem.Auth.Tests` (the credential-store conformance suite in `Conformance/`, the stores, the
 methods and sources, the service, the commands, loading the built-ins), the private-files and
-host-variables conformance suites (`tests/Fx.Effects.Tests/Conformance`, run live by
-`tests/Fx.Keyring.Tests` and `tests/Fx.Effects.Live.Tests`), and the `auth-*` and
+host-variables conformance suites (`tests/Lem.Effects.Tests/Conformance`, run live by
+`tests/Lem.Keyring.Tests` and `tests/Lem.Effects.Live.Tests`), and the `auth-*` and
 `keyring-credential-store` scenarios of the JIT-vs-native diff.
 
 Two kinds of identity (spec §11.1): **principal identity** (who connects: [identity.md](identity.md)) and
@@ -31,15 +31,15 @@ host picks one store, resolves each request's credentials, and runs logins whose
 
 | Piece | Where |
 |---|---|
-| `CredentialId`, `StoredCredential`, `StoreStatus`, `StoreError`, `CredentialStore` (capability), `IStoreEnv`, `CredentialStoreDef` (contribution), `SecretSource`, `ISecretSourceEnv`, their contribution types | `Fx.Sdk/Credentials.fs` |
-| `FormField`, `CredentialError`, `LoginRequest`, `AuthStart`, `FlowResult`, `LoginCompletion`, `ResolveRequest`, `Resolution`, `IAuthEnv`, `AuthMethod`, `AuthCodecs`, `AuthMethods` | `Fx.Sdk/Auth.fs` (`AuthFlow` is T122's, in `Fx.Sdk/Identity.fs`) |
-| The host's capabilities for them: the OS keyring, private files, the host's variables | `Fx.Effects` (`Keyring.fs`, `PrivateFiles.fs`, `HostVariables.fs`; fakes in `Fakes/`) |
-| `credentials.store`, `secrets.sources` | `Fx.Auth/AuthSlots.fs` |
-| Choosing the store | `Fx.Auth/StoreChoice.fs` (pure) |
-| `secret:` resolution | `Fx.Auth/SecretResolver.fs` |
-| Resolving, logins, logout, list, status; the `ModelAccess` seam | `Fx.Auth/AuthService.fs` |
-| Starting from the contributions | `Fx.Auth/AuthHost.fs` |
-| `auth login|logout|list|status` | `Fx.Auth/AuthCommands.fs` |
+| `CredentialId`, `StoredCredential`, `StoreStatus`, `StoreError`, `CredentialStore` (capability), `IStoreEnv`, `CredentialStoreDef` (contribution), `SecretSource`, `ISecretSourceEnv`, their contribution types | `Lem.Sdk/Credentials.fs` |
+| `FormField`, `CredentialError`, `LoginRequest`, `AuthStart`, `FlowResult`, `LoginCompletion`, `ResolveRequest`, `Resolution`, `IAuthEnv`, `AuthMethod`, `AuthCodecs`, `AuthMethods` | `Lem.Sdk/Auth.fs` (`AuthFlow` is T122's, in `Lem.Sdk/Identity.fs`) |
+| The host's capabilities for them: the OS keyring, private files, the host's variables | `Lem.Effects` (`Keyring.fs`, `PrivateFiles.fs`, `HostVariables.fs`; fakes in `Fakes/`) |
+| `credentials.store`, `secrets.sources` | `Lem.Auth/AuthSlots.fs` |
+| Choosing the store | `Lem.Auth/StoreChoice.fs` (pure) |
+| `secret:` resolution | `Lem.Auth/SecretResolver.fs` |
+| Resolving, logins, logout, list, status; the `ModelAccess` seam | `Lem.Auth/AuthService.fs` |
+| Starting from the contributions | `Lem.Auth/AuthHost.fs` |
+| `auth login|logout|list|status` | `Lem.Auth/AuthCommands.fs` |
 
 ## Credential stores
 
@@ -72,7 +72,7 @@ type StoredCredential = { Method: string; Secret: SecretText; Meta: Map<string, 
   secret), the secret (an API key, or a method's token set as JSON text) and facts that are not secret
   (an account, an expiry; at most 16). Its `ToString` and its codec's preview never show the secret; its
   JSON does, so it goes only into stores, never into events, logs or traces (spec §18).
-- **Conformance:** `CredentialStoreConformance.tests name subject` (`tests/Fx.Auth.Tests/Conformance`),
+- **Conformance:** `CredentialStoreConformance.tests name subject` (`tests/Lem.Auth.Tests/Conformance`),
   with a subject that opens the store anew over the same backing and says whether it persists. It
   checks: ready, with a kind and protection; missing ids; write, read back whole (method, secret, facts),
   replace; delete; ordinal listing with every id character; Unicode, JSON, whitespace and empty secrets
@@ -85,25 +85,25 @@ type StoredCredential = { Method: string; Secret: SecretText; Meta: Map<string, 
 
 | Store | Keeps credentials in | Protection |
 |---|---|---|
-| `fx.store.keyring` (`keyring`) | one OS keyring item per credential: service the product's name, account the id, value the credential's canonical JSON; a value stored by hand that is not that JSON is a plain secret | `keychain`, `credman`, `secret-service` |
-| `fx.store.file` (`file`) | `credentials.json` among the host's private files, `{"credentials": {…}, "version": 1}`; whole-file rewrites, one at a time; a damaged file is never overwritten | `owner-only` (Unix `0600` in `0700`), `dpapi` (Windows: DPAPI and an owner-only ACL), `acl` (Windows without DPAPI keys) |
-| `fx.store.ephemeral` (`ephemeral`) | the host's memory, forgotten when it stops | `memory` |
+| `lem.store.keyring` (`keyring`) | one OS keyring item per credential: service the product's name, account the id, value the credential's canonical JSON; a value stored by hand that is not that JSON is a plain secret | `keychain`, `credman`, `secret-service` |
+| `lem.store.file` (`file`) | `credentials.json` among the host's private files, `{"credentials": {…}, "version": 1}`; whole-file rewrites, one at a time; a damaged file is never overwritten | `owner-only` (Unix `0600` in `0700`), `dpapi` (Windows: DPAPI and an owner-only ACL), `acl` (Windows without DPAPI keys) |
+| `lem.store.ephemeral` (`ephemeral`) | the host's memory, forgotten when it stops | `memory` |
 
 ### Private files and the host's variables
 
-Two host capabilities serve the built-ins (both in `Fx.Effects`, so the SDK exposes them, with fakes
+Two host capabilities serve the built-ins (both in `Lem.Effects`, so the SDK exposes them, with fakes
 and conformance suites; host-only, spec §18):
 
 - **`IPrivateFiles`** (`Protection`, `Read`, `Write`, `Delete` of named files, 1–64 characters of
   `A-Z a-z 0-9 . _ -`): files only this OS user can read, rooted by the host in a directory of its own
   (`<data dir>/credentials`), so code holding it can touch nothing else. `LocalPrivateFiles.create root
-  owner` (`Fx.Keyring`) creates the directory `0700` (tightening a wider one) and each file `0600` from
+  owner` (`Lem.Keyring`) creates the directory `0700` (tightening a wider one) and each file `0600` from
   its creation on Unix; an ACL with only the user on Windows, the content encrypted with DPAPI for the
   current user with the owner's entropy (a marker byte says which), or the ACL alone where the logon
   session has no DPAPI keys. Writes are staged next to the file and renamed over it. One host writes a
   data directory at a time (T129's lock), so the staging name is fixed.
 - **`IHostVariables`** (`Read: name -> SecretText option`; unset and empty are `None`):
-  `SystemVariables` (`Fx.Effects.Live`), read at each call.
+  `SystemVariables` (`Lem.Effects.Live`), read at each call.
 
 ## Choosing the store
 
@@ -165,17 +165,17 @@ stores). The contribution type is `auth-method` (privileged, in process), with t
 resolves wins. A method with nothing to authenticate with (`missing`: no stored credential, an unset
 variable) gives way to the next; so does one that fails (a locked keyring), traced as `auth.skipped`,
 since another method (the environment) may still work. If none resolves, the first failure other than
-`missing` is the error, else every method's hint (`no API key for anthropic: run 'fx auth login
+`missing` is the error, else every method's hint (`no API key for anthropic: run 'lem auth login
 anthropic'; or ANTHROPIC_API_KEY is not set`). A provider without methods needs no credentials.
 
 **The `ModelAccess` seam:** `ModelAccess.Auth` is `ProviderDef -> CancellationToken ->
 Task<Result<ResolvedAuth, ChatError>>` ([models.md](models.md)); `AuthService.modelAuth service` is
 exactly that, mapping a failure to `ChatError.Unavailable` with the provider and the hint. The host's
-composition root (`Setup.auth` in `src/Fx.Host`) builds the service once (`AuthHost.start`) and sets
+composition root (`Setup.auth` in `src/Lem.Host`) builds the service once (`AuthHost.start`) and sets
 `{ access with Auth = AuthService.modelAuth service }`; the wire then gets the resolved headers through
 `ModelAccess.confine` and never sees a credential. The built-in providers list `env` second, so a host
 configured by variables (`ANTHROPIC_API_KEY`, read through `SystemVariables`) works with nothing
-stored ([host.md](host.md#service-credentials-and-fx-auth)).
+stored ([host.md](host.md#service-credentials-and-lem-auth)).
 
 ### Logins and flows
 
@@ -207,7 +207,7 @@ on a capable client and are forwarded; the client protocol's `auth/*` methods co
 - Built-in today: `api_key`'s `Paste`. OAuth device and PKCE flows (`oauth_device`, `oauth_pkce`) come
   with the providers that need them (Copilot, T509); `Refresh` is their `Resolve` returning `Updated`.
 
-### `fx.auth.standard`
+### `lem.auth.standard`
 
 | Kind | Login | Resolves from | Settings |
 |---|---|---|---|
@@ -218,11 +218,11 @@ Where the key goes is the provider's setting: `anthropic` sends `x-api-key: <key
 `Authorization: Bearer <key>` (the providers' defs, T119, T120). Unknown settings are errors; a `key`
 that is not a `secret:` reference is refused (configuration never holds keys); keys are printable ASCII
 without spaces after trimming, so a key cannot split a header. Details:
-[its README](../../extensions/Fx.Ext.AuthStandard/README.md).
+[its README](../../extensions/Lem.Ext.AuthStandard/README.md).
 
 ## `secret:` references
 
-Configuration never holds secret values, only `secret:<name>` references (`SecretRef` in `Fx.Effects`;
+Configuration never holds secret values, only `secret:<name>` references (`SecretRef` in `Lem.Effects`;
 names 1–128 characters of `A-Z a-z 0-9 . _ - /`, case-insensitive), which the host resolves through
 `ISecrets`. Its interpreter is `SecretResolver.create` over the contributed secret sources (`secret-source`,
 privileged, in process), asked in the order of `secrets.sources` (privileged; default `["store",
@@ -231,9 +231,9 @@ privileged, in process), asked in the order of `secrets.sources` (privileged; de
 - the first source that has the secret answers; one that cannot tell (a locked keyring) does not hide
   the later ones; if none has it, the reference is `SecretUnavailable` with the first source's reason,
   else `SecretNotFound`;
-- `store` (`fx.auth.standard`): the secret of the credential `<name>` (lowercase) in the chosen store;
-- `env` (`fx.auth.standard`): the variable `<PREFIX>SECRET_<NAME>` (`secret:github-token` is
-  `FX_SECRET_GITHUB_TOKEN`); only variables meant for the product are reachable, so a configuration
+- `store` (`lem.auth.standard`): the secret of the credential `<name>` (lowercase) in the chosen store;
+- `env` (`lem.auth.standard`): the variable `<PREFIX>SECRET_<NAME>` (`secret:github-token` is
+  `LEM_SECRET_GITHUB_TOKEN`); only variables meant for the product are reachable, so a configuration
   cannot name an arbitrary host variable;
 - `command` (run a program that prints the secret) and plugins (vaults) are later sources.
 
@@ -274,8 +274,8 @@ let access = { access with Auth = AuthService.modelAuth service }
 ### `auth` on the command line
 
 `AuthCommand.parse` (the arguments after `auth`) and `AuthCli.run service providers runFlow command`
-(an exit code and lines that never contain a secret) are what the CLI's entry point calls (`fx auth`
-through `Commands.auth`, under the data directory's lock: [host.md](host.md#service-credentials-and-fx-auth));
+(an exit code and lines that never contain a secret) are what the CLI's entry point calls (`lem auth`
+through `Commands.auth`, under the data directory's lock: [host.md](host.md#service-credentials-and-lem-auth));
 it supplies the `FlowRunner` over the terminal (a paste prompt without echo, or a line of redirected
 standard input; a device code; browser logins and their loopback listener later).
 
@@ -301,7 +301,7 @@ files: modes, DPAPI on Windows, no staging file left) on every target, and `keyr
 |---|---|
 | `auth/*` over the client protocol (login forwarded to a capable client, list, logout, status) | T130, T509 |
 | `command` and `sigv4` methods, auth-flow forwarding, mTLS (`ClientCert` in `ResolvedAuth`); browser logins on the command line (a loopback listener for `AuthFlow.Browser`) | T509 |
-| OAuth device and PKCE methods (`Refresh` through `Resolution.Updated`), the Copilot identity profiles | T509, `fx.model.copilot` |
+| OAuth device and PKCE methods (`Refresh` through `Resolution.Updated`), the Copilot identity profiles | T509, `lem.model.copilot` |
 | The `command` secret source; plugin sources (vaults) | with their first user |
 | Values over 2560 bytes on Windows (keep them in the file store, or a key in the Credential Manager that encrypts them) | when a provider's token sets need it |
 | Scoped per-session tokens for environments (spec §18: environments get scoped tokens, never credentials) | with the egress proxy |

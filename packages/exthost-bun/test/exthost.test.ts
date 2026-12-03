@@ -1,7 +1,7 @@
 // The Bun extension host's runtime: loading packages from their directories (what fails, and how), and
 // the process serving a loaded package, here over an in-memory connection with the TypeScript sample
 // bundled as a package. The F# host runs the same process on the pinned Bun against the transport-parity
-// and server conformance suites (tests/Fx.Extensions.Tests).
+// and server conformance suites (tests/Lem.Extensions.Tests).
 
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -37,7 +37,7 @@ async function samplePackage(): Promise<string> {
 }
 
 describe("the Bun extension host", () => {
-  test("declares the manifest Fx.Ext.ExthostBun ships, which adds how to launch it", () => {
+  test("declares the manifest Lem.Ext.ExthostBun ships, which adds how to launch it", () => {
     const { launch: _launch, ...served } = fixture.manifest as Record<string, unknown>;
     expect(Manifest.encode(manifest)).toEqual(served as never);
     const shipped = Manifest.decode(fixture.manifest);

@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <!-- The installer conformance suite is shared with Lem.Components.Tests: the fakes and the live interpreters pass the same tests. -->
+    <Compile Include="..\Lem.Components.Tests\Support.fs" Link="Support.fs" />
+    <Compile Include="..\Lem.Components.Tests\Conformance\InstallerConformance.fs" Link="Conformance\InstallerConformance.fs" />
+    <Compile Include="LiveEnv.fs" />
+    <Compile Include="LiveConformanceTests.fs" />
+    <Compile Include="LocalInstallFilesTests.fs" />
+    <Compile Include="HttpFetchTests.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Lem.Components.Live\Lem.Components.Live.fsproj" />
+    <ProjectReference Include="..\..\src\Lem.Effects.Live\Lem.Effects.Live.fsproj" />
+  </ItemGroup>
+</Project>

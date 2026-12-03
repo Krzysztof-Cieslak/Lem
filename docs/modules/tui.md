@@ -1,16 +1,16 @@
-# Module spec: the TUI (`src/Fx.Tui`, `src/Fx.Tui.Live`, `fx`, `fx attach`)
+# Module spec: the TUI (`src/Lem.Tui`, `src/Lem.Tui.Live`, `lem`, `lem attach`)
 
 Spec: §3 (clients; embedded mode: host, envd and TUI in one process), §17 (the client protocol),
 §18 (a requested sandbox that cannot run is a persistent warning), §19.1–19.5 (a turn in the TUI, the grants view, sessions
 that persist across disconnects), §20 (an Elm-style F# TUI). Task: T130.
-Code: [`src/Fx.Tui`](../../src/Fx.Tui) (the pure core), [`src/Fx.Tui.Live`](../../src/Fx.Tui.Live)
-(the terminal, the client, the composition roots); `fx` and `fx attach` in [`src/Fx.Cli`](../../src/Fx.Cli).
-Tests: `tests/Fx.Tui.Tests`, `tests/Fx.Tui.Live.Tests`, the `tui-*` scenarios of the JIT-vs-native diff.
+Code: [`src/Lem.Tui`](../../src/Lem.Tui) (the pure core), [`src/Lem.Tui.Live`](../../src/Lem.Tui.Live)
+(the terminal, the client, the composition roots); `lem` and `lem attach` in [`src/Lem.Cli`](../../src/Lem.Cli).
+Tests: `tests/Lem.Tui.Tests`, `tests/Lem.Tui.Live.Tests`, the `tui-*` scenarios of the JIT-vs-native diff.
 
-`fx` with no command starts a host for the current directory in its own process and the TUI on the
+`lem` with no command starts a host for the current directory in its own process and the TUI on the
 terminal it was started from. The TUI is a client of the client protocol like any other: in process
-in embedded mode (`HostClient.embedded`), over the local listener with `fx attach` (the host `fx
-serve` runs). Without a terminal (input or output redirected) `fx` prints the usage, as before.
+in embedded mode (`HostClient.embedded`), over the local listener with `lem attach` (the host `lem
+serve` runs). Without a terminal (input or output redirected) `lem` prints the usage, as before.
 
 ## Architecture
 
@@ -19,24 +19,24 @@ to send, and a pure `view` that draws the model as a frame.
 
 | Piece | Where |
 |---|---|
-| Columns of text: grapheme clusters, wide and zero-width characters, cutting, wrapping (`Text`) | `Fx.Tui/Text.fs` |
-| Colours (16, the 256 of the xterm palette, 24-bit) and their lowering, styles, spans, rows, frames (`Ui`) | `Fx.Tui/Ui.fs` |
-| What the terminal draws (`Terminal`), themes (`Theme`), the TUI's slots (`TuiSlots`) | `Fx.Tui/Theme.fs` |
-| Markdown parsed and drawn as rows (`Markdown`), code highlighting (`Highlight`) | `Fx.Tui/Markdown.fs` |
-| The product's name in blocks (`Wordmark`) | `Fx.Tui/Wordmark.fs` |
-| Commands (`TuiCommand`, `Commands`) | `Fx.Tui/Commands.fs` |
-| VT output: entering and leaving, SGR, the difference between two frames (`Vt`) | `Fx.Tui/Vt.fs` |
-| A small terminal emulator for tests and the fake (`VtScreen`) | `Fx.Tui/VtScreen.fs` |
-| Key decoding: CSI, SS3, CSI u, modifyOtherKeys, Alt, bracketed paste, the mouse wheel (`Keys`) | `Fx.Tui/Keys.fs` |
-| The prompt editor (`Editor`) | `Fx.Tui/Editor.fs` |
-| The session as a client sees it: state and the merged log (`Timeline`) | `Fx.Tui/Timeline.fs` |
-| The detail (`Verbosity`), the transcript's items one selects, expands and collapses (`ItemId`, `Fold`, `Items`) | `Fx.Tui/Items.fs` |
-| Model, messages, commands, cards, `update` (`App`) | `Fx.Tui/App.fs` |
-| The screen (`View`) | `Fx.Tui/View.fs` |
-| The terminal capability (`Tty`, `ITty`) and its fake (`FakeTty`) | `Fx.Tui/Tty.fs` |
-| The loop (`Runtime`, `Inbox`) | `Fx.Tui/Runtime.fs` |
-| The real terminal (`LocalTty`) and its P/Invokes | `Fx.Tui.Live/LocalTty.fs`, `Native/` |
-| The client (`TuiClient`) and the composition roots (`TuiMain`) | `Fx.Tui.Live/TuiClient.fs`, `TuiMain.fs` |
+| Columns of text: grapheme clusters, wide and zero-width characters, cutting, wrapping (`Text`) | `Lem.Tui/Text.fs` |
+| Colours (16, the 256 of the xterm palette, 24-bit) and their lowering, styles, spans, rows, frames (`Ui`) | `Lem.Tui/Ui.fs` |
+| What the terminal draws (`Terminal`), themes (`Theme`), the TUI's slots (`TuiSlots`) | `Lem.Tui/Theme.fs` |
+| Markdown parsed and drawn as rows (`Markdown`), code highlighting (`Highlight`) | `Lem.Tui/Markdown.fs` |
+| The product's name in blocks (`Wordmark`) | `Lem.Tui/Wordmark.fs` |
+| Commands (`TuiCommand`, `Commands`) | `Lem.Tui/Commands.fs` |
+| VT output: entering and leaving, SGR, the difference between two frames (`Vt`) | `Lem.Tui/Vt.fs` |
+| A small terminal emulator for tests and the fake (`VtScreen`) | `Lem.Tui/VtScreen.fs` |
+| Key decoding: CSI, SS3, CSI u, modifyOtherKeys, Alt, bracketed paste, the mouse wheel (`Keys`) | `Lem.Tui/Keys.fs` |
+| The prompt editor (`Editor`) | `Lem.Tui/Editor.fs` |
+| The session as a client sees it: state and the merged log (`Timeline`) | `Lem.Tui/Timeline.fs` |
+| The detail (`Verbosity`), the transcript's items one selects, expands and collapses (`ItemId`, `Fold`, `Items`) | `Lem.Tui/Items.fs` |
+| Model, messages, commands, cards, `update` (`App`) | `Lem.Tui/App.fs` |
+| The screen (`View`) | `Lem.Tui/View.fs` |
+| The terminal capability (`Tty`, `ITty`) and its fake (`FakeTty`) | `Lem.Tui/Tty.fs` |
+| The loop (`Runtime`, `Inbox`) | `Lem.Tui/Runtime.fs` |
+| The real terminal (`LocalTty`) and its P/Invokes | `Lem.Tui.Live/LocalTty.fs`, `Native/` |
+| The client (`TuiClient`) and the composition roots (`TuiMain`) | `Lem.Tui.Live/TuiClient.fs`, `TuiMain.fs` |
 
 - **The loop** (`Runtime.run`) folds messages from an `Inbox` (keys, ticks, the host's
   notifications, commands' outcomes), draws after each batch (`View.render`: the model settled, and
@@ -85,11 +85,11 @@ to send, and a pure `view` that draws the model as a frame.
   ✓ Done  Migrated 37 call sites to RetryPolicy.
     Evidence  dotnet test tests/Billing → 214 passed
     Verify    dotnet test tests/Billing
-  ▣ fx · anthropic/claude-sonnet-5-5 · 1m39s
+  ▣ lem · anthropic/claude-sonnet-5-5 · 1m39s
 
 ┃ › _
 ┃ anthropic/claude-sonnet-5-5 · env: default (local) · sandbox: off
-fx · …/src/billing · session …00000000    Enter send · Alt+Enter newline  ● idle
+lem · …/src/billing · session …00000000    Enter send · Alt+Enter newline  ● idle
 ```
 
 - **Start screen**: a session without turns (nothing running, queued or asked, no history a
@@ -121,7 +121,7 @@ fx · …/src/billing · session …00000000    Enter send · Alt+Enter newline 
   words do not fit, the mode alone. Switching auto on says once what it means: `approvals: auto ·
   unsandboxed: commands run unasked with your rights`, or `… confined by <driver>`. The TUI asks for it
   when the environment is known (the host names its confining driver) and again when a grant of `approvals.auto` or `approvals.yolo` is made, or any grant is revoked or expires (the
-  TUI follows the grants log already: another client or `fx grants` may switch it). `Shift+Tab` and
+  TUI follows the grants log already: another client or `lem grants` may switch it). `Shift+Tab` and
   `/approvals` switch it (below). Yolo shows in the error colour (`approvals: yolo · unsandboxed`), and
   switching to it says `approvals: yolo · unsandboxed: everything runs unasked with your rights`, or
   `… confined by <driver>`; its activity lines say `yolo`.
@@ -130,7 +130,7 @@ fx · …/src/billing · session …00000000    Enter send · Alt+Enter newline 
 - **Sidebar** (terminals 120 columns wide or more, 34 of them): the session's title (the one it was
   given, else its first prompt's first line), the context (tokens the last call held, the share of
   the window used), what the session cost, the model; the workspace and its branch at the bottom.
-  What it shows comes from the replies' `used` (context events), so `fx attach` shows it too.
+  What it shows comes from the replies' `used` (context events), so `lem attach` shows it too.
 - **Banner**: the environment's warnings (`env/get`), every one on every screen while it exists:
   "runs unsandboxed" when the host asked for a sandbox (`auto`) that cannot run here (Windows, no
   bubblewrap; `Envs.warnings`, T113). The default, no sandbox, has no banner, only `sandbox: off` in
@@ -243,8 +243,8 @@ core slot the host registers) picks it:
   to the palette's nearest (the cube's or the grays'), or to the nearest of the 16. The painted themes
   need 256 colours or more: below that every choice draws `ansi16`, so nothing depends on how a
   terminal's theme maps the 16.
-- `fx` reads `tui.theme` from the host's resolution (host config, `--variant tui.theme=light`, a
-  trusted project's config); `fx attach` uses the default (the serving host's resolution is not its
+- `lem` reads `tui.theme` from the host's resolution (host config, `--variant tui.theme=light`, a
+  trusted project's config); `lem attach` uses the default (the serving host's resolution is not its
   own).
 
 The info line names the variables a person chose for the environment's commands (`vars: GH_TOKEN`, from `EnvSummary.variables`; never values). A project's request for a credential is a card like any grant request, offering `[y] once`, `[r] this repo` and `[n] deny` (no host-wide answer).
@@ -329,7 +329,7 @@ workflow with no inputs starts at once. It has the keyboard until `Esc` closes i
 - **The list**: the host's runs (`run/list`), newest first: title, kind, status (once followed) and id.
   `↑` `↓` select, `Enter` opens one.
 - **A run's timeline**: its title and kind, status, what it spent of its budget and how long it has run;
-  then its steps (`RunTimeline.rows`, in `Fx.Runs`: pure, from runs' states), in the order they started,
+  then its steps (`RunTimeline.rows`, in `Lem.Runs`: pure, from runs' states), in the order they started,
   children under their parents: a mark (`✓` done, `✗` failed, `⊘` skipped, the spinner while running,
   `◻` waiting, `?` in doubt), the label, why it waits, failed or was skipped (else its kind), its cost
   and its time. A step with a child run (an agent, a goal, a sub workflow) has `▸`: `Enter` or `→` shows
@@ -359,7 +359,7 @@ another client can answer are listed as waiting.
 
 | Card | Shows | Answers |
 |---|---|---|
-| Permission (`grants/pending`, this session's or the host's: an install, T127b's shell commands, writes and connections) | summary, action and resource, evidence (up to six: which turn and call asked, the command line, …) | `[y]` once, `[s]` this session, `[r]` this repo, `[a]` always on this host (only the scopes the request offers; the keys `fx run` uses, `GrantPrompts`), `[n]` deny once |
+| Permission (`grants/pending`, this session's or the host's: an install, T127b's shell commands, writes and connections) | summary, action and resource, evidence (up to six: which turn and call asked, the command line, …) | `[y]` once, `[s]` this session, `[r]` this repo, `[a]` always on this host (only the scopes the request offers; the keys `lem run` uses, `GrantPrompts`), `[n]` deny once |
 | Decision (`decision.outcomeUnknown`, crash recovery) | the question, the call (its code), the end of what it printed, the selected option's detail | `[c]`ompleted, `[f]`ailed, `[r]`erun, `[i]`nspect (an option's first letter, or its number) |
 | Confirm | the message | `[y]` `[n]` |
 | Choice | the question | `[1]`…`[n]` |
@@ -383,24 +383,24 @@ Streaming is not durable: the host taps the model streams of running turns (`Str
 CodeAct's runner, `ChatStream.tap`: text deltas and tool calls started) and sends them to the
 session's `session/context` subscribers; the complete reply arrives as its context event.
 
-## `fx`, `fx attach`
+## `lem`, `lem attach`
 
 ```
-fx [--session <id> | --continue] [--title <text>] [--model <provider/model>]
+lem [--session <id> | --continue] [--title <text>] [--model <provider/model>]
    [--surface cells-only|hybrid] [--variant <slot>=<value>]...
-fx attach [--session <id> | --continue]
+lem attach [--session <id> | --continue]
 ```
 
-- `fx` starts the host (its errors are printed before the TUI starts), then a new session; `--session`
+- `lem` starts the host (its errors are printed before the TUI starts), then a new session; `--session`
   resumes one, `--continue` the workspace's newest. A new session creates the workspace's environment,
   which may first ask for permissions (installing Bun): they show as cards while the TUI says it is
   starting.
-- An untrusted project: the TUI says that its config is not read and that `fx trust` trusts it (the
+- An untrusted project: the TUI says that its config is not read and that `lem trust` trusts it (the
   host reads project config only at its start).
 - The host's warnings (an extension that failed to load, …) are shown at the top of the transcript.
 - On exit the terminal is given back and the session's id is printed with how to continue it; the
   host stops (turns are interrupted; they are recovered at the next start).
-- `fx attach` finds the listener in the data directory (`listener.json` and its token) and shows a
+- `lem attach` finds the listener in the data directory (`listener.json` and its token) and shows a
   session of that host; sessions persist across disconnects (spec §19.5): the TUI subscribes from the
   start of the session's log and the context log, so what happened while away is there.
 
@@ -413,7 +413,7 @@ terminal check's P/Invoke without a terminal).
 
 ## Testing
 
-- `Fx.Tui.Tests`: approval modes (golden renders of a turn whose commands ran on auto approvals and one
+- `Lem.Tui.Tests`: approval modes (golden renders of a turn whose commands ran on auto approvals and one
   a person allowed, unsandboxed at 80, 40 and 24 columns and verbose, and confined by bubblewrap;
   `Shift+Tab` and `/approvals` switching, the note without a sandbox and with one, a refusal's reason, the mode asked for with the environment and after grants of auto approvals); the
   start screen (the wordmark, the first prompt to the transcript, golden
@@ -443,10 +443,10 @@ terminal check's P/Invoke without a terminal).
   following it at the end); streaming; snapshots; resizes; the loop on a `FakeTty` (the wheel
   through the decoder, a report cut between reads, new output while scrolled up, the wheel right
   after the terminal shrinks, `Shift+↑` and `Enter` expanding a cell, a click collapsing it).
-- `Fx.Tui.Live.Tests`: the TUI on an embedded host through the client protocol on a `FakeTty` (a
+- `Lem.Tui.Live.Tests`: the TUI on an embedded host through the client protocol on a `FakeTty` (a
   session started, a prompt to its result card, a permission given on the card, `/new` and `/sessions` back to it, Ctrl+C twice); with the
   bun-ts kernel (network; required in CI) the first install's permission given on the card and a turn
-  of cells to `✓ Done`; and the `fx` binary on a PTY (ConPTY on Windows): keys, `Shift+↑` selecting
+  of cells to `✓ Done`; and the `lem` binary on a PTY (ConPTY on Windows): keys, `Shift+↑` selecting
   the result card, resizes (each waits for a whole frame at the new size: rows a frame of the old
   size puts past the bottom land on the last row), the wheel on a short screen, Ctrl+C twice, exit
   code 0 and the terminal given back.
@@ -458,5 +458,5 @@ terminal check's P/Invoke without a terminal).
 | Changes and `[d]iff [u]ndo [r]eview` on the result card, activity lines from cells' host calls (`Refs`, `Read` inside cells) | T205b |
 | More `/` commands (`/compact`, `/env`, `/goal`; `/context` came with T201c), a model picker from the catalog, the environment picker | T215, later |
 | The grants view (active grants, revoke) and the decisions panel | T303 |
-| Reconnecting `fx attach` after the listener restarts; notifications outside the terminal | T507 |
+| Reconnecting `lem attach` after the listener restarts; notifications outside the terminal | T507 |
 | Clicks on cards, the prompt and the footer; asking the terminal for its background (OSC 11) | later |

@@ -1,6 +1,6 @@
 {
   "manifest": {
-    "id": "fx.sample",
+    "id": "lem.sample",
     "version": "1.0.0",
     "description": "The sample extension: one of each hook kind, data and methods.",
     "sdk": "0.1",
@@ -183,5 +183,5 @@
     },
     "replaces": []
   },
-  "hash": "sha256:6e14e790a973e56ad92eabdf5aba33d6b67ce084358c266ec1e4f63457be0519"
+  "hash": "sha256:d427ee4d7c10d0aa785bc34921a2f3a9e19bf5d9e9c5ff33c7d38e0ad5a8842b"
 }

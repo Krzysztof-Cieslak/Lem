@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The real event and blob stores (the imperative shell of Lem.Store): the event log and snapshots in
+    SQLite (Lem.Sqlite), blobs as files with a SQLite index. Only composition roots (the host, envd,
+    tests) reference this project; each file that touches the world has its own reviewed entry in
+    analyzers.json. Spec: docs/modules/store.md.
+  -->
+
+  <ItemGroup>
+    <Compile Include="Durability.fs" />
+    <Compile Include="Connections.fs" />
+    <Compile Include="SqliteEventStore.fs" />
+    <Compile Include="FileBlobStore.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Lem.Sqlite\Lem.Sqlite.fsproj" />
+    <ProjectReference Include="..\Lem.Store\Lem.Store.fsproj" />
+  </ItemGroup>
+</Project>

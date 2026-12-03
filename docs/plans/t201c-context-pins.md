@@ -8,7 +8,7 @@ people to see them.
 ## Decisions
 
 - **Asks, recorded by the turn.** Bindings run in the kernel's bridge, not where the context log is
-  written, so `fx.context.*` only ask (`ContextAsks`, as `history.compact` does) and the turn records
+  written, so `lem.context.*` only ask (`ContextAsks`, as `history.compact` does) and the turn records
   them right after the cell's receipt: the log's order is what the model saw.
 - **No `IContext` capability.** Pins are context events of the CodeAct strategy; a capability waits for a
   second strategy that needs one (eff.md).

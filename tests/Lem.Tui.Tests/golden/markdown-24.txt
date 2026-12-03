@@ -1,0 +1,47 @@
+Adding fast mode
+
+I checked it with lem
+variants explain, which
+picked it up as
+model.role.main. Other
+ways:
+
+• One run only: lem
+  --model anthropic/clau
+  de-opus-5-5
+• One project only: the
+  same JSON in <project>
+  /.lem/config.json
+  ◦ read after lem trust
+• See the docs (https://
+  example.com/docs) or
+  https://example.com.
+
+1. Add a speed option to
+   the request format
+   (src/Lem.Models).
+2. Send speed: "fast"
+   when it is set.
+
+│ Don't use
+│ model.role.fast for
+│ this: it picks a
+│ separate model.
+
+  let config = { Model =
+   "anthropic/claude-opu
+  s-5-5" } // the main m
+  odel
+  printfn "%d" 42
+
+Slot       │ Value
+───────────┼────────────
+model.rol… │ anthropic/…
+tui.theme  │ dark
+
+────────────────────────
+
+Before the first prompt
+you still need a key:
+run lem auth login
+anthropic.

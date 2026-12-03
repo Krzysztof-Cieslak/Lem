@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <Compile Include="Conformance\ProviderConformance.fs" />
+    <Compile Include="Conformance\SandboxConformance.fs" />
+    <Compile Include="Local.fs" />
+    <Compile Include="SpecTests.fs" />
+    <Compile Include="VariablesTests.fs" />
+    <Compile Include="LifecycleTests.fs" />
+    <Compile Include="LocalTests.fs" />
+    <Compile Include="SandboxTests.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="golden\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Lem.Environments\Lem.Environments.fsproj" />
+    <ProjectReference Include="..\..\src\Lem.Envd.Live\Lem.Envd.Live.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.EnvLocal\Lem.Ext.EnvLocal.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.SandboxNone\Lem.Ext.SandboxNone.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.SandboxBubblewrap\Lem.Ext.SandboxBubblewrap.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.SandboxSeatbelt\Lem.Ext.SandboxSeatbelt.fsproj" />
+    <!-- The lem binary: its apphost and assembly are copied next to the tests, which start its envd mode (piped). -->
+    <ProjectReference Include="..\..\src\Lem.Cli\Lem.Cli.fsproj" />
+  </ItemGroup>
+</Project>

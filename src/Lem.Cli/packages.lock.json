@@ -1,0 +1,598 @@
+{
+  "version": 2,
+  "dependencies": {
+    "net11.0": {
+      "FSharp.Core": {
+        "type": "Direct",
+        "requested": "[11.0.101, )",
+        "resolved": "11.0.101",
+        "contentHash": "XL1wfb0gujXAtnJfO7rYfxKgwufCiT8aOKqGoqKB83oxRAZ9+yiNWXinHO4x9StYuunTl/AH8eERc0hv7UXJVQ=="
+      },
+      "Microsoft.NET.ILLink.Tasks": {
+        "type": "Direct",
+        "requested": "[11.0.0, )",
+        "resolved": "11.0.0",
+        "contentHash": "gK2aq4XvChj5kvozpPHrkfKkr7zc5Z4xoTrJb4GPZzDEPMlCk0TX632bwY3LsWcX2UVcVRQBBGzsBGC2lq6YhA=="
+      },
+      "lem.agents": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Runs": "[0.0.0, )",
+          "Lem.Sdk": "[0.0.0, )"
+        }
+      },
+      "lem.auth": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Sdk": "[0.0.0, )"
+        }
+      },
+      "lem.codeact": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Environments": "[0.0.0, )",
+          "Lem.Interpreters": "[0.0.0, )",
+          "Lem.Prompt": "[0.0.0, )",
+          "Lem.Sessions.Host": "[0.0.0, )"
+        }
+      },
+      "lem.components": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Machines": "[0.0.0, )",
+          "Lem.Machines.Host": "[0.0.0, )",
+          "Lem.Sdk": "[0.0.0, )"
+        }
+      },
+      "lem.components.live": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Components": "[0.0.0, )"
+        }
+      },
+      "lem.contracts": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )"
+        }
+      },
+      "lem.contracts.typescript": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Contracts": "[0.0.0, )"
+        }
+      },
+      "lem.effects": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )"
+        }
+      },
+      "lem.effects.live": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Effects": "[0.0.0, )",
+          "Lem.Prelude": "[0.0.0, )"
+        }
+      },
+      "lem.envd": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Effects": "[0.0.0, )",
+          "Lem.Pty": "[0.0.0, )",
+          "Lem.Rpc": "[0.0.0, )",
+          "Lem.Store": "[0.0.0, )"
+        }
+      },
+      "lem.envd.live": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Effects.Live": "[0.0.0, )",
+          "Lem.Envd": "[0.0.0, )",
+          "Lem.Store.Live": "[0.0.0, )"
+        }
+      },
+      "lem.environments": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Components": "[0.0.0, )",
+          "Lem.Envd": "[0.0.0, )",
+          "Lem.Machines": "[0.0.0, )",
+          "Lem.Machines.Host": "[0.0.0, )",
+          "Lem.Sdk": "[0.0.0, )",
+          "Lem.Store": "[0.0.0, )"
+        }
+      },
+      "lem.ext.authstandard": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Sdk": "[0.0.0, )"
+        }
+      },
+      "lem.ext.copylane": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Sdk": "[0.0.0, )"
+        }
+      },
+      "lem.ext.copyworktree": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Sdk": "[0.0.0, )"
+        }
+      },
+      "lem.ext.egressexclusions": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Sdk": "[0.0.0, )"
+        }
+      },
+      "lem.ext.envlocal": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Sdk": "[0.0.0, )"
+        }
+      },
+      "lem.ext.exthostbun": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Sdk": "[0.0.0, )"
+        }
+      },
+      "lem.ext.identitylocalosuser": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Sdk": "[0.0.0, )"
+        }
+      },
+      "lem.ext.interpreterbunts": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Sdk": "[0.0.0, )"
+        }
+      },
+      "lem.ext.modelanthropic": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Sdk": "[0.0.0, )"
+        }
+      },
+      "lem.ext.modelopenai": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Sdk": "[0.0.0, )"
+        }
+      },
+      "lem.ext.outputs": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Sdk": "[0.0.0, )"
+        }
+      },
+      "lem.ext.outputsgithub": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Sdk": "[0.0.0, )"
+        }
+      },
+      "lem.ext.runtimebun": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Sdk": "[0.0.0, )"
+        }
+      },
+      "lem.ext.sandboxbubblewrap": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Sdk": "[0.0.0, )"
+        }
+      },
+      "lem.ext.sandboxnone": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Sdk": "[0.0.0, )"
+        }
+      },
+      "lem.ext.sandboxseatbelt": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Sdk": "[0.0.0, )"
+        }
+      },
+      "lem.ext.storeephemeral": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Sdk": "[0.0.0, )"
+        }
+      },
+      "lem.ext.storefile": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Sdk": "[0.0.0, )"
+        }
+      },
+      "lem.ext.storekeyring": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Sdk": "[0.0.0, )"
+        }
+      },
+      "lem.ext.workflowfsharp": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Sdk": "[0.0.0, )"
+        }
+      },
+      "lem.ext.workflowmarkdown": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Sdk": "[0.0.0, )"
+        }
+      },
+      "lem.ext.workflowtemplates": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Sdk": "[0.0.0, )"
+        }
+      },
+      "lem.extensions": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Machines": "[0.0.0, )",
+          "Lem.Rpc": "[0.0.0, )",
+          "Lem.Sdk": "[0.0.0, )",
+          "Lem.Sdk.Process": "[0.0.0, )"
+        }
+      },
+      "lem.goals": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Contracts": "[0.0.0, )",
+          "Lem.Runs": "[0.0.0, )"
+        }
+      },
+      "lem.grants": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Contracts": "[0.0.0, )",
+          "Lem.Identity": "[0.0.0, )"
+        }
+      },
+      "lem.grants.host": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Grants": "[0.0.0, )",
+          "Lem.Machines": "[0.0.0, )",
+          "Lem.Machines.Host": "[0.0.0, )",
+          "Lem.Rpc": "[0.0.0, )",
+          "Lem.Sdk": "[0.0.0, )",
+          "Lem.Store": "[0.0.0, )"
+        }
+      },
+      "lem.host": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Agents": "[0.0.0, )",
+          "Lem.Auth": "[0.0.0, )",
+          "Lem.CodeAct": "[0.0.0, )",
+          "Lem.Components.Live": "[0.0.0, )",
+          "Lem.Effects.Live": "[0.0.0, )",
+          "Lem.Envd.Live": "[0.0.0, )",
+          "Lem.Ext.AuthStandard": "[0.0.0, )",
+          "Lem.Ext.CopyLane": "[0.0.0, )",
+          "Lem.Ext.CopyWorktree": "[0.0.0, )",
+          "Lem.Ext.EgressExclusions": "[0.0.0, )",
+          "Lem.Ext.EnvLocal": "[0.0.0, )",
+          "Lem.Ext.ExthostBun": "[0.0.0, )",
+          "Lem.Ext.IdentityLocalOsUser": "[0.0.0, )",
+          "Lem.Ext.InterpreterBunTs": "[0.0.0, )",
+          "Lem.Ext.ModelAnthropic": "[0.0.0, )",
+          "Lem.Ext.ModelOpenAI": "[0.0.0, )",
+          "Lem.Ext.Outputs": "[0.0.0, )",
+          "Lem.Ext.OutputsGitHub": "[0.0.0, )",
+          "Lem.Ext.RuntimeBun": "[0.0.0, )",
+          "Lem.Ext.SandboxBubblewrap": "[0.0.0, )",
+          "Lem.Ext.SandboxNone": "[0.0.0, )",
+          "Lem.Ext.SandboxSeatbelt": "[0.0.0, )",
+          "Lem.Ext.StoreEphemeral": "[0.0.0, )",
+          "Lem.Ext.StoreFile": "[0.0.0, )",
+          "Lem.Ext.StoreKeyring": "[0.0.0, )",
+          "Lem.Ext.WorkflowFSharp": "[0.0.0, )",
+          "Lem.Ext.WorkflowMarkdown": "[0.0.0, )",
+          "Lem.Ext.WorkflowTemplates": "[0.0.0, )",
+          "Lem.Extensions": "[0.0.0, )",
+          "Lem.Goals": "[0.0.0, )",
+          "Lem.Grants.Host": "[0.0.0, )",
+          "Lem.Identity.Host": "[0.0.0, )",
+          "Lem.Keyring": "[0.0.0, )",
+          "Lem.Replay": "[0.0.0, )",
+          "Lem.Runs.Host": "[0.0.0, )",
+          "Lem.Store.Live": "[0.0.0, )",
+          "Lem.Transport.Http": "[0.0.0, )",
+          "Lem.Tui": "[0.0.0, )",
+          "Lem.Workflows": "[0.0.0, )"
+        }
+      },
+      "lem.identity": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Contracts": "[0.0.0, )"
+        }
+      },
+      "lem.identity.host": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Identity": "[0.0.0, )",
+          "Lem.Machines": "[0.0.0, )",
+          "Lem.Rpc": "[0.0.0, )",
+          "Lem.Sdk": "[0.0.0, )"
+        }
+      },
+      "lem.interpreters": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Contracts": "[0.0.0, )",
+          "Lem.Effects": "[0.0.0, )",
+          "Lem.Envd": "[0.0.0, )",
+          "Lem.Kernel": "[0.0.0, )",
+          "Lem.Prelude": "[0.0.0, )",
+          "Lem.Sdk": "[0.0.0, )",
+          "Lem.Store": "[0.0.0, )"
+        }
+      },
+      "lem.kernel": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Contracts": "[0.0.0, )",
+          "Lem.Contracts.TypeScript": "[0.0.0, )",
+          "Lem.Effects": "[0.0.0, )",
+          "Lem.Prelude": "[0.0.0, )",
+          "Lem.Rpc": "[0.0.0, )",
+          "Lem.Sdk": "[0.0.0, )",
+          "Lem.Store": "[0.0.0, )"
+        }
+      },
+      "lem.keyring": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Effects": "[0.0.0, )"
+        }
+      },
+      "lem.machines": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )"
+        }
+      },
+      "lem.machines.host": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Effects": "[0.0.0, )",
+          "Lem.Machines": "[0.0.0, )"
+        }
+      },
+      "lem.models": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Contracts": "[0.0.0, )",
+          "Lem.Effects": "[0.0.0, )",
+          "Lem.Prelude": "[0.0.0, )"
+        }
+      },
+      "lem.prelude": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )"
+        }
+      },
+      "lem.prompt": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Contracts": "[0.0.0, )",
+          "Lem.Effects": "[0.0.0, )",
+          "Lem.Machines": "[0.0.0, )",
+          "Lem.Models": "[0.0.0, )",
+          "Lem.Prelude": "[0.0.0, )",
+          "Lem.Sessions": "[0.0.0, )",
+          "Lem.Variants": "[0.0.0, )"
+        }
+      },
+      "lem.pty": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Effects": "[0.0.0, )"
+        }
+      },
+      "lem.replay": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.CodeAct": "[0.0.0, )"
+        }
+      },
+      "lem.rpc": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Contracts": "[0.0.0, )",
+          "Lem.Effects": "[0.0.0, )",
+          "Lem.Prelude": "[0.0.0, )"
+        }
+      },
+      "lem.runs": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Contracts": "[0.0.0, )",
+          "Lem.Machines": "[0.0.0, )"
+        }
+      },
+      "lem.runs.host": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Runs": "[0.0.0, )",
+          "Lem.Store": "[0.0.0, )"
+        }
+      },
+      "lem.sdk": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Contracts": "[0.0.0, )",
+          "Lem.Contracts.TypeScript": "[0.0.0, )",
+          "Lem.Effects": "[0.0.0, )",
+          "Lem.Grants": "[0.0.0, )",
+          "Lem.Identity": "[0.0.0, )",
+          "Lem.Models": "[0.0.0, )",
+          "Lem.Prelude": "[0.0.0, )",
+          "Lem.Variants": "[0.0.0, )"
+        }
+      },
+      "lem.sdk.process": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Effects.Live": "[0.0.0, )",
+          "Lem.Rpc": "[0.0.0, )",
+          "Lem.Sdk": "[0.0.0, )"
+        }
+      },
+      "lem.sessions": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Contracts": "[0.0.0, )",
+          "Lem.Machines": "[0.0.0, )"
+        }
+      },
+      "lem.sessions.host": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Sessions": "[0.0.0, )",
+          "Lem.Store": "[0.0.0, )",
+          "Lem.Variants": "[0.0.0, )"
+        }
+      },
+      "lem.sqlite": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )"
+        }
+      },
+      "lem.store": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Contracts": "[0.0.0, )",
+          "Lem.Machines.Host": "[0.0.0, )"
+        }
+      },
+      "lem.store.live": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Sqlite": "[0.0.0, )",
+          "Lem.Store": "[0.0.0, )"
+        }
+      },
+      "lem.transport.http": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Prelude": "[0.0.0, )"
+        }
+      },
+      "lem.tui": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Contracts": "[0.0.0, )",
+          "Lem.Effects": "[0.0.0, )",
+          "Lem.Grants": "[0.0.0, )",
+          "Lem.Machines": "[0.0.0, )",
+          "Lem.Machines.Host": "[0.0.0, )",
+          "Lem.Models": "[0.0.0, )",
+          "Lem.Prelude": "[0.0.0, )",
+          "Lem.Prompt": "[0.0.0, )",
+          "Lem.Runs": "[0.0.0, )",
+          "Lem.Sessions": "[0.0.0, )",
+          "Lem.Store": "[0.0.0, )",
+          "Lem.Variants": "[0.0.0, )"
+        }
+      },
+      "lem.tui.live": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Host": "[0.0.0, )",
+          "Lem.Tui": "[0.0.0, )"
+        }
+      },
+      "lem.variants": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Contracts": "[0.0.0, )",
+          "Lem.Effects": "[0.0.0, )"
+        }
+      },
+      "lem.workflows": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Contracts": "[0.0.0, )",
+          "Lem.Goals": "[0.0.0, )",
+          "Lem.Runs": "[0.0.0, )"
+        }
+      }
+    }
+  }
+}

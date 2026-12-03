@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <!-- The identity-provider conformance suite, shared with the core's tests. -->
+    <Compile Include="..\Lem.Identity.Host.Tests\Conformance\IdentityProviderConformance.fs" Link="Conformance\IdentityProviderConformance.fs" />
+    <Compile Include="ProviderTests.fs" />
+    <Compile Include="EndToEndTests.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\extensions\Lem.Ext.IdentityLocalOsUser\Lem.Ext.IdentityLocalOsUser.fsproj" />
+    <ProjectReference Include="..\..\src\Lem.Identity.Host\Lem.Identity.Host.fsproj" />
+    <ProjectReference Include="..\..\src\Lem.Extensions\Lem.Extensions.fsproj" />
+    <ProjectReference Include="..\..\src\Lem.Transport.Http\Lem.Transport.Http.fsproj" />
+    <ProjectReference Include="..\..\src\Lem.Effects.Live\Lem.Effects.Live.fsproj" />
+  </ItemGroup>
+</Project>

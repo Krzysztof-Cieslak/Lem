@@ -1,5 +1,5 @@
 // The TypeScript sample declares exactly the F# sample's manifest (test/fixtures/manifest.json, written
-// by tests/Fx.Sdk.Process.Tests): the same contributions, the same methods with the same JSON Schemas,
+// by tests/Lem.Sdk.Process.Tests): the same contributions, the same methods with the same JSON Schemas,
 // so the same hash. Its behaviour is checked by the F# host's parity suite on the pinned Bun.
 
 import { describe, expect, test } from "bun:test";

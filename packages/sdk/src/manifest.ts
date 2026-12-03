@@ -1,4 +1,4 @@
-// Manifests (spec §16.1): the codec, the checks across fields and the hash, mirroring Fx.Sdk's
+// Manifests (spec §16.1): the codec, the checks across fields and the hash, mirroring Lem.Sdk's
 // `Manifest` module, so that a TypeScript extension's manifest is what the host reads, reviews and
 // pins. test/fixtures/protocol.json (written by the F# tests) holds the F# schema, decoded manifests,
 // their issues and their hashes.
@@ -205,7 +205,7 @@ function check(manifest: Manifest): Issue[] {
   return issues;
 }
 
-/** Manifests: building, reading, checking and hashing them, as Fx.Sdk's `Manifest` module does. */
+/** Manifests: building, reading, checking and hashing them, as Lem.Sdk's `Manifest` module does. */
 export const Manifest = {
   /** The manifest codec (strict). */
   codec: manifestCodec,

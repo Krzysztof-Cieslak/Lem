@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <Compile Include="Repo.fs" />
+    <Compile Include="DeclarationTests.fs" />
+    <Compile Include="Conformance\KernelConformance.fs" />
+    <Compile Include="PinnedBun.fs" />
+    <Compile Include="Subjects.fs" />
+    <Compile Include="ConformanceTests.fs" />
+    <Compile Include="FramingTests.fs" />
+    <Compile Include="ProtocolTests.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Expecto.FsCheck" />
+    <PackageReference Include="FsCheck" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Lem.Kernel\Lem.Kernel.fsproj" />
+    <ProjectReference Include="..\..\src\Lem.Effects.Live\Lem.Effects.Live.fsproj" />
+    <!-- The bun-ts kernel, launched as the product launches it. -->
+    <ProjectReference Include="..\..\src\Lem.Interpreters\Lem.Interpreters.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.InterpreterBunTs\Lem.Ext.InterpreterBunTs.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.RuntimeBun\Lem.Ext.RuntimeBun.fsproj" />
+    <!-- The script kernel, and the kernel-peer child process (its apphost and assembly are copied next to the tests). -->
+    <ProjectReference Include="..\aot\Lem.Aot.Scenarios\Lem.Aot.Scenarios.fsproj" />
+  </ItemGroup>
+</Project>

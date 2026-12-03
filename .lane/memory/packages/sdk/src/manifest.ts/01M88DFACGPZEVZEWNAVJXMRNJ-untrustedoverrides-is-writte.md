@@ -9,4 +9,4 @@ raw_hash: 8330872eb0ccc986
 lines: 64-84
 ---
 
-untrustedOverrides is written only when non-empty, as Fx.Sdk's codec does: an empty list must not change a manifest's JSON or hash.
+untrustedOverrides is written only when non-empty, as Lem.Sdk's codec does: an empty list must not change a manifest's JSON or hash.

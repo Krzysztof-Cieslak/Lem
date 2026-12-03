@@ -1,0 +1,17 @@
+────────────────────────
+
+    █    ████ █   █
+    █    █    ██ ██
+    █    ███  █ █ █
+    █    █    █   █
+    ████ ████ █   █
+
+    ⠋ starting: creat…
+  ┃ ›
+  ┃ anthropic/claude-…
+
+  …/s… Ctrl+P commands
+
+lem · …/src/… ● starting
+────────────────────────
+cursor 8,6

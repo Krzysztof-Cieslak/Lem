@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Prompt render (spec §5): the agent's context as a fold over the session's log and the context
+    events its turns add, and the pure render of it into a prompt (stable prefix, append-only history,
+    dynamic suffix) and a canonical chat request with cache breakpoints and a cache key. Stable
+    receipts, SeenRanges and content exclusions live here too. Pure: no I/O, so the EFF analyzers
+    apply to every file. Spec: docs/modules/prompt.md.
+  -->
+  <ItemGroup>
+    <Compile Include="Content.fs" />
+    <Compile Include="Withhold.fs" />
+    <Compile Include="SeenRanges.fs" />
+    <Compile Include="Events.fs" />
+    <Compile Include="Transcript.fs" />
+    <Compile Include="Views.fs" />
+    <Compile Include="Render.fs" />
+    <Compile Include="Compaction.fs" />
+    <Compile Include="Originals.fs" />
+    <Compile Include="Sections.fs" />
+    <Compile Include="Settings.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Lem.Prelude\Lem.Prelude.fsproj" />
+    <ProjectReference Include="..\Lem.Contracts\Lem.Contracts.fsproj" />
+    <ProjectReference Include="..\Lem.Effects\Lem.Effects.fsproj" />
+    <ProjectReference Include="..\Lem.Variants\Lem.Variants.fsproj" />
+    <ProjectReference Include="..\Lem.Models\Lem.Models.fsproj" />
+    <ProjectReference Include="..\Lem.Machines\Lem.Machines.fsproj" />
+    <ProjectReference Include="..\Lem.Sessions\Lem.Sessions.fsproj" />
+  </ItemGroup>
+</Project>

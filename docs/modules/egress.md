@@ -3,15 +3,15 @@
 Spec: §18 (with §5 content exclusions in render, §6.4–6.5 kernels and bindings, §10.3 every request
 passes the egress hooks, §10.6 Copilot organisation exclusions, §16.3 hook algebra, §16.5 privileged
 contributions). Task: T124.
-Code: the matcher and request redaction in [`src/Fx.Models/Exclusions.fs`](../../src/Fx.Models/Exclusions.fs),
-provenance on parts in [`src/Fx.Models/Chat.fs`](../../src/Fx.Models/Chat.fs) (`ContentSource`), the
-hook points and the single entry point in [`src/Fx.Sdk/Models/Access.fs`](../../src/Fx.Sdk/Models/Access.fs),
-the settings and hooks in [`src/Fx.Sdk/Models/Egress.fs`](../../src/Fx.Sdk/Models/Egress.fs)
-(`ContentExclusions`), the built-in [`extensions/Fx.Ext.EgressExclusions`](../../extensions/Fx.Ext.EgressExclusions)
-(`fx.egress.exclusions`), and `fs.read` in [`src/Fx.Interpreters/CoreBindings.fs`](../../src/Fx.Interpreters/CoreBindings.fs).
-Tests: `tests/Fx.Models.Tests/ExclusionTests.fs` (matcher, properties, redaction),
-`tests/Fx.Ext.EgressExclusions.Tests` (settings, hooks, end to end, over the extension protocol), the
-architecture test in `tests/Fx.Extensions.Tests`, `tests/Fx.Interpreters.Tests` (`fs.read`), the
+Code: the matcher and request redaction in [`src/Lem.Models/Exclusions.fs`](../../src/Lem.Models/Exclusions.fs),
+provenance on parts in [`src/Lem.Models/Chat.fs`](../../src/Lem.Models/Chat.fs) (`ContentSource`), the
+hook points and the single entry point in [`src/Lem.Sdk/Models/Access.fs`](../../src/Lem.Sdk/Models/Access.fs),
+the settings and hooks in [`src/Lem.Sdk/Models/Egress.fs`](../../src/Lem.Sdk/Models/Egress.fs)
+(`ContentExclusions`), the built-in [`extensions/Lem.Ext.EgressExclusions`](../../extensions/Lem.Ext.EgressExclusions)
+(`lem.egress.exclusions`), and `fs.read` in [`src/Lem.Interpreters/CoreBindings.fs`](../../src/Lem.Interpreters/CoreBindings.fs).
+Tests: `tests/Lem.Models.Tests/ExclusionTests.fs` (matcher, properties, redaction),
+`tests/Lem.Ext.EgressExclusions.Tests` (settings, hooks, end to end, over the extension protocol), the
+architecture test in `tests/Lem.Extensions.Tests`, `tests/Lem.Interpreters.Tests` (`fs.read`), the
 kernel conformance case, and the `egress-*` scenarios of the JIT-vs-native diff.
 
 Model providers are outside the trust boundary (spec §18). Everything that leaves for a model leaves
@@ -21,7 +21,7 @@ through one place, which runs the **model-egress hooks**; the built-in hooks kee
 ## One way out: `ModelAccess`
 
 ```
- session / agent / summarizer / judgment / fx.llm (cells) / extensions
+ session / agent / summarizer / judgment / lem.llm (cells) / extensions
         │  Llm (ILlm)  — the only model capability anyone is handed
         ▼
  ModelAccess.stream: provider, wire, fit, replay rules
@@ -47,15 +47,15 @@ through one place, which runs the **model-egress hooks**; the built-in hooks kee
   `clear` (an IL scan for calls of the methods and their generic instantiations). Extensions and
   host code that have a `ChatWire` cannot call it.
 - **Every sender uses it.** The host builds one `ModelAccess` from the contributions in effect (T129)
-  and hands out `Llm`s made from it (`ModelAccess.llm`): the session's loop (T127), `fx.llm` from cells
+  and hands out `Llm`s made from it (`ModelAccess.llm`): the session's loop (T127), `lem.llm` from cells
   (a brokered host binding over the session's `ILlm`), agents (T213), the summarizer (T206), judgments
   (T402), extensions (through a capability in `IExtensionEnv`, when one needs it). None of them holds a wire, credentials or an
   HTTP client for a provider, so there is no other path to write. AGENTS.md makes it a rule.
 - Failures before the wire are a stream with one `failed` event; `egressBlocked {ask, reasons}` names
-  the contribution and its reason (`fx.egress.exclusions/exclusions: content of .env, excluded by host
+  the contribution and its reason (`lem.egress.exclusions/exclusions: content of .env, excluded by host
   (*.env), would leave in system[1]`). The caller decides what to do (a strategy shows it; an `ask`
   becomes a grant request in T127/T123).
-- **Secret redaction** is the next transform on the same point (T601, `fx.egress.redaction`, a policy
+- **Secret redaction** is the next transform on the same point (T601, `lem.egress.redaction`, a policy
   extension); it runs after the exclusions.
 
 ## Provenance: what a part quotes
@@ -67,12 +67,12 @@ from: `TextPart`, `MediaPart` and `ToolResult` carry `Sources: ContentSource lis
 
 | Producer | Sources it sets | Task |
 |---|---|---|
-| Prompt render (`Fx.Prompt`): every text part and tool result made from pieces that show a file (`Piece.File`: sections, pinned files, receipts, summaries, views) | each file and its lines (`Piece.sources`) | T126 (done), T203a, T203b |
+| Prompt render (`Lem.Prompt`): every text part and tool result made from pieces that show a file (`Piece.File`: sections, pinned files, receipts, summaries, views) | each file and its lines (`Piece.sources`) | T126 (done), T203a, T203b |
 | The CodeAct loop: a cell's result as a tool result or message | every file the cell read through the bridge (`fs.read` calls of its cell), as a `Piece.Quote` | T127 (done), T205b |
 | Hybrid tools (`read`, `edit` diffs) | the file read or edited (`Piece.File`) | T127 (done) |
 | Per-cell diffs shown to the model | the files changed (`Receipt.Changed`: excluded files neither named nor counted) | T205a (done) |
 | Summaries (compaction): the collapse's summary as a `Piece.Quote` | every file the summary request quoted, whole (`Compaction.sources`) | T206 (done) |
-| `fx.llm` from cells | the files the cell read through the bridge before the call (its `Read` activity) | T213 |
+| `lem.llm` from cells | the files the cell read through the bridge before the call (its `Read` activity) | T213 |
 
 - Provenance is host metadata. Every stage keeps it with its part (fitting, replay rules, the hooks);
   `ModelEgress.clear` drops it after the gates, so no wire sends it (`ChatRequest.withoutSources`).
@@ -88,18 +88,18 @@ from: `TextPart`, `MediaPart` and `ToolResult` carry `Sources: ContentSource lis
   filters its inputs (T126), and redaction of secrets by content is T601. Matching content against the
   excluded files' bytes (fingerprints) is possible later, at the cost of reading them.
 
-## The matcher (`Fx.Models.Exclusions`)
+## The matcher (`Lem.Models.Exclusions`)
 
 One pure module for every place that keeps content from models: the egress hooks, the prompt render
-(`Fx.Prompt.Withhold`), the host bindings, activity and diffs (T205b). Fx.Models is under every one of
+(`Lem.Prompt.Withhold`), the host bindings, activity and diffs (T205b). Lem.Models is under every one of
 them and exposed by the SDK.
 
-T126 had a matcher of its own in `Fx.Prompt`; when the two were stacked they were merged here, keeping
+T126 had a matcher of its own in `Lem.Prompt`; when the two were stacked they were merged here, keeping
 the stronger rule of each: from T126, no negations, `\` as a separator (no escapes), an unclosed `[`
 as a literal, blank patterns as errors, case always ignored; from T124, lists by origin, `{a,b}`,
 `..` resolved before matching, linear matching (T126's backtracked: `*a*a*a*a*b` was exponential),
 reversed ranges and patterns of only separators or `.` as errors (T126 read `.` as "everything"). Both
-test suites run against it (`tests/Fx.Models.Tests/ExclusionTests.fs`, `tests/Fx.Prompt.Tests`).
+test suites run against it (`tests/Lem.Models.Tests/ExclusionTests.fs`, `tests/Lem.Prompt.Tests`).
 
 ```fsharp
 WorkspacePath.normalize : string -> string                    // "/" separators, ".", ".." resolved
@@ -169,15 +169,15 @@ size or a digest. A redaction before a provider's signed reasoning changes the p
 then refuses the request (`invalidRequest`), which is why the render withholds excluded files first and
 egress redaction is the backstop.
 
-## Configuration (`ContentExclusions`, Fx.Sdk)
+## Configuration (`ContentExclusions`, Lem.Sdk)
 
-Variant slots (recorded in every profile), contributed by `fx.egress.exclusions`:
+Variant slots (recorded in every profile), contributed by `lem.egress.exclusions`:
 
 | Slot | Type | Default | Who sets it |
 |---|---|---|---|
 | `egress.exclusions.policy` | patterns | `[]` | policy files (pins); privileged |
 | `egress.exclusions.host` | patterns | `[]` | the host's config, explicit selections; privileged |
-| `egress.exclusions.project` | patterns | `[]` | the trusted project's config (`.fx/config.json`, names via `Product`) |
+| `egress.exclusions.project` | patterns | `[]` | the trusted project's config (`.lem/config.json`, names via `Product`) |
 | `egress.exclusions.placeholder` | `plain` \| `path` | `plain` | any layer |
 | `egress.exclusions.action` | `redact` \| `deny` | `redact` | any layer |
 
@@ -201,7 +201,7 @@ Variant slots (recorded in every profile), contributed by `fx.egress.exclusions`
   exclusions; a config that sets them then fails resolution ("unknown variant slot") rather than
   silently sending excluded content.
 
-## The hooks and `fx.egress.exclusions`
+## The hooks and `lem.egress.exclusions`
 
 `ContentExclusions.hooks (settings: Eff<IExtensionEnv, ExclusionSettings>)` makes the transform and the
 gate; settings are read for each request (in the extension's environment) and compiled once per
@@ -215,7 +215,7 @@ change:
   compile; otherwise `Allow`. The reason names the first file, its
   origin and pattern, where it was, and how many more.
 
-`fx.egress.exclusions` (`Product.extensionId "egress.exclusions"`, native, public SDK only) contributes
+`lem.egress.exclusions` (`Product.extensionId "egress.exclusions"`, native, public SDK only) contributes
 the five slots (`variant-slot`), the transform and the gate (`exclusions`). `EgressExclusions.create
 settings` builds it (tests pass fixed settings); the built-in, `EgressExclusions.extension`, is
 `create ContentExclusions.read`: its manifest lists the `variants` capability and it reads its own
@@ -233,7 +233,7 @@ policies). Session overrides of these slots do not reach it: an extension's slot
   T127).
 - **Kernels** never see excluded content through the bridge; the kernel conformance suite checks that a
   read refused as excluded fails in the cell with the reason and no content.
-- **Prompt render** (`Fx.Prompt`, [prompt.md](prompt.md)): `Withhold.pieces` replaces every excluded
+- **Prompt render** (`Lem.Prompt`, [prompt.md](prompt.md)): `Withhold.pieces` replaces every excluded
   `Piece.File` (prefix, history, suffix, pins) with `Piece.Withheld` and keeps it out of `SeenRanges`;
   `ContextEvent.withhold` keeps excluded content out of the log. Its `RenderConfig.Exclusions` is the
   same `Exclusions` value the hooks compile (`ContentExclusions.compile settings`), so render and egress

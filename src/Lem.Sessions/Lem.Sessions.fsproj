@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The session machine (spec §5): commands, events, state and intents of a session, the pure machine
+    (Evolve/Handle/React/Recover), request kinds, and the codecs of all of them. Clients share Evolve
+    (Fable, spec §17), so this project references only FSharp.Core, Lem.Machines and Lem.Contracts;
+    Lem.Sessions.Tests checks the compiled assembly. The actor wiring, the turn-runner boundary and
+    subscriptions are Lem.Sessions.Host. Spec: docs/modules/sessions.md.
+  -->
+
+  <ItemGroup>
+    <Compile Include="Model.fs" />
+    <Compile Include="RequestKinds.fs" />
+    <Compile Include="Codecs.fs" />
+    <Compile Include="Session.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Lem.Contracts\Lem.Contracts.fsproj" />
+    <ProjectReference Include="..\Lem.Machines\Lem.Machines.fsproj" />
+  </ItemGroup>
+</Project>

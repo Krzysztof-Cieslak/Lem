@@ -2,8 +2,8 @@
   <!--
     Size and startup probe for docs/spikes/kestrel.md. Each variant adds one feature:
 
-      console              F# hello world (what the fx binary is today)
-      client               + HttpClient (fx needs it anyway for model APIs)
+      console              F# hello world (what the lem binary is today)
+      client               + HttpClient (lem needs it anyway for model APIs)
       server               + Kestrel: CreateEmptyBuilder, UseKestrelCore, one RequestDelegate
       server-ws            + WebSockets middleware, a WebSocket echo and ClientWebSocket
       server-ws-routing    + endpoint routing (AddRoutingCore, MapGet with a RequestDelegate)

@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <Compile Include="WireTests.fs" />
+    <Compile Include="FramingTests.fs" />
+    <Compile Include="HandshakeTests.fs" />
+    <Compile Include="Conformance\RpcConformance.fs" />
+    <Compile Include="TransportTests.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Expecto.FsCheck" />
+    <PackageReference Include="FsCheck" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Lem.Rpc\Lem.Rpc.fsproj" />
+    <ProjectReference Include="..\..\src\Lem.Effects.Live\Lem.Effects.Live.fsproj" />
+    <ProjectReference Include="..\..\src\Lem.Transport.Http\Lem.Transport.Http.fsproj" />
+    <!-- TestService, and the rpc-peer child process (its apphost and assembly are copied next to the tests). -->
+    <ProjectReference Include="..\aot\Lem.Aot.Scenarios\Lem.Aot.Scenarios.fsproj" />
+  </ItemGroup>
+</Project>

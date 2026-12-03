@@ -1,8 +1,8 @@
-// Generated from Fx.Product, Fx.Sdk.Versions and Fx.Sdk.InjectionVectors by tests/Fx.Sdk.Process.Tests.
+// Generated from Lem.Product, Lem.Sdk.Versions and Lem.Sdk.InjectionVectors by tests/Lem.Sdk.Process.Tests.
 // Do not edit: change the constants and run the tests with UPDATE_GOLDEN=1.
 
 /** The product name: the build-time constant every user-visible name derives from. */
-export const productName = "fx";
+export const productName = "lem";
 
 /** The product's version. */
 export const productVersion = "0.0.0";
@@ -14,11 +14,11 @@ export const sdkVersion = "0.1";
 export const protocolVersion = "1";
 
 /** The file name of a manifest in a package directory. */
-export const manifestFileName = "fx.extension.json";
+export const manifestFileName = "lem.extension.json";
 
-/** A bundled extension's id: `extensionId("sample")` is `fx.sample`. */
+/** A bundled extension's id: `extensionId("sample")` is `lem.sample`. */
 export function extensionId(localId: string): string {
-  return "fx." + localId;
+  return "lem." + localId;
 }
 
 /**

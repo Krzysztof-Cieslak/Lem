@@ -8,7 +8,7 @@ types).
 
 ## Decisions
 
-1. **The IR is JSON** (`src/Fx.Workflows`, pure): every authoring form compiles to it (Markdown in T305,
+1. **The IR is JSON** (`src/Lem.Workflows`, pure): every authoring form compiles to it (Markdown in T305,
    TypeScript in T403, other formats through `workflow-format` in T304c), it is what `workflow/start`
    takes and what a run of kind `workflow` keeps as its input, and the frontmatter of a Markdown workflow
    is the same object. Node order is the order written.
@@ -29,7 +29,7 @@ types).
    cycles, references to inputs not declared, and **typed edges**: a path into a node's value is checked
    against its schema (the kinds' fixed shapes; an agent's output type from the catalog), and a path
    into an input against its declared type.
-6. **The executor** is the run program of kind `workflow` (`src/Fx.Host/HostWorkflows.fs`): it runs the
+6. **The executor** is the run program of kind `workflow` (`src/Lem.Host/HostWorkflows.fs`): it runs the
    nodes whose dependencies ended, in waves, the nodes of a wave at once (`Eff.all`). Each node is a
    durable step (`run`, and skips) or a step whose work is a child run (`agent`, `goal`, with the node's
    budget carved from the workflow's), so a workflow resumes by replay. `when` false, or a dependency
@@ -37,24 +37,24 @@ types).
    node again under a new step. The workflow's `instructions` are appended to agents' input context and
    goals' notes. The end is the evaluated `outputs`.
 7. **Starting**: `workflow/start {key, workflow, inputs}` (client protocol; inputs checked against the
-   declared types, defaults applied); `fx workflow run <file.json> [--input name=value]... [--json]` and
-   `fx workflow validate <file.json>` (headless, following the run as `fx goal` does).
+   declared types, defaults applied); `lem workflow run <file.json> [--input name=value]... [--json]` and
+   `lem workflow validate <file.json>` (headless, following the run as `lem goal` does).
 
 ## Code map
 
 | What | Where |
 |---|---|
-| IR, JSON, expressions, validation, waves | `src/Fx.Workflows` (`Model.fs`, `Expr.fs`, `Ir.fs`, `Validate.fs`) |
-| The run program, `HostWorkflows.start` | `src/Fx.Host/HostWorkflows.fs` |
-| `workflow/start`, `fx workflow` | `ClientProtocol.fs`, `ClientServer.fs`, `Headless.fs`, `src/Fx.Cli` |
+| IR, JSON, expressions, validation, waves | `src/Lem.Workflows` (`Model.fs`, `Expr.fs`, `Ir.fs`, `Validate.fs`) |
+| The run program, `HostWorkflows.start` | `src/Lem.Host/HostWorkflows.fs` |
+| `workflow/start`, `lem workflow` | `ClientProtocol.fs`, `ClientServer.fs`, `Headless.fs`, `src/Lem.Cli` |
 
 ## Tests
 
-- `tests/Fx.Workflows.Tests`: parsing, every validation error, expressions and interpolation, waves.
-- `tests/Fx.Host.Tests` (`workflows:`): a workflow with a command, an agent reading its output, a skipped
+- `tests/Lem.Workflows.Tests`: parsing, every validation error, expressions and interpolation, waves.
+- `tests/Lem.Host.Tests` (`workflows:`): a workflow with a command, an agent reading its output, a skipped
   branch and a goal, end to end with a scripted model, its outputs, replayed; a node that fails, with and
   without `continueOnError`; `workflow/start` twice with one key.
-- `tests/Fx.Cli.Tests`: `fx workflow` arguments.
+- `tests/Lem.Cli.Tests`: `lem workflow` arguments.
 
 ## Done when
 

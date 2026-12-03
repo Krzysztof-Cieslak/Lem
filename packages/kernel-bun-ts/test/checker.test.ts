@@ -1,6 +1,6 @@
 // Unit tests of the checker and the globals table, with the Bun that runs the tests (the pinned
 // one in CI). The kernel's `cell/check` is tested through the protocol by the conformance suite and
-// by the interpreter's tests (tests/Fx.Ext.InterpreterBunTs.Tests), on the pinned Bun.
+// by the interpreter's tests (tests/Lem.Ext.InterpreterBunTs.Tests), on the pinned Bun.
 
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";

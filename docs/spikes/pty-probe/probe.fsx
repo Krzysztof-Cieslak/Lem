@@ -1,13 +1,13 @@
 // What a terminal looks like on this machine, for docs/spikes/pty.md: raw first output (the VT
 // sequences ConPTY adds), terminal queries, latency, throughput, termios defaults and exit codes.
-// Prints a Markdown report. Build src/Fx.Pty first:
+// Prints a Markdown report. Build src/Lem.Pty first:
 //
-//   dotnet build src/Fx.Pty -c Release && dotnet fsi docs/spikes/pty-probe/probe.fsx
+//   dotnet build src/Lem.Pty -c Release && dotnet fsi docs/spikes/pty-probe/probe.fsx
 //
 // pty-probe.yml runs it on every target. Measurements, not tests: nothing here fails on a value.
 
-#r "../../../artifacts/bin/Fx.Effects/release/Fx.Effects.dll"
-#r "../../../artifacts/bin/Fx.Pty/release/Fx.Pty.dll"
+#r "../../../artifacts/bin/Lem.Effects/release/Lem.Effects.dll"
+#r "../../../artifacts/bin/Lem.Pty/release/Lem.Pty.dll"
 
 open System
 open System.Diagnostics
@@ -15,8 +15,8 @@ open System.IO
 open System.Runtime.InteropServices
 open System.Text
 open System.Threading
-open Fx.Effects
-open Fx.Pty
+open Lem.Effects
+open Lem.Pty
 
 let windows = OperatingSystem.IsWindows()
 let terminal = LocalTerminal.create (LocalTerminal.defaultShell ()) (Path.GetTempPath())

@@ -1,0 +1,27 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Runs                                              ↑↓ select · enter open · esc close │
+                                                                                      │ billing
+ ▸ fix-ci            workflow             wf-42                                       │
+   docs build again  goal                 goal-3                                      │ Context
+                                                                                      │ nothing yet
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+┃ ›                                                                                   │
+┃ anthropic/claude-sonnet-5-5 · env: default (local) · sandbox: off                   │ …/src/billing:main
+lem · …/src/billing:main · session …00000000      Enter send · Ctrl+P commands  ● idle│
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+cursor hidden

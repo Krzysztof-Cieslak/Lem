@@ -1,6 +1,6 @@
 // Goal checks (`goal-check`, T214) from a TypeScript extension: served over the extension protocol as
 // JSON in (the workspace and the goal's settings) and out (whether it passed, and a summary), as the F#
-// host's goals call them (Fx.Sdk GoalChecks).
+// host's goals call them (Lem.Sdk GoalChecks).
 
 import { describe, expect, test } from "bun:test";
 import { type Activation, Declare, type Extension, GoalChecks, contribution } from "../src/extension.ts";

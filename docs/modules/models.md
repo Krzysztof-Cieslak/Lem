@@ -1,15 +1,15 @@
-# Module spec: models (`src/Fx.Models`, `src/Fx.Sdk/Models`)
+# Module spec: models (`src/Lem.Models`, `src/Lem.Sdk/Models`)
 
 Spec: §10.1–10.3 (with §4.5, §5, §6.9, §10.4, §11.3, §15, §16.2, §18). Tasks: T118, T119, T120, T124.
-Code: [`src/Fx.Models`](../../src/Fx.Models) (the canonical model, pure),
-[`src/Fx.Sdk/Models`](../../src/Fx.Sdk/Models) (the wire contract, the model-egress hooks and
-`ModelAccess`), the `IHttp` capability in [`src/Fx.Effects/Http.fs`](../../src/Fx.Effects/Http.fs)
-with its live interpreter `SystemHttp` (`src/Fx.Effects.Live`), the reference wire
-[`extensions/Fx.Ext.ModelCanonical`](../../extensions/Fx.Ext.ModelCanonical), and the Anthropic wire
-[`extensions/Fx.Ext.ModelAnthropic`](../../extensions/Fx.Ext.ModelAnthropic).
-Tests: `tests/Fx.Models.Tests` (with the wire-conformance suite in `Conformance/WireConformance.fs`),
-`tests/Fx.Ext.ModelAnthropic.Tests`, the HTTP conformance suite in `tests/Fx.Effects.Tests` and
-`tests/Fx.Effects.Live.Tests`, and the `models-*` scenarios of the JIT-vs-native diff.
+Code: [`src/Lem.Models`](../../src/Lem.Models) (the canonical model, pure),
+[`src/Lem.Sdk/Models`](../../src/Lem.Sdk/Models) (the wire contract, the model-egress hooks and
+`ModelAccess`), the `IHttp` capability in [`src/Lem.Effects/Http.fs`](../../src/Lem.Effects/Http.fs)
+with its live interpreter `SystemHttp` (`src/Lem.Effects.Live`), the reference wire
+[`extensions/Lem.Ext.ModelCanonical`](../../extensions/Lem.Ext.ModelCanonical), and the Anthropic wire
+[`extensions/Lem.Ext.ModelAnthropic`](../../extensions/Lem.Ext.ModelAnthropic).
+Tests: `tests/Lem.Models.Tests` (with the wire-conformance suite in `Conformance/WireConformance.fs`),
+`tests/Lem.Ext.ModelAnthropic.Tests`, the HTTP conformance suite in `tests/Lem.Effects.Tests` and
+`tests/Lem.Effects.Live.Tests`, and the `models-*` scenarios of the JIT-vs-native diff.
 
 Every model call goes through one provider-neutral model. Wire adapters (one per provider API
 family: `anthropic.messages` T119, `openai.responses` T120, `openai.chat` T207, …) translate it to
@@ -20,17 +20,17 @@ canonical model.
 
 | Where | What | Who uses it |
 |---|---|---|
-| `Fx.Effects` (`Http.fs`) | `IHttp`: requests, streamed bodies, timeouts, typed failures; `InMemoryHttp` fake | adapters (through `WireCtx`), auth methods ([auth.md](auth.md)), catalogs (T208) |
-| `Fx.Models` | model metadata, the canonical chat model and its codecs, the fold, `ChatStream`, `ILlm`, SSE/NDJSON parsers, provider definitions, cassettes, replay rules, fitting | everyone; exposed by `Fx.Sdk` |
-| `Fx.Sdk/Models` | `WireCtx`, `WireRequest`, `ChatWire`, `SseWire`, the contribution types, the model-egress hook points, `ModelAccess` | extensions (adapters, providers, egress hooks), the host's composition root |
-| `extensions/Fx.Ext.ModelOpenAI` | `fx.model.openai`: the `openai.responses` wire and the OpenAI API as a provider | the host (bundled) |
-| `extensions/Fx.Ext.ModelCanonical` | the `canonical` wire, written like any adapter | tests, a future fx-served model |
-| `extensions/Fx.Ext.ModelAnthropic` | `fx.model.anthropic`: the `anthropic.messages` wire and the Claude API as a provider | the host (bundled) |
+| `Lem.Effects` (`Http.fs`) | `IHttp`: requests, streamed bodies, timeouts, typed failures; `InMemoryHttp` fake | adapters (through `WireCtx`), auth methods ([auth.md](auth.md)), catalogs (T208) |
+| `Lem.Models` | model metadata, the canonical chat model and its codecs, the fold, `ChatStream`, `ILlm`, SSE/NDJSON parsers, provider definitions, cassettes, replay rules, fitting | everyone; exposed by `Lem.Sdk` |
+| `Lem.Sdk/Models` | `WireCtx`, `WireRequest`, `ChatWire`, `SseWire`, the contribution types, the model-egress hook points, `ModelAccess` | extensions (adapters, providers, egress hooks), the host's composition root |
+| `extensions/Lem.Ext.ModelOpenAI` | `lem.model.openai`: the `openai.responses` wire and the OpenAI API as a provider | the host (bundled) |
+| `extensions/Lem.Ext.ModelCanonical` | the `canonical` wire, written like any adapter | tests, a future lem-served model |
+| `extensions/Lem.Ext.ModelAnthropic` | `lem.model.anthropic`: the `anthropic.messages` wire and the Claude API as a provider | the host (bundled) |
 
-`Fx.Models` references only `Fx.Prelude`, `Fx.Contracts` and `Fx.Effects`, so `Fx.Sdk` exposes it
+`Lem.Models` references only `Lem.Prelude`, `Lem.Contracts` and `Lem.Effects`, so `Lem.Sdk` exposes it
 (the architecture tests' SDK surface includes it). The EFF analyzers apply to all of it. It is packed
 as `<Name>.Models` with the other SDK packages (`bun scripts/packages.ts` builds the canonical wire's
-package from the SDK package alone), and `@fx/sdk`'s generated `contracts.d.ts` has the TypeScript
+package from the SDK package alone), and `@lem/sdk`'s generated `contracts.d.ts` has the TypeScript
 types of `ChatRequest`, `ChatEvent`, `ChatResponse`, `ChatFailure`, `ModelInfo` and `ProviderDef`
 ([sdk.md](sdk.md)).
 
@@ -40,7 +40,7 @@ types of `ChatRequest`, `ChatEvent`, `ChatResponse`, `ChatFailure`, `ModelInfo` 
   `^[a-z0-9][a-z0-9.-]*$`.
 - `ModelInfo = { Ref; Kind; Family; Name; Limits; Caps; Cost; PlanBacked }`. `Family` names the wire
   family that serves the model (`None`: the provider's first endpoint); spec §10.2 gained the field.
-  `ModelLimits` (the spec's `Limits`; renamed because `Fx.Contracts.Limits` bounds previews) has the
+  `ModelLimits` (the spec's `Limits`; renamed because `Lem.Contracts.Limits` bounds previews) has the
   context window and the most output tokens.
 - `ModelCaps`: `Reasoning` (efforts, budget range, visible, needs replay), `Tools` (calls,
   parallel, forced, strict), `StructuredOutput`, `Logprobs`, `Caching` (none, automatic,
@@ -236,11 +236,11 @@ the composition root from the contributions in effect and the host's HTTP and cr
 4. resolve credentials; build the `WireCtx` around the confined connection;
 5. only now call the wire, with a `WireRequest`.
 
-`WireRequest`'s constructor is internal to `Fx.Sdk` and only step 3 makes one: a wire cannot be
+`WireRequest`'s constructor is internal to `Lem.Sdk` and only step 3 makes one: a wire cannot be
 handed a request that skipped the hooks, and code that has only an `Llm` cannot reach a wire at all.
 Sessions, agents, the summarizer and judgments get the `Llm`; extensions will get it as a capability
 in `IExtensionEnv` when one needs it. The hook points are `ModelEgress.transforms` and `ModelEgress.gates`
-(privileged); `fx.egress.exclusions` contributes the built-in content exclusions, and the
+(privileged); `lem.egress.exclusions` contributes the built-in content exclusions, and the
 architecture tests check the compiled SDK for any other way to a wire ([egress.md](egress.md)).
 Failures before the wire are a stream with one `failed` event, like failures inside it.
 
@@ -256,7 +256,7 @@ headers, body bytes, `Timeouts`); responses have a status, lower-case headers an
   with streamed bodies, **no redirects** (a payload goes only where its sender named), no automatic
   decompression, no cookies, the product's user agent. A timeout is an `HttpError`; the caller's
   cancellation an `OperationCanceledException`.
-- `InMemoryHttp` (`Fx.Effects.Fakes`): scripted replies (`HttpReply` with `BodyStep`s: `chunk`,
+- `InMemoryHttp` (`Lem.Effects.Fakes`): scripted replies (`HttpReply` with `BodyStep`s: `chunk`,
   `pause`, `hang`, `break`) that honour timeouts on its clock.
 - Both pass `HttpConformance` (the live one against a loopback socket server that flushes chunked
   pieces).
@@ -279,7 +279,7 @@ headers, body text, and how it ended: complete, reset, hang; or a failure before
 
 ## The wire-conformance suite
 
-`WireConformance.tests wire cases` (tests/Fx.Models.Tests/Conformance/WireConformance.fs; adapters'
+`WireConformance.tests wire cases` (tests/Lem.Models.Tests/Conformance/WireConformance.fs; adapters'
 test projects link the file) runs each case through `ModelAccess` on a `CassetteHttp`. A case
 (`WireCase`, a JSON file) has a name, the endpoint, the canonical request, the cassette, the
 expectation (a response, or a typed error) and an optional follow-up (messages after the response)
@@ -303,10 +303,10 @@ cancellation, send another request, map errors wrong, drop provider state, or th
 connection.
 
 The canonical wire's cases are built in `CanonicalCases.fs` and kept as files in
-`tests/Fx.Models.Tests/cassettes/canonical/` (golden: `UPDATE_GOLDEN=1` rewrites them): text,
+`tests/Lem.Models.Tests/cassettes/canonical/` (golden: `UPDATE_GOLDEN=1` rewrites them): text,
 Unicode, a tool call with a follow-up, refusal, max tokens, quota exhausted mid-stream, rate limit
 with `retry-after`, context overflow, overload with a plain body, and an unauthorized key.
-`tests/Fx.Models.Tests/streams/` holds example streams in Anthropic's and OpenAI's documented
+`tests/Lem.Models.Tests/streams/` holds example streams in Anthropic's and OpenAI's documented
 formats; T119 and T120 build their cassettes from those formats (no API keys are needed to run the
 suite).
 
@@ -334,7 +334,7 @@ for tests and scenarios.
 
 ## The Anthropic wire (`anthropic.messages`)
 
-`fx.model.anthropic` ([`extensions/Fx.Ext.ModelAnthropic`](../../extensions/Fx.Ext.ModelAnthropic),
+`lem.model.anthropic` ([`extensions/Lem.Ext.ModelAnthropic`](../../extensions/Lem.Ext.ModelAnthropic),
 T119) is a native extension on the public SDK: `SseWire.create` over pure parts, and a provider as
 data. Later adapters (T120, T207) mirror its layout:
 
@@ -349,7 +349,7 @@ data. Later adapters (T120, T207) mirror its layout:
 ### The provider
 
 `anthropic`, endpoint `https://api.anthropic.com/v1`, discovery path `/models` (T208), auth methods
-`api_key` and `env` (`ANTHROPIC_API_KEY`) sending `x-api-key` (`fx.auth.standard` resolves them, [auth.md](auth.md); the Claude API also
+`api_key` and `env` (`ANTHROPIC_API_KEY`) sending `x-api-key` (`lem.auth.standard` resolves them, [auth.md](auth.md); the Claude API also
 takes `Authorization: Bearer`). The catalog lists current Claude models (Fable 5.2, Opus 5.5, Sonnet
 5.5, Haiku 5.5, Opus 5, Sonnet 5, Sonnet 4.6, Haiku 4.5) with their limits, prices (cache writes at the
 5-minute rate, 1-hour writes at twice the input price) and capabilities as data: adaptive thinking with the efforts each model takes (`off`
@@ -462,7 +462,7 @@ check (400): the prompt render keeps the history append-only ([prompt.md](prompt
 
 ### Cassettes
 
-`tests/Fx.Ext.ModelAnthropic.Tests` runs `WireConformance.tests` on the case files in
+`tests/Lem.Ext.ModelAnthropic.Tests` runs `WireConformance.tests` on the case files in
 `cassettes/anthropic.messages/`: text, thinking with a tool call and its follow-up, redacted and
 omitted thinking, interleaved thinking with parallel calls and an error result, cache usage with five
 breakpoints, media, structured output, a forced call without arguments, stop sequences, max tokens,
@@ -477,16 +477,16 @@ reviewed recordings can be copied into the suite.
 
 ## The OpenAI wire (`openai.responses`)
 
-`fx.model.openai` ([`extensions/Fx.Ext.ModelOpenAI`](../../extensions/Fx.Ext.ModelOpenAI), T120;
-tests in `tests/Fx.Ext.ModelOpenAI.Tests`) is a native extension on the public SDK, laid out like
-`fx.model.anthropic`: `Provider.fs` (the provider and catalog as data, `Settings.ofProvider`),
+`lem.model.openai` ([`extensions/Lem.Ext.ModelOpenAI`](../../extensions/Lem.Ext.ModelOpenAI), T120;
+tests in `tests/Lem.Ext.ModelOpenAI.Tests`) is a native extension on the public SDK, laid out like
+`lem.model.anthropic`: `Provider.fs` (the provider and catalog as data, `Settings.ofProvider`),
 `Strict.fs` (strict mode's schema dialect), `Request.fs`, `Decoder.fs`, `Errors.fs` (pure), and
 `OpenAI.fs` (the `SseAdapter`, the wire, the replay scope, the manifest and the extension).
 
 ### The provider
 
 `openai`, endpoint `https://api.openai.com/v1`, discovery path `/models` (T208), auth methods
-`api_key` and `env` (`OPENAI_API_KEY`) sending `Authorization: Bearer` (`fx.auth.standard` resolves
+`api_key` and `env` (`OPENAI_API_KEY`) sending `Authorization: Bearer` (`lem.auth.standard` resolves
 them, [auth.md](auth.md)). The
 catalog lists GPT-6.2 Astra, GPT-6.2 Sol, GPT-6.1 Terra, GPT-6 Luna and GPT-5.5 with their limits
 (1,050,000 tokens of context, 128,000 of output), prices (for prompts up to 272,000 input tokens;
@@ -620,7 +620,7 @@ limit), then its `type`, then the status:
 
 ### Cassettes and scenarios
 
-`tests/Fx.Ext.ModelOpenAI.Tests` runs `WireConformance.tests` on 29 case files in
+`tests/Lem.Ext.ModelOpenAI.Tests` runs `WireConformance.tests` on 29 case files in
 `cassettes/openai.responses/`: text with a cache key, a safety identifier and metadata; encrypted
 reasoning with a two-part summary, a commentary and a tool call, and its follow-up; parallel calls
 after reasoning without a summary, and a follow-up with an error result and text; a history with
@@ -672,4 +672,4 @@ prompt's placement) on all eight targets.
 | Journaling streams for exact replay | done: T131, [replay.md](replay.md) (`Record.llm`: each pull) |
 | Catalog discovery, probes, roles as variant slots, fallback chains; timeouts and replay policies from variants | T208 |
 | Decision and embedding wires (`DecisionWire`, `EmbedWire`) | T401 and later |
-| Runtime codecs of the canonical model in `@fx/sdk` (the types are generated now), for TypeScript extensions that call models through `ILlm` or wires written in TypeScript | with `ILlm` for extensions, or the first TypeScript wire |
+| Runtime codecs of the canonical model in `@lem/sdk` (the types are generated now), for TypeScript extensions that call models through `ILlm` or wires written in TypeScript | with `ILlm` for extensions, or the first TypeScript wire |

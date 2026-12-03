@@ -1,4 +1,4 @@
-// Codecs for TypeScript authors (spec §4.1): hand-written combinators that mirror Fx.Contracts'
+// Codecs for TypeScript authors (spec §4.1): hand-written combinators that mirror Lem.Contracts'
 // `Codec` combinators, so that a TypeScript codec and the F# codec it mirrors have the same schema
 // (the wire form of `Schema`), write the same JSON, and decode it with the same issues (paths and
 // messages). The cross-language fixtures (test/fixtures/codecs.json, written by the F# tests) prove
@@ -62,7 +62,7 @@ function member(json: Record<string, unknown>, key: string): unknown {
 const codecBrand: unique symbol = Symbol("codec");
 
 /**
- * A typed contract: the JSON shape of `T` (`schema`, the wire form of Fx.Contracts' `Schema`), how to
+ * A typed contract: the JSON shape of `T` (`schema`, the wire form of Lem.Contracts' `Schema`), how to
  * write it (`encode`) and how to read and validate it, with issues worded for a model (`decode`).
  */
 export interface Codec<T> {
@@ -803,7 +803,7 @@ function recursive<T>(name: string, build: (self: Codec<T>) => Codec<T>): Codec<
 }
 
 /**
- * The codec combinators, named as in Fx.Contracts (`Codec.record`, `Codec.union`, …). A record is
+ * The codec combinators, named as in Lem.Contracts (`Codec.record`, `Codec.union`, …). A record is
  * written with its fields in the order given, a union as an object tagged by its discriminator.
  */
 export const Codec = {

@@ -26,7 +26,7 @@ answer. What T121 should do in each case is [below](#headless-behaviour-recommen
 
 Evidence, all in CI:
 
-- the keyring conformance suite (`tests/Fx.Keyring.Tests`) passes against the in-memory fake
+- the keyring conformance suite (`tests/Lem.Keyring.Tests`) passes against the in-memory fake
   everywhere, the Credential Manager on Windows (the `os` job's tests), a temporary keychain on macOS
   arm64 (x64 until CI's full tier dropped the suites there for the scenarios alone), and gnome-keyring
   on Linux glibc and musl (keyring steps), where it runs once per session
@@ -40,25 +40,25 @@ Evidence, all in CI:
   (`KEYRING_EXPECT`): no session bus, no Secret Service, no default collection, ready, locked (Linux),
   ready and locked (macOS).
 
-Changes to the spec: §20's OS integration row names how the keyrings are reached (`Fx.Keyring`, our
+Changes to the spec: §20's OS integration row names how the keyrings are reached (`Lem.Keyring`, our
 D-Bus client). No design change.
 
 ## What was built
 
 | Path | What |
 |---|---|
-| `src/Fx.Effects/Keyring.fs` (`src/Fx.Keyring/Keyring.fs` until T121) | The capability: `KeyringService`, `KeyringKey`, `Prompts`, `KeyringUnavailable` (`Unavailable` until T121), `KeyringStatus`, `KeyringError`, the `Keyring` record, `IKeyring` and the `Keyring.*` effects; `SecretText` (never prints its value) is in `Secrets.fs` |
-| `src/Fx.Effects/Fakes/InMemoryKeyring.fs` | The deterministic fake; it can play a locked or unavailable keyring |
-| `src/Fx.Keyring/Headless.fs` | Pure decisions from `HostFacts`: the kind of session (SSH, display, WSL, container, CI), the session bus, whether prompts can reach anyone |
-| `src/Fx.Keyring/LocalHostFacts.fs` | Reads the facts once (environment variables, marker files) |
-| `src/Fx.Keyring/DBus/` | The D-Bus client: `Message.fs` (values, messages), `Wire.fs` (marshalling, pure), `Address.fs` (bus addresses, pure), `Connection.fs` (socket, authentication, calls, signals) |
-| `src/Fx.Keyring/SecretService/` | `SessionCrypto.fs` (the DH session, pure) and `SecretServiceKeyring.fs` (the Linux interpreter) |
-| `src/Fx.Keyring/MacKeychain.fs`, `Native/Apple.fs` | The macOS interpreter and its CoreFoundation/Security imports |
-| `src/Fx.Keyring/WindowsCredentials.fs`, `Dpapi.fs`, `Native/Windows.fs` | The Windows interpreter, DPAPI and their imports |
-| `src/Fx.Keyring/LocalKeyring.fs` | `LocalKeyring.settings facts` and `LocalKeyring.create os settings`: this machine's keyring |
-| `tests/Fx.Keyring.Tests` | `KeyringConformance` (a function from a `Keyring` to a `Test`), the fake, the wire format against bytes worked out from the specification, the crypto against known answers from Python and openssl, the headless decisions, and the live keyrings |
-| `tests/aot/Fx.Aot.Scenarios/Scenarios/Keyring.fs` | The `keyring-*` scenarios (below) |
-| `tests/aot/Fx.Aot.Diff` | `--only <prefix>` runs only some scenarios (the keyring steps' diff) |
+| `src/Lem.Effects/Keyring.fs` (`src/Lem.Keyring/Keyring.fs` until T121) | The capability: `KeyringService`, `KeyringKey`, `Prompts`, `KeyringUnavailable` (`Unavailable` until T121), `KeyringStatus`, `KeyringError`, the `Keyring` record, `IKeyring` and the `Keyring.*` effects; `SecretText` (never prints its value) is in `Secrets.fs` |
+| `src/Lem.Effects/Fakes/InMemoryKeyring.fs` | The deterministic fake; it can play a locked or unavailable keyring |
+| `src/Lem.Keyring/Headless.fs` | Pure decisions from `HostFacts`: the kind of session (SSH, display, WSL, container, CI), the session bus, whether prompts can reach anyone |
+| `src/Lem.Keyring/LocalHostFacts.fs` | Reads the facts once (environment variables, marker files) |
+| `src/Lem.Keyring/DBus/` | The D-Bus client: `Message.fs` (values, messages), `Wire.fs` (marshalling, pure), `Address.fs` (bus addresses, pure), `Connection.fs` (socket, authentication, calls, signals) |
+| `src/Lem.Keyring/SecretService/` | `SessionCrypto.fs` (the DH session, pure) and `SecretServiceKeyring.fs` (the Linux interpreter) |
+| `src/Lem.Keyring/MacKeychain.fs`, `Native/Apple.fs` | The macOS interpreter and its CoreFoundation/Security imports |
+| `src/Lem.Keyring/WindowsCredentials.fs`, `Dpapi.fs`, `Native/Windows.fs` | The Windows interpreter, DPAPI and their imports |
+| `src/Lem.Keyring/LocalKeyring.fs` | `LocalKeyring.settings facts` and `LocalKeyring.create os settings`: this machine's keyring |
+| `tests/Lem.Keyring.Tests` | `KeyringConformance` (a function from a `Keyring` to a `Test`), the fake, the wire format against bytes worked out from the specification, the crypto against known answers from Python and openssl, the headless decisions, and the live keyrings |
+| `tests/aot/Lem.Aot.Scenarios/Scenarios/Keyring.fs` | The `keyring-*` scenarios (below) |
+| `tests/aot/Lem.Aot.Diff` | `--only <prefix>` runs only some scenarios (the keyring steps' diff) |
 | `.github/workflows/ci.yml`, `.github/scripts/keyring-*.sh` | The keyring steps (the `keyring` job until CI went to one job per OS) |
 
 ```fsharp
@@ -98,10 +98,10 @@ KWallet (5.97 and later), KeePassXC and others. Three ways to reach it from a Na
 | Option | Verdict |
 |---|---|
 | **libsecret through P/Invoke** | Rejected. It is a native dependency the binary cannot carry (GLib, LGPL, not on servers, containers or Alpine), so it would be `dlopen`ed lazily and could be missing. Its synchronous API runs a GLib main loop inside the call, its convenience functions are variadic (only the `*v` variants with a `GHashTable` could be called), and errors come back as `GError`s to free. |
-| **Tmds.DBus.Protocol** (NuGet, 0.95) | Viable: managed, marked AOT-compatible, used by Avalonia. Rejected because what we need of D-Bus is small and frozen, while the package is pre-1.0 with breaking changes between minor versions and brings `System.IO.Pipelines`; the same reasoning kept third-party code out of `Fx.Pty`. Worth revisiting if fx ever needs much more of D-Bus (portals, notifications). |
+| **Tmds.DBus.Protocol** (NuGet, 0.95) | Viable: managed, marked AOT-compatible, used by Avalonia. Rejected because what we need of D-Bus is small and frozen, while the package is pre-1.0 with breaking changes between minor versions and brings `System.IO.Pipelines`; the same reasoning kept third-party code out of `Lem.Pty`. Worth revisiting if lem ever needs much more of D-Bus (portals, notifications). |
 | **Our own minimal D-Bus client** | **Chosen.** About 1,100 lines (half of them the pure wire format and its doc comments), Native AOT-safe by construction (no reflection, no native code but `geteuid`), testable without a bus, and the same on glibc and musl. |
 
-**The client** (`src/Fx.Keyring/DBus`):
+**The client** (`src/Lem.Keyring/DBus`):
 
 - **Wire format:** every D-Bus type (`ybnqiuxtdsogh`, arrays, structs, dict entries, variants),
   alignment relative to the message start, header fields, both byte orders read (the bus forwards
@@ -178,7 +178,7 @@ KWallet (5.97 and later), KeePassXC and others. Three ways to reach it from a Na
   `errSecInteractionNotAllowed` is `Locked`, `errSecUserCanceled` and `errSecAuthFailed` are
   `Dismissed`, and a missing keychain is `Unavailable NoKeychain`.
 - **Access lists:** an item trusts the binary that created it. Another binary, including the next build
-  of an ad-hoc-signed or unsigned `fx`, gets the "fx wants to use your confidential information"
+  of an ad-hoc-signed or unsigned `lem`, gets the "lem wants to use your confidential information"
   dialog, or `errSecInteractionNotAllowed` without UI. See [risks](#risks).
 - **Calls are synchronous:** with `Prompts.Allow` a call blocks its thread while macOS asks the user.
 
@@ -188,7 +188,7 @@ KWallet (5.97 and later), KeePassXC and others. Three ways to reach it from a Na
   `:`), with the account as the user name, persisted with `CRED_PERSIST_LOCAL_MACHINE`: for this user on
   this machine, across logon sessions, never roaming with a profile (`CRED_PERSIST_ENTERPRISE` would).
   Windows encrypts them with the user's DPAPI keys. `CREDENTIALW` is written into zeroed native memory
-  at its 64-bit offsets, as `Fx.Pty` does; secret buffers are zeroed before they are freed.
+  at its 64-bit offsets, as `Lem.Pty` does; secret buffers are zeroed before they are freed.
 - **2560 bytes per credential** (`CRED_MAX_CREDENTIAL_BLOB_SIZE`): larger values fail with
   `TooLarge` before Windows sees them. API keys fit; some OAuth token sets (JWT access tokens with
   refresh and ID tokens) do not.
@@ -216,7 +216,7 @@ KWallet (5.97 and later), KeePassXC and others. Three ways to reach it from a Na
 - The D-Bus client uses only .NET's sockets, `BinaryPrimitives` and `UTF8Encoding`. The session crypto
   uses `BigInteger.ModPow`, `HKDF` and `Aes.EncryptCbc`, which on Linux call OpenSSL: like TLS, the DH
   session needs `libssl` on the machine (every desktop with a Secret Service has it).
-- The AOT publish of `Fx.Aot.Scenarios`, which references `Fx.Keyring`, has no trim or AOT warning.
+- The AOT publish of `Lem.Aot.Scenarios`, which references `Lem.Keyring`, has no trim or AOT warning.
 
 ## Headless behaviour: recommendations for T121
 
@@ -240,11 +240,11 @@ Recommendations:
    table; an explicit `keyring` that is unavailable is an error naming the reason and the fix (e.g.
    "no Secret Service on the session bus: install gnome-keyring or KeePassXC, or set
    credentials.store = file"), never a silent fallback.
-2. **Never downgrade silently:** when `auto` picks `file`, say so once (`fx auth status`, and a notice
+2. **Never downgrade silently:** when `auto` picks `file`, say so once (`lem auth status`, and a notice
    on the first write), with the reason from the probe.
-3. **The `file` store:** one file under the per-user directory (`~/.fx`, from `Product`), created with
+3. **The `file` store:** one file under the per-user directory (`~/.lem`, from `Product`), created with
    mode 0600 in a 0700 directory and written atomically. On Windows encrypt it with DPAPI (entropy from
-   `Product`, so it is fx's); on Linux and macOS its protection is the file's permissions, as with `gh`,
+   `Product`, so it is lem's); on Linux and macOS its protection is the file's permissions, as with `gh`,
    `aws` and `gcloud`. A passphrase (PBKDF2 or scrypt, AES-GCM) is possible but needs a prompt at every
    start, so it is opt-in.
 4. **CI:** prefer the `env` secret source with the `ephemeral` store: nothing written to disk.
@@ -298,20 +298,20 @@ Recommendations:
 
 ## Recommendations for T121
 
-T121 followed them ([docs/modules/auth.md](../modules/auth.md)): the capability moved to `Fx.Effects`
-(the SDK exposes it; the interpreters stay here) and `fx.store.keyring` is built on it; `secret:<name>`
+T121 followed them ([docs/modules/auth.md](../modules/auth.md)): the capability moved to `Lem.Effects`
+(the SDK exposes it; the interpreters stay here) and `lem.store.keyring` is built on it; `secret:<name>`
 is the item (`Product.Name`, `<name>` in lowercase); the store is chosen once at startup from
 `credentials.store` as the table above says, never falling back silently; `KeyringConformance`
 generalised to `CredentialStoreConformance`, run on every store; the `file` store is
 `LocalPrivateFiles` (`0600` in `0700`, DPAPI with an owner-only ACL on Windows).
 
-- Build `fx.store.keyring` on this `Keyring` record. If the store becomes an extension, move the record,
-  `IKeyring`, the error types and `KeyringConformance` into the SDK's capabilities (with `Fx.Effects`)
+- Build `lem.store.keyring` on this `Keyring` record. If the store becomes an extension, move the record,
+  `IKeyring`, the error types and `KeyringConformance` into the SDK's capabilities (with `Lem.Effects`)
   and keep the interpreters host-side; extensions never get the interpreter itself.
-- Map `secret:<name>` to the key (`Product.Name`, `<name>`) — one service for fx, the reference name as
-  the account — so users find fx's secrets under one name in Keychain Access, Seahorse and the
+- Map `secret:<name>` to the key (`Product.Name`, `<name>`) — one service for lem, the reference name as
+  the account — so users find lem's secrets under one name in Keychain Access, Seahorse and the
   Credential Manager.
 - Journal references and outcomes, never values (`SecretText` never prints its value).
 - Run `KeyringConformance` against every store (`file` and `ephemeral` too, generalised to a
   credential-store suite), on all three OSes.
-- Probe once at startup and choose the store as above; expose the probe's result in `fx auth status`.
+- Probe once at startup and choose the store as above; expose the probe's result in `lem auth status`.

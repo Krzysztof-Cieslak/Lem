@@ -16,7 +16,7 @@
 set -euo pipefail
 
 command=${1:?usage: keyring-macos.sh <create|tests|scenarios|detect|delete> [rid]}
-bin="artifacts/publish/Fx.Aot.Scenarios/release_${2:-}/Fx.Aot.Scenarios"
+bin="artifacts/publish/Lem.Aot.Scenarios/release_${2:-}/Lem.Aot.Scenarios"
 
 case "$command" in
   create)
@@ -36,12 +36,12 @@ case "$command" in
 
   tests)
     export KEYRING_TESTS=1
-    dotnet test --project tests/Fx.Keyring.Tests --no-build --configuration Release
-    dotnet test --project tests/Fx.Auth.Tests --no-build --configuration Release
+    dotnet test --project tests/Lem.Keyring.Tests --no-build --configuration Release
+    dotnet test --project tests/Lem.Auth.Tests --no-build --configuration Release
     ;;
 
   scenarios)
-    KEYRING_TESTS=1 dotnet run --project tests/aot/Fx.Aot.Diff --configuration Release -- --rid "$2" --no-publish --only keyring-
+    KEYRING_TESTS=1 dotnet run --project tests/aot/Lem.Aot.Diff --configuration Release -- --rid "$2" --no-publish --only keyring-
     ;;
 
   detect)

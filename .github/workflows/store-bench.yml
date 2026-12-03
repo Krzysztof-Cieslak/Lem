@@ -1,6 +1,6 @@
 name: Store benchmark
 
-# Throughput and latency of the event and blob stores (tools/Fx.Store.Bench, docs/modules/store.md
+# Throughput and latency of the event and blob stores (tools/Lem.Store.Bench, docs/modules/store.md
 # "Performance") on idle runners of each OS. Results go to the job summary; nothing fails on numbers.
 # Never on pull requests: weekly, or by hand (`gh workflow run "Store benchmark" --ref <branch>` after
 # changing the stores).
@@ -46,10 +46,10 @@ jobs:
           path: artifacts/native
           key: native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/**') }}
       - name: Restore (locked)
-        run: dotnet restore tools/Fx.Store.Bench --locked-mode
+        run: dotnet restore tools/Lem.Store.Bench --locked-mode
       - name: Build
-        run: dotnet build tools/Fx.Store.Bench --no-restore --configuration Release
+        run: dotnet build tools/Lem.Store.Bench --no-restore --configuration Release
       - name: Measure
         run: |
           echo "### Store benchmark, ${{ matrix.os }}" >> "$GITHUB_STEP_SUMMARY"
-          dotnet run --project tools/Fx.Store.Bench --no-build --configuration Release | tee -a "$GITHUB_STEP_SUMMARY"
+          dotnet run --project tools/Lem.Store.Bench --no-build --configuration Release | tee -a "$GITHUB_STEP_SUMMARY"

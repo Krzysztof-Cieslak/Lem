@@ -1,5 +1,5 @@
-// The Bun extension host (`fx.exthost.bun`, spec §6.3, §16.1): a process extension, launched on the pinned
-// Bun with `fx.runtime.bun`'s hardened launch, that contributes the extension runtime `bun`. The host
+// The Bun extension host (`lem.exthost.bun`, spec §6.3, §16.1): a process extension, launched on the pinned
+// Bun with `lem.runtime.bun`'s hardened launch, that contributes the extension runtime `bun`. The host
 // activates a package whose manifest names `bun` through this process (`extension/activate` with the
 // manifest and the package directory); the runtime imports the package's module and activates its
 // extension in the extension's own environment, and the process serves it from then on. One process
@@ -22,7 +22,7 @@ import {
   ok,
 } from "../../sdk/src/index.ts";
 
-/** The extension's id: `fx.exthost.bun`. */
+/** The extension's id: `lem.exthost.bun`. */
 export const id = extensionId("exthost.bun");
 
 /** The runtime it contributes. */
@@ -35,7 +35,7 @@ export const runtimeName = Runtimes.bun;
  */
 export const entryFile = "extension.js";
 
-/** The manifest the process serves; the host's (Fx.Ext.ExthostBun) adds how to launch it. */
+/** The manifest the process serves; the host's (Lem.Ext.ExthostBun) adds how to launch it. */
 export const manifest: Manifest = {
   ...Manifest.create(id, "1.0.0", Runtimes.process),
   description: "The Bun extension host: the extension runtime bun, which runs TypeScript extensions on the pinned Bun.",

@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The extension system's core (spec §16): the registry (a machine whose state is a fold of its
+    events), admission and trust checks, the catalog of contribution types, the declarative, native and
+    process runtimes, the host's side of the extension protocol, and the bootstrap. Extensions see only
+    Lem.Sdk. No I/O of its own: processes start through the shell capability and talk over Lem.Rpc.
+    Spec: docs/modules/extensions.md.
+  -->
+  <ItemGroup>
+    <Compile Include="Registry.fs" />
+    <Compile Include="Catalog.fs" />
+    <Compile Include="Launch.fs" />
+    <Compile Include="RpcRemote.fs" />
+    <Compile Include="ProcessRuntime.fs" />
+    <Compile Include="ExtensionHost.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Lem.Sdk\Lem.Sdk.fsproj" />
+    <ProjectReference Include="..\Lem.Sdk.Process\Lem.Sdk.Process.fsproj" />
+    <ProjectReference Include="..\Lem.Machines\Lem.Machines.fsproj" />
+    <ProjectReference Include="..\Lem.Rpc\Lem.Rpc.fsproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Tests of src/Lem.Tui.Live: the TUI end to end on an embedded host through the client protocol, on
+    a fake terminal (no network; with the bun-ts kernel when the network is there, required in CI);
+    and the real terminal backend, the lem binary on a PTY (ConPTY on Windows).
+  -->
+  <ItemGroup>
+    <Compile Include="..\Lem.Kernel.Tests\Repo.fs" Link="Bun\Repo.fs" />
+    <Compile Include="..\Lem.Kernel.Tests\PinnedBun.fs" Link="Bun\PinnedBun.fs" />
+    <Compile Include="..\Lem.Host.Tests\Support.fs" Link="Host\Support.fs" />
+    <Compile Include="EmbeddedTests.fs" />
+    <Compile Include="TerminalTests.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Lem.Tui.Live\Lem.Tui.Live.fsproj" />
+    <ProjectReference Include="..\..\src\Lem.Pty\Lem.Pty.fsproj" />
+    <!-- The lem binary: its apphost and assembly are copied next to the tests, which run it on a PTY. -->
+    <ProjectReference Include="..\..\src\Lem.Cli\Lem.Cli.fsproj" />
+  </ItemGroup>
+</Project>

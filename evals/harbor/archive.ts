@@ -1,14 +1,14 @@
 #!/usr/bin/env bun
-// Keeps Harbor trials of fx in one archive, for analysis later.
+// Keeps Harbor trials of lem in one archive, for analysis later.
 //
 //   bun evals/harbor/archive.ts [<job or jobs dir>...] [--archive <dir>]
 //
-// Each trial ran fx with a data directory of its own (agent/fx-home, agent/fz-home before the
+// Each trial ran lem with a data directory of its own (agent/lem-home, agent/fz-home before the
 // rename). The archive merges them into one event store, `<archive>/state/events.db` with its
-// blobs beside it, in fx's own format: `bun scripts/cells.ts --data <archive>` reads every
+// blobs beside it, in lem's own format: `bun scripts/cells.ts --data <archive>` reads every
 // benchmark session there as it reads dogfooding ones. A `trials` table in the same database says
 // which session ran which task, with what result, cost and build, so queries can join the two. The
-// rest of each trial (Harbor's result, the verifier's output, fx.json and fx.log) is copied to
+// rest of each trial (Harbor's result, the verifier's output, lem.json and lem.log) is copied to
 // `<archive>/jobs/<job>/<trial>/`.
 //
 // Streams named by a session (session/<id>, context/<id>, journal/<id>, steps/<id>) keep their
@@ -18,7 +18,7 @@
 // Importing is idempotent: a trial already in `trials` is skipped. Trials without a result (a run
 // that was killed) or without a session (an --install-only run) are skipped and listed.
 //
-// The archive is `--archive`, else FX_EVAL_ARCHIVE, else ~/.local/share/fx-evals. With no job
+// The archive is `--archive`, else LEM_EVAL_ARCHIVE, else ~/.local/share/lem-evals. With no job
 // given, every job under evals/harbor/jobs is imported.
 
 import { Database } from "bun:sqlite";
@@ -70,18 +70,18 @@ CREATE TABLE IF NOT EXISTS trials (
     trial TEXT NOT NULL,
     dataset TEXT,                   -- e.g. terminal-bench/terminal-bench-2
     task TEXT NOT NULL,             -- e.g. terminal-bench/overfull-hbox
-    agent TEXT,                     -- Harbor's agent name (fx; fz before the rename)
+    agent TEXT,                     -- Harbor's agent name (lem; fz before the rename)
     agent_version TEXT,             -- 0.0.0+<commit>[+dirty]
     model TEXT,
-    session TEXT,                   -- fx's session id: session/<id>, context/<id>, ...
+    session TEXT,                   -- lem's session id: session/<id>, context/<id>, ...
     profile TEXT,                   -- the profile id the session bound first
     reward REAL,                    -- the verifier's reward; NULL when it did not run
     exception TEXT,                 -- Harbor's exception type, if the trial failed
-    fx_exit INTEGER,                -- fx run's exit code: 0 done, 3 needs input, 1 failed
+    lem_exit INTEGER,                -- lem run's exit code: 0 done, 3 needs input, 1 failed
     ending TEXT,                    -- the turn's ending kind (completed, failed, ...)
     ending_reason TEXT,
     calls INTEGER,                  -- model replies
-    cost_usd REAL,                  -- fx's own prices
+    cost_usd REAL,                  -- lem's own prices
     input_tokens INTEGER,           -- the whole prompt, cache reads and writes included
     cache_read_tokens INTEGER,
     cache_write_tokens INTEGER,
@@ -132,9 +132,9 @@ function trialsUnder(path: string): Trial[] {
   );
 }
 
-/** A trial's fx data directory. */
+/** A trial's lem data directory. */
 function homeOf(trial: Trial): string | undefined {
-  for (const name of ["fx-home", "fz-home"]) {
+  for (const name of ["lem-home", "fz-home"]) {
     const home = join(trial.dir, "agent", name);
     if (existsSync(join(home, "state", "events.db"))) return home;
   }
@@ -142,7 +142,7 @@ function homeOf(trial: Trial): string | undefined {
 }
 
 function agentFile(trial: Trial, file: string): string | undefined {
-  return readText(join(trial.dir, "agent", `fx${file}`)) ?? readText(join(trial.dir, "agent", `fz${file}`));
+  return readText(join(trial.dir, "agent", `lem${file}`)) ?? readText(join(trial.dir, "agent", `fz${file}`));
 }
 
 function seconds(from?: string, to?: string): number | null {
@@ -237,12 +237,12 @@ function importTrial(db: Database, archive: string, trial: Trial, home: string, 
       insertSnapshot.run(names.get(s.stream) ?? rename(s.stream), s.name, s.seq, s.version, s.state);
     }
 
-    const outcome = readJson(join(trial.dir, "agent", "fx.json")) ?? readJson(join(trial.dir, "agent", "fz.json"));
+    const outcome = readJson(join(trial.dir, "agent", "lem.json")) ?? readJson(join(trial.dir, "agent", "fz.json"));
     const exit = agentFile(trial, "-exit-code")?.trim();
     const agentRun = result.agent_execution ?? {};
     db.query(
       `INSERT INTO trials (key, job, trial, dataset, task, agent, agent_version, model, session, profile, reward, exception,
-         fx_exit, ending, ending_reason, calls, cost_usd, input_tokens, cache_read_tokens, cache_write_tokens, output_tokens,
+         lem_exit, ending, ending_reason, calls, cost_usd, input_tokens, cache_read_tokens, cache_write_tokens, output_tokens,
          agent_seconds, started_at, finished_at, files, imported_at, result)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
@@ -280,7 +280,7 @@ function importTrial(db: Database, archive: string, trial: Trial, home: string, 
 }
 
 function main(argv: string[]) {
-  let archive = process.env.FX_EVAL_ARCHIVE || join(homedir(), ".local", "share", "fx-evals");
+  let archive = process.env.LEM_EVAL_ARCHIVE || join(homedir(), ".local", "share", "lem-evals");
   const sources: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
@@ -318,7 +318,7 @@ function main(argv: string[]) {
         continue;
       }
       if (!home) {
-        skipped.push(`${key}: no fx session (an install-only run, or fx never started)`);
+        skipped.push(`${key}: no lem session (an install-only run, or lem never started)`);
         continue;
       }
       const done = importTrial(db, archive, trial, home, result);

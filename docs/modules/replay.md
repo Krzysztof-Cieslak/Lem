@@ -1,14 +1,14 @@
-# Record and replay (`Fx.Replay`)
+# Record and replay (`Lem.Replay`)
 
-Spec: §15 (variants recorded, profiles, eval modes: exact replay; `fx replay`), §4.2 (no I/O outside
+Spec: §15 (variants recorded, profiles, eval modes: exact replay; `lem replay`), §4.2 (no I/O outside
 `Eff`, so every effect can be journaled; `ReplayEnv`), §5 (sessions, the step journal), §6.5
 (durability), §18 (secrets are never journaled). Task: T131. Builds on [eff.md](eff.md),
 [codeact.md](codeact.md), [sessions.md](sessions.md), [store.md](store.md), [variants.md](variants.md),
 [models.md](models.md) and [kernel-protocol.md](kernel-protocol.md).
-Code: [`src/Fx.Replay`](../../src/Fx.Replay) (pure apart from the capabilities it is handed: the EFF
+Code: [`src/Lem.Replay`](../../src/Lem.Replay) (pure apart from the capabilities it is handed: the EFF
 analyzers apply to every file).
-Tests: `tests/Fx.Replay.Tests`, the host's live test of `fx run -p` and `fx replay`
-(`tests/Fx.Host.Tests/LiveTests.fs`), and the `replay-session` and `host-embedded` scenarios of the
+Tests: `tests/Lem.Replay.Tests`, the host's live test of `lem run -p` and `lem replay`
+(`tests/Lem.Host.Tests/LiveTests.fs`), and the `replay-session` and `host-embedded` scenarios of the
 JIT-vs-native diff.
 
 A recorded session can be run again exactly: every turn runs again on the CodeAct strategy with an
@@ -24,17 +24,17 @@ recording. The first difference is the report.
 | A session's journal in a host process; the recorder | `Recorder.fs` (`SessionJournal`, `Recorder`, `RecorderSettings`) |
 | Recording interpreters | `Record.fs` (`Record.clock`, `ids`, `llm`, `shell`, `fsRead`, `fs`, `fsOps`, `snapshots`, `secrets`, `variants`, `log`, `terminal` (refuses); `Ops`, `Inputs`, `Lanes`, `Pull`) |
 | The recorded strategy, `session.record` | `Recording.fs` (`Recording.recorder`, `Recording.codeact`, `RecordedCodeAct`, `Wraps`, `HostTaps`, `HandsTaps`, `HandsInfo`, `LaunchInfo`, `Markers`, `RecordingSlots`) |
-| Which structured child made a call | `src/Fx.Effects/Flow.fs` (`Flow.child`, `Flow.root`, `Flow.path`), `Digest.inFlow` |
+| Which structured child made a call | `src/Lem.Effects/Flow.fs` (`Flow.child`, `Flow.root`, `Flow.path`), `Digest.inFlow` |
 | Replaying a segment: matching, gates, divergences | `Replayer.fs` (`ReplaySegment`, `ReplayEntry`, `Gate`, `Found`, `Divergence`, `ReplayedFailure`) |
 | `ReplayEnv` and the replay interpreters | `Replay.fs` (`ReplayTurnEnv`, `ReplayHandsEnv`, `Replay.clock`, `ids`, `llm`, `shell`, `fsRead`, `fs`, `fsOps`, `snapshots`, `secrets`, `variants`, `store`) |
 | Exact replay of a session, the report | `SessionReplay.fs` (`SessionReplay.run`, `segments`; `RecordedSession`, `ReplaySettings`, `ReplayReport`) |
-| `fx replay <session>` | `ReplayCommand.fs` (`ReplayCommand.parse`, `replay`, `run`, `output`, `reportCodec`); in the binary `Commands.replay` (`src/Fx.Host`) |
-| Recording in the host | `Host.start` (`src/Fx.Host/Host.fs`), `HostSlots.core` |
+| `lem replay <session>` | `ReplayCommand.fs` (`ReplayCommand.parse`, `replay`, `run`, `output`, `reportCodec`); in the binary `Commands.replay` (`src/Lem.Host`) |
+| Recording in the host | `Host.start` (`src/Lem.Host/Host.fs`), `HostSlots.core` |
 
 ## The journal
 
 Each session has a stream `journal/<session>` in the host's event store (version 1 of
-`JournalCodecs.event`; `tests/Fx.Replay.Tests/golden/journal-events-v1.jsonl` is what it wrote, kept,
+`JournalCodecs.event`; `tests/Lem.Replay.Tests/golden/journal-events-v1.jsonl` is what it wrote, kept,
 never regenerated). A **segment** is one host process recording the session: `began`, batches of entries
 (`recorded`), and `ended` when the host closed cleanly (a crash leaves a segment without it).
 
@@ -71,7 +71,7 @@ the host closes. A crash loses what was not flushed: that turn replays up to the
 
 ## Recording
 
-`Host.start` (`src/Fx.Host`, the composition root) builds the strategy with `Recording.codeact` instead of
+`Host.start` (`src/Lem.Host`, the composition root) builds the strategy with `Recording.codeact` instead of
 `CodeAct.create`, over the host's event and blob stores:
 
 ```fsharp
@@ -156,7 +156,7 @@ hands refuse terminals.
 Outputs are journaled as they were: what a command printed or a file held is what the model saw too.
 Protect journals like the logs they sit next to.
 
-Variables a person chose for an environment's commands (T138) are journaled by name only like any command variables; their values reach the journal only redacted, because the hands' capabilities are wrapped with `Redacting.client` below the recording taps. The host's end-to-end test (`tests/Fx.Host.Tests/LiveTests.fs`) checks that no injected value is in the event store or the blob store, not even in base64, and that the session replays exactly.
+Variables a person chose for an environment's commands (T138) are journaled by name only like any command variables; their values reach the journal only redacted, because the hands' capabilities are wrapped with `Redacting.client` below the recording taps. The host's end-to-end test (`tests/Lem.Host.Tests/LiveTests.fs`) checks that no injected value is in the event store or the blob store, not even in base64, and that the session replays exactly.
 
 
 ## Replay
@@ -260,7 +260,7 @@ capabilities answered, not on timing:
 
 ## The replay test harness
 
-- `Harness.recordsAndReplays name fixture record check` (tests/Fx.Replay.Tests) records a session on the
+- `Harness.recordsAndReplays name fixture record check` (tests/Lem.Replay.Tests) records a session on the
   real session host with the recorded strategy, closes the host and replays it exactly;
   `Harness.replays name recording session` replays a recording given. `REPLAY_DUMP=<dir>` writes a
   diverging test's journal there.
@@ -273,15 +273,15 @@ capabilities answered, not on timing:
   recall. A fixture's catalog (`createIn`) goes to replay too: the model's window decides compaction.
 - **The golden recorded session** (`golden/session-v1.jsonl`: every stream's events and every blob of a
   two-turn hybrid session, exported by `Exported.write`) must keep replaying with today's code, on every
-  OS. When it diverges, the code changed what fx does with the same world. If that is intended, record it
-  again deliberately — `RERECORD_GOLDEN=1 dotnet test --project tests/Fx.Replay.Tests` — and review the
+  OS. When it diverges, the code changed what lem does with the same world. If that is intended, record it
+  again deliberately — `RERECORD_GOLDEN=1 dotnet test --project tests/Lem.Replay.Tests` — and review the
   diff and the reason in the pull request. `UPDATE_GOLDEN=1` does not touch it.
 
-## `fx replay <session>`
+## `lem replay <session>`
 
-`fx replay <session> [--json] [--stall <seconds>]`: `Cli.parse` reads the arguments
+`lem replay <session> [--json] [--stall <seconds>]`: `Cli.parse` reads the arguments
 (`ReplayCommand.parse`; invalid ones exit 2), `Commands.replay` takes the data directory's lock (as
-`fx auth` does: no host may run on it meanwhile), opens its stores (`HostOptions.OpenStores`; replay only
+`lem auth` does: no host may run on it meanwhile), opens its stores (`HostOptions.OpenStores`; replay only
 reads them, its writes go to in-memory layers), loads the built-ins and builds `ReplaySettings` from them
 (the interpreter providers and runtimes by id, `Setup.kernelOptions`, the model catalog), and
 `ReplayCommand.replay` replays: exit code 0 matched, 1 diverged (or not recorded), with the report on
@@ -300,7 +300,7 @@ Not built yet (T217); the journal supports both:
 
 ## Cost
 
-Measured with `REPLAY_MEASURE=<file> dotnet test --project tests/Fx.Replay.Tests` (2-core Linux x64 VM,
+Measured with `REPLAY_MEASURE=<file> dotnet test --project tests/Lem.Replay.Tests` (2-core Linux x64 VM,
 in-memory stores): three turns of twenty cells, each reading a 4 KiB file and printing 2 KiB.
 
 | | `session.record` off | on |
@@ -323,7 +323,7 @@ in-memory stores): three turns of twenty cells, each reading a 4 KiB file and pr
 `replay-session` records a CodeAct turn (the script kernel as a process of the shell), replays it
 exactly, replays it with a changed prompt (it diverges) and reads the report back through its JSON, on
 the JIT and as a native binary on every target; `host-embedded` replays the session two host processes
-recorded with `Commands.replay`, and the diff runs `fx replay`'s usage error. The module uses no
+recorded with `Commands.replay`, and the diff runs `lem replay`'s usage error. The module uses no
 reflection.
 
 ## Left for later

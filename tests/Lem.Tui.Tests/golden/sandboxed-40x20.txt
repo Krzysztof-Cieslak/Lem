@@ -1,0 +1,23 @@
+────────────────────────────────────────
+┃ RetryPolicy in billing
+
+  I'll look at the call sites first.
+  ◇ Read     src/Billing/Client.… ✓ 0.2s
+  ◆ Edit     src/Billing/Client.… ✓ 0.3s
+  ◇ Run      dotnet test tests/Bi… ✗ 48s
+      exit 1
+  ◇ Cell     rerun the tests       ✓ 46s
+  ▸ 1 cell (3 lines)     [Ctrl+O expand]
+
+  ✓ Done  Migrated 37 call sites to
+          RetryPolicy.
+    Evidence  dotnet test tests/Billing
+              → 214 passed
+    Verify    dotnet test tests/Billing
+  ▣ lem · anthropic/claude-sonnet-5-5 ·…
+
+┃ ›
+┃ anthropic/claude-sonnet-5-5 · env: de…
+lem · …/src/billing:main · sessi… ● idle
+────────────────────────────────────────
+cursor 17,4

@@ -1,5 +1,5 @@
 // The capabilities of an extension served in this process, over its connection to the host (`host/*`,
-// T109b), as Fx.Sdk.Process's `HostClient` builds them for F#: what the manifest does not list throws
+// T109b), as Lem.Sdk.Process's `HostClient` builds them for F#: what the manifest does not list throws
 // `CapabilityDenied` here, without asking the host; the extension's own slots are asked for once, when it
 // activates (the host's values do not change while it runs).
 

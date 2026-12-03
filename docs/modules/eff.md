@@ -1,8 +1,8 @@
-# Effects with typed environments (`Fx.Effects`)
+# Effects with typed environments (`Lem.Effects`)
 
 Spec: §4.2 (with §1 principles 2–3, §5 journaling, §15 record and replay, §18). Task: T103.
-Code: [`src/Fx.Effects`](../../src/Fx.Effects) (pure) and [`src/Fx.Effects.Live`](../../src/Fx.Effects.Live) (the real interpreters).
-Tests: `tests/Fx.Effects.Tests`, `tests/Fx.Effects.Live.Tests`, and the `eff-*` scenarios of the JIT-vs-native diff.
+Code: [`src/Lem.Effects`](../../src/Lem.Effects) (pure) and [`src/Lem.Effects.Live`](../../src/Lem.Effects.Live) (the real interpreters).
+Tests: `tests/Lem.Effects.Tests`, `tests/Lem.Effects.Live.Tests`, and the `eff-*` scenarios of the JIT-vs-native diff.
 
 ## `Eff`
 
@@ -36,7 +36,7 @@ type Eff<'R, 'T> = 'R -> Task<'T>
 - `effResult` resolves its `let!` overloads by priority. An effect that returns a `Result` is bound as one, and a plain effect is wrapped in `Ok`. If an effect's result type is still generic at that point, annotate it.
 - **Loops, not recursion.** `return!` of a recursive call is not a tail call, so it builds a chain of tasks that grows with every iteration. Write loops with `while`.
 - **FS3511.** Some constructs inside a block, such as a `let rec`, make the compiler fall back to a slower dynamic implementation and warn with FS3511. Warnings are errors, so production code never takes that path; `DynamicBuilderTests` tests it anyway.
-- **Debug builds.** A block is a static state machine in Debug too, but without optimization the compiler calls `inline` helpers instead of inlining them (F# 11). Inside the builders, a helper must never get the machine (`&sm`): a static machine is a struct the compiler generates, and a method that gets it as a `ResumableStateMachine` reads its fields at the wrong offsets. `EffMachine.IsError` takes the machine's result instead; before it did, an `effResult` loop ended after its first asynchronous iteration in Debug only (and the block returned the default `Ok`). CI's lint job runs `tests/Fx.Effects.Tests` in Debug for this.
+- **Debug builds.** A block is a static state machine in Debug too, but without optimization the compiler calls `inline` helpers instead of inlining them (F# 11). Inside the builders, a helper must never get the machine (`&sm`): a static machine is a struct the compiler generates, and a method that gets it as a `ResumableStateMachine` reads its fields at the wrong offsets. `EffMachine.IsError` takes the machine's result instead; before it did, an `effResult` loop ended after its first asynchronous iteration in Debug only (and the block returned the default `Ok`). CI's lint job runs `tests/Lem.Effects.Tests` in Debug for this.
 
 ## Scope and cancellation
 
@@ -101,16 +101,16 @@ module Clock =
 | `IIds` | `Ids` | new sortable `Id`, random bytes | `SystemIds` (OS CSPRNG); `FakeIds` (seeded); `Record.ids` / `Replay.ids` |
 | `IFsRead` / `IFs` | `FsRead` / `Fs` | read, stat, list / write, create directory, delete, move; module: `readText`, `writeText`, `exists`, `confine` | `LocalFs.read` / `LocalFs.write`; `InMemoryFs` |
 | `IShell` | `Shell` | run a command to completion; spawn a `Proc` (write, close stdin, read chunks, wait, kill) | `LocalShell`; `ScriptedShell` |
-| `ISecrets` | `Secrets` | resolve a `secret:<name>` reference to a redacted `Secret` | `SecretResolver` over the secret sources (`src/Fx.Auth`, [auth.md](auth.md)); `InMemorySecrets` |
-| `IKeyring` | `Keyring` | probe; read, write, delete a `SecretText` under a `KeyringKey`; list a service's accounts | `LocalKeyring` (`src/Fx.Keyring`: Keychain, Credential Manager, Secret Service; [keychains.md](../spikes/keychains.md)); `InMemoryKeyring` |
-| `IPrivateFiles` | `PrivateFiles` | read, write (atomic), delete named files only this OS user can read | `LocalPrivateFiles` (`src/Fx.Keyring`: `0600` in `0700`, an owner-only ACL and DPAPI on Windows); `InMemoryPrivateFiles` |
+| `ISecrets` | `Secrets` | resolve a `secret:<name>` reference to a redacted `Secret` | `SecretResolver` over the secret sources (`src/Lem.Auth`, [auth.md](auth.md)); `InMemorySecrets` |
+| `IKeyring` | `Keyring` | probe; read, write, delete a `SecretText` under a `KeyringKey`; list a service's accounts | `LocalKeyring` (`src/Lem.Keyring`: Keychain, Credential Manager, Secret Service; [keychains.md](../spikes/keychains.md)); `InMemoryKeyring` |
+| `IPrivateFiles` | `PrivateFiles` | read, write (atomic), delete named files only this OS user can read | `LocalPrivateFiles` (`src/Lem.Keyring`: `0600` in `0700`, an owner-only ACL and DPAPI on Windows); `InMemoryPrivateFiles` |
 | `IHostVariables` | `HostVariables` | read one of the host's environment variables as a `SecretText` (credentials only) | `SystemVariables`; `InMemoryVariables` |
 | `ITrace` | `Trace` | start and end spans, record events (local only) | `TraceCollector` (in memory), `Trace.none` |
-| `IHttp` | `Http` | send a request; the response body streams (`HttpBody`: read, close); per-request timeouts; no redirects | `SystemHttp`; `InMemoryHttp`; `CassetteHttp` and `CassetteRecorder` (Fx.Models) |
+| `IHttp` | `Http` | send a request; the response body streams (`HttpBody`: read, close); per-request timeouts; no redirects | `SystemHttp`; `InMemoryHttp`; `CassetteHttp` and `CassetteRecorder` (Lem.Models) |
 
 `IFs` inherits `IFsRead`. An environment that implements only `IFsRead` is the read-only attenuation of one that implements `IFs`.
 
-`ILlm`, the model capability, lives with the canonical model in `Fx.Models` ([models.md](models.md)). The content-addressed blob store, `IBlobs`, lives with the stores in `Fx.Store` ([store.md](store.md)), `IVariants` with the variant registry in `Fx.Variants` ([variants.md](variants.md)), and `IComponents` (with the installer's `IFetch` and `IInstallFiles`) with the component installer in `Fx.Components` ([components.md](components.md)).
+`ILlm`, the model capability, lives with the canonical model in `Lem.Models` ([models.md](models.md)). The content-addressed blob store, `IBlobs`, lives with the stores in `Lem.Store` ([store.md](store.md)), `IVariants` with the variant registry in `Lem.Variants` ([variants.md](variants.md)), and `IComponents` (with the installer's `IFetch` and `IInstallFiles`) with the component installer in `Lem.Components` ([components.md](components.md)).
 
 ### Decisions
 
@@ -130,13 +130,13 @@ module Clock =
   - Standard input is always closed after `Run` writes it, so programs that read it never hang.
   - Output is pumped into one bounded channel, so reading one stream never blocks the other.
   - Cancelling kills the process tree, and so does `Proc.Kill` (`LocalShell`: `Process.Kill(entireProcessTree = true)`, which finds descendants by their parent on Linux, macOS and Windows): the shell conformance suite checks that a command line's background child dies with it and its output ends (T142: `shell.run` kills commands that run out of time this way). A process whose parent already exited cannot be found by its tree, so sandboxes ([sandbox.md](sandbox.md)) use process groups, pid namespaces or job objects.
-  - Pipes only. Terminals (PTY, ConPTY) have their own capability, `Terminal` in `src/Fx.Pty` ([`docs/spikes/pty.md`](../spikes/pty.md)), with a conformance suite in `tests/Fx.Pty.Tests` and a proxy over the environment protocol ([envd.md](envd.md)).
+  - Pipes only. Terminals (PTY, ConPTY) have their own capability, `Terminal` in `src/Lem.Pty` ([`docs/spikes/pty.md`](../spikes/pty.md)), with a conformance suite in `tests/Lem.Pty.Tests` and a proxy over the environment protocol ([envd.md](envd.md)).
 - **Files.** `WriteFile` replaces a file in place; it is not atomic. Atomic writes, ranged reads, patches, search and watching are envd's `FsOps` ([envd.md](envd.md)). Reads and writes here are whole files.
 - **Paths** are absolute, in the syntax of the machine the interpreter runs on. That is the environment's machine, not necessarily the host's, so the host never applies its own path rules to them. Relative paths fail with `InvalidPath`, because a relative path depends on ambient state.
 - **Secrets.** `Secret.ToString` and string interpolation show only the reference. Call `Reveal()` at the one place that needs the value. A recording interpreter journals references and outcomes, never values.
 - **HTTP.** A request's own timeouts (`Response`, `Idle`) fail it with `HttpError.TimedOut`; the scope's cancellation is an `OperationCanceledException`. Any status is a response. Response header names are lower case. Interpreters never follow redirects, so a payload goes only where its sender named. Failures name their kind, never an exception's message.
-- **Tracing.** Spec §4.2 names this capability `ITelemetry`; it is `ITrace` because "telemetry" suggests data leaving the machine, and fx has none of that (§18). Traces stay local. Exporting them to a local file or viewer is future work (spec §15, `fx trace`).
-- **Environment variables and process information are not configuration.** Configurable behaviour goes through `IVariants` ([variants.md](variants.md)), which records it. The composition root reads bootstrap values (home directory, `FX_*` variables) once, as values. It is an imperative shell with its own analyzers.json entry, like `src/Fx.Cli/Program.fs`. The one exception is credentials: `IHostVariables` reads a variable that holds a key (`ANTHROPIC_API_KEY` for the `env` auth method, `FX_SECRET_<NAME>` for the `env` secret source) when a request needs it, as a `SecretText` that is never journaled, and only service credentials' code gets it ([auth.md](auth.md)).
+- **Tracing.** Spec §4.2 names this capability `ITelemetry`; it is `ITrace` because "telemetry" suggests data leaving the machine, and lem has none of that (§18). Traces stay local. Exporting them to a local file or viewer is future work (spec §15, `lem trace`).
+- **Environment variables and process information are not configuration.** Configurable behaviour goes through `IVariants` ([variants.md](variants.md)), which records it. The composition root reads bootstrap values (home directory, `LEM_*` variables) once, as values. It is an imperative shell with its own analyzers.json entry, like `src/Lem.Cli/Program.fs`. The one exception is credentials: `IHostVariables` reads a variable that holds a key (`ANTHROPIC_API_KEY` for the `env` auth method, `LEM_SECRET_<NAME>` for the `env` secret source) when a request needs it, as a `SecretText` that is never journaled, and only service credentials' code gets it ([auth.md](auth.md)).
 - **Secret storage.** `IKeyring`, `IPrivateFiles` and `IHostVariables` are host-only (spec §18) and exist for service credentials: the credential stores and auth methods get them through `IStoreEnv`, `ISecretSourceEnv` and `IAuthEnv` ([auth.md](auth.md)). `SecretText` is a secret's text: it never prints, and two are equal when their texts are.
 
 ### Capabilities still to come
@@ -147,8 +147,8 @@ module Clock =
 | `IInterpreter` (kernels are started and driven with `Kernel` and `Interpreter`, [interpreters.md](interpreters.md); a capability for strategies comes with them) | T127 |
 | `IGrants` | T123 |
 | `IContext` (the prompt render itself is pure: [prompt.md](prompt.md)); pins needed none: they are context events the CodeAct strategy records (T201c, [codeact.md](codeact.md)) | when a second strategy needs one |
-| `ISnapshots`: retention, two-phase undo (per-step and per-action snapshots are T205a's, done) (the capability and `GitSnapshots` are in `src/Fx.Envd`, [envd.md](envd.md)) | T205b |
-| `ITerminal`: a deterministic fake and journaling (the shape and the local interpreter are in `src/Fx.Pty`, the conformance suite in `tests/Fx.Pty.Tests`, the proxy in `src/Fx.Envd`) | when sessions use terminals ([replay.md](replay.md)) |
+| `ISnapshots`: retention, two-phase undo (per-step and per-action snapshots are T205a's, done) (the capability and `GitSnapshots` are in `src/Lem.Envd`, [envd.md](envd.md)) | T205b |
+| `ITerminal`: a deterministic fake and journaling (the shape and the local interpreter are in `src/Lem.Pty`, the conformance suite in `tests/Lem.Pty.Tests`, the proxy in `src/Lem.Envd`) | when sessions use terminals ([replay.md](replay.md)) |
 | `IRepo` | T202 |
 | `IRuns` | T212 |
 | `ILedger` | T301 |
@@ -158,7 +158,7 @@ module Clock =
 
 ## Environments
 
-A concrete environment is a record of capability values that implements the "has" interfaces and `IScopeWith` (see `tests/Fx.Effects.Tests/TestEnv.fs`):
+A concrete environment is a record of capability values that implements the "has" interfaces and `IScopeWith` (see `tests/Lem.Effects.Tests/TestEnv.fs`):
 
 ```fsharp
 type SessionEnv =
@@ -170,7 +170,7 @@ type SessionEnv =
         member env.WithScope scope = { env with Scope = scope }
 ```
 
-- **Build it** in the composition root from interpreters, e.g. `{ Clock = SystemClock.clock; Shell = LocalShell.create shell cwd; Scope = Scope.ofCancellation turn.Token }`. Only composition roots (the host, envd, tests) reference `Fx.Effects.Live`.
+- **Build it** in the composition root from interpreters, e.g. `{ Clock = SystemClock.clock; Shell = LocalShell.create shell cwd; Scope = Scope.ofCancellation turn.Token }`. Only composition roots (the host, envd, tests) reference `Lem.Effects.Live`.
 - **Attenuate it** in one of two ways, and use both where it matters:
   - give an effect a narrower environment type with `Eff.local`, e.g. a view that implements only `IFsRead`;
   - wrap a capability, e.g. `Fs.confine root`.
@@ -180,7 +180,7 @@ type SessionEnv =
 
 ## Fakes and conformance
 
-- The fakes in `Fx.Effects.Fakes` are deterministic, and they are production code, so `fx test` (§15) can use them too.
+- The fakes in `Lem.Effects.Fakes` are deterministic, and they are production code, so `lem test` (§15) can use them too.
   - `FakeClock` moves only when a test advances it. `Advance` fires due delays one at a time in deadline order, with the clock set to each deadline, and runs what waited on them up to their next await. `SetNow` simulates a wall-clock adjustment.
   - `FakeIds` takes its timestamps from a clock and its random bits from a seeded SplitMix64.
   - `InMemoryFs` uses the host's path syntax and has a case-insensitive mode.
@@ -188,13 +188,13 @@ type SessionEnv =
   - `InMemorySecrets` and `TraceCollector` keep everything in memory.
 - Keep effects that a fake clock drives on the advancing thread: no `Task.Yield` or real I/O. A thread-pool hop races with the next `Advance`, and the JIT-vs-native diff caught exactly that.
 - `Advance` relies on .NET running continuations inline, which it does only on threads with a known stack size. The main thread of a musl Native AOT binary does not have one, so `Advance` throws there. Test runners use thread-pool threads, and the `eff-concurrency` scenario runs on one.
-- **Conformance suites are functions from an interpreter to a `Test`** (`tests/Fx.Effects.Tests/Conformance`). `FsConformance` and `IdsConformance` run against the fakes and against the real interpreters on Linux, macOS and Windows; `Fx.Effects.Live.Tests` compiles the same files. A new interpreter (an envd-backed `Fs`, say) passes the same suite.
+- **Conformance suites are functions from an interpreter to a `Test`** (`tests/Lem.Effects.Tests/Conformance`). `FsConformance` and `IdsConformance` run against the fakes and against the real interpreters on Linux, macOS and Windows; `Lem.Effects.Live.Tests` compiles the same files. A new interpreter (an envd-backed `Fs`, say) passes the same suite.
 
 ## Record and replay
 
-`Fx.Effects.Replay` proved the shape for `Clock` and `Ids` (`Record.clock`, `Replay.clock`, one sequence
+`Lem.Effects.Replay` proved the shape for `Clock` and `Ids` (`Record.clock`, `Replay.clock`, one sequence
 of calls); `ReplayDivergedException` is what replay throws. Recording and replay of sessions are
-`src/Fx.Replay` (T131, [replay.md](replay.md)):
+`src/Lem.Replay` (T131, [replay.md](replay.md)):
 
 - **Concurrency.** Entries are kept per lane (a capability instance) and matched by operation, input
   digest and flow in start order, so concurrent calls replay whatever their order, each child getting
@@ -205,11 +205,11 @@ of calls); `ReplayDivergedException` is what replay throws. Recording and replay
   numbered when they start.
 - **Secrets.** References and outcomes, never values; processes' variables by name only.
 
-Every capability is recordable before a session uses it: a `Record.x`/`Replay.x` pair in `src/Fx.Replay`.
+Every capability is recordable before a session uses it: a `Record.x`/`Replay.x` pair in `src/Lem.Replay`.
 
 ## Performance
 
-`dotnet run -c Release --project tools/Fx.Effects.Bench` compares three ways to write the same code:
+`dotnet run -c Release --project tools/Lem.Effects.Bench` compares three ways to write the same code:
 
 - `task`: a hand-written `task { }` that passes the environment explicitly;
 - `eff`: this builder;

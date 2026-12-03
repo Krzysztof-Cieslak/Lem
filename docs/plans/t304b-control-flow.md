@@ -48,9 +48,9 @@ one per task. N is known only at run time.
 
 ## Tests
 
-- `tests/Fx.Workflows.Tests`: fan-out, loop and sub parsing and validation (item types, outer reads as
+- `tests/Lem.Workflows.Tests`: fan-out, loop and sub parsing and validation (item types, outer reads as
   edges, nested names, join, limits).
-- `tests/Fx.Host.Tests` (`workflows:`): a planner-like command produces N items, N agents run with
+- `tests/Lem.Host.Tests` (`workflows:`): a planner-like command produces N items, N agents run with
   `concurrency` 2, a join over their results, replayed; a loop until a command's output says done; a sub
   workflow; a fan-out item failing with `join: any`; a restart in the middle of a fan-out resumes only
   the unfinished items.

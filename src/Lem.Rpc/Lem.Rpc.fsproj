@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Our own JSON-RPC 2.0 (spec §17, §20): typed methods over Lem.Contracts codecs, the connection
+    engine (correlation, cancellation, timeouts, batches, backpressure), binary channels with credit
+    flow control, the `initialize` handshake, and the in-process, stream (stdio) and WebSocket
+    transports. No I/O of its own: transports wrap streams and sockets that composition roots open.
+    Spec: docs/modules/rpc.md.
+  -->
+
+  <PropertyGroup Label="Package">
+    <IsPackable>true</IsPackable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <Description>JSON-RPC 2.0: typed methods, the connection engine, binary channels and the stream, WebSocket and in-process transports.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Protocol.fs" />
+    <Compile Include="Wire.fs" />
+    <Compile Include="Method.fs" />
+    <Compile Include="Handshake.fs" />
+    <Compile Include="Frames.fs" />
+    <Compile Include="Transport.fs" />
+    <Compile Include="Queues.fs" />
+    <Compile Include="InProcess.fs" />
+    <Compile Include="StreamTransport.fs" />
+    <Compile Include="ProcTransport.fs" />
+    <Compile Include="WebSocketTransport.fs" />
+    <Compile Include="Channels.fs" />
+    <Compile Include="Connection.fs" />
+    <Compile Include="Rpc.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Lem.Prelude\Lem.Prelude.fsproj" />
+    <ProjectReference Include="..\Lem.Contracts\Lem.Contracts.fsproj" />
+    <ProjectReference Include="..\Lem.Effects\Lem.Effects.fsproj" />
+  </ItemGroup>
+</Project>

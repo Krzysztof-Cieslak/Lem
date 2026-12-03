@@ -1,6 +1,6 @@
-// The sample extension in TypeScript: the same contract as the F# sample (extensions/Fx.Ext.Sample),
+// The sample extension in TypeScript: the same contract as the F# sample (extensions/Lem.Ext.Sample),
 // one of each hook kind, data, and methods with typed errors, written against the TypeScript SDK. The
-// transport-parity suite (tests/Fx.Extensions.Tests) runs it as a process on the pinned Bun and expects
+// transport-parity suite (tests/Lem.Extensions.Tests) runs it as a process on the pinned Bun and expects
 // the transcript of the F# sample; test/sample.test.ts checks that its manifest is the F# one.
 
 import {

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <Compile Include="Conformance\KeyringConformance.fs" />
+    <!-- Shared with Lem.Effects.Tests: the fake and LocalPrivateFiles pass the same tests. -->
+    <Compile Include="..\Lem.Effects.Tests\Conformance\PrivateFilesConformance.fs" Link="Conformance\PrivateFilesConformance.fs" />
+    <Compile Include="KeyringTests.fs" />
+    <Compile Include="HeadlessTests.fs" />
+    <Compile Include="WireTests.fs" />
+    <Compile Include="SessionCryptoTests.fs" />
+    <Compile Include="LiveTests.fs" />
+    <Compile Include="PrivateFilesTests.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Lem.Keyring\Lem.Keyring.fsproj" />
+    <ProjectReference Include="..\..\src\Lem.Prelude\Lem.Prelude.fsproj" />
+  </ItemGroup>
+</Project>

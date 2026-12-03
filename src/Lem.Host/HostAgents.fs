@@ -1,0 +1,784 @@
+namespace Lem.Host
+
+open System
+open System.Collections.Concurrent
+open System.Threading
+open Lem.Contracts
+open Lem.Effects
+open Lem.Machines
+open Lem.Machines.Host
+open Lem.Store
+open Lem.Sdk
+open Lem.Sessions
+open Lem.Sessions.Host
+open Lem.Prompt
+open Lem.CodeAct
+open Lem.Runs
+open Lem.Runs.Host
+open Lem.Agents
+
+/// The agents a host offers (spec §7, T213): the catalog (built-ins, the host's `agents` directory,
+/// extensions' `agent` contributions, and in a trusted project its `.lem/agents` and the agents imported from
+/// `.claude/agents` and `.opencode/agent`), the run program that does an invocation's work in a child
+/// session, and the hands' agents each session gets.
+[<RequireQualifiedAccess>]
+module AgentCatalog =
+    let private markdown (dir: string) : Eff<HostEnv, (string * string) list> =
+        eff {
+            match! Fs.list dir with
+            | Error _ -> return []
+            | Ok entries ->
+                let files =
+                    entries
+                    |> List.filter (fun e ->
+                        e.Kind = EntryKind.File && e.Name.EndsWith(".md", StringComparison.Ordinal))
+                    |> List.sortBy _.Name
+
+                let! read =
+                    files
+                    |> Eff.traverse (fun e -> Fs.readText e.Path |> Eff.map (fun r -> e.Path, r))
+
+                return
+                    read
+                    |> List.choose (fun (path, r) -> r |> Result.toOption |> Option.map (fun text -> path, text))
+        }
+
+    /// The catalog of a host: `hostDir` is the host's agents directory; project files only when trusted.
+    let load
+        (hostDir: string)
+        (workspace: string)
+        (trusted: bool)
+        (contributions: (string * Json) list)
+        : Eff<HostEnv, Catalog> =
+        eff {
+            let join (parts: string list) =
+                IO.Path.Combine(Array.ofList (workspace :: parts))
+
+            let mutable catalog = Catalog.builtIn
+
+            let! host = markdown hostDir
+
+            for path, text in host do
+                catalog <- Catalog.addResult path (Definition.ofMarkdown (AgentSource.Host path) path text) catalog
+
+            for extension, json in contributions do
+                catalog <-
+                    Catalog.addResult extension (Definition.ofJson (AgentSource.Extension extension) "" "" json) catalog
+
+            if trusted then
+                let! claude = markdown (join [ ".claude"; "agents" ])
+
+                for path, text in claude do
+                    catalog <- Catalog.addResult path (Import.claudeCode path text |> Result.map _.Agent) catalog
+
+                for dir in [ "agent"; "agents" ] do
+                    let! opencode = markdown (join [ ".opencode"; dir ])
+
+                    for path, text in opencode do
+                        catalog <- Catalog.addResult path (Import.openCode path text |> Result.map _.Agent) catalog
+
+                let! project = markdown (join [ ".lem"; "agents" ])
+
+                for path, text in project do
+                    catalog <-
+                        Catalog.addResult path (Definition.ofMarkdown (AgentSource.Project path) path text) catalog
+
+            return catalog
+        }
+
+/// What the agent program and invocations need from the host.
+[<NoEquality; NoComparison>]
+type AgentServices =
+    {
+        Catalog: Catalog
+        Sessions: SessionHost<HostEnv>
+        Contexts: EventLog<ContextEvent>
+        /// Indexes and starts a session: in the environment given, or the host's workspace.
+        StartSession: Attribution -> string -> string option -> string option -> Eff<HostEnv, Result<unit, string>>
+        /// Sets a session's variant overrides.
+        SetOverrides: string -> string -> (string * Json option) list -> Eff<HostEnv, Result<unit, string>>
+        /// Creates a root run (indexed).
+        CreateRoot: Attribution -> RunSpec -> Eff<HostEnv, Outcome>
+        /// How many invocations a session runs at once.
+        Concurrency: int
+        /// A safe-output kind by name (T405), as extensions contribute it.
+        OutputKind: string -> SafeOutputKind option
+    }
+
+    override _.ToString() = "agent services"
+
+/// Invocations of agents on a host: each is a run of kind `agent` whose program does the work in a child
+/// session (spec §7.4).
+[<Sealed>]
+type HostAgents(services: AgentServices) =
+    let by = Attribution.system "agents"
+    let runsRef: RunHost<HostEnv> option ref = ref None
+    // The child sessions of invocations, by session: what they may use (rebuilt as runs are driven).
+    let invocations = ConcurrentDictionary<string, Invocation>(StringComparer.Ordinal)
+    let gates = ConcurrentDictionary<string, SemaphoreSlim>(StringComparer.Ordinal)
+    // The run each invocation's session works for, by session (its nested invocations are its children).
+    let runOfSession = ConcurrentDictionary<string, string>(StringComparer.Ordinal)
+
+    let runs () =
+        match runsRef.Value with
+        | Some runs -> runs
+        | None -> invalidOp "the run host is not ready"
+
+    let typeOf (name: string) =
+        Handoffs.tryFind services.Catalog.Types name
+
+    /// The turn the session runs next (its turns so far, plus one).
+    let nextTurn (session: string) : Eff<HostEnv, int * int64> =
+        SessionHost.state services.Sessions session
+        |> Eff.map (fun snapshot -> snapshot.State.Turns + 1, snapshot.Seq)
+
+    /// The turn the next prompt starts, once the session runs no turn. After a host restart the session may
+    /// still be recovering a turn the host stopped during: a prompt sent then would wait in the queue, and
+    /// the session, held after the recovered turn is abandoned, would never start it (spec §5: nothing
+    /// auto-resumes; T213b). So wait for that turn to end first: a prompt to a held session starts a turn.
+    let rec idleTurn (session: string) : Eff<HostEnv, int * int64> =
+        eff {
+            let! snapshot = SessionHost.state services.Sessions session
+
+            match snapshot.State.Running with
+            | None -> return snapshot.State.Turns + 1, snapshot.Seq
+            | Some running ->
+                let! _ =
+                    EventLog.subscribe services.Sessions.Log (Session.stream session) snapshot.Seq (fun recorded ->
+                        eff {
+                            match recorded.Event with
+                            | Lem.Sessions.Event.TurnEnded(t, _, _) when t >= running.Turn -> return false
+                            | _ -> return true
+                        })
+
+                return! idleTurn session
+        }
+
+    let awaitTurn (session: string) (after: int64) (turn: int) : Eff<HostEnv, TurnEnd> =
+        eff {
+            let ended = ref None
+
+            let! _ =
+                EventLog.subscribe services.Sessions.Log (Session.stream session) after (fun recorded ->
+                    eff {
+                        match recorded.Event with
+                        | Lem.Sessions.Event.TurnEnded(t, how, _) when t >= turn ->
+                            ended.Value <- Some how
+                            return false
+                        | _ -> return true
+                    })
+
+            return ended.Value |> Option.defaultValue (TurnEnd.Abandoned "the session's log ended")
+        }
+
+    /// What the session's replies of turns from `fromTurn` on cost.
+    let spentSince (session: string) (fromTurn: int) : Eff<HostEnv, Spend> =
+        eff {
+            let! events = EventLog.readAll services.Contexts (ContextLog.stream session) 0L
+
+            return
+                events
+                |> List.fold
+                    (fun (spend: Spend) recorded ->
+                        match recorded.Event with
+                        | ContextEvent.Replied reply when reply.Turn >= fromTurn ->
+                            match reply.Used with
+                            | Some used ->
+                                {
+                                    Usd = spend.Usd + defaultArg used.Cost 0m
+                                    Tokens = spend.Tokens + int64 (used.Tokens.Input + used.Tokens.Output)
+                                    Steps = spend.Steps
+                                }
+                            | None -> spend
+                        | _ -> spend)
+                    Spend.zero
+        }
+
+    let overridesOf (agent: AgentDef) : (string * Json option) list =
+        [
+            match agent.Model with
+            | Some(ModelChoice.Ref model) -> "model.role.main", Some(Json.String model)
+            | _ -> ()
+            match agent.Budget.Turns with
+            | Some turns -> "codeact.budget.steps", Some(Json.int turns)
+            | None -> ()
+            match agent.Budget.Tokens with
+            | Some tokens -> "codeact.budget.tokens", Some(Json.int64 tokens)
+            | None -> ()
+            match agent.Budget.Wall with
+            | Some wall -> "codeact.budget.seconds", Some(Json.int64 wall)
+            | None -> ()
+        ]
+
+    /// Starts the invocation's session: fresh, a fork of the caller's, or the session already there.
+    let ensureSession (run: string) (invocation: Invocation) (agent: AgentDef) : Eff<HostEnv, Result<unit, string>> =
+        eff {
+            let! head = EventLog.head services.Sessions.Log (Session.stream invocation.Session)
+
+            if head > 0L then
+                return Ok()
+            else
+                let! started =
+                    match invocation.Context with
+                    | "shared" ->
+                        eff {
+                            let! forked =
+                                SessionHost.send
+                                    services.Sessions
+                                    invocation.Caller
+                                    (IdempotencyKey("run/" + run + "/fork"))
+                                    by
+                                    (Lem.Sessions.Command.Fork(invocation.Session, None))
+
+                            match forked with
+                            | Accepted _ ->
+                                let! _ =
+                                    EventLog.subscribe
+                                        services.Sessions.Log
+                                        (Session.stream invocation.Caller)
+                                        0L
+                                        (fun recorded ->
+                                            eff {
+                                                match recorded.Event with
+                                                | Lem.Sessions.Event.ForkReady child
+                                                | Lem.Sessions.Event.ForkFailed(child, _) when
+                                                    child = invocation.Session
+                                                    ->
+                                                    return false
+                                                | _ -> return true
+                                            })
+
+                                let! childHead =
+                                    EventLog.head services.Sessions.Log (Session.stream invocation.Session)
+
+                                return
+                                    if childHead > 0L then
+                                        Ok()
+                                    else
+                                        Error "the caller's session could not be forked"
+                            | Rejected rejection -> return Error(string rejection)
+                            | Stopped -> return Error "the caller's session stopped"
+                        }
+                    | _ ->
+                        services.StartSession
+                            by
+                            invocation.Session
+                            (Some(agent.Name + " (agent)"))
+                            invocation.Environment
+
+                match started with
+                | Error e -> return Error e
+                | Ok() ->
+                    match overridesOf agent with
+                    | [] -> return Ok()
+                    | changes -> return! services.SetOverrides invocation.Session ("run/" + run + "/overrides") changes
+        }
+
+    /// The work of the invocation's one step: prompt the child session, wait for its turn, read the output
+    /// (asking again, at most `Invocation.Retries` times, when it does not fit its type), charge what it
+    /// cost.
+    let work
+        (run: string)
+        (invocation: Invocation)
+        (agent: AgentDef)
+        (handle: StepHandle<HostEnv>)
+        : Eff<HostEnv, Result<Json, string>> =
+        eff {
+            let outputType =
+                match invocation.OutputType with
+                | Some(name, schema) -> Some(Handoffs.ofJsonSchema name schema)
+                | None -> typeOf (defaultArg agent.Output Handoffs.DefaultOutput)
+
+            match typeOf (defaultArg agent.Input Handoffs.DefaultInput), outputType with
+            | None, _
+            | _, None -> return Error $"{agent.Name}'s types are not in the catalog"
+            | Some inputType, Some outputType ->
+                match! ensureSession run invocation agent with
+                | Error e -> return Error e
+                | Ok() ->
+                    let! firstTurn, _ = nextTurn invocation.Session
+                    let mutable attempt = 0
+                    let mutable result = None
+
+                    let mutable text =
+                        Invocation.prompt agent inputType.Name outputType.Name outputType.Schema invocation.Input
+
+                    while result.IsNone do
+                        let! turn, head = idleTurn invocation.Session
+
+                        let! sent =
+                            SessionHost.send
+                                services.Sessions
+                                invocation.Session
+                                (IdempotencyKey($"run/{run}/{handle.Attempt}/prompt/{attempt}"))
+                                by
+                                (Lem.Sessions.Command.Prompt(text, PromptMode.Queue))
+
+                        match sent with
+                        | Rejected rejection -> result <- Some(Error(string rejection))
+                        | Stopped -> result <- Some(Error "the agent's session stopped")
+                        | Accepted _ ->
+                            match! awaitTurn invocation.Session head turn with
+                            | TurnEnd.Completed(TurnResult.Done(summary, evidence, _)) ->
+                                let items = evidence |> List.map (fun e -> e.Kind, e.Summary, e.Detail)
+
+                                match Invocation.output outputType summary items with
+                                | Ok output ->
+                                    result <-
+                                        Some(
+                                            Ok(
+                                                Json.Object
+                                                    [
+                                                        "summary", Json.String summary
+                                                        "output", output
+                                                        "session", Json.String invocation.Session
+                                                    ]
+                                            )
+                                        )
+                                | Error problem when attempt < Invocation.Retries ->
+                                    attempt <- attempt + 1
+                                    text <- Invocation.retry outputType.Name problem
+                                | Error problem -> result <- Some(Error problem)
+                            | TurnEnd.Completed(TurnResult.NeedInput requests) ->
+                                result <- Some(Error("the agent needs input: " + String.concat ", " requests))
+                            | TurnEnd.Completed(TurnResult.Waiting(_, note)) ->
+                                result <- Some(Error("the agent waits: " + note))
+                            | other -> result <- Some(Error("the agent's turn ended: " + string other))
+
+                    let! spent = spentSince invocation.Session firstTurn
+
+                    if spent <> Spend.zero then
+                        do! handle.Charge spent
+
+                    return result.Value
+        }
+
+    /// The program of runs of kind `agent`.
+    member _.Program: RunProgram<HostEnv> =
+        RunProgram.create "agent" (fun context ->
+            eff {
+                match Invocation.codec.Decode context.Run.Input with
+                | Error issues -> return ProgramEnd.Fail("not an invocation: " + Issue.render issues)
+                | Ok invocation ->
+                    invocations[invocation.Session] <- invocation
+                    runOfSession[invocation.Session] <- context.Run.Id
+
+                    match Catalog.tryFind invocation.Agent services.Catalog with
+                    | None -> return ProgramEnd.Fail $"no agent {invocation.Agent}"
+                    | Some agent ->
+                        let step = RunProgram.step "session" "agent" agent.Name invocation.Session
+
+                        match! context.Step step (work context.Run.Id invocation agent) with
+                        | Ok output -> return ProgramEnd.Complete(output, [])
+                        | Error reason -> return ProgramEnd.Fail reason
+            })
+
+    member _.Attach(runs: RunHost<HostEnv>) = runsRef.Value <- Some runs
+
+    member _.Catalog = services.Catalog
+
+    /// What a session may use: its agent's capabilities, or everything for a session that is no agent's.
+    member _.CapabilitiesOf(session: string) : string list =
+        match invocations.TryGetValue session with
+        | true, invocation -> invocation.Attenuation.Capabilities
+        | _ -> Capabilities.all
+
+    /// The attenuation of an agent's session, if it is one.
+    member _.AttenuationOf(session: string) : Attenuation option =
+        match invocations.TryGetValue session with
+        | true, invocation -> Some invocation.Attenuation
+        | _ -> None
+
+    /// The run of an agent's session, if it is one (its runs carve its invocations' budgets).
+    member private _.RunOf(session: string) : string option =
+        match runOfSession.TryGetValue session with
+        | true, run -> Some run
+        | _ -> None
+
+    /// The agents a session may invoke, as its cells see them.
+    member this.Listed(session: string) : AgentInfo list =
+        if not (List.contains "agents" (this.CapabilitiesOf session)) then
+            []
+        else
+            services.Catalog.Agents
+            |> List.choose (fun agent ->
+                match Catalog.inputOf services.Catalog agent, Catalog.outputOf services.Catalog agent with
+                | Some input, Some output ->
+                    Some
+                        {
+                            Name = agent.Name
+                            Binding = Definition.bindingName agent.Name
+                            Description = agent.Description
+                            InputType = input.Name
+                            Input = input.Schema
+                            OutputType = output.Name
+                            Output = output.Schema
+                        }
+                | _ -> None)
+
+    /// Invokes an agent for a session and waits for its end.
+    member this.Invoke(call: AgentCall) : Eff<HostEnv, Result<AgentAnswer, string>> =
+        eff {
+            match Catalog.tryFind call.Agent services.Catalog with
+            | None -> return Error $"no agent {call.Agent}"
+            | Some agent ->
+                let inputType = typeOf (defaultArg agent.Input Handoffs.DefaultInput)
+
+                match inputType |> Option.map (fun t -> t.Read call.Input) with
+                | None -> return Error $"{agent.Name}'s input type is not in the catalog"
+                | Some(Error issues) -> return Error("input: " + Issue.render issues)
+                | Some(Ok input) ->
+                    let gate =
+                        gates.GetOrAdd(call.Session, (fun _ -> new SemaphoreSlim(services.Concurrency)))
+
+                    let! cancellation = Eff.cancellation
+                    do! Eff.ofTask (fun () -> gate.WaitAsync(cancellation) |> fun t -> task { do! t })
+
+                    try
+                        let! id = Ids.newId
+                        let run = "agent-" + string id
+
+                        let context, session =
+                            match call.Context, agent.Context with
+                            | AgentContext.Resume earlier, _ ->
+                                "resume",
+                                (match invocations.TryGetValue earlier with
+                                 | true, previous -> previous.Session
+                                 | _ -> earlier)
+                            | AgentContext.Shared, _
+                            | AgentContext.Default, ContextPolicy.Shared -> "shared", run
+                            | AgentContext.Default, ContextPolicy.Resume key ->
+                                "resume", "agent-" + call.Session + "-" + call.Agent + "-" + key
+                            | _ -> "fresh", run
+
+                        let invocation: Invocation =
+                            {
+                                Outputs = None
+                                OutputType = None
+                                Agent = agent.Name
+                                Caller = call.Session
+                                Session = session
+                                Context = context
+                                Input = input
+                                Attenuation =
+                                    Capabilities.attenuate
+                                        (this.CapabilitiesOf call.Session)
+                                        agent.Capabilities
+                                        agent.Sandbox
+                                // An agent invoked from an isolated session works in the same worktree.
+                                Environment =
+                                    match invocations.TryGetValue call.Session with
+                                    | true, caller -> caller.Environment
+                                    | _ -> None
+                            }
+
+                        invocations[session] <- invocation
+
+                        let spec: RunSpec =
+                            {
+                                Id = run
+                                Kind = "agent"
+                                Title = agent.Name + " for " + call.Session
+                                Input = Invocation.codec.Encode invocation
+                                Budget = AgentBudget.toRun agent.Budget
+                                Parent = None
+                                Depth = 0
+                                MaxDepth = RunDefaults.MaxDepth
+                            }
+
+                        let! created =
+                            match this.RunOf call.Session with
+                            | Some parent ->
+                                RunHost.send
+                                    (runs ())
+                                    parent
+                                    (IdempotencyKey("run/" + parent + "/invoke/" + run))
+                                    by
+                                    (Lem.Runs.Command.StartChild(
+                                        {
+                                            Id = "invoke/" + run
+                                            Parent = None
+                                            Kind = "agent"
+                                            Label = agent.Name
+                                            Input = run
+                                            Reserve = Spend.zero
+                                        },
+                                        {
+                                            Run = run
+                                            Kind = "agent"
+                                            Title = spec.Title
+                                            Input = spec.Input
+                                            Budget = spec.Budget
+                                        }
+                                    ))
+                            | None -> services.CreateRoot by spec
+
+                        match created with
+                        | Rejected rejection -> return Error(string rejection)
+                        | Stopped -> return Error "the run host stopped"
+                        | Accepted _ ->
+                            match! RunHost.awaitEnd (runs ()) run with
+                            | RunEnd.Complete(output, _) ->
+                                let field name =
+                                    Json.tryField name output |> Option.defaultValue Json.Null
+
+                                return
+                                    Ok
+                                        {
+                                            Agent = agent.Name
+                                            Run = run
+                                            Summary =
+                                                (match field "summary" with
+                                                 | Json.String s -> s
+                                                 | _ -> "")
+                                            Output = field "output"
+                                        }
+                            | other -> return Error(string other)
+                    finally
+                        gate.Release() |> ignore
+        }
+
+    /// The safe outputs a session may ask for (T405): its invocation's workflow's, the kinds installed.
+    member _.OutputsOf(session: string) : OutputInfo list =
+        match invocations.TryGetValue session with
+        | true, { Outputs = Some link } ->
+            link.Kinds
+            |> List.choose (fun (kind, max) ->
+                services.OutputKind kind
+                |> Option.map (fun k ->
+                    {
+                        Kind = kind
+                        Binding = Definition.bindingName kind
+                        Description = k.Description
+                        Intent = JsonSchemaLite.read k.Intent
+                        Max = max
+                    }))
+        | _ -> []
+
+    /// Records a safe output's intent (T405) in the workflow's run, as a step `outputs/<kind>/<n>` (kind
+    /// `intent`) that is done at once with the intent: the slots are the most the workflow allows, so the
+    /// run itself keeps `max` (two agents cannot both take a slot), and an intent already recorded answers
+    /// with its slot (an agent's call made again after a restart records nothing new). The workflow
+    /// applies them after its graph.
+    member _.Emit (session: string) (kind: string) (intent: Json) : Eff<HostEnv, Result<Json, string>> =
+        eff {
+            match invocations.TryGetValue session with
+            | true, { Outputs = Some link } ->
+                match link.Kinds |> List.tryFind (fun (k, _) -> k = kind), services.OutputKind kind with
+                | None, _ -> return Error $"{kind} is not a safe output of this workflow"
+                | _, None -> return Error $"no safe-output kind {kind} is installed"
+                | Some(_, max), Some declared ->
+                    match JsonSchemaLite.check "intent" declared.Intent intent with
+                    | _ :: _ as problems -> return Error($"the intent is not a {kind}: " + String.concat "; " problems)
+                    | [] ->
+                        let intent = Json.canonicalize intent
+
+                        let digest =
+                            Security.Cryptography.SHA256.HashData(
+                                Text.Encoding.UTF8.GetBytes(Json.serializeCanonical intent)
+                            )
+                            |> Convert.ToHexString
+                            |> fun h -> h.Substring(0, 16).ToLowerInvariant()
+
+                        let recorded (n: int) =
+                            Ok(
+                                Json.Object
+                                    [
+                                        "kind", Json.String kind
+                                        "slot", Json.int n
+                                        "note", Json.String "recorded: applied after the workflow ends"
+                                    ]
+                            )
+
+                        let run = link.Run
+                        let mutable n = 1
+                        let mutable result = None
+
+                        while result.IsNone do
+                            if n > max then
+                                result <-
+                                    Some(
+                                        Error
+                                            $"at most {max} {kind} in this workflow (outputs.{kind}.max): all are taken"
+                                    )
+                            else
+                                let id = $"outputs/{kind}/{n}"
+                                let! snapshot = RunHost.state (runs ()) run
+
+                                match Lem.Runs.Run.tryStep id snapshot.State with
+                                | Some step when step.Input = digest ->
+                                    match Lem.Runs.Run.output id snapshot.State with
+                                    | Some _ -> result <- Some(recorded n)
+                                    | None ->
+                                        // Started by an earlier call that did not end it.
+                                        let! _ =
+                                            RunHost.send
+                                                (runs ())
+                                                run
+                                                (IdempotencyKey($"run/{run}/{id}/end/{digest}"))
+                                                by
+                                                (Lem.Runs.Command.EndStep(id, Lem.Runs.StepOutcome.Done intent))
+
+                                        result <- Some(recorded n)
+                                | Some _ -> n <- n + 1
+                                | None ->
+                                    let start: StepStart =
+                                        {
+                                            Id = id
+                                            Parent = None
+                                            Kind = "intent"
+                                            Label = kind
+                                            Input = digest
+                                            Reserve = Spend.zero
+                                        }
+
+                                    match!
+                                        RunHost.send
+                                            (runs ())
+                                            run
+                                            (IdempotencyKey($"run/{run}/{id}/start/{digest}"))
+                                            by
+                                            (Lem.Runs.Command.StartStep start)
+                                    with
+                                    | Accepted _ ->
+                                        let! after = RunHost.state (runs ()) run
+
+                                        match Lem.Runs.Run.tryStep id after.State with
+                                        | Some step when step.Input = digest ->
+                                            let! _ =
+                                                RunHost.send
+                                                    (runs ())
+                                                    run
+                                                    (IdempotencyKey($"run/{run}/{id}/end/{digest}"))
+                                                    by
+                                                    (Lem.Runs.Command.EndStep(id, Lem.Runs.StepOutcome.Done intent))
+
+                                            result <- Some(recorded n)
+                                        | _ -> n <- n + 1
+                                    | Rejected rejection when
+                                        rejection.Code = Lem.Runs.Rejections.StepRunning
+                                        || rejection.Code = Lem.Runs.Rejections.StepDone
+                                        ->
+                                        n <- n + 1
+                                    | Rejected rejection ->
+                                        result <- Some(Error $"the intent was not recorded: {rejection}")
+                                    | Stopped -> result <- Some(Error "the workflow's run stopped")
+
+                        return result.Value
+            | _ -> return Error $"this session may ask for no safe outputs ({kind})"
+        }
+
+    /// Runs a workflow a session's model wrote (`lem.workflow.run`, T403) and waits for its end: a run of
+    /// kind `workflow` whose IR is the code (`script`); a child of the session's run when it is an agent's
+    /// (its budget carved from the agent's), else a root run. Its inputs are declared from those given.
+    member _.RunWorkflow (session: string) (request: Json) : Eff<HostEnv, Result<Json, string>> =
+        eff {
+            let code =
+                match Json.tryField "code" request with
+                | Some(Json.String code) -> code
+                | _ -> ""
+
+            let inputs = Json.tryField "inputs" request |> Option.defaultValue (Json.Object [])
+
+            let! id = Ids.newId
+            let run = "workflow-" + string id
+
+            // A file (metadata and `export default`) as the catalog reads it; else the body of a function.
+            let ir =
+                if code.Contains "export const workflow" then
+                    Lem.Workflows.TypeScriptFile.read code
+                else
+                    Ok(
+                        Json.Object
+                            [
+                                "name", Json.String("adhoc-" + run.Substring(max 0 (run.Length - 8)))
+                                "inputs",
+                                Json.Object(
+                                    match inputs with
+                                    | Json.Object fields -> fields |> List.map (fun (k, _) -> k, Json.String "any")
+                                    | _ -> []
+                                )
+                                "script", Json.Object [ "language", Json.String "typescript"; "code", Json.String code ]
+                            ]
+                    )
+
+            match ir with
+            | Error problems -> return Error(String.concat "; " problems)
+            | Ok ir ->
+                let input = Json.Object [ "workflow", ir; "inputs", inputs ]
+
+                let title =
+                    match Json.tryField "name" ir with
+                    | Some(Json.String name) -> name
+                    | _ -> "workflow"
+
+                let! created =
+                    match runOfSession.TryGetValue session with
+                    | true, parent ->
+                        RunHost.send
+                            (runs ())
+                            parent
+                            (IdempotencyKey("run/" + parent + "/workflow/" + run))
+                            by
+                            (Lem.Runs.Command.StartChild(
+                                {
+                                    Id = "workflow/" + run
+                                    Parent = None
+                                    Kind = "workflow"
+                                    Label = title
+                                    Input = run
+                                    Reserve = Spend.zero
+                                },
+                                {
+                                    Run = run
+                                    Kind = "workflow"
+                                    Title = title
+                                    Input = input
+                                    Budget = Budget.unlimited
+                                }
+                            ))
+                    | _ ->
+                        services.CreateRoot
+                            by
+                            {
+                                Id = run
+                                Kind = "workflow"
+                                Title = title
+                                Input = input
+                                Budget = Budget.unlimited
+                                Parent = None
+                                Depth = 0
+                                MaxDepth = RunDefaults.MaxDepth
+                            }
+
+                match created with
+                | Rejected rejection -> return Error(string rejection)
+                | Stopped -> return Error "the run host stopped"
+                | Accepted _ ->
+                    match! RunHost.awaitEnd (runs ()) run with
+                    | RunEnd.Complete(output, _) -> return Ok(Json.Object [ "output", output; "run", Json.String run ])
+                    | other -> return Error $"the workflow {run} ended {other}"
+        }
+
+    /// The hands' agents of a session's turn: whom it may invoke, what its own agent may use, and the
+    /// safe outputs its workflow lets it ask for.
+    member this.ForSession (env: HostEnv) (session: string) : Agents<'K> =
+        let outputs = this.OutputsOf session
+
+        {
+            List = this.Listed session
+            Allowed =
+                this.AttenuationOf session
+                |> Option.map (fun a ->
+                    if outputs.IsEmpty then
+                        a.Bindings
+                    else
+                        a.Bindings @ [ "outputs.*" ])
+            Invoke = fun call -> fun _ -> Eff.run env (this.Invoke call)
+            Outputs = outputs
+            Emit = fun kind intent -> fun _ -> Eff.run env (this.Emit session kind intent)
+            RunWorkflow = fun request -> fun _ -> Eff.run env (this.RunWorkflow session request)
+            Workflows = true
+        }
+
+    override _.ToString() = "host agents"

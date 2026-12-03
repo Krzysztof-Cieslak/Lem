@@ -1,11 +1,11 @@
-# Agents (`Fx.Agents`)
+# Agents (`Lem.Agents`)
 
 Spec: §7 (with §6.6, §8.1, §9.1, §13, §17, §19.2). Task: T213; plan: [t213-agents.md](../plans/t213-agents.md).
-Code: [`src/Fx.Agents`](../../src/Fx.Agents) (definitions, Markdown, imports, handoffs, attenuation, built-ins,
-catalog, invocations), `src/Fx.CodeAct/Agents.fs` (the hands' agents and the `fx.agents` bindings),
-`src/Fx.Host/HostAgents.fs` (the catalog a host loads, the run program, invocations), `packages/sdk/src/agent.ts`.
-Tests: `tests/Fx.Agents.Tests`, `tests/Fx.CodeAct.Tests/AgentTests.fs`, the agents tests of
-`tests/Fx.Host.Tests` and `tests/Fx.Tui.Tests`, `packages/sdk/test/agent.test.ts`, the `agents` scenario of the
+Code: [`src/Lem.Agents`](../../src/Lem.Agents) (definitions, Markdown, imports, handoffs, attenuation, built-ins,
+catalog, invocations), `src/Lem.CodeAct/Agents.fs` (the hands' agents and the `lem.agents` bindings),
+`src/Lem.Host/HostAgents.fs` (the catalog a host loads, the run program, invocations), `packages/sdk/src/agent.ts`.
+Tests: `tests/Lem.Agents.Tests`, `tests/Lem.CodeAct.Tests/AgentTests.fs`, the agents tests of
+`tests/Lem.Host.Tests` and `tests/Lem.Tui.Tests`, `packages/sdk/test/agent.test.ts`, the `agents` scenario of the
 JIT-vs-native diff.
 
 An agent is a value: instructions, typed input and output, what it may use, its sandbox, its model, its
@@ -26,8 +26,8 @@ key), `Budget` (`usd`, `turns`, `tokens`, `wall`), `Ensure` (checks in words), `
 
 | Form | Where | Read by |
 |---|---|---|
-| Markdown: frontmatter and body | `.fx/agents/*.md` (trusted projects), the host's `agents` directory | `Definition.ofMarkdown` (`Frontmatter`: the YAML subset agent files use) |
-| TypeScript: `agent({...})` in `@fx/sdk` (types by name or as codecs) | an extension's `agent` data contributions | `Definition.ofJson` |
+| Markdown: frontmatter and body | `.lem/agents/*.md` (trusted projects), the host's `agents` directory | `Definition.ofMarkdown` (`Frontmatter`: the YAML subset agent files use) |
+| TypeScript: `agent({...})` in `@lem/sdk` (types by name or as codecs) | an extension's `agent` data contributions | `Definition.ofJson` |
 | F# | an extension's `agent` contributions (`AgentContributions.contributionType`) | `Definition.ofJson` |
 | Claude Code subagents | `.claude/agents/*.md` | `Import.claudeCode`: tools to capabilities, model aliases kept as `anthropic/<alias>` |
 | OpenCode agents | `.opencode/agent/*.md`, `.opencode/agents/*.md` | `Import.openCode`: `tools` switches and `permission: deny` take capabilities away |
@@ -77,9 +77,9 @@ every host call otherwise.
 From cells (CodeAct, `AgentBindings`):
 
 ```ts
-const r = await fx.agents.reviewer({ diff, intent: "fix CI" })   // { agent, summary, output: Review, run }
-const again = await fx.agents.reviewer({ diff: newDiff, intent }, { resume: r.run })
-const all = await fx.agents.list()
+const r = await lem.agents.reviewer({ diff, intent: "fix CI" })   // { agent, summary, output: Review, run }
+const again = await lem.agents.reviewer({ diff: newDiff, intent }, { resume: r.run })
+const all = await lem.agents.list()
 ```
 
 - The declarations carry each agent's input and output types and description, so the agent list is in the

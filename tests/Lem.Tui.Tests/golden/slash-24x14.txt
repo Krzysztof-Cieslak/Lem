@@ -1,0 +1,17 @@
+────────────────────────
+              test tests
+              /Billing →
+              214 passed
+    Verify    dotnet
+              test tests
+              /Billing
+  ▣ lem · anthropic/cla…
+
+   /new         Start a…
+   /context     How ful…
+   /goal        Work to…
+┃ › /
+┃ anthropic/claude-sonn…
+lem · …/src/bill… ● idle
+────────────────────────
+cursor 11,5

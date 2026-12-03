@@ -1,13 +1,13 @@
-# Module spec: the extension system (`src/Fx.Sdk`, `src/Fx.Extensions`)
+# Module spec: the extension system (`src/Lem.Sdk`, `src/Lem.Extensions`)
 
 Spec: §16 (with §1 principle 9, §3, §4.2–4.4, §11.5, §13, §15, §17, §18). Tasks: T108, T109b (capabilities).
-Code: [`src/Fx.Sdk`](../../src/Fx.Sdk) (the public F# SDK), [`src/Fx.Sdk.Process`](../../src/Fx.Sdk.Process)
-(the extension protocol and its F# server), [`src/Fx.Extensions`](../../src/Fx.Extensions) (the core:
+Code: [`src/Lem.Sdk`](../../src/Lem.Sdk) (the public F# SDK), [`src/Lem.Sdk.Process`](../../src/Lem.Sdk.Process)
+(the extension protocol and its F# server), [`src/Lem.Extensions`](../../src/Lem.Extensions) (the core:
 registry, catalog, runtimes, the host's side of the protocol, bootstrap), [`extensions/`](../../extensions)
-(extension packages; [`Fx.Ext.Sample`](../../extensions/Fx.Ext.Sample) is the reference) and
-`ProcTransport` in `src/Fx.Rpc`. The SDKs themselves (what is public, packages, versions, `@fx/sdk`) are
+(extension packages; [`Lem.Ext.Sample`](../../extensions/Lem.Ext.Sample) is the reference) and
+`ProcTransport` in `src/Lem.Rpc`. The SDKs themselves (what is public, packages, versions, `@lem/sdk`) are
 [sdk.md](sdk.md).
-Tests: `tests/Fx.Sdk.Tests`, `tests/Fx.Extensions.Tests` (registry, bootstrap, launch, protocol,
+Tests: `tests/Lem.Sdk.Tests`, `tests/Lem.Extensions.Tests` (registry, bootstrap, launch, protocol,
 transport parity, architecture) and the `extensions-*` scenarios of the JIT-vs-native diff.
 
 Everything beyond a minimal core is an extension, and built-ins are bundled extension packages that use
@@ -18,23 +18,23 @@ trust it, how it runs (in the binary, as data, or in another process), and how i
 
 | Assembly | Who references it | Contents |
 |---|---|---|
-| `Fx.Sdk` | extensions, the core, composition roots | manifests, contribution types, hooks and their algebra, extension methods, `Extension`, `ExtensionRuntime`, `IExtensionEnv`, `BasicExtensionEnv`, the `RemotePeer` shape, variant slots, interpreters ([interpreters.md](interpreters.md)), the wire contract and `ModelAccess`, the grants capability and contribution types ([grants.md](grants.md)) |
-| `Fx.Prelude`, `Fx.Contracts`, `Fx.Contracts.TypeScript`, `Fx.Effects`, `Fx.Variants`, `Fx.Models`, `Fx.Grants`, `Fx.Identity` | exposed by `Fx.Sdk` | `Product`, JSON and codecs, TypeScript declarations from schemas, `Eff` and capabilities, variant slots, the canonical model ([models.md](models.md)), the grants log's model ([grants.md](grants.md)), principals ([identity.md](identity.md)) |
-| `Fx.Sdk.Process` (with `Fx.Rpc`, `Fx.Effects.Live`) | F# extension processes; the core, for the protocol's messages | `ExtensionProtocol`, `ExtensionServer`, `ExtensionProcess.run` |
-| `Fx.Extensions`, `Fx.Machines(.Host)`, … | the core and composition roots only | — |
+| `Lem.Sdk` | extensions, the core, composition roots | manifests, contribution types, hooks and their algebra, extension methods, `Extension`, `ExtensionRuntime`, `IExtensionEnv`, `BasicExtensionEnv`, the `RemotePeer` shape, variant slots, interpreters ([interpreters.md](interpreters.md)), the wire contract and `ModelAccess`, the grants capability and contribution types ([grants.md](grants.md)) |
+| `Lem.Prelude`, `Lem.Contracts`, `Lem.Contracts.TypeScript`, `Lem.Effects`, `Lem.Variants`, `Lem.Models`, `Lem.Grants`, `Lem.Identity` | exposed by `Lem.Sdk` | `Product`, JSON and codecs, TypeScript declarations from schemas, `Eff` and capabilities, variant slots, the canonical model ([models.md](models.md)), the grants log's model ([grants.md](grants.md)), principals ([identity.md](identity.md)) |
+| `Lem.Sdk.Process` (with `Lem.Rpc`, `Lem.Effects.Live`) | F# extension processes; the core, for the protocol's messages | `ExtensionProtocol`, `ExtensionServer`, `ExtensionProcess.run` |
+| `Lem.Extensions`, `Lem.Machines(.Host)`, … | the core and composition roots only | — |
 
-- **The rule:** a package under `extensions/` has exactly one project reference, `src/Fx.Sdk`, and no
-  package references. Its compiled assembly references only the SDK surface (`Fx.Sdk`, `Fx.Prelude`,
-  `Fx.Contracts`, `Fx.Contracts.TypeScript`, `Fx.Effects`, `Fx.Variants`, `Fx.Models`, `Fx.Grants`, `Fx.Identity`, `FSharp.Core`) and the base class library
+- **The rule:** a package under `extensions/` has exactly one project reference, `src/Lem.Sdk`, and no
+  package references. Its compiled assembly references only the SDK surface (`Lem.Sdk`, `Lem.Prelude`,
+  `Lem.Contracts`, `Lem.Contracts.TypeScript`, `Lem.Effects`, `Lem.Variants`, `Lem.Models`, `Lem.Grants`, `Lem.Identity`, `FSharp.Core`) and the base class library
   (`System.*`).
   `ArchitectureTests` checks both, from the `.fsproj` and from the assembly's metadata
   (`System.Reflection.Metadata`), proves the check fails on an assembly that uses the core, checks that
-  `Fx.Sdk` exposes nothing else, and that the core references no extension package.
+  `Lem.Sdk` exposes nothing else, and that the core references no extension package.
 - The analyzers' AOT and EFF rules apply to `extensions/**` as to `src/**`: extensions do no I/O outside
   `Eff`.
-- Widening the surface (e.g. `Fx.Machines`, when machines become a contribution type) is a deliberate
+- Widening the surface (e.g. `Lem.Machines`, when machines become a contribution type) is a deliberate
   edit of `ArchitectureTests.sdkSurface` and of this table.
-- An F# extension that runs as its own process (not a built-in) references `Fx.Sdk.Process`, which adds
+- An F# extension that runs as its own process (not a built-in) references `Lem.Sdk.Process`, which adds
   the protocol's server and what it runs on; the packages and the TypeScript SDK are [sdk.md](sdk.md).
 
 ## Manifests
@@ -51,7 +51,7 @@ trust it, how it runs (in the binary, as data, or in another process), and how i
   "replaces": [], "hash": "sha256:…" }
 ```
 
-- The file is `Manifest.fileName` (`fx.extension.json`, from the product name). `Manifest.codec` is
+- The file is `Manifest.fileName` (`lem.extension.json`, from the product name). `Manifest.codec` is
   strict: unknown members are issues. `Manifest.decode`/`parse` add the checks across fields
   (`Manifest.check`), each issue with a JSON path, worded for a model: values only in declarative
   manifests, `launch` only and always for `process`, no duplicates, no extension replacing itself, no
@@ -59,7 +59,7 @@ trust it, how it runs (in the binary, as data, or in another process), and how i
 - **Names:** ids are dotted lowercase (`Product.extensionId "sample"` for ours, a reverse domain for
   others); versions are semver; contribution types `kind:point` or dotted (`gate:model-egress`,
   `extension-runtime`, `sample.word`); method names camelCase segments. The patterns are in
-  `Manifest.Patterns` and in the JSON Schema (`tests/Fx.Sdk.Tests/golden/manifest.schema.json`).
+  `Manifest.Patterns` and in the JSON Schema (`tests/Lem.Sdk.Tests/golden/manifest.schema.json`).
 - **Versions:** `sdk` is `major.minor` (`Versions.Sdk`, `0.1`); a host admits extensions of its major
   version with a minor version it has (before 1.0, the same minor). `protocol` is the extension protocol
   (`Versions.Protocol`, `1`).
@@ -131,7 +131,7 @@ Hooks are contribution types whose values are code. `Hooks` runs them over the c
 - Failure details never carry exception messages (they differ between the JIT and Native AOT, and
   between runtimes): a reason names the contribution, `ContributionFailedException.Detail` has the
   exception type or the remote failure for diagnostics.
-- Laws are FsCheck properties in `tests/Fx.Sdk.Tests/HookTests.fs`.
+- Laws are FsCheck properties in `tests/Lem.Sdk.Tests/HookTests.fs`.
 - Hook point names are prefixed by kind (`gate:model-egress`, `transform:model-egress`), so one point
   can have hooks of several kinds (T124 needs a transform and a gate on model egress).
 - Interpreter middleware wraps records of functions, which live in one process: only native extensions
@@ -200,20 +200,20 @@ let extension = { Manifest = manifest
     that is not a flag.
 
   The process starts through the shell capability (`Shell.spawn`), so a test can hand it a fake
-  process, and `ProcTransport` (in `Fx.Rpc`) turns the `Proc` into a JSON-RPC transport; standard
+  process, and `ProcTransport` (in `Lem.Rpc`) turns the `Proc` into a JSON-RPC transport; standard
   error is kept (bounded) for diagnostics. Stopping closes the connection (the child's stdin), waits
   `StopTimeout`, then kills it. The connection lives in the bootstrap's scope.
 - **Contributed runtimes:** the host passes the package's manifest and directory and its catalog's
   `Load`. A runtime contributed by an extension process is a proxy: activation goes to that process
   (`extension/activate` with the manifest), and the package's code then runs there. This is how
-  `fx.exthost.bun` (a process extension) provides `bun`; `ServerTests` runs the same path with an
+  `lem.exthost.bun` (a process extension) provides `bun`; `ServerTests` runs the same path with an
   `echo` runtime.
-- **The `bun` runtime** (`extensions/Fx.Ext.ExthostBun`, its TypeScript in `packages/exthost-bun`):
-  - one Bun process, launched with `fx.runtime.bun`'s hardened launch (`ExthostBun.manifestOn` composes
+- **The `bun` runtime** (`extensions/Lem.Ext.ExthostBun`, its TypeScript in `packages/exthost-bun`):
+  - one Bun process, launched with `lem.runtime.bun`'s hardened launch (`ExthostBun.manifestOn` composes
     the runtime's launch: its owned directories and files inside the package directory, the program
-    `packages/exthost-bun/src/main.ts`), serves `fx.exthost.bun` and every package it loads;
+    `packages/exthost-bun/src/main.ts`), serves `lem.exthost.bun` and every package it loads;
   - its code is the TypeScript of `packages/exthost-bun/src` and `packages/sdk/src`, carried in the
-    binary (`ExthostFiles.fs`, generated by `tests/Fx.Extensions.Tests`) and written into its package
+    binary (`ExthostFiles.fs`, generated by `tests/Lem.Extensions.Tests`) and written into its package
     directory;
   - a package for `bun` is a directory with its manifest and `extension.js`: one ES module, bundled with
     its dependencies (`bun build --target=bun`; the launch installs nothing), whose default export is
@@ -222,18 +222,18 @@ let extension = { Manifest = manifest
     cannot be loaded fails its activation with the reason (`the package has no extension.js`, `its
     module does not load (SyntaxError)`: the thrown value's name, its message only on standard error).
   - in the host it is a built-in (`Builtins.candidates`): its files are written into
-    `<data>/extensions/fx.exthost.bun` with hash checks before the bootstrap's later phases
+    `<data>/extensions/lem.exthost.bun` with hash checks before the bootstrap's later phases
     (`Bundled.extract`: a file whose SHA-256 is not the content's is written again and read back), the
     pinned Bun it requires is installed in the components phase, and its launch's `${bin.bun}` is the
     installed Bun ([host.md](host.md#the-start-hoststart)). A first install of that Bun is never asked
-    for while the host starts: without yolo approvals or a grant that allows it, `fx.exthost.bun` fails
+    for while the host starts: without yolo approvals or a grant that allows it, `lem.exthost.bun` fails
     (a warning that says how to allow it only if a package runs on `bun`), and the next start uses it.
 
 ### The extension protocol
 
-The host is the JSON-RPC client; the extension process serves (`ExtensionServer` in `Fx.Sdk.Process`
-for F#, `serveExtensions` in `@fx/sdk` for TypeScript; any language can implement it and pass the server
-conformance suite, `tests/Fx.Extensions.Tests/Parity/ServerConformance.fs`). `initialize` carries `"extensionProtocol": "1"` (refused otherwise); the result lists
+The host is the JSON-RPC client; the extension process serves (`ExtensionServer` in `Lem.Sdk.Process`
+for F#, `serveExtensions` in `@lem/sdk` for TypeScript; any language can implement it and pass the server
+conformance suite, `tests/Lem.Extensions.Tests/Parity/ServerConformance.fs`). `initialize` carries `"extensionProtocol": "1"` (refused otherwise); the result lists
 the ids the process serves (`"serves"`).
 
 | Method | Params | Result |
@@ -266,7 +266,7 @@ Typed errors (`ExtensionProtocolError`, by `kind`; a contribution's `address` is
 #### Requests from the process: `host/*`
 
 The process is a client too: its extensions' capabilities are requests to the host on the same
-connection (`HostClient` in `Fx.Sdk.Process`, `host.ts` in `@fx/sdk`). Every request names the
+connection (`HostClient` in `Lem.Sdk.Process`, `host.ts` in `@lem/sdk`). Every request names the
 extension; the host answers with that extension's environment, which `RemoteActivation.activate`
 attaches to the connection (`RemotePeer.Attach`) before it activates the extension and which
 deactivation detaches (`RpcRemote.Attached`, `RpcRemote.hostHandlers`).
@@ -301,7 +301,7 @@ Typed errors (`HostError`, by `kind`): `unknownExtension` (`extension`: none act
    then activated, before the next, so types a native extension defines are known to those after it.
 2. **components:** process and hosted extensions are admitted (all trust checks), then the components
    each admitted one requires are installed (`HostSettings.InstallComponents`, e.g.
-   `Components.installFor` from `Fx.Components`, [components.md](components.md); the default settings
+   `Components.installFor` from `Lem.Components`, [components.md](components.md); the default settings
    have no installer, so extensions that require components fail closed). It answers where they are.
 3. **process:** extension processes start and activate. A launch's `${bin.<name>}` is a command of a
    component installed for that extension (`LaunchContext.Bin`); one that none of them exports fails
@@ -334,7 +334,7 @@ Typed errors (`HostError`, by `kind`): `unknownExtension` (`extension`: none act
 | Code cannot add undeclared contributions | activation must match the manifest (`extension.mismatch`) |
 
 Bundled packages with files are written into the data directory with hash checks before they start
-(`fx.exthost.bun`; `fx.runtime.bun` is declarative, so its package is its manifest, a value in the
+(`lem.exthost.bun`; `lem.runtime.bun` is declarative, so its package is its manifest, a value in the
 binary, with nothing to write). Left to later tasks: deciding project trust and reading pins from host
 config (T106/T129), sandboxing extension
 processes with the sandbox drivers ([sandbox.md](sandbox.md); Windows v1 runs them unsandboxed), restarting crashed extension processes.
@@ -350,12 +350,12 @@ processes with the sandbox drivers ([sandbox.md](sandbox.md); Windows v1 runs th
 
 ## Transport parity
 
-- `ParitySuite.tests name load` (`tests/Fx.Extensions.Tests/Parity`) is a function from a way to load
+- `ParitySuite.tests name load` (`tests/Lem.Extensions.Tests/Parity`) is a function from a way to load
   the sample into a host to tests: one transcript of every hook and method
   (`SampleHost.transcript`), the registry's events and replay, contributions with their data, separate
   state per activation, and disabling.
 - It runs on the sample loaded natively, behind the process runtime over in-memory pipes, in a child
-  process (`Fx.Aot.Scenarios ext-peer`, on the JIT in tests and natively in the diff), built from the SDK
+  process (`Lem.Aot.Scenarios ext-peer`, on the JIT in tests and natively in the diff), built from the SDK
   packages, and on the TypeScript sample (`packages/sample-extension`) on the pinned Bun
   ([sdk.md](sdk.md)), both as a process and as a package on the `bun` runtime (`BunRuntime.load`: the
   extension host from its files in the binary, then the sample through it). The suite looks at the
@@ -374,7 +374,7 @@ processes with the sandbox drivers ([sandbox.md](sandbox.md); Windows v1 runs th
 
 1. Define it next to the code that uses it, with `ContributionType.data`, `Hook.gate`, `Hook.transform`,
    `Hook.observe` or `Hook.interpret`; mark it `ContributionType.privileged` if spec §16.5 lists it.
-   Types that extensions contribute to must be in `Fx.Sdk` (or defined by a native extension).
+   Types that extensions contribute to must be in `Lem.Sdk` (or defined by a native extension).
 2. Add it to the host's catalog (`HostSettings.Catalog`), or have a native extension contribute its
    `ContributionType.info` under `ContributionTypes.contributionType`.
 3. Run its hooks with `Hooks.*` over `ExtensionHost.contributions`.

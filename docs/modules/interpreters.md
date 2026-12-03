@@ -1,16 +1,16 @@
-# Module spec: interpreters (`InterpreterProvider`, `src/Fx.Interpreters`, `fx.interpreter.bun-ts`)
+# Module spec: interpreters (`InterpreterProvider`, `src/Lem.Interpreters`, `lem.interpreter.bun-ts`)
 
 Spec: §6.2–6.6 (interpreters, the Bun stack, kernel behaviour, values), §3 (kernels run in the
 environment as separate processes), §4.5 (turn results), §6.9–6.10 (action surfaces, example cells),
 §16.4 (built-ins embedded in the binary, extracted with hash checks), §18. Task: T117.
-Code: `InterpreterProvider` and its parts in [`src/Fx.Sdk/Interpreter.fs`](../../src/Fx.Sdk/Interpreter.fs)
-(public SDK); the host's side in [`src/Fx.Interpreters`](../../src/Fx.Interpreters) (the bridge, the
+Code: `InterpreterProvider` and its parts in [`src/Lem.Sdk/Interpreter.fs`](../../src/Lem.Sdk/Interpreter.fs)
+(public SDK); the host's side in [`src/Lem.Interpreters`](../../src/Lem.Interpreters) (the bridge, the
 core bindings, assets, launching); the built-in in
-[`extensions/Fx.Ext.InterpreterBunTs`](../../extensions/Fx.Ext.InterpreterBunTs) with the kernel's
+[`extensions/Lem.Ext.InterpreterBunTs`](../../extensions/Lem.Ext.InterpreterBunTs) with the kernel's
 sources in [`packages/kernel-bun-ts`](../../packages/kernel-bun-ts).
-Tests: `tests/Fx.Interpreters.Tests` (over fakes, and the provider conformance suite),
-`tests/Fx.Ext.InterpreterBunTs.Tests` (the package, golden declarations and prompt, end to end on the
-pinned Bun), the kernel conformance suite in `tests/Fx.Kernel.Tests` (the bun-ts kernel launched as
+Tests: `tests/Lem.Interpreters.Tests` (over fakes, and the provider conformance suite),
+`tests/Lem.Ext.InterpreterBunTs.Tests` (the package, golden declarations and prompt, end to end on the
+pinned Bun), the kernel conformance suite in `tests/Lem.Kernel.Tests` (the bun-ts kernel launched as
 the product launches it), `bun test` in `packages/kernel-bun-ts` (with the slips of the Harbor runs'
 cells, `test/slips-archive.json`), and the `interpreters-*` scenarios of
 the JIT-vs-native diff.
@@ -34,7 +34,7 @@ model reads from the same codecs it decodes calls with.
              finish    ──► Finishing (codec, Ensure, accept)
 ```
 
-## The contract (`Fx.Sdk`)
+## The contract (`Lem.Sdk`)
 
 ```fsharp
 type InterpreterProvider =
@@ -53,7 +53,7 @@ type InterpreterProvider =
   process is `RuntimeSpec.launch runtime installed session program`, so its flags, owned directories,
   environment allowlist and injection-vector denial are the runtime's, never the interpreter's. And the
   kernel's files are `Assets`, carried in the binary (spec §16.4) rather than downloaded.
-- `InterpreterCaps` (with `AsyncHostCalls`, `PackageSupport` and their codecs) moved from `Fx.Kernel`
+- `InterpreterCaps` (with `AsyncHostCalls`, `PackageSupport` and their codecs) moved from `Lem.Kernel`
   into the SDK: interpreters declare them; `KernelProtocol.Codecs` refers to the same codecs, so the
   protocol's JSON and TypeScript declarations did not change.
 - **Bindings as the interpreter sees them:** `BindingSurface` is the global's name, the bindings
@@ -81,7 +81,7 @@ type InterpreterProvider =
   so generating a session's declarations and prompt cannot fail later). `assetsDigest` is the SHA-256 of the canonical JSON of the assets' names and
   contents' SHA-256, in name order.
 
-## The host bridge (`Fx.Interpreters`)
+## The host bridge (`Lem.Interpreters`)
 
 A session's bridge is a value: the global (`Product.kernelGlobal`, never written by hand), the bindings,
 their groups' descriptions, and `finish`.
@@ -266,10 +266,10 @@ Where `AssetsRoot` and the owned directories live per environment is `EnvLayout`
 `EnvLayout.owned` per launch, under the environment's home: [environments.md](environments.md));
 serving runtimes and kernels to a remote envd is the composition root's (T129).
 
-## `fx.interpreter.bun-ts`
+## `lem.interpreter.bun-ts`
 
 A native extension (`Product.extensionId "interpreter.bun-ts"`, manifest `1.0.0`) contributing the
-interpreter `bun-ts`: TypeScript cells on the pinned Bun (`fx.runtime.bun`, `bun 1.4.5`).
+interpreter `bun-ts`: TypeScript cells on the pinned Bun (`lem.runtime.bun`, `bun 1.4.5`).
 
 | Part | Value |
 |---|---|
@@ -277,13 +277,13 @@ interpreter `bun-ts`: TypeScript cells on the pinned Bun (`fx.runtime.bun`, `bun
 | Caps | no snapshot (Jupyter semantics plus the journal, spec §6.5), host calls awaited, no packages, not deterministic |
 | Check | `CheckSpec.Kernel`: `cell/check`, and `cell/run` with `check` |
 | Bindings | `<global>.d.ts`: `DeclarationFile.render` with `Layout.Global(global, description)`; every binding as `<global>.<group>.<name>(…): Promise<Result>`, plus `finish(result): Promise<null>`, and every named type they use; groups without bindings left out |
-| Prompt (`concise`, golden `prompt.md`, unchanged since before T146a) | instructions (TypeScript, `// intent:` lines, the bridge, values by name and bounded output, the `cell` tool's `texts` for file bodies, messages and anything with backticks or several lines, a plain search's `matches` for `fs.editRange` and a timed-out command's kept output, long builds, test runs and CI watches as background jobs (`fx.jobs`, T143) and turns that end `waiting` on them, imports, `finish`), the declarations, six examples (edits by text and by range; one writes a file and commits it from `texts`; one watches CI in a job and ends the turn waiting for it) |
+| Prompt (`concise`, golden `prompt.md`, unchanged since before T146a) | instructions (TypeScript, `// intent:` lines, the bridge, values by name and bounded output, the `cell` tool's `texts` for file bodies, messages and anything with backticks or several lines, a plain search's `matches` for `fs.editRange` and a timed-out command's kept output, long builds, test runs and CI watches as background jobs (`lem.jobs`, T143) and turns that end `waiting` on them, imports, `finish`), the declarations, six examples (edits by text and by range; one writes a file and commits it from `texts`; one watches CI in a job and ends the turn waiting for it) |
 | Prompt (`kernel-first`, the default, golden `prompt-kernel-first.md`; T146a) | the same instructions where the core's "Working in the kernel" section does not say it already (no "keep large values in variables", no shell searches): the bridge shown with `fs.read` and a range, `repo.grep` and `shell.run`; a cell's value cut down in TypeScript (`.filter`, `.map`, `.slice`), what is shown cut at a limit while a file read stays whole in its variable and a command's output beyond its own limit is cut too, `stdoutOverflow` saying where all of it is (T146c); what is a range (a ranged read, each match of `repo.grep`, an edit's `ranges`) and `fs.editRange`/`fs.edit`; `shell.run` as one command line whose output is filtered in TypeScript, not with pipes; `texts`, jobs, imports and `finish` as in `concise`. Eight examples that carry values across cells: a `repo.grep` kept in a variable, the next cell reading a match with the lines after it and replacing exactly them (`editRange`), a cell that edits every match of a search by its range, runs the tests and ends with only what decides the next step, one that reads several files and shows only what matters, one that passes a file's text straight to a command's `stdin` and shows only the verdict (T146c), `texts`, jobs, and a `finish` whose summary is built from an earlier cell's value |
 
 ### How the kernel ships (spec §16.4)
 
 The kernel is the TypeScript sources of `packages/kernel-bun-ts/src` (not the generated
-`protocol.d.ts`, which is only imported for types). `extensions/Fx.Ext.InterpreterBunTs/KernelFiles.fs`
+`protocol.d.ts`, which is only imported for types). `extensions/Lem.Ext.InterpreterBunTs/KernelFiles.fs`
 carries them as F# string literals, one per line, **generated** by the extension's tests from the
 sources (`UPDATE_GOLDEN=1` rewrites it; the test fails when it is stale), and the provider's `Assets`
 are those files. Bun runs TypeScript itself, so nothing is bundled.
@@ -309,7 +309,7 @@ protocol (T116) and finished here:
   it starts belong to it); the completion value is kept as `Out[cellId]` and previewed within the
   limits; output is captured per cell, streamed and bounded; runtime errors map back to cell lines.
 - **Slips** (`slips.ts`, T153): a line that starts with `[`, `(` or a template literal continues the
-  expression before it (JavaScript inserts no semicolon there), so `const r = await fx.shell.run(…)`
+  expression before it (JavaScript inserts no semicolon there), so `const r = await lem.shell.run(…)`
   followed by a line `[r.exitCode, r.stdout]` starts the command and then fails with `TypeError:
   undefined is not an object` (replMode hoists `r` as a `var`), its result lost: 35 of the 5,365 cells of
   the Harbor runs of November 29 had such a line, and every one ran wrong. The kernel refuses such a cell
@@ -353,31 +353,31 @@ protocol (T116) and finished here:
 ## Conformance
 
 - **Interpreter providers** (`InterpreterConformance.tests name provider`,
-  `tests/Fx.Interpreters.Tests/Conformance`): valid; requires its runtime's component; assets with a
+  `tests/Lem.Interpreters.Tests/Conformance`): valid; requires its runtime's component; assets with a
   stable digest; the program absolute on every target; binding files deterministic and independent of
   the bindings' order; declarations naming the global given and every binding; surfaces that leave
   groups out; the prompt of every style holding instructions, declarations and examples; privileged in-process code;
   caps that round-trip. bun-ts and a test provider pass it.
-- **Kernels**: the bun-ts kernel passes the kernel conformance suite (tests/Fx.Kernel.Tests) on Linux,
+- **Kernels**: the bun-ts kernel passes the kernel conformance suite (tests/Lem.Kernel.Tests) on Linux,
   macOS and Windows (and musl in CI's Alpine containers, in the full tier), launched through `Interpreter.prepare` with
-  `fx.runtime.bun`'s runtime from the provider's assets, including `cell/check` and a launcher
+  `lem.runtime.bun`'s runtime from the provider's assets, including `cell/check` and a launcher
   environment full of injection vectors that must not reach the kernel.
-- **End to end** (`tests/Fx.Ext.InterpreterBunTs.Tests/LiveTests.fs`, embedded mode): the core bindings
+- **End to end** (`tests/Lem.Ext.InterpreterBunTs.Tests/LiveTests.fs`, embedded mode): the core bindings
   over the local filesystem and shell, failures and their codes, `finish` accepted and rejected,
   `cell/check` against the generated declarations and earlier cells, `check: true`, values the host
   bound declared to the checker and names a cell could not use refused, and the prompt's examples of
   every style type-checking (with the texts they use bound) against the core bridge, each after the
   examples before it, as a session would run them (so an example may use what an earlier one declared;
-  their names are declared once per style); the examples of the session's own bindings (`fx.jobs`)
+  their names are declared once per style); the examples of the session's own bindings (`lem.jobs`)
   type-check in a session's kernel (CodeAct's live tests). The package's tests also check that every
   bridge call a pack names is a binding, and that `kernel-first`'s examples read, search and edit
   through the bridge, never the shell.
-- **Edits** (`tests/Fx.Interpreters.Tests`): `TextEditsTests` (changes in order, missing, ambiguous,
+- **Edits** (`tests/Lem.Interpreters.Tests`): `TextEditsTests` (changes in order, missing, ambiguous,
   `all`, unchanged, fresh ranges, and generated cases checking that the patch always makes the text the
   changes make, and that each range holds its edit's lines), and the bindings over fakes (ranged reads,
   CRLF files, stale ranges, several changes in one call, exclusions, a file changed between the read and
   the write). A TypeScript session that reads a range, replaces it, edits by text and finds a range
-  stale is in `tests/Fx.CodeAct.Tests/LiveTests.fs`; its replay in `tests/Fx.Replay.Tests`.
+  stale is in `tests/Lem.CodeAct.Tests/LiveTests.fs`; its replay in `tests/Lem.Replay.Tests`.
 
 ## Native AOT
 

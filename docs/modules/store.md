@@ -1,22 +1,22 @@
-# Event and blob stores (`Fx.Store`, `Fx.Store.Live`)
+# Event and blob stores (`Lem.Store`, `Lem.Store.Live`)
 
 Spec: §5 (with §3, §4.4, §6.6, §12.5, §15 and §18). Task: T105. Builds on the event-log abstraction
 of [machines.md](machines.md), the codecs of [contracts.md](contracts.md) and the SQLite binding of
 [docs/spikes/sqlite.md](../spikes/sqlite.md).
-Code: [`src/Fx.Store`](../../src/Fx.Store) (pure: typed events, snapshots, the blob capability, fakes)
-and [`src/Fx.Store.Live`](../../src/Fx.Store.Live) (the real stores: SQLite and files).
-Tests: `tests/Fx.Store.Tests`, `tests/Fx.Store.Live.Tests` (with the child process in
-`tests/support/Fx.Store.Writer`), and the `store-*` scenarios of the JIT-vs-native diff.
+Code: [`src/Lem.Store`](../../src/Lem.Store) (pure: typed events, snapshots, the blob capability, fakes)
+and [`src/Lem.Store.Live`](../../src/Lem.Store.Live) (the real stores: SQLite and files).
+Tests: `tests/Lem.Store.Tests`, `tests/Lem.Store.Live.Tests` (with the child process in
+`tests/support/Lem.Store.Writer`), and the `store-*` scenarios of the JIT-vs-native diff.
 
-| Piece | Pure (`Fx.Store`) | Interpreters |
+| Piece | Pure (`Lem.Store`) | Interpreters |
 |---|---|---|
-| Event log | `EventLog<'Evt>` (Fx.Machines.Host); `Payload`, `EventSchema`, `EventLog.typed` | `SqliteEventStore.Log`; `InMemoryEventLog` |
+| Event log | `EventLog<'Evt>` (Lem.Machines.Host); `Payload`, `EventSchema`, `EventLog.typed` | `SqliteEventStore.Log`; `InMemoryEventLog` |
 | Snapshots | `SnapshotStore`, `SnapshotSchema`, `Snapshots`, `Projection`, `ActorSnapshots` | `SqliteEventStore.Snapshots`; `InMemorySnapshots` |
 | Blobs | `Blobs`, `IBlobs`, `BlobHash`, `BlobRef`, `BlobWriter` | `FileBlobStore`; `InMemoryBlobs` |
 | Wire | `Codecs.recorded`, `payload`, `attribution`, `eventRef`, `blobRef`, `instant` | |
 
-Only composition roots (the host, envd, tests, tools) reference `Fx.Store.Live`. They decide where
-data lives and pass absolute paths; deriving the data directory from `Fx.Product` is the host's job
+Only composition roots (the host, envd, tests, tools) reference `Lem.Store.Live`. They decide where
+data lives and pass absolute paths; deriving the data directory from `Lem.Product` is the host's job
 (T129).
 
 ## Typed events
@@ -150,7 +150,7 @@ two-process and two-store tests show. But:
 
 ### Crash consistency
 
-`CrashTests` start `tests/support/Fx.Store.Writer` as a child process, let it append commits of one to
+`CrashTests` start `tests/support/Lem.Store.Writer` as a child process, let it append commits of one to
 four events in a loop, and kill it wherever it is, three times (with both durabilities), reopening the
 database in between. Every time, `PRAGMA integrity_check` passes, sequence numbers count from 1
 without gaps, every commit is whole and they follow each other, every commit the writer reported is
@@ -250,7 +250,7 @@ FileBlobStore.openAt root clock ids durability : Result<FileBlobStore, OpenError
 | Blob content | files | large and streamed; immutable and named by hash, so a rename is the only commit needed; can be copied, served or hard-linked as files; survives a damaged index |
 | Blob index | SQLite (`index.db`) | enumeration and garbage collection need queries; losing it loses no content |
 
-## Wire codecs (`Fx.Store.Codecs`)
+## Wire codecs (`Lem.Store.Codecs`)
 
 `Codecs.recorded eventCodec` writes an event with its envelope, flat:
 `{"stream", "seq", "event", "at" (µs since the epoch, an integer: exact in JavaScript), "by":
@@ -278,7 +278,7 @@ T125). `Codecs.blobRef` is `{"hash": "sha256:…", "size"}`.
 
 ## Performance
 
-`dotnet run -c Release --project tools/Fx.Store.Bench` measures appends (one writer waiting for each
+`dotnet run -c Release --project tools/Lem.Store.Bench` measures appends (one writer waiting for each
 commit; 32 writers on their own streams at once), reads of a 10,000-event stream, the time from an
 append until a waiter wakes, and blob throughput, with both durabilities. Events are about 200 bytes
 of JSON. The `Store benchmark` workflow runs it on idle GitHub runners whenever the stores change
@@ -337,4 +337,4 @@ What this decides:
 | `MaxBatch` and page sizes as variant slots (durability and the subscribe gap are the host's: [host.md](host.md)) | when tuned |
 | Following another process's commits (`PRAGMA data_version`), if a deployment ever shares a store | when needed |
 | `fullfsync` on macOS as a durability level | when measured on real machines |
-| Backups and exports (`VACUUM INTO`, `Database.backup`, the envelope codec) | when `fx` exports sessions |
+| Backups and exports (`VACUUM INTO`, `Database.backup`, the envelope codec) | when `lem` exports sessions |

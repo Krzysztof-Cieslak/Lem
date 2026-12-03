@@ -54,7 +54,7 @@ export function ownedLayout(root: string): OwnedLayout {
   };
 }
 
-/** The fx-owned bunfig: same switches as the flags, so either one alone is enough. */
+/** The lem-owned bunfig: same switches as the flags, so either one alone is enough. */
 export const ownedBunfig = `# Owned by the launcher. Project bunfig.toml files are never read.
 telemetry = false
 env = false

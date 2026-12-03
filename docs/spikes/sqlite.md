@@ -6,17 +6,17 @@ store and projections (T301).
 
 ## Verdict
 
-**SQLite works under Native AOT, statically linked, on all eight targets.** The `fx` binary carries
+**SQLite works under Native AOT, statically linked, on all eight targets.** The `lem` binary carries
 SQLite inside: no shared library next to it and none from the system. The JIT loads a shared library
 built from the same source with the same options, so tests and the JIT side of the JIT-vs-native diff
 exercise the same SQLite. Evidence, all in CI:
 
-- the eleven `sqlite-*` scenarios and the `fx --build-info` case of the JIT-vs-native diff are identical
+- the eleven `sqlite-*` scenarios and the `lem --build-info` case of the JIT-vs-native diff are identical
   on the JIT and natively on `linux-x64`, `linux-arm64`, `linux-musl-x64`, `linux-musl-arm64` (Alpine
   container), `osx-arm64`, `osx-x64`, `win-x64` and `win-arm64`;
-- on every target, `fx` copied alone into an empty directory reports the pinned SQLite version, and no
+- on every target, `lem` copied alone into an empty directory reports the pinned SQLite version, and no
   SQLite library is published next to it;
-- the binding's tests (`tests/Fx.Sqlite.Tests`: round-trip properties, errors, transactions, WAL with
+- the binding's tests (`tests/Lem.Sqlite.Tests`: round-trip properties, errors, transactions, WAL with
   parallel readers, FTS5, JSON, hardening, copies, interrupts) pass on Linux, macOS and Windows.
 
 No prebuilt package provides what this needs (static libraries for every target, our options, a
@@ -32,11 +32,11 @@ No change to the spec's design. §20 now names how SQLite is built.
 | `native/sqlite/Sqlite.props` | The pin: version, source id, URL and digests of the amalgamation; the library name |
 | `native/sqlite/library.c` | The compile-time options, then `#include "sqlite3.c"`, then a non-variadic shim for `sqlite3_db_config` |
 | `native/sqlite/Sqlite.targets` | Download and verify, compile per RID (static and shared), cache, and wire into the binding and into Native AOT publishes |
-| `src/Fx.Sqlite` | The binding: blittable `DllImport`s and safe wrappers (below) |
-| `tests/Fx.Sqlite.Tests` | Unit tests, including FsCheck round trips of every value type |
-| `tests/aot/Fx.Aot.Scenarios/Scenarios/Sqlite.fs` | The `sqlite-*` scenarios below |
-| `src/Fx.Cli` | `fx --build-info`: the version and the embedded SQLite (so `fx` links SQLite now) |
-| `.github/workflows/ci.yml`, `.github/scripts/aot-smoke.sh` | Caches `artifacts/native`; checks that `fx` carries SQLite |
+| `src/Lem.Sqlite` | The binding: blittable `DllImport`s and safe wrappers (below) |
+| `tests/Lem.Sqlite.Tests` | Unit tests, including FsCheck round trips of every value type |
+| `tests/aot/Lem.Aot.Scenarios/Scenarios/Sqlite.fs` | The `sqlite-*` scenarios below |
+| `src/Lem.Cli` | `lem --build-info`: the version and the embedded SQLite (so `lem` links SQLite now) |
+| `.github/workflows/ci.yml`, `.github/scripts/aot-smoke.sh` | Caches `artifacts/native`; checks that `lem` carries SQLite |
 
 | Scenario | Proves |
 |---|---|
@@ -57,7 +57,7 @@ No change to the spec's design. §20 now names how SQLite is built.
 **Source.** The amalgamation zip from sqlite.org (3.54.1), downloaded by MSBuild (`DownloadFile`, three
 retries), checked against the pinned SHA-256 (MSBuild's `GetFileHash` has no SHA3; sqlite.org's SHA3-256
 is recorded next to it for bumps), extracted once into `artifacts/native/sqlite/`. A bad download is
-deleted and fails the build. Offline: `-p:FxSqliteArchive=<path to the zip>`.
+deleted and fails the build. Offline: `-p:LemSqliteArchive=<path to the zip>`.
 
 Alternatives considered:
 
@@ -73,26 +73,26 @@ Alternatives considered:
 library (`ar`) and the shared library (`-shared`, `-dynamiclib`). `-fPIC` because Native AOT links
 position-independent executables; function sections so the linker drops what is unused. On Windows,
 MSVC compiles it twice (`/O2 /Gy /Gw /MT /Brepro`): once plainly for the static `.lib`, once with
-`SQLITE_API=__declspec(dllexport)` for the DLL, so `fx.exe` does not export SQLite's API.
+`SQLITE_API=__declspec(dllexport)` for the DLL, so `lem.exe` does not export SQLite's API.
 
-Compilers are found the way ILCompiler finds its linker: `FxSqliteCC` if set, else `clang`, else `gcc`;
+Compilers are found the way ILCompiler finds its linker: `LemSqliteCC` if set, else `clang`, else `gcc`;
 on Windows `vswhere` finds Visual Studio with the C++ tools for the target architecture and `vcvarsall`
 sets up the environment (also for cross builds, e.g. `amd64_arm64`). macOS compiles for
 `<arch>-apple-macos14.0`, the minimum the .NET 11 ILCompiler targets. Cross-compiling for another
-Linux needs `FxSqliteCC` (a cross compiler and sysroot); the build says so instead of producing a
+Linux needs `LemSqliteCC` (a cross compiler and sysroot); the build says so instead of producing a
 wrong library.
 
 **Wiring.** `Directory.Build.targets` imports `Sqlite.targets` into every project; it acts on two:
 
-- the binding (`FxSqliteBinding=true` in `src/Fx.Sqlite`) builds the libraries for its RID before
+- the binding (`LemSqliteBinding=true` in `src/Lem.Sqlite`) builds the libraries for its RID before
   compiling and lists the shared library as content copied to the output of every project that
   references it. Library projects build RID-less, so that is the host's RID, which is what the JIT runs;
-- a Native AOT publish whose compiled assemblies include `Fx.Sqlite.dll` builds the static library for
+- a Native AOT publish whose compiled assemblies include `Lem.Sqlite.dll` builds the static library for
   the publish RID, adds it as a `NativeLibrary`, binds the `DllImport` name at link time with
   `DirectPInvoke`, and removes the shared library from the files to publish (without that removal it
   lands next to the binary).
 
-The library is called `Fx.Sqlite.Native` everywhere (`libFx.Sqlite.Native.a`, `Fx.Sqlite.Native.dll`,
+The library is called `Lem.Sqlite.Native` everywhere (`libLem.Sqlite.Native.a`, `Lem.Sqlite.Native.dll`,
 ...). `DllImport` searches the application directory first and the system paths after it, so a common
 name such as `sqlite3` could silently load a system SQLite on the JIT (macOS always has one). On first
 open, the binding also checks the loaded library's version and source id against the pin.
@@ -143,7 +143,7 @@ Note that `PRAGMA compile_options` lists some options by name only (`DEFAULT_FOR
 and lists `DEFAULT_RECURSIVE_TRIGGERS` although it is 0 (SQLite defines it internally); the tests check
 the pragmas' values for those.
 
-## The binding (`src/Fx.Sqlite`)
+## The binding (`src/Lem.Sqlite`)
 
 ```fsharp
 // Opening: expected failures (missing file, not a database, no permission) are results.
@@ -213,15 +213,15 @@ let append stream expected body : Result<unit, string> =
 
 **No capability.** The binding is not an `Eff` capability. A connection is a stateful handle with
 transactions, not data in and data out, and journaling SQL calls would record storage internals instead
-of domain effects. The capabilities are the stores (`EventLog` in `Fx.Machines.Host`, the blob store,
-the grants and ledger stores); their real interpreters use `Fx.Sqlite`, and their fakes are in memory.
-The EFF analyzers do not see P/Invoke, so `src/Fx.Sqlite` needs no `analyzers.json` entry; AGENTS.md
-records the gap and the rule (only storage interpreters and composition roots reference `Fx.Sqlite`).
+of domain effects. The capabilities are the stores (`EventLog` in `Lem.Machines.Host`, the blob store,
+the grants and ledger stores); their real interpreters use `Lem.Sqlite`, and their fakes are in memory.
+The EFF analyzers do not see P/Invoke, so `src/Lem.Sqlite` needs no `analyzers.json` entry; AGENTS.md
+records the gap and the rule (only storage interpreters and composition roots reference `Lem.Sqlite`).
 
 ## Per-OS notes
 
 - **Linux (glibc).** Ubuntu runners use clang 18. The linker's `--gc-sections` keeps only reachable
-  SQLite code: `fx`, which calls only the version functions, grew by 33 KB on `linux-x64`.
+  SQLite code: `lem`, which calls only the version functions, grew by 33 KB on `linux-x64`.
 - **Linux (musl).** The Alpine AOT image has gcc 15 and no clang; ILCompiler links with gcc there too.
   Nothing musl-specific was needed.
 - **macOS.** Apple's `ar` cannot write deterministic archives (`D`); `ZERO_AR_DATE=1` does it. `fsync` on
@@ -239,7 +239,7 @@ records the gap and the rule (only storage interpreters and composition roots re
 
 From the CI job summaries (bytes), before (T104) and after this change:
 
-| Target | `fx` before | `fx` after | Scenarios before | Scenarios after | Scenarios growth |
+| Target | `lem` before | `lem` after | Scenarios before | Scenarios after | Scenarios growth |
 |---|---:|---:|---:|---:|---:|
 | linux-x64 | 2,216,120 | 2,248,928 | 15,375,936 | 17,008,200 | +1,632,264 |
 | linux-arm64 | 2,310,208 | 2,375,784 | 15,818,208 | 17,409,440 | +1,591,232 |
@@ -250,10 +250,10 @@ From the CI job summaries (bytes), before (T104) and after this change:
 | win-x64 | 2,041,856 | 2,042,880 | 15,366,144 | 16,967,168 | +1,601,024 |
 | win-arm64 | 2,115,072 | 2,116,608 | 15,755,264 | 17,311,232 | +1,555,968 |
 
-- `fx` links only what `--build-info` reaches (a few KB; segment padding absorbs it on some targets).
+- `lem` links only what `--build-info` reaches (a few KB; segment padding absorbs it on some targets).
 - The scenarios binary uses nearly the whole binding: it grew by 1.46–1.63 MB, which includes the
   binding and the scenarios' own code. The SQLite object itself is 1.39 MB (`linux-x64`, clang `-O2`,
-  text and data). Expect `fx` to grow by about 1.3–1.5 MB once the event store uses SQLite.
+  text and data). Expect `lem` to grow by about 1.3–1.5 MB once the event store uses SQLite.
 
 ## Risks
 
@@ -261,10 +261,10 @@ From the CI job summaries (bytes), before (T104) and after this change:
   Windows that is Visual Studio (or the Build Tools) with the C++ workload, which Native AOT already
   requires.
 - **A download at build time.** A first build needs sqlite.org, three retries aside; CI caches the
-  result. Offline builds pass the zip with `FxSqliteArchive`.
+  result. Offline builds pass the zip with `LemSqliteArchive`.
 - **Toolchain drift.** Runner images upgrade compilers; outputs are reproducible per toolchain, not
   across them. The JIT-vs-native diff compares like with like (both libraries come from one build).
-- **Cross-compiling Linux targets** needs `FxSqliteCC`; CI builds every target natively.
+- **Cross-compiling Linux targets** needs `LemSqliteCC`; CI builds every target natively.
 - **Blocking calls.** SQLite calls are synchronous and a commit may `fsync`. Calling them on thread-pool
   threads under load can starve the pool; see the recommendations.
 - **The lock per connection** serializes everything on a shared connection, including long reads.
@@ -298,5 +298,5 @@ From the CI job summaries (bytes), before (T104) and after this change:
   Write the file, then insert the row; garbage-collect rows with no references and then their files.
 - **Full text** (the ledger, history search): FTS5 external-content tables kept by triggers, as in the
   `sqlite-fts5` scenario; MATCH syntax errors come back as results, so user queries are safe to pass.
-- **Analyzers.** When the first store lands, ban `Fx.Sqlite` in `src/` outside storage interpreters
+- **Analyzers.** When the first store lands, ban `Lem.Sqlite` in `src/` outside storage interpreters
   (an EFF rule with an `analyzers.json` entry per store), closing the P/Invoke gap.

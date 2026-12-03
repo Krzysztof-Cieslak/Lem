@@ -8,7 +8,7 @@ const rids = (targets: { rid: string }[]) => targets.map((t) => t.rid);
 
 describe("ci plan", () => {
   test("an ordinary pull request gets the fast tier", () => {
-    const p = pr("src/Fx.Sessions/Machine.fs", "tests/Fx.Sessions.Tests/Tests.fs");
+    const p = pr("src/Lem.Sessions/Machine.fs", "tests/Lem.Sessions.Tests/Tests.fs");
     expect(p.full).toBe(false);
     expect(p.code).toBe(true);
     expect(p.targets).toEqual([]);
@@ -46,48 +46,48 @@ describe("ci plan", () => {
       "global.json",
       "Directory.Build.props",
       "native/sqlite/library.c",
-      "src/Fx.Pty/UnixPty.fs",
-      "src/Fx.Keyring/Native/Windows.fs",
-      "src/Fx.Transport.Http/PeerCredentials.fs",
-      "src/Fx.Tui.Live/Native/Posix.fs",
-      "src/Fx.Tui.Live/LocalTty.fs",
-      "extensions/Fx.Ext.RuntimeBun/RuntimeBun.fs",
-      "extensions/Fx.Ext.SandboxBubblewrap/Seccomp.fs",
-      "extensions/Fx.Ext.SandboxSeatbelt/Profile.fs",
-      "src/Fx.Sdk/Sandbox.fs",
+      "src/Lem.Pty/UnixPty.fs",
+      "src/Lem.Keyring/Native/Windows.fs",
+      "src/Lem.Transport.Http/PeerCredentials.fs",
+      "src/Lem.Tui.Live/Native/Posix.fs",
+      "src/Lem.Tui.Live/LocalTty.fs",
+      "extensions/Lem.Ext.RuntimeBun/RuntimeBun.fs",
+      "extensions/Lem.Ext.SandboxBubblewrap/Seccomp.fs",
+      "extensions/Lem.Ext.SandboxSeatbelt/Profile.fs",
+      "src/Lem.Sdk/Sandbox.fs",
     ]) {
-      const p = pr(f, "src/Fx.Sessions/Machine.fs");
+      const p = pr(f, "src/Lem.Sessions/Machine.fs");
       expect(p.full).toBe(false);
       expect(p.targets).toEqual([]);
       expect(p.platform).toEqual([f]);
     }
-    expect(pr("src/Fx.Sqlite.Tests.fs").platform).toEqual([]);
+    expect(pr("src/Lem.Sqlite.Tests.fs").platform).toEqual([]);
     expect(plan({ event: "pull_request", labels: ["ci:full"], files: ["global.json"] }).platform).toEqual([]);
-    expect(pr("src/Fx.Tui/View.fs").platform).toEqual([]);
+    expect(pr("src/Lem.Tui/View.fs").platform).toEqual([]);
   });
 
   test("an area's steps run when the area changes", () => {
     for (const f of [
-      "src/Fx.Auth/KeyringStore.fs",
-      "tests/Fx.Auth.Tests/CredentialStoreConformance.fs",
-      "extensions/Fx.Ext.StoreKeyring/StoreKeyring.fs",
-      "src/Fx.Effects/Keyring.fs",
+      "src/Lem.Auth/KeyringStore.fs",
+      "tests/Lem.Auth.Tests/CredentialStoreConformance.fs",
+      "extensions/Lem.Ext.StoreKeyring/StoreKeyring.fs",
+      "src/Lem.Effects/Keyring.fs",
     ]) {
       expect(pr(f).keyring).toBe(true);
     }
-    expect(pr("src/Fx.Effects/Clock.fs").keyring).toBe(false);
-    for (const f of ["src/Fx.Environments/Envs.fs", "tests/Fx.Environments.Tests/SandboxTests.fs", "src/Fx.CodeAct/SandboxGuard.fs"]) {
+    expect(pr("src/Lem.Effects/Clock.fs").keyring).toBe(false);
+    for (const f of ["src/Lem.Environments/Envs.fs", "tests/Lem.Environments.Tests/SandboxTests.fs", "src/Lem.CodeAct/SandboxGuard.fs"]) {
       expect(pr(f).sandbox).toBe(true);
     }
-    expect(pr("src/Fx.Sessions/Machine.fs").sandbox).toBe(false);
+    expect(pr("src/Lem.Sessions/Machine.fs").sandbox).toBe(false);
     expect(pr("packages/kernel-bun-ts/src/kernel.ts").bun).toBe(true);
-    expect(pr("src/Fx.Components/Planner.fs").bun).toBe(true);
-    expect(pr("src/Fx.Sessions/Machine.fs").bun).toBe(false);
+    expect(pr("src/Lem.Components/Planner.fs").bun).toBe(true);
+    expect(pr("src/Lem.Sessions/Machine.fs").bun).toBe(false);
     expect(pr("spikes/bun-kernel/src/kernel.ts").spike).toBe(true);
     // Areas never add jobs on a pull request.
-    expect(pr("src/Fx.Auth/KeyringStore.fs", "src/Fx.Environments/Envs.fs").targets).toEqual([]);
+    expect(pr("src/Lem.Auth/KeyringStore.fs", "src/Lem.Environments/Envs.fs").targets).toEqual([]);
     // A lane note is about a file, not a change to it.
-    const note = pr("src/Fx.Sessions/Machine.fs", ".lane/memory/src/Fx.Keyring/Native/Apple.fs/01M8-note.md");
+    const note = pr("src/Lem.Sessions/Machine.fs", ".lane/memory/src/Lem.Keyring/Native/Apple.fs/01M8-note.md");
     expect([note.keyring, note.platform]).toEqual([false, []]);
   });
 

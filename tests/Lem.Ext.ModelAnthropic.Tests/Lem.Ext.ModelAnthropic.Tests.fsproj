@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Tests of the lem.model.anthropic package: the wire-conformance suite on hand-written cassettes of
+    Anthropic's documented formats (sources/, kept as case files in cassettes/anthropic.messages/),
+    the request mapping per option, the stream decoder, the error mapping, the provider's data, and
+    (ANTHROPIC_API_KEY set) a live smoke test that records cassettes.
+  -->
+  <ItemGroup>
+    <Compile Include="Support.fs" />
+    <!-- The wire-conformance suite, shared with every adapter. -->
+    <Compile Include="..\Lem.Models.Tests\Conformance\WireConformance.fs" Link="Conformance\WireConformance.fs" />
+    <Compile Include="Cases.fs" />
+    <Compile Include="ConformanceTests.fs" />
+    <Compile Include="RequestTests.fs" />
+    <Compile Include="DecoderTests.fs" />
+    <Compile Include="ErrorTests.fs" />
+    <Compile Include="ProviderTests.fs" />
+    <Compile Include="LiveTests.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\extensions\Lem.Ext.ModelAnthropic\Lem.Ext.ModelAnthropic.fsproj" />
+    <ProjectReference Include="..\..\src\Lem.Effects.Live\Lem.Effects.Live.fsproj" />
+  </ItemGroup>
+</Project>

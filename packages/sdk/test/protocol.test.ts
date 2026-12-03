@@ -1,5 +1,5 @@
 // The runtime codecs of the contracts against the F# ones (test/fixtures/protocol.json, written by
-// tests/Fx.Sdk.Process.Tests): the same schemas, and manifests read, checked and hashed alike.
+// tests/Lem.Sdk.Process.Tests): the same schemas, and manifests read, checked and hashed alike.
 
 import { describe, expect, test } from "bun:test";
 import type { Codec } from "../src/codec.ts";

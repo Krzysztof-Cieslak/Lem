@@ -1,0 +1,23 @@
+────────────────────────────────────────
+ Ru… ↑↓ select · enter open · esc close
+
+ ▸ fix-ci            workflow          …
+   docs build again  goal              …
+
+
+
+
+
+
+
+
+
+
+
+
+
+┃ ›
+┃ anthropic/claude-sonnet-5-5 · env: de…
+lem · …/src/billing:main · sessi… ● idle
+────────────────────────────────────────
+cursor hidden

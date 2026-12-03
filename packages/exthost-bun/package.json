@@ -2,7 +2,7 @@
   "name": "exthost-bun",
   "version": "1.0.0",
   "private": true,
-  "description": "The Bun extension host (fx.exthost.bun): a process extension contributing the extension runtime bun, which loads TypeScript extension packages on the pinned Bun.",
+  "description": "The Bun extension host (lem.exthost.bun): a process extension contributing the extension runtime bun, which loads TypeScript extension packages on the pinned Bun.",
   "type": "module",
   "scripts": {
     "typecheck": "bun check --no-script"

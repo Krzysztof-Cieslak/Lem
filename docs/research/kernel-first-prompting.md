@@ -11,7 +11,7 @@ references), T217 (eval harness), T218 (default action surface). Builds on
 [prompt.md](../modules/prompt.md). Measured with `bun scripts/cells.ts` (§2.1).
 
 **Question.** Models given cells mostly use them as a slower tool call: run one command, print its
-output, read it, then type what they need into the next cell. Should fx prompt them more strongly to
+output, read it, then type what they need into the next cell. Should lem prompt them more strongly to
 work *in* the kernel instead: keep values in variables and pass them on by name, not through their own
 context? If so, how: louder rules, a principle with its reasons, examples, or feedback at the moment it
 happens?
@@ -52,9 +52,9 @@ This leaves three gaps:
 
 ## 2. What models do
 
-### 2.1 fx dogfooding: eight sessions before T139, 1,051 cells (Claude Opus 5.5)
+### 2.1 lem dogfooding: eight sessions before T139, 1,051 cells (Claude Opus 5.5)
 
-These are every session in the dogfooding store (November 26–27, 2026, fx working on itself) recorded
+These are every session in the dogfooding store (November 26–27, 2026, lem working on itself) recorded
 with the binary before T139. The command was `bun scripts/cells.ts --latest 8`. The script reads each
 session's context log (`context/<session>`) from the event store and classifies every cell:
 
@@ -135,11 +135,11 @@ cell. Strong and weaker models alike default to it.
   - aggressive wording ("CRITICAL: you MUST …") now makes models over-apply a rule, and plain wording
     is enough.
 
-### 2.4 fx dogfooding after T139–T143: three sessions, 679 cells (Claude Opus 5.5)
+### 2.4 lem dogfooding after T139–T143: three sessions, 679 cells (Claude Opus 5.5)
 
 The baseline §5 asks for, measured with `bun scripts/cells.ts` on the sessions of November 28: `01M8GNE0`
 ran on a binary with T139–T143, `01M8HA4A` and `01M8HWBR` on one that also had T201a–c (blobs, handles,
-history, pins). The work was the same kind as in §2.1: fx's own tasks, in lane worktrees.
+history, pins). The work was the same kind as in §2.1: lem's own tasks, in lane worktrees.
 
 | | Before (§2.1, 8 sessions) | `01M8GNE0` | `01M8HA4A` | `01M8HWBR` |
 |---|---:|---:|---:|---:|
@@ -200,12 +200,12 @@ working directory for cells (T147).
 ### 4.1 Instructions: a "working in the kernel" section
 
 **Adopted by T146a**, sharpened by the sessions after T139–T143 (most shell commands still read files
-with `sed -n`, `cat`, `head` or `tail`, piped or chained, and `fx.repo.grep` was never used): besides
-the draft's bullets, the section says to read with `fx.fs.read` and ranges (numbered lines, ranges
-`fx.fs.editRange` takes, lines shown count as seen by the edit guard), to search with `fx.repo.grep`
-rather than `grep | head`, one command per `fx.shell.run`, and to edit what was read or found with
-`fx.fs.editRange`. `texts` stays in the pack, where it already worked. The text as built:
-`tests/Fx.CodeAct.Tests/golden/instructions-kernel-first.md`.
+with `sed -n`, `cat`, `head` or `tail`, piped or chained, and `lem.repo.grep` was never used): besides
+the draft's bullets, the section says to read with `lem.fs.read` and ranges (numbered lines, ranges
+`lem.fs.editRange` takes, lines shown count as seen by the edit guard), to search with `lem.repo.grep`
+rather than `grep | head`, one command per `lem.shell.run`, and to edit what was read or found with
+`lem.fs.editRange`. `texts` stays in the pack, where it already worked. The text as built:
+`tests/Lem.CodeAct.Tests/golden/instructions-kernel-first.md`.
 
 The section is language-neutral, lives in `Instructions` (the core), uses `{global}`, and is shown on
 both surfaces, since hybrid includes `cell`. Draft:
@@ -234,13 +234,13 @@ specific to the language.
 ### 4.2 Prompt pack: examples that carry values across cells
 
 **Adopted by T146a**, for the `kernel-first` pack only (`concise` keeps the pack as it was, so the two
-can be compared): its search uses `fx.repo.grep` instead of `shell.run("git grep -n …")`; a search kept
+can be compared): its search uses `lem.repo.grep` instead of `shell.run("git grep -n …")`; a search kept
 in a variable is followed by a cell that reads one of its matches with the lines after it and replaces
-exactly them (`fx.fs.editRange`); one cell edits every match by its range, runs the tests and ends with
-only the failing lines; one reads several files (`fx.repo.files`) and shows only what matters; `finish`
+exactly them (`lem.fs.editRange`); one cell edits every match by its range, runs the tests and ends with
+only the failing lines; one reads several files (`lem.repo.files`) and shows only what matters; `finish`
 builds its summary from an earlier cell's value. The pack's live test type-checks each example after
 the ones before it, as a session would run them. The pack as built:
-`tests/Fx.Ext.InterpreterBunTs.Tests/golden/prompt-kernel-first.md`.
+`tests/Lem.Ext.InterpreterBunTs.Tests/golden/prompt-kernel-first.md`.
 
 Keep the examples that already teach something specific (ranges, `texts`, jobs, finish), and add two.
 
@@ -248,15 +248,15 @@ Use what an earlier cell found, without copying it (two cells):
 
 ```ts
 // intent: find the callers of retryOld
-const hits = await fx.shell.run("rg -n 'retryOld\\(' src")
+const hits = await lem.shell.run("rg -n 'retryOld\\(' src")
 hits.matches?.map((m) => `${m.path}:${m.start}`)
 ```
 
 ```ts
 // intent: switch every caller to retryNew, then run the tests
 for (const path of new Set(hits.matches?.map((m) => m.path)))
-  await fx.fs.edit(path, { old: "retryOld(", new: "retryNew(", all: true })
-const run = await fx.shell.run("bun test")
+  await lem.fs.edit(path, { old: "retryOld(", new: "retryNew(", all: true })
+const run = await lem.shell.run("bun test")
 run.exitCode === 0 ? "tests pass" : run.stdout.split("\n").filter((l) => l.includes("fail")).slice(0, 20)
 ```
 
@@ -265,9 +265,9 @@ Read several files in one cell and show only what matters:
 ```ts
 // intent: see which configs set a timeout
 const timeouts = []
-for (const entry of await fx.fs.list("config"))
+for (const entry of await lem.fs.list("config"))
   if (entry.name.endsWith(".json")) {
-    const file = await fx.fs.read(entry.path)
+    const file = await lem.fs.read(entry.path)
     const t = JSON.parse(file.text).timeoutMs
     if (t !== undefined) timeouts.push({ path: entry.path, timeoutMs: t })
   }

@@ -9,16 +9,16 @@ T212 is too big for one lane, so it is split in three, each its own PR:
 
 | Part | What | Unblocks |
 |---|---|---|
-| T212a Run machine | `Fx.Runs`: the pure machine of a run (steps, statuses, atomic budgets, carving for children, depth), its JSON, Fable-safe | T212b |
-| T212b Run host | `Fx.Runs.Host`: runs as actors on the event store, durable steps that resume by replay, child runs, recovery, the wall-clock timer, `IRuns` | T214, T304 |
+| T212a Run machine | `Lem.Runs`: the pure machine of a run (steps, statuses, atomic budgets, carving for children, depth), its JSON, Fable-safe | T212b |
+| T212b Run host | `Lem.Runs.Host`: runs as actors on the event store, durable steps that resume by replay, child runs, recovery, the wall-clock timer, `IRuns` | T214, T304 |
 | T212c `run/*` protocol | `run/get`, `list`, `subscribe`, `pause`, `resume`, `cancel`, `extendBudget` (a `budget.raise` grant) | T215 |
 
 `answer` (gates, T306), `attach` (child sessions, T213), `fork` and `relaunch` come with their owners.
 
 ## T212a decisions
 
-1. **A run is a stream `run/<id>`** with one machine, `Run.machine`, in a pure project `Fx.Runs`
-   (FSharp.Core, Fx.Machines, Fx.Contracts: clients fold it, as they fold sessions). Commands carry
+1. **A run is a stream `run/<id>`** with one machine, `Run.machine`, in a pure project `Lem.Runs`
+   (FSharp.Core, Lem.Machines, Lem.Contracts: clients fold it, as they fold sessions). Commands carry
    their sender and time (`RunCommand = { Command; By; At }`), times are microseconds since the epoch.
 2. **The kind is open**: `goal`, `workflow`, `adhoc`, or an extension's id. The machine never
    branches on it; goals (T214) and workflows (T304) are programs that drive a run, not new machines.
@@ -67,7 +67,7 @@ T212 is too big for one lane, so it is split in three, each its own PR:
 
 ## T212a done when
 
-- `src/Fx.Runs` (Model, Codecs, Run) and `tests/Fx.Runs.Tests`: one test per rule, property tests
+- `src/Lem.Runs` (Model, Codecs, Run) and `tests/Lem.Runs.Tests`: one test per rule, property tests
   (the state is the fold of the log through its JSON; reserved never negative; what was reserved and
   carved never exceeds a limit; a done step never starts again), the codecs' round trips, the golden
   events of version 1, the Fable architecture test.

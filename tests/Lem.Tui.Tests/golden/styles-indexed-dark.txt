@@ -1,0 +1,16 @@
+ 0 {fg=indexed-234 bg=indexed-179 bold} ! runs unsandboxed: the sandbox the host asked for cannot …
+ 1 {fg=indexed-254 bg=indexed-234}  {fg=indexed-117 bg=indexed-234}◇{fg=indexed-254 bg=indexed-234} {fg=indexed-254 bg=indexed-234 bold}Run     {fg=indexed-254 bg=indexed-234} dotnet test tests/Billing                 {fg=indexed-210 bg=indexed-234}✗ {fg=indexed-245 bg=indexed-234}48s
+ 2 {fg=indexed-254 bg=indexed-234}      {fg=indexed-210 bg=indexed-234}exit 1{fg=indexed-254 bg=indexed-234}                                                
+ 3 {fg=indexed-254 bg=indexed-234}  {fg=indexed-117 bg=indexed-234}◇{fg=indexed-254 bg=indexed-234} {fg=indexed-254 bg=indexed-234 bold}Cell    {fg=indexed-254 bg=indexed-234} rerun the tests                           {fg=indexed-149 bg=indexed-234}✓ {fg=indexed-245 bg=indexed-234}46s
+ 4 {fg=indexed-254 bg=indexed-234}  {fg=indexed-245 bg=indexed-234}▸ 1 cell (3 lines){fg=indexed-254 bg=indexed-234}        {fg=indexed-245 bg=indexed-234}[Ctrl+O expand · Shift+↑ select]
+ 5 {fg=indexed-254 bg=indexed-234}                                                            
+ 6 {fg=indexed-254 bg=indexed-234}  {fg=indexed-149 bg=indexed-234 bold}✓ Done  {fg=indexed-254 bg=indexed-234}Migrated 37 call sites to RetryPolicy.            
+ 7 {fg=indexed-254 bg=indexed-234}    {fg=indexed-254 bg=indexed-234 bold}Evidence  {fg=indexed-254 bg=indexed-234}dotnet test tests/Billing → 214 passed        
+ 8 {fg=indexed-254 bg=indexed-234}    {fg=indexed-254 bg=indexed-234 bold}Verify    {fg=indexed-254 bg=indexed-234}dotnet test tests/Billing                     
+ 9 {fg=indexed-254 bg=indexed-234}  {fg=indexed-117 bg=indexed-234}▣ {fg=indexed-245 bg=indexed-234}lem · anthropic/claude-sonnet-5-5 · 1m39s{fg=indexed-254 bg=indexed-234}               
+10 {fg=indexed-254 bg=indexed-234}                                                            
+11 {fg=indexed-111 bg=indexed-235}┃{fg=indexed-254 bg=indexed-235}                                                           
+12 {fg=indexed-111 bg=indexed-235}┃ {fg=indexed-117 bg=indexed-235 bold}› {fg=indexed-254 bg=indexed-235}                                                        
+13 {fg=indexed-111 bg=indexed-235}┃ {fg=indexed-245 bg=indexed-235}anthropic/claude-sonnet-5-5 · env: default (local) · sand…
+14 {fg=indexed-111 bg=indexed-235}┃{fg=indexed-254 bg=indexed-235}                                                           
+15 {fg=indexed-254 bg=indexed-234 bold}lem{fg=indexed-245 bg=indexed-234} · …/src/billing:main · session …00000000{fg=indexed-254 bg=indexed-234}          {fg=indexed-245 bg=indexed-234}● idle

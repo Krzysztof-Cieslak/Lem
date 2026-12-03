@@ -1,0 +1,23 @@
+────────────────────────────────────────
+  ✓ Done  Migrated 37 call sites to
+          RetryPolicy.
+    Evidence  dotnet test tests/Billing
+              → 214 passed
+    Verify    dotnet test tests/Billing
+  ▣ lem · anthropic/claude-sonnet-5-5 ·…
+
+┃ Commands                         esc
+┃ › se
+┃  /sessions   Switch to another session
+┃  /model      Use another model from t…
+┃  /exit       Leave (the session stays)
+┃  /new        Start a new session
+┃  /detail     Show more or less of eac…
+┃  /approvals  Ask for commands, or aut…
+┃  /context    How full the context is,…
+┃  /goal       Work toward an objective…
+┃ ›
+┃ anthropic/claude-sonnet-5-5 · env: de…
+lem · …/src/billing:main · sessi… ● idle
+────────────────────────────────────────
+cursor hidden

@@ -1,13 +1,13 @@
-# fx
+# lem
 
 **An AI coding agent for your terminal, built in F#.**
 
-> ⚠️ **Exploration stage.** fx is an early experiment. Nothing here is usable yet. The design is in [`spec.md`](spec.md), and the name will probably change.
+> ⚠️ **Exploration stage.** lem is an early experiment. Nothing here is usable yet. The design is in [`spec.md`](spec.md), and the name will probably change.
 
-## What fx aims to be
+## What lem aims to be
 
-- **An agent that works in code.** The agent writes small TypeScript programs that call fx's tools. The values it works with stay in a live session and are passed around by name, so large files and outputs don't fill up its context.
-- **Work you can verify.** A turn finishes only with a structured result: what changed, the evidence, and how to check it. Goals are finished only when fx's own checks pass, not when the model says it's done.
+- **An agent that works in code.** The agent writes small TypeScript programs that call lem's tools. The values it works with stay in a live session and are passed around by name, so large files and outputs don't fill up its context.
+- **Work you can verify.** A turn finishes only with a structured result: what changed, the evidence, and how to check it. Goals are finished only when lem's own checks pass, not when the model says it's done.
 - **Decisions that stick.** Choices you make while working with the agent are stored in your repository, follow your branches, and can be reviewed in pull requests. Agents follow them in later sessions.
 - **Specialized agents, goals and workflows.** Use reviewer, QA or planner agents, long-running goal loops, and multi-step workflows. All of them show up in one Runs view, and you can define them in Markdown, TypeScript or F#.
 - **Runs anywhere.** Sessions can run locally, in a sandbox, over SSH or in cloud sandboxes. Several clients can attach to the same session, and closing one doesn't stop the work.
@@ -17,7 +17,7 @@
 
 ## Platforms
 
-fx is planned as a single native binary for Linux, macOS and Windows.
+lem is planned as a single native binary for Linux, macOS and Windows.
 
 ## Status
 
@@ -25,7 +25,7 @@ Nothing to install yet. Follow the repository for progress, or read the [design 
 
 ## Privacy
 
-fx collects no telemetry.
+lem collects no telemetry.
 
 ## License
 

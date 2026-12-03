@@ -1,0 +1,52 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Tests of src/Lem.CodeAct: its pure parts; turns end to end on the session host with the F# script
+    kernel in process and a scripted model (both action surfaces, finishing, steering, interrupts,
+    restarts, the loop guard, the policies, budgets, content exclusions); crash recovery (a host
+    stopped mid-cell, the decision, each answer, recall); replay of the recorded logs
+    into the requests sent; and the bun-ts kernel on the pinned Bun (skipped offline, required in CI).
+  -->
+  <ItemGroup>
+    <Compile Include="..\Lem.Kernel.Tests\Repo.fs" Link="Bun\Repo.fs" />
+    <Compile Include="..\Lem.Kernel.Tests\PinnedBun.fs" Link="Bun\PinnedBun.fs" />
+    <!-- lem.env.local as the composition root wires it (envd embedded). -->
+    <Compile Include="..\Lem.Environments.Tests\Conformance\ProviderConformance.fs" Link="Environments\ProviderConformance.fs" />
+    <Compile Include="..\Lem.Environments.Tests\Local.fs" Link="Environments\Local.fs" />
+    <Compile Include="Golden.fs" />
+    <Compile Include="Support.fs" />
+    <Compile Include="UnitTests.fs" />
+    <Compile Include="RecoveryUnitTests.fs" />
+    <Compile Include="TurnTests.fs" />
+    <Compile Include="TimeBudgetTests.fs" />
+    <Compile Include="RetypedTests.fs" />
+    <Compile Include="CompactionTests.fs" />
+    <Compile Include="CrashTests.fs" />
+    <Compile Include="JobTests.fs" />
+    <Compile Include="ChangedFilesTests.fs" />
+    <Compile Include="AgentTests.fs" />
+    <Compile Include="ReplayTests.fs" />
+    <Compile Include="ProviderTests.fs" />
+    <Compile Include="LiveTests.fs" />
+    <!-- T127b: the grants guard (command parsers, host calls as grants, the guard, turns that ask). -->
+    <Compile Include="ShellSyntaxTests.fs" />
+    <Compile Include="PermissionTests.fs" />
+    <Compile Include="WorkingDirTests.fs" />
+    <Compile Include="GrantTests.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Lem.CodeAct\Lem.CodeAct.fsproj" />
+    <ProjectReference Include="..\..\src\Lem.Effects.Live\Lem.Effects.Live.fsproj" />
+    <ProjectReference Include="..\..\src\Lem.Envd.Live\Lem.Envd.Live.fsproj" />
+    <ProjectReference Include="..\..\src\Lem.Grants.Host\Lem.Grants.Host.fsproj" />
+    <!-- The bun-ts kernel, launched as the product launches it. -->
+    <ProjectReference Include="..\..\extensions\Lem.Ext.InterpreterBunTs\Lem.Ext.InterpreterBunTs.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.RuntimeBun\Lem.Ext.RuntimeBun.fsproj" />
+    <!-- The provider wires, on recorded-format streams. -->
+    <ProjectReference Include="..\..\extensions\Lem.Ext.ModelAnthropic\Lem.Ext.ModelAnthropic.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.ModelOpenAI\Lem.Ext.ModelOpenAI.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.EnvLocal\Lem.Ext.EnvLocal.fsproj" />
+    <!-- The script kernel. -->
+    <ProjectReference Include="..\aot\Lem.Aot.Scenarios\Lem.Aot.Scenarios.fsproj" />
+  </ItemGroup>
+</Project>

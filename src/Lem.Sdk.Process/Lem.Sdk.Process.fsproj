@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The public F# SDK for extension processes (spec §16.1 `process` runtime): the extension protocol
+    (its messages and codecs, shared with the host) and the server side of it, so that an F# extension
+    can run as its own process. A process extension references this package and nothing else of lem;
+    built-in extensions run in the binary and see only Lem.Sdk. ExtensionProcess.fs is the one shell
+    file (the console). Spec: docs/modules/sdk.md.
+  -->
+  <PropertyGroup Label="Package">
+    <IsPackable>true</IsPackable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <Description>The server side of the extension protocol, for extensions that run as their own process.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="ExtensionProtocol.fs" />
+    <Compile Include="HostClient.fs" />
+    <Compile Include="ExtensionServer.fs" />
+    <Compile Include="ExtensionProcess.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Lem.Sdk\Lem.Sdk.fsproj" />
+    <ProjectReference Include="..\Lem.Rpc\Lem.Rpc.fsproj" />
+    <ProjectReference Include="..\Lem.Effects.Live\Lem.Effects.Live.fsproj" />
+  </ItemGroup>
+</Project>

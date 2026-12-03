@@ -9,7 +9,7 @@ and to work through them one by one.
 - The `Value` wire type (`Inline | Blob | Handle`), `HandleTable` (unforgeable, session-scoped ids),
   declared-type decoding (T116).
 - `Out[id]`, kept values in the journal (inline, or in the host's blob store beyond
-  `values.inlineMaxBytes`), `recall` into new kernels and `fx.recall(id)` by cell or call id (T128).
+  `values.inlineMaxBytes`), `recall` into new kernels and `lem.recall(id)` by cell or call id (T128).
 
 ## The problem T201a solves
 
@@ -33,7 +33,7 @@ pieces. Spec §6.6: "overflow → blob with a grep-able path".
    workspace for reads; writes there stay writes outside the workspace.
 4. **Redaction holds**: overflow is stored from the text the hands already redacted (T138), so a blob
    never holds a credential the receipt would not show.
-5. **`fx.blobs.read(hash, {from, maxChars})`** reads a blob's text from a character offset, bounded,
+5. **`lem.blobs.read(hash, {from, maxChars})`** reads a blob's text from a character offset, bounded,
    for kernels whose environment has no shell worth using and for remote environments later.
 6. **Not in T201a**: values that live as blobs in kernels (`Value.Blob` from `value/encode`) and
    host-call arguments as blobs only pay off when the environment is remote (the content need not
@@ -46,7 +46,7 @@ pieces. Spec §6.6: "overflow → blob with a grep-able path".
    its `Overflow`; receipts name the path.
 2. `Workplace.Readable`: reads under the blob directory need no grant.
 3. Receipt values and a cell's printed output beyond their bounds go to the blob store too.
-4. `fx.blobs.read`.
+4. `lem.blobs.read`.
 5. Docs (spec §6.6, interpreters.md, kernel-protocol.md, codeact.md), tasks.md: T201a done.
 
 ## Outcome

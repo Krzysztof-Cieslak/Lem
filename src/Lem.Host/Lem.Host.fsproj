@@ -1,0 +1,91 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The host's composition root (spec §3, the "brain"; §16.1 bootstrap order; §16.4 built-ins): the
+    data directory and its lock, config, policy and project trust, the static list of built-in
+    extensions, the variant registry and resolution, the SQLite stores, the grants log, the component
+    installer, service credentials (Lem.Auth), identity, environments, model access and the session host
+    with the CodeAct strategy and its step journal;
+    embedded mode and headless runs (`lem run -p`). Pure apart from the capabilities it is handed,
+    except Live.fs, which builds the live interpreters. Spec: docs/modules/host.md.
+  -->
+  <ItemGroup>
+    <Compile Include="HostPaths.fs" />
+    <Compile Include="HostSlots.fs" />
+    <Compile Include="Config.fs" />
+    <Compile Include="Trust.fs" />
+    <Compile Include="Builtins.fs" />
+    <Compile Include="SessionIndex.fs" />
+    <Compile Include="RunIndex.fs" />
+    <Compile Include="HostEnv.fs" />
+    <Compile Include="Stores.fs" />
+    <Compile Include="Streaming.fs" />
+    <Compile Include="Setup.fs" />
+    <Compile Include="EnvConsent.fs" />
+    <Compile Include="HostAgents.fs" />
+    <Compile Include="HostGoals.fs" />
+    <Compile Include="WorkspaceCopy.fs" />
+    <Compile Include="SafeOutput.fs" />
+    <Compile Include="HostWorkflows.fs" />
+    <Compile Include="WorkflowWorker.fs" />
+    <Compile Include="Host.fs" />
+    <Compile Include="Activity.fs" />
+    <Compile Include="GrantsCommand.fs" />
+    <Compile Include="GrantPrompts.fs" />
+    <Compile Include="HostSessions.fs" />
+    <Compile Include="HostRuns.fs" />
+    <Compile Include="Approvals.fs" />
+    <Compile Include="Headless.fs" />
+    <Compile Include="Commands.fs" />
+    <Compile Include="ScriptedModel.fs" />
+    <Compile Include="WorkflowTesting.fs" />
+    <Compile Include="GitHead.fs" />
+    <Compile Include="ClientProtocol.fs" />
+    <Compile Include="ClientServer.fs" />
+    <Compile Include="Clients.fs" />
+    <Compile Include="Live.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Lem.CodeAct\Lem.CodeAct.fsproj" />
+    <ProjectReference Include="..\Lem.Replay\Lem.Replay.fsproj" />
+    <ProjectReference Include="..\Lem.Extensions\Lem.Extensions.fsproj" />
+    <ProjectReference Include="..\Lem.Grants.Host\Lem.Grants.Host.fsproj" />
+    <ProjectReference Include="..\Lem.Runs.Host\Lem.Runs.Host.fsproj" />
+    <ProjectReference Include="..\Lem.Agents\Lem.Agents.fsproj" />
+    <ProjectReference Include="..\Lem.Goals\Lem.Goals.fsproj" />
+    <ProjectReference Include="..\Lem.Workflows\Lem.Workflows.fsproj" />
+    <ProjectReference Include="..\Lem.Identity.Host\Lem.Identity.Host.fsproj" />
+    <ProjectReference Include="..\Lem.Effects.Live\Lem.Effects.Live.fsproj" />
+    <ProjectReference Include="..\Lem.Store.Live\Lem.Store.Live.fsproj" />
+    <ProjectReference Include="..\Lem.Components.Live\Lem.Components.Live.fsproj" />
+    <ProjectReference Include="..\Lem.Envd.Live\Lem.Envd.Live.fsproj" />
+    <ProjectReference Include="..\Lem.Transport.Http\Lem.Transport.Http.fsproj" />
+    <ProjectReference Include="..\Lem.Auth\Lem.Auth.fsproj" />
+    <ProjectReference Include="..\Lem.Keyring\Lem.Keyring.fsproj" />
+    <!-- The TUI's slots (tui.theme) are core slots the host registers; nothing else of the TUI. -->
+    <ProjectReference Include="..\Lem.Tui\Lem.Tui.fsproj" />
+    <!-- The built-ins: a static list (spec §16.4), never loaded from assemblies. -->
+    <ProjectReference Include="..\..\extensions\Lem.Ext.EnvLocal\Lem.Ext.EnvLocal.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.SandboxBubblewrap\Lem.Ext.SandboxBubblewrap.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.SandboxSeatbelt\Lem.Ext.SandboxSeatbelt.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.SandboxNone\Lem.Ext.SandboxNone.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.CopyWorktree\Lem.Ext.CopyWorktree.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.CopyLane\Lem.Ext.CopyLane.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.WorkflowMarkdown\Lem.Ext.WorkflowMarkdown.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.WorkflowFSharp\Lem.Ext.WorkflowFSharp.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.Outputs\Lem.Ext.Outputs.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.WorkflowTemplates\Lem.Ext.WorkflowTemplates.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.OutputsGitHub\Lem.Ext.OutputsGitHub.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.IdentityLocalOsUser\Lem.Ext.IdentityLocalOsUser.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.ModelAnthropic\Lem.Ext.ModelAnthropic.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.ModelOpenAI\Lem.Ext.ModelOpenAI.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.EgressExclusions\Lem.Ext.EgressExclusions.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.InterpreterBunTs\Lem.Ext.InterpreterBunTs.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.RuntimeBun\Lem.Ext.RuntimeBun.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.ExthostBun\Lem.Ext.ExthostBun.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.AuthStandard\Lem.Ext.AuthStandard.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.StoreKeyring\Lem.Ext.StoreKeyring.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.StoreFile\Lem.Ext.StoreFile.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.StoreEphemeral\Lem.Ext.StoreEphemeral.fsproj" />
+  </ItemGroup>
+</Project>

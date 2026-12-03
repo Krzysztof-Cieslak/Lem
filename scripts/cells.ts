@@ -334,7 +334,7 @@ export type Rewrite = {
   cost: number;
 };
 
-/** What a session's model calls used and cost (fx's own price, `used.cost`). */
+/** What a session's model calls used and cost (lem's own price, `used.cost`). */
 export type Spend = {
   calls: number;
   cost: number;
@@ -643,8 +643,8 @@ export function render(title: string, r: Report): string {
 /** The product name (the naming constant in Directory.Build.props). */
 export function productName(root = join(import.meta.dir, "..")): string {
   const props = readFileSync(join(root, "Directory.Build.props"), "utf8");
-  const match = /<FxProductName>([^<]+)<\/FxProductName>/.exec(props);
-  if (!match) throw new Error("Directory.Build.props has no FxProductName");
+  const match = /<LemProductName>([^<]+)<\/LemProductName>/.exec(props);
+  if (!match) throw new Error("Directory.Build.props has no LemProductName");
   return match[1]!;
 }
 

@@ -1,6 +1,6 @@
 // The pinned Bun: exact version, per-target release archive and SHA-256 digest.
 //
-// This is the data T114 (`fx.runtime.bun`) turns into a `Component` with an `Archive` install
+// This is the data T114 (`lem.runtime.bun`) turns into a `Component` with an `Archive` install
 // method. The digests come from the release's SHASUMS256.txt and match the GitHub release asset
 // digests. The kernel only ever runs on this Bun, never on a user-installed one.
 

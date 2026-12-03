@@ -1,8 +1,8 @@
-# Variants and profiles (`Fx.Variants`)
+# Variants and profiles (`Lem.Variants`)
 
 Spec: §15 (with §1 principle 7, §4.2, §6.5, §6.8, §6.9, §8.2, §10.4, §11.5, §16, §18 and §19.6). Task: T106.
-Code: [`src/Fx.Variants`](../../src/Fx.Variants) (pure: no I/O).
-Tests: `tests/Fx.Variants.Tests` and the `variants-*` scenarios of the JIT-vs-native diff.
+Code: [`src/Lem.Variants`](../../src/Lem.Variants) (pure: no I/O).
+Tests: `tests/Lem.Variants.Tests` and the `variants-*` scenarios of the JIT-vs-native diff.
 
 Every configurable behaviour is a **variant slot**: a named, typed choice with a default. Code reads slots
 through the `IVariants` capability, never configuration directly. The values come from layered config under
@@ -22,7 +22,7 @@ replayable, and comparable across runs (spec §1, principle 7: measured, not ass
 | The core's slots | `Slots.*`, `ActionSurface`, `EditGuard`, `GoalContext`, `WindowsShell` | `Slots.fs` |
 | Test double | `FakeVariants` | `Fakes/FakeVariants.fs` |
 
-`Fx.Variants` references only `Fx.Contracts` and `Fx.Effects`, so the public SDK can expose it to extensions
+`Lem.Variants` references only `Lem.Contracts` and `Lem.Effects`, so the public SDK can expose it to extensions
 (it is on the SDK surface, [sdk.md](sdk.md)).
 
 ## Slots
@@ -67,7 +67,7 @@ slot. The host builds one registry from `Slots.all` and the slots extensions con
 when extensions change.
 
 - `SlotRegistry.describe` gives every slot as JSON (id, owner, description, default, choices, privileged, JSON
-  Schema), for `fx` to list and for docs (`tests/Fx.Variants.Tests/golden/slots.json`).
+  Schema), for `lem` to list and for docs (`tests/Lem.Variants.Tests/golden/slots.json`).
 - `SlotRegistry.configSchema` is the schema of a config file's `variants` object, one optional member per
   slot; `Schema.toJsonSchema` makes the JSON Schema that editors use to complete and check config files
   (`golden/config.schema.json`).
@@ -83,7 +83,7 @@ when extensions change.
 | `Explicit` (4) | an eval profile, then command-line flags (`--variant slot=value`) | the CLI and the eval harness (T217) |
 | `Policy` | pins and forbids, on top of all layers | the host, from policy files or policy extensions |
 
-- A `Source` is a layer and a human-readable origin (`host (~/.fx/config.json)`, `explicit (--variant)`). It
+- A `Source` is a layer and a human-readable origin (`host (~/.lem/config.json)`, `explicit (--variant)`). It
   goes with every resolved value and every recorded read, so a person can always tell why a session behaves
   as it does.
 - **Config files are JSON**, read by our strict reader: `{"variants": {"edit.guard": "require"}}`. Other
@@ -133,7 +133,7 @@ project (project.json): goal.context: "continue" is forbidden by policy org.json
 ```
 
 `VariantIssue.toIssues` gives the same as model-readable `Issue`s with paths into the selections object
-(`$["edit.guard"]: … (from host (~/.fx/config.json))`), for a model that writes config or eval matrices.
+(`$["edit.guard"]: … (from host (~/.lem/config.json))`), for a model that writes config or eval matrices.
 
 A `Resolution` has one `Resolved` (`{Slot; Value; Source}`, the value canonical) per registered slot.
 `Resolution.explain` prints them one per line (`edit.guard = "warn" (default)`); `Resolution.value slot`
@@ -255,7 +255,7 @@ The code that reads them comes with later tasks (T127, T201, T203b, T204b, T111,
 extensions add their own model roles with `Slots.modelRole role |> Slot.ownedBy id`. Slots of a feature that
 lives in an extension belong to that extension.
 
-Core modules above `Fx.Variants` define their slots next to the code that reads them and list them for the
+Core modules above `Lem.Variants` define their slots next to the code that reads them and list them for the
 host, which registers them with `Slots.all`: `PromptSlots.all` (`prompt.views`, `prompt.cache.breakpoints`,
 `prompt.cache.prefixTtl`, `prompt.cache.historyTtl`, `prompt.repoMap`; [prompt.md](prompt.md)).
 
@@ -266,7 +266,7 @@ an extension adds slots without changing the core:
 
 - **In process** (native and built-in extensions): the extension keeps its `Slot<'T>` values (the typed keys
   it reads with) and contributes `Slot.info slot` under the `variant-slot` contribution type
-  (`VariantSlots.contributionType` in `Fx.Sdk`, which exposes `Fx.Variants`); the host builds its registry
+  (`VariantSlots.contributionType` in `Lem.Sdk`, which exposes `Lem.Variants`); the host builds its registry
   from `VariantSlots.slots`, which sets the owners.
 - **Declared** (declarative manifests, extension processes): the JSON form `SlotDecl`
   (`{"id", "description", "default", "choices", "privileged"}`, `SlotInfo.declCodec`) becomes a `SlotInfo`
@@ -289,7 +289,7 @@ an extension adds slots without changing the core:
 3. Read it with `Variants.get slot` in an `Eff` whose environment has `IVariants`, never from configuration
    or the environment.
 4. Test the code under different values with `FakeVariants.create` and `Selections.select`.
-5. Update `tests/Fx.Variants.Tests/golden` (`UPDATE_GOLDEN=1`) when you add a core slot, and review the diff.
+5. Update `tests/Lem.Variants.Tests/golden` (`UPDATE_GOLDEN=1`) when you add a core slot, and review the diff.
 
 ## Native AOT
 

@@ -1,0 +1,17 @@
+────────────────────────
+↑↓ select · enter open …
+
+ ▸ fix-ci            wo…
+   docs build again  go…
+
+
+
+
+
+
+
+┃ ›
+┃ anthropic/claude-sonn…
+lem · …/src/bill… ● idle
+────────────────────────
+cursor hidden

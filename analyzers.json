@@ -7,204 +7,204 @@
     },
     {
       "codes": ["EFF*"],
-      "files": ["src/**", "extensions/**", "tests/Fx.Analyzers.Tests/Samples/**"],
+      "files": ["src/**", "extensions/**", "tests/Lem.Analyzers.Tests/Samples/**"],
       "reason": "No I/O outside Eff is a rule for production code, built-in extensions included; tests and tools are imperative shells. The samples prove the rules."
     }
   ],
   "allow": [
     {
       "codes": ["AOT003", "EFF003", "EFF005"],
-      "files": ["src/Fx.Workflows.FSharp/Workflows.fs"],
-      "reason": "The F# workflows library runs in dotnet fsi (scripts #load it as fx.fsx), never in the Native AOT binary: it builds typed views of people's records by reflection, and when fx runs a script (FX_WORKFLOWS_EXPORT=1) prints each workflow's IR to standard output."
+      "files": ["src/Lem.Workflows.FSharp/Workflows.fs"],
+      "reason": "The F# workflows library runs in dotnet fsi (scripts #load it as lem.fsx), never in the Native AOT binary: it builds typed views of people's records by reflection, and when lem runs a script (LEM_WORKFLOWS_EXPORT=1) prints each workflow's IR to standard output."
     },
     {
       "codes": ["EFF003", "EFF004", "EFF005"],
-      "files": ["src/Fx.Cli/Program.fs"],
+      "files": ["src/Lem.Cli/Program.fs"],
       "reason": "Process entry point: reads the process's variables, current directory and path once (ProcessFacts) for the host's composition root, writes the outcome of the pure Cli.parse to stdout and stderr, and asks the person at the terminal (grant prompts, a login's pasted key without echo, Ctrl+C)."
     },
     {
       "codes": ["EFF005"],
-      "files": ["src/Fx.Sdk.Process/ExtensionProcess.fs"],
+      "files": ["src/Lem.Sdk.Process/ExtensionProcess.fs"],
       "reason": "Entry point of an F# extension process: serves the extension protocol on standard input and output, and sends what extensions write to Console.Out to standard error."
     },
     {
       "codes": ["EFF001"],
-      "files": ["src/Fx.Effects.Live/SystemClock.fs"],
+      "files": ["src/Lem.Effects.Live/SystemClock.fs"],
       "reason": "IClock interpreter: the only reader of the system clock and the only real delay."
     },
     {
       "codes": ["EFF002"],
-      "files": ["src/Fx.Effects.Live/SystemIds.fs"],
+      "files": ["src/Lem.Effects.Live/SystemIds.fs"],
       "reason": "IIds interpreter: the only reader of the OS random number generator."
     },
     {
       "codes": ["EFF004"],
-      "files": ["src/Fx.Effects.Live/LocalFs.fs"],
+      "files": ["src/Lem.Effects.Live/LocalFs.fs"],
       "reason": "IFs/IFsRead interpreter: the only code that touches the local filesystem."
     },
     {
       "codes": ["EFF003"],
-      "files": ["src/Fx.Effects.Live/SystemVariables.fs"],
+      "files": ["src/Lem.Effects.Live/SystemVariables.fs"],
       "reason": "IHostVariables interpreter: the only reader of the host process's environment variables for credentials (the env auth method and secret source)."
     },
     {
       "codes": ["EFF006"],
-      "files": ["src/Fx.Effects.Live/LocalShell.fs"],
+      "files": ["src/Lem.Effects.Live/LocalShell.fs"],
       "reason": "IShell interpreter: the only code that starts and controls processes."
     },
     {
       "codes": ["EFF007"],
-      "files": ["src/Fx.Effects.Live/SystemHttp.fs"],
+      "files": ["src/Lem.Effects.Live/SystemHttp.fs"],
       "reason": "IHttp interpreter: the only HTTP client of the core capabilities (model wires, auth flows); no redirects, streamed bodies."
     },
     {
       "codes": ["EFF006", "EFF008"],
-      "files": ["src/Fx.Pty/UnixPty.fs", "src/Fx.Pty/WindowsPty.fs"],
+      "files": ["src/Lem.Pty/UnixPty.fs", "src/Lem.Pty/WindowsPty.fs"],
       "reason": "ITerminal interpreter: the only code that starts and controls processes on pseudo-terminals (posix_spawn with a PTY, CreateProcessW with ConPTY)."
     },
     {
       "codes": ["EFF008"],
-      "files": ["src/Fx.Pty/Native/Posix.fs"],
+      "files": ["src/Lem.Pty/Native/Posix.fs"],
       "reason": "The P/Invoke layer of the ITerminal interpreter: `ioctl` picks the declaration for the platform's variadic calling convention."
     },
     {
       "codes": ["EFF008"],
-      "files": ["src/Fx.Tui.Live/Native/Posix.fs"],
+      "files": ["src/Lem.Tui.Live/Native/Posix.fs"],
       "reason": "The P/Invoke layer of the TUI's terminal (LocalTty): `ioctl` picks the declaration for the platform's variadic calling convention."
     },
     {
       "codes": ["EFF008"],
-      "files": ["src/Fx.Tui.Live/LocalTty.fs"],
+      "files": ["src/Lem.Tui.Live/LocalTty.fs"],
       "reason": "ITty interpreter: the only code that changes the controlling terminal's modes (termios, the Windows console's modes and code pages) and reads and writes it directly."
     },
     {
       "codes": ["EFF005"],
-      "files": ["src/Fx.Tui.Live/TuiMain.fs"],
+      "files": ["src/Lem.Tui.Live/TuiMain.fs"],
       "reason": "The TUI's composition root: keeps .NET's console writers off the screen while the TUI draws it, and puts them back."
     },
     {
       "codes": ["EFF008", "EFF009"],
-      "files": ["src/Fx.Sqlite/**"],
+      "files": ["src/Lem.Sqlite/**"],
       "reason": "The SQLite binding itself: its P/Invoke layer (EFF008) and its own API (EFF009)."
     },
     {
       "codes": ["EFF009"],
-      "files": ["src/Fx.Cli/Cli.fs"],
+      "files": ["src/Lem.Cli/Cli.fs"],
       "reason": "--build-info reports the version of the SQLite linked into the binary; it touches no database."
     },
     {
       "codes": ["EFF009"],
-      "files": ["src/Fx.Store.Live/Connections.fs", "src/Fx.Store.Live/SqliteEventStore.fs"],
+      "files": ["src/Lem.Store.Live/Connections.fs", "src/Lem.Store.Live/SqliteEventStore.fs"],
       "reason": "EventLog and SnapshotStore interpreter: the event database (one writer thread, pooled readers)."
     },
     {
       "codes": ["EFF004", "EFF009"],
-      "files": ["src/Fx.Store.Live/FileBlobStore.fs"],
+      "files": ["src/Lem.Store.Live/FileBlobStore.fs"],
       "reason": "IBlobs interpreter: the only code that reads and writes blob files (temporary files, atomic renames, syncs) and their SQLite index."
     },
     {
       "codes": ["EFF004", "EFF007"],
-      "files": ["src/Fx.Components.Live/HttpFetch.fs"],
+      "files": ["src/Lem.Components.Live/HttpFetch.fs"],
       "reason": "IFetch interpreter: the installer's only HTTP client; it streams each download into the file it is given (FileStream)."
     },
     {
       "codes": ["EFF004"],
-      "files": ["src/Fx.Components.Live/LocalInstallFiles.fs"],
+      "files": ["src/Lem.Components.Live/LocalInstallFiles.fs"],
       "reason": "IInstallFiles interpreter: the installer's only code that touches the disk directly (unpacking, hashing, deleting trees, atomic replacement, lock files)."
     },
     {
       "codes": ["EFF004"],
-      "files": ["src/Fx.Envd.Live/LocalFsOps.fs"],
+      "files": ["src/Lem.Envd.Live/LocalFsOps.fs"],
       "reason": "FsOps interpreter: ranged reads (seek) and atomic writes (a temporary file renamed over the target, keeping its Unix mode)."
     },
     {
       "codes": ["EFF008"],
-      "files": ["src/Fx.Envd.Live/Native/Posix.fs", "src/Fx.Envd.Live/Native/Windows.fs"],
+      "files": ["src/Lem.Envd.Live/Native/Posix.fs", "src/Lem.Envd.Live/Native/Windows.fs"],
       "reason": "The P/Invoke layer of envd's files beneath roots (T113b): descriptor-relative calls on Linux and macOS (openat2 through syscall, openat, fstatat, readdir; `openat` picks the declaration for the platform's variadic calling convention) and CreateFileW on Windows."
     },
     {
       "codes": ["EFF004", "EFF008"],
-      "files": ["src/Fx.Envd.Live/BeneathPosix.fs", "src/Fx.Envd.Live/BeneathWindows.fs"],
+      "files": ["src/Lem.Envd.Live/BeneathPosix.fs", "src/Lem.Envd.Live/BeneathWindows.fs"],
       "reason": "FsOps/Fs interpreters beneath roots (T113b): paths under a sandbox's writable roots resolved without following symbolic links, through descriptors (Linux, macOS) or held directory handles (Windows); reads and writes go through the handles they open."
     },
     {
       "codes": ["EFF004"],
-      "files": ["src/Fx.Envd.Live/LocalWatch.fs"],
+      "files": ["src/Lem.Envd.Live/LocalWatch.fs"],
       "reason": "FsOps.Watch interpreter: the only FileSystemWatcher; its events go into a ChangeQueue that the clock debounces."
     },
     {
       "codes": ["EFF004"],
-      "files": ["src/Fx.Envd.Live/LocalSpill.fs"],
+      "files": ["src/Lem.Envd.Live/LocalSpill.fs"],
       "reason": "Spill interpreter: appends overflowing process output to files in envd's state directory and reads them back for resumed attachments."
     },
     {
       "codes": ["EFF003", "EFF004"],
-      "files": ["src/Fx.Envd.Live/LocalPlatform.fs"],
+      "files": ["src/Lem.Envd.Live/LocalPlatform.fs"],
       "reason": "envd's platform detection at startup: PATH (which shell), the locale variables (terminal defaults) and the workspace's case sensitivity, read once as values."
     },
     {
       "codes": ["EFF003", "EFF004"],
-      "files": ["src/Fx.Envd.Live/EnvdMain.fs"],
+      "files": ["src/Lem.Envd.Live/EnvdMain.fs"],
       "reason": "envd's composition root: the workspace (current directory), the per-user state directory (HOME or LOCALAPPDATA) and its layout."
     },
     {
       "codes": ["EFF007", "EFF008"],
-      "files": ["src/Fx.Transport.Http/PeerCredentials.fs"],
+      "files": ["src/Lem.Transport.Http/PeerCredentials.fs"],
       "reason": "The OS account of a local listener's peer and of this process: socket options (SO_PEERCRED, LOCAL_PEERCRED, SIO_AF_UNIX_GETPEERPID) and named-pipe and process-token calls (P/Invoke on Windows, geteuid on Unix)."
     },
     {
       "codes": ["EFF004"],
-      "files": ["src/Fx.Transport.Http/TokenFile.fs"],
+      "files": ["src/Lem.Transport.Http/TokenFile.fs"],
       "reason": "Writes and reads the listener's token in an owner-only file (mode 0600, or an ACL with only the user on Windows)."
     },
     {
       "codes": ["EFF007"],
-      "files": ["src/Fx.Transport.Http/LocalClient.fs"],
+      "files": ["src/Lem.Transport.Http/LocalClient.fs"],
       "reason": "Dials local listeners (loopback, Unix socket, named pipe) for WebSocket clients: the only outgoing connection code."
     },
     {
       "codes": ["EFF008"],
-      "files": ["src/Fx.Keyring/Native/Apple.fs", "src/Fx.Keyring/MacKeychain.fs"],
+      "files": ["src/Lem.Keyring/Native/Apple.fs", "src/Lem.Keyring/MacKeychain.fs"],
       "reason": "IKeyring interpreter on macOS: CoreFoundation and Security.framework (SecItem*) for the keychain's generic passwords."
     },
     {
       "codes": ["EFF008"],
-      "files": ["src/Fx.Keyring/WindowsCredentials.fs", "src/Fx.Keyring/Dpapi.fs"],
+      "files": ["src/Lem.Keyring/WindowsCredentials.fs", "src/Lem.Keyring/Dpapi.fs"],
       "reason": "IKeyring interpreter on Windows (Credential Manager: CredReadW, CredWriteW, CredDeleteW, CredEnumerateW) and DPAPI (CryptProtectData) for the file credential store."
     },
     {
       "codes": ["EFF007", "EFF008"],
-      "files": ["src/Fx.Keyring/DBus/Connection.fs"],
+      "files": ["src/Lem.Keyring/DBus/Connection.fs"],
       "reason": "The D-Bus client of the Secret Service keyring: the only code that connects to the session bus (a Unix socket), authenticating with geteuid()."
     },
     {
       "codes": ["EFF002"],
-      "files": ["src/Fx.Keyring/SecretService/SecretServiceKeyring.fs"],
+      "files": ["src/Lem.Keyring/SecretService/SecretServiceKeyring.fs"],
       "reason": "IKeyring interpreter on Linux: the Diffie-Hellman private key and AES IVs of the Secret Service's encrypted session come from the OS random number generator."
     },
     {
       "codes": ["EFF004"],
-      "files": ["src/Fx.Keyring/LocalPrivateFiles.fs"],
+      "files": ["src/Lem.Keyring/LocalPrivateFiles.fs"],
       "reason": "IPrivateFiles interpreter: the only code that touches the file credential store's directory (0700, files 0600 or an owner-only ACL, DPAPI on Windows; staged and renamed)."
     },
     {
       "codes": ["EFF003", "EFF004"],
-      "files": ["src/Fx.Keyring/LocalHostFacts.fs"],
+      "files": ["src/Lem.Keyring/LocalHostFacts.fs"],
       "reason": "Reads, once at startup, what decides whether a keyring is usable: the session-bus, display, SSH, WSL and CI variables, and marker files (the systemd user bus, /proc's WSL kernel, container markers)."
     },
     {
       "codes": ["AOT002"],
-      "files": ["tests/aot/Fx.Aot.Scenarios/Scenarios/Text.fs"],
+      "files": ["tests/aot/Lem.Aot.Scenarios/Scenarios/Text.fs"],
       "reason": "The number-formatting scenario checks that composite String.Format behaves identically on the JIT and under Native AOT."
     },
     {
       "codes": ["AOT003"],
-      "files": ["tests/aot/Fx.Aot.Scenarios/Scenarios/Canary.fs"],
+      "files": ["tests/aot/Lem.Aot.Scenarios/Scenarios/Canary.fs"],
       "reason": "The diff harness canary must differ between JIT and native: Assembly.Location is empty only in a native binary."
     },
     {
       "codes": ["EFF005"],
-      "files": ["tests/Fx.Analyzers.Tests/Samples/Allowed.fsx"],
+      "files": ["tests/Lem.Analyzers.Tests/Samples/Allowed.fsx"],
       "reason": "Sample proving that an allow entry suppresses exactly the codes it lists."
     }
   ]

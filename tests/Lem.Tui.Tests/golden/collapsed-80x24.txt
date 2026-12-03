@@ -1,0 +1,27 @@
+────────────────────────────────────────────────────────────────────────────────
+
+┃ how do I use opus by default?
+
+  Set model.role.main in ~/.lem/config.json: …
+  ◇ Cell     check the config                                             ✓ 1.0s
+  ▸ 1 cell (2 lines)                            [Ctrl+O expand · Shift+↑ select]
+
+  ✓ Done  Created ~/.lem/config.json: lem uses Opus 5.5 by default …
+  ▣ lem · anthropic/claude-sonnet-5-5 · 3.0s
+
+
+
+
+
+
+
+
+
+
+
+
+┃ ›
+┃ anthropic/claude-sonnet-5-5 · env: default (local) · sandbox: off
+lem · …/src/billing:main · session …00000007  Enter send · Ctrl+O detail  ● idle
+────────────────────────────────────────────────────────────────────────────────
+cursor 21,4

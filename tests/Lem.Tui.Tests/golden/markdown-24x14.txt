@@ -1,0 +1,17 @@
+────────────────────────
+  ✓ Done  Created ~/.lem
+          /config.json:
+          lem uses Opus
+          5.5 by default
+    Verify    lem
+              variants
+              explain mo
+              del.role.m
+              ain
+  ▣ lem · anthropic/cla…
+
+┃ ›
+┃ anthropic/claude-sonn…
+lem · …/src/bill… ● idle
+────────────────────────
+cursor 11,4

@@ -1,11 +1,11 @@
-# Runs (`Fx.Runs`)
+# Runs (`Lem.Runs`)
 
 Spec: §8.1 (with §8.2–8.3, §17 and §19.3). Tasks: T212a (this machine), T212b (the run host), T212c
 (`run/*`); plan: [t212-run-kernel.md](../plans/t212-run-kernel.md). Builds on [machines.md](machines.md) and
 [contracts.md](contracts.md).
-Code: [`src/Fx.Runs`](../../src/Fx.Runs) (the machine and its JSON; shared with clients) and
-[`src/Fx.Runs.Host`](../../src/Fx.Runs.Host) (actors, programs, `IRuns`, replay).
-Tests: `tests/Fx.Runs.Tests`, `tests/Fx.Runs.Host.Tests`.
+Code: [`src/Lem.Runs`](../../src/Lem.Runs) (the machine and its JSON; shared with clients) and
+[`src/Lem.Runs.Host`](../../src/Lem.Runs.Host) (actors, programs, `IRuns`, replay).
+Tests: `tests/Lem.Runs.Tests`, `tests/Lem.Runs.Host.Tests`.
 
 A run is a goal, a workflow or an ad-hoc run: a program that does its work in steps. The run machine
 records the steps, what they produced and what they spent, and keeps the run within its budget. Goals
@@ -20,8 +20,8 @@ run is shown, paused, resumed, cancelled and budgeted the same way.
 
 ## The machine
 
-`Run.machine : Machine<RunCommand, Event, RunState, Intent>`. `Fx.Runs` references only FSharp.Core,
-Fx.Machines and Fx.Contracts (Fable; `ArchitectureTests` reads the compiled metadata; `decimal` is
+`Run.machine : Machine<RunCommand, Event, RunState, Intent>`. `Lem.Runs` references only FSharp.Core,
+Lem.Machines and Lem.Contracts (Fable; `ArchitectureTests` reads the compiled metadata; `decimal` is
 allowed for dollars).
 
 - **A run is a stream** `run/<id>` (`Run.stream`). Commands carry their sender and time
@@ -107,7 +107,7 @@ allowed for dollars).
 | `CancelWork`, `CancelChild(run, reason)` | an end other than `complete` |
 | `ReportEnd { Parent; Run; End; Spent }` | any end of a child run; recovery of an ended child (keys make it harmless) |
 
-## The host (`Fx.Runs.Host`)
+## The host (`Lem.Runs.Host`)
 
 ```fsharp
 let! host = RunHost.create (RunLog.typed store.Log) store.Snapshots [ goalProgram; workflowProgram ] RunSettings.defaults
@@ -160,7 +160,7 @@ let! ended = RunHost.awaitEnd host spec.Id
 
 ## The client protocol (`run/*`, spec §17)
 
-Served by the host (`src/Fx.Host`: `ClientProtocol`, `ClientServer`); the host runs one `RunHost` over its event
+Served by the host (`src/Lem.Host`: `ClientProtocol`, `ClientServer`); the host runs one `RunHost` over its event
 store (`host.Runs`) and indexes the runs it creates in `host/runs` (`RunIndex`, `HostRuns.create`), waking
 those with work in flight when it starts (children still going too).
 
@@ -180,7 +180,7 @@ those with work in flight when it starts (children still going too).
 
 ## Testing
 
-`tests/Fx.Runs.Tests`: one test per rule (`MachineTests`); properties over random scripts (the state is
+`tests/Lem.Runs.Tests`: one test per rule (`MachineTests`); properties over random scripts (the state is
 the fold of the log through its JSON, a restored state decides alike, reservations and spending add up
 over the steps, nothing reserved outside live steps, what is reserved and spent never exceeds a limit
 when a step starts or a child is carved, a done step stays done with its output, a child reports once);

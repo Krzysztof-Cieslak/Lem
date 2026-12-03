@@ -1,6 +1,6 @@
 /*
 ** The SQLite library of the product: the pinned amalgamation (Sqlite.props) with these compile-time
-** options, plus non-variadic shims for the binding in src/Fx.Sqlite. Sqlite.targets compiles this one
+** options, plus non-variadic shims for the binding in src/Lem.Sqlite. Sqlite.targets compiles this one
 ** file into a static library (linked into Native AOT binaries) and a shared library (loaded by the JIT
 ** for tests). Any change here changes the build key, so every target rebuilds.
 **

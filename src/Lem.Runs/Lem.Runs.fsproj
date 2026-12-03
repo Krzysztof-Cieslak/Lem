@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The run machine (spec §8.1): commands, events, state and intents of a run (a goal, a workflow, an
+    ad-hoc run), its steps, statuses and budgets, the pure machine, and the codecs of all of them.
+    Clients fold runs with the same Evolve (Fable, spec §17, §19.3), so this project references only
+    FSharp.Core, Lem.Machines and Lem.Contracts; Lem.Runs.Tests checks the compiled assembly. Spec:
+    docs/modules/runs.md.
+  -->
+
+  <ItemGroup>
+    <Compile Include="Model.fs" />
+    <Compile Include="Codecs.fs" />
+    <Compile Include="Run.fs" />
+    <Compile Include="Timeline.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Lem.Contracts\Lem.Contracts.fsproj" />
+    <ProjectReference Include="..\Lem.Machines\Lem.Machines.fsproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,105 @@
+{
+  "version": 2,
+  "dependencies": {
+    "net11.0": {
+      "FSharp.Core": {
+        "type": "Direct",
+        "requested": "[11.0.101, )",
+        "resolved": "11.0.101",
+        "contentHash": "XL1wfb0gujXAtnJfO7rYfxKgwufCiT8aOKqGoqKB83oxRAZ9+yiNWXinHO4x9StYuunTl/AH8eERc0hv7UXJVQ=="
+      },
+      "Microsoft.NET.ILLink.Tasks": {
+        "type": "Direct",
+        "requested": "[11.0.0, )",
+        "resolved": "11.0.0",
+        "contentHash": "gK2aq4XvChj5kvozpPHrkfKkr7zc5Z4xoTrJb4GPZzDEPMlCk0TX632bwY3LsWcX2UVcVRQBBGzsBGC2lq6YhA=="
+      },
+      "lem.contracts": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )"
+        }
+      },
+      "lem.contracts.typescript": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Contracts": "[0.0.0, )"
+        }
+      },
+      "lem.effects": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )"
+        }
+      },
+      "lem.grants": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Contracts": "[0.0.0, )",
+          "Lem.Identity": "[0.0.0, )"
+        }
+      },
+      "lem.identity": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Contracts": "[0.0.0, )"
+        }
+      },
+      "lem.machines": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )"
+        }
+      },
+      "lem.models": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Contracts": "[0.0.0, )",
+          "Lem.Effects": "[0.0.0, )",
+          "Lem.Prelude": "[0.0.0, )"
+        }
+      },
+      "lem.prelude": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )"
+        }
+      },
+      "lem.rpc": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Contracts": "[0.0.0, )",
+          "Lem.Effects": "[0.0.0, )",
+          "Lem.Prelude": "[0.0.0, )"
+        }
+      },
+      "lem.sdk": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Contracts": "[0.0.0, )",
+          "Lem.Contracts.TypeScript": "[0.0.0, )",
+          "Lem.Effects": "[0.0.0, )",
+          "Lem.Grants": "[0.0.0, )",
+          "Lem.Identity": "[0.0.0, )",
+          "Lem.Models": "[0.0.0, )",
+          "Lem.Prelude": "[0.0.0, )",
+          "Lem.Variants": "[0.0.0, )"
+        }
+      },
+      "lem.variants": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Contracts": "[0.0.0, )",
+          "Lem.Effects": "[0.0.0, )"
+        }
+      }
+    }
+  }
+}

@@ -12,7 +12,7 @@ stack in this order:
 6. **T143** Background jobs
 7. **T142** Shell results with structure
 
-The first four remove failures that fx causes; the last three give cells a bridge worth calling.
+The first four remove failures that lem causes; the last three give cells a bridge worth calling.
 Once a task lands, its rules belong in `spec.md`, the module docs and `AGENTS.md`. Keep this file as
 the record of why.
 
@@ -31,7 +31,7 @@ from the host's stores. The latest, T113b, ran 116 cells for $12.52.
   missing), `put`, `putBig`, `putRaw` and `save` (writes in 12 KB chunks through `cat >>`, and an LCS
   diff turned into `fs.patch`).
 
-**Failures fx caused:**
+**Failures lem caused:**
 - **A 16 KiB cap on host-call arguments**, while results have none. `fs.write` of `tasks.md` (43 KB)
   failed, and `shell.run`'s stdin has the same cap.
 - **Backticks.** F# identifiers in double backticks and Markdown code spans end TypeScript template
@@ -64,7 +64,7 @@ answer is an object API shaped for that behaviour:
 
 Their cells run in the agent's own process, so nothing caps arguments.
 
-The failures above are fx's, not CodeAct's. These tasks remove them and give cells the kind of bridge
+The failures above are lem's, not CodeAct's. These tasks remove them and give cells the kind of bridge
 NOOA's agents have. **The default action surface does not change** (T218 decides it).
 
 ## Decisions (fixed)
@@ -92,20 +92,20 @@ NOOA's agents have. **The default action surface does not change** (T218 decides
 **What:**
 - Host-call arguments travel inline up to `values.argumentMaxBytes`: `fs.write`'s text,
   `shell.run`'s stdin, `fs.patch`'s lines. It is a new core slot: 8 MiB by default, at most 12 MiB,
-  so that a message stays under Fx.Rpc's 16 MiB.
+  so that a message stays under Lem.Rpc's 16 MiB.
 - `values.inlineMaxBytes` (16 KiB) keeps bounding the values a kernel keeps (`value/encode`,
   `recall`) and `finish`.
 - An argument over the limit fails with `invalidArguments`, naming the limit and the way out:
   `fs.patch` in parts.
 
 **Code map:**
-- `src/Fx.Kernel/KernelProtocol.fs`: `KernelLimits` gains an optional `argumentBytes`
+- `src/Lem.Kernel/KernelProtocol.fs`: `KernelLimits` gains an optional `argumentBytes`
   (`defaultLimits`, the `kernelLimits` codec). Absent means `inlineBytes`, so an older peer behaves as
   today.
 - `packages/kernel-bun-ts/src/kernel.ts`: `hostCall` encodes arguments with `argumentBytes` (the
-  `limits` field). The script kernel (`tests/aot/Fx.Aot.Scenarios/Scenarios/Kernel`) does the same.
-- `src/Fx.Variants/Slots.fs`: the slot, next to `inlineValueMaxBytes`, in `Slots.all`.
-- `src/Fx.CodeAct/Settings.fs`, and `CodeAct.fs` where it builds the kernel's limits: read the slot
+  `limits` field). The script kernel (`tests/aot/Lem.Aot.Scenarios/Scenarios/Kernel`) does the same.
+- `src/Lem.Variants/Slots.fs`: the slot, next to `inlineValueMaxBytes`, in `Slots.all`.
+- `src/Lem.CodeAct/Settings.fs`, and `CodeAct.fs` where it builds the kernel's limits: read the slot
   per turn and pass it.
 - **Check what records arguments.** The step journal keeps 400 characters (`StepJournal.ArgsChars`); the
   replay journal keeps digests of inputs. No event may hold a multi-MB argument (events are at most
@@ -116,8 +116,8 @@ NOOA's agents have. **The default action surface does not change** (T218 decides
   fails `tooLarge`; kept values still respect `inlineBytes`.
 - CodeAct: a cell writes a 200 KB file with `fs.write` and passes 100 KB on `shell.run`'s stdin; the
   step journal and the replay journal stay small.
-- A new core slot changes golden files: `tests/Fx.Variants.Tests/golden`, `variants.d.ts` and
-  `fixtures.ts` in `tests/Fx.Contracts.TypeScript.Tests/golden`, and every profile id.
+- A new core slot changes golden files: `tests/Lem.Variants.Tests/golden`, `variants.d.ts` and
+  `fixtures.ts` in `tests/Lem.Contracts.TypeScript.Tests/golden`, and every profile id.
 
 **Docs:**
 - spec §6.6: arguments are copied up to a limit; blob arguments are T201's.
@@ -139,7 +139,7 @@ NOOA's agents have. **The default action surface does not change** (T218 decides
   - a `Written` as its path and line count.
 - **Other values:** previews with larger defaults (`values.previewLimits`, for example 4,000
   characters, 50 items, depth 4, strings of 1,000).
-- **The prompt pack** (`BunTs.promptPack`, `extensions/Fx.Ext.InterpreterBunTs/BunTs.fs`):
+- **The prompt pack** (`BunTs.promptPack`, `extensions/Lem.Ext.InterpreterBunTs/BunTs.fs`):
   - say that the last expression is shown, strings and bridge results in full up to a limit;
   - print several things with `console.log`;
   - keep values in variables to pass them on;
@@ -153,7 +153,7 @@ NOOA's agents have. **The default action surface does not change** (T218 decides
   what is shown), decodes it with that binding's return codec, and renders it with hybrid's receipt
   for the type. If anything fails, it shows the plain preview. For strings: `value/encode`, then render
   as text.
-  - `src/Fx.CodeAct/Receipts.fs`: `outcomeText`, `cell`.
+  - `src/Lem.CodeAct/Receipts.fs`: `outcomeText`, `cell`.
   - Where the strategy builds a cell's receipt in `CodeAct.fs`.
 - **Alternative,** if the kernel side is awkward: match the completion value against the results of
   that cell's host calls by digest of their canonical JSON, with no protocol field.
@@ -161,7 +161,7 @@ NOOA's agents have. **The default action surface does not change** (T218 decides
 **Tests:**
 - Receipt golden files for each type.
 - Kernel conformance: `from` is reported for a host result and absent for plain data, on both kernels.
-- CodeAct: a cell ending with `await fx.shell.run("ls")` shows the listing in its receipt; a
+- CodeAct: a cell ending with `await lem.shell.run("ls")` shows the listing in its receipt; a
   `FileText` shown counts as seen.
 - Variant golden files, since the default limits change.
 
@@ -196,7 +196,7 @@ the guard would be missing in replay, and the kernel's input (journaled writes) 
 **Code map:**
 - **Kernels:** bun-ts's `CellClock` (`kernel.ts`) pauses around `hostCall`; the script kernel pauses its
   `CancelAfter` around its host call. No protocol message.
-- **Host:** `CellCommands` and `SessionKernel.Call` (`src/Fx.CodeAct/Kernels.fs`): the bound added to
+- **Host:** `CellCommands` and `SessionKernel.Call` (`src/Lem.CodeAct/Kernels.fs`): the bound added to
   `shell.run`'s `timeoutMs`, `Clock.timed` on the hands' clock (recorded), `cellTimeout` once used up;
   the calls the guard has not answered (`CellRecord.Waiting`). `GrantGuard.fs`: the withdrawal reason.
 - **Unassigned names:**
@@ -229,12 +229,12 @@ takes, and no receipt says "timed out" because of a person.
   backticks need no escaping:
 
 ```json
-{"code": "// intent: add the native layer\nawait fx.fs.write(\"src/X.fs\", posix)", "texts": {"posix": "module …"}}
+{"code": "// intent: add the native layer\nawait lem.fs.write(\"src/X.fs\", posix)", "texts": {"posix": "module …"}}
 ```
 
 **Code map:**
 - **Tool:**
-  - `src/Fx.CodeAct/Tools.fs`: `cellCodec` gains `texts`, an object from identifier to string, with
+  - `src/Lem.CodeAct/Tools.fs`: `cellCodec` gains `texts`, an object from identifier to string, with
     the names checked and their count bounded; `ToolAction.Cell` carries them.
   - A new tool schema is a new version of the tools section: a conversation keeps the one its frame
     recorded (codeact.md, "Action surfaces").
@@ -265,24 +265,24 @@ takes, and no receipt says "timed out" because of a person.
 ## T204a `fs.edit` and ranged reads (split from T204)
 
 **What:**
-- **Ranged reads.** `fx.fs.read(path, { lines: [first, last] })` returns those lines as a range:
+- **Ranged reads.** `lem.fs.read(path, { lines: [first, last] })` returns those lines as a range:
   `{path, start, end, text, digest, lines}`. `digest` is the whole file's; `lines` is its line count.
   Without `lines`, it returns the whole file, as today.
-- **Edits by text.** `fx.fs.edit(path, change)`, where `change` is `{ old, new, all? }` or a list of
+- **Edits by text.** `lem.fs.edit(path, change)`, where `change` is `{ old, new, all? }` or a list of
   them:
   - changes apply in order to the text read;
   - each `old` must occur exactly once unless `all` is set;
   - the result is one patch, checked against the digest read;
   - errors read as hybrid's `edit` already says them (missing, ambiguous, nothing to change).
-- **Edits by range.** `fx.fs.edit(range, text)` replaces exactly the range's lines if they are
+- **Edits by range.** `lem.fs.edit(range, text)` replaces exactly the range's lines if they are
   unchanged; otherwise it fails `stale` with the current lines.
 - **Fresh ranges.** Both return `{path, digest, lines, ranges}`: a fresh range for each change, so the
   same lines can be edited again.
 - **One implementation:** hybrid's `edit` tool becomes a host call of `fs.edit`.
 
 **Code map:**
-- `src/Fx.Interpreters/CoreBindings.fs`: `fsEdit`, and ranges in `fsRead`, over `FsOps.readRange` and
-  `FsOps.applyPatch`. Move `occurrences`, `replaceFirst` and `lineEdit` from `src/Fx.CodeAct/Hybrid.fs`
+- `src/Lem.Interpreters/CoreBindings.fs`: `fsEdit`, and ranges in `fsRead`, over `FsOps.readRange` and
+  `FsOps.applyPatch`. Move `occurrences`, `replaceFirst` and `lineEdit` from `src/Lem.CodeAct/Hybrid.fs`
   there.
 - **The argument is a path or a range.** A union codec, declared in TypeScript as `string | Range`.
   If that makes the declaration awkward, use two bindings (`fs.edit`, `fs.editRange`): decide in the
@@ -312,7 +312,7 @@ takes, and no receipt says "timed out" because of a person.
 
 ## T143 Background jobs
 
-**What:** `fx.jobs`:
+**What:** `lem.jobs`:
 - **`start(command, {name?, cwd?, stdin?})`** returns `Job {id, name, command}`. The command runs in
   the environment's shell, sandboxed and granted as `shell.run` is, and the cell goes on.
 - **`list()`, `status(id)`** (running, or its exit code, and the bytes of output so far), and
@@ -329,9 +329,9 @@ takes, and no receipt says "timed out" because of a person.
   instead of `[]`.
 
 **Code map:**
-- **The job table:** one per session on the host, next to `SessionKernel` (`src/Fx.CodeAct/Kernels.fs`),
+- **The job table:** one per session on the host, next to `SessionKernel` (`src/Lem.CodeAct/Kernels.fs`),
   living in the hands' scope as kernels do. Processes start through the hands' sandboxed `Shell.Spawn`
-  (`src/Fx.Effects/Shell.fs`); envd keeps their output with byte offsets.
+  (`src/Lem.Effects/Shell.fs`); envd keeps their output with byte offsets.
 - **Grants:** `jobs.start` asks as `shell.exec` does (commands split, auto approvals,
   `codeact.grants.askCommands`).
 - **Journal and replay:**
@@ -370,10 +370,10 @@ dogfooding sessions no longer use `setsid nohup` or sleep loops.
   - Matches are attached only when every line equals its file's line (checked through `FsOps`), so an
     anchor is never wrong; otherwise there are none.
 - **A hint.** The receipt of a search with matches ends with one line on editing one, e.g.
-  `fx.fs.editRange(r.matches[0], …)`, as NOOA's `ShellTools` does.
+  `lem.fs.editRange(r.matches[0], …)`, as NOOA's `ShellTools` does.
 
 **Code map:**
-- `CoreBindings.shellRun` (`src/Fx.Interpreters/CoreBindings.fs`): read output from `Shell.Spawn`
+- `CoreBindings.shellRun` (`src/Lem.Interpreters/CoreBindings.fs`): read output from `Shell.Spawn`
   until the process exits or the time runs out, instead of `Eff.timeout` around `Shell.run`, which
   drops the output.
 - `RunResult.matches`, optional.
@@ -398,11 +398,11 @@ without copying its text.
 
 - **Docs:** spec and module docs updated in the same lane, as listed per task.
 - **Kernel changes:**
-  - regenerate the kernel's files: `UPDATE_GOLDEN=1 dotnet test --project tests/Fx.Ext.InterpreterBunTs.Tests`,
+  - regenerate the kernel's files: `UPDATE_GOLDEN=1 dotnet test --project tests/Lem.Ext.InterpreterBunTs.Tests`,
     then rebuild;
   - review `src/protocol.d.ts`, the declaration golden files and the prompt renders;
   - both kernels (the script kernel and bun-ts) pass `KernelConformance`.
-- **Replay:** `tests/Fx.Replay.Tests/golden/session-v1.jsonl` must keep replaying. Re-record it only
+- **Replay:** `tests/Lem.Replay.Tests/golden/session-v1.jsonl` must keep replaying. Re-record it only
   deliberately (`RERECORD_GOLDEN=1`), and say why.
 - **Landing:**
   - `lane check` and the CI commands before pushing;
@@ -412,21 +412,21 @@ without copying its text.
 
 ## Out of scope
 
-- Handles for agents, `fx.llm`, `fx.judge` and the ledger (T213 and later).
-- `fx.repo` navigation (T202).
+- Handles for agents, `lem.llm`, `lem.judge` and the ledger (T213 and later).
+- `lem.repo` navigation (T202).
 - The edit guard (T204b).
 - Blob arguments and output overflow into blobs (T201).
 - Smart previews of large files, logs and data (T203b).
 - Changing the default action surface (T218).
 
-## Notes for the implementer (fx working on fx)
+## Notes for the implementer (lem working on lem)
 
-- **Until T139 lands and the person rebuilds `fx`,** a cell cannot pass more than 16 KiB to a host
+- **Until T139 lands and the person rebuilds `lem`,** a cell cannot pass more than 16 KiB to a host
   call. Change large files with `fs.patch` line edits (read the file, find the lines, patch with its
   digest), never `fs.write` of the whole file.
-- **Until T140 lands and the person rebuilds `fx`,** never put F# or Markdown inside a TypeScript
+- **Until T140 lands and the person rebuilds `lem`,** never put F# or Markdown inside a TypeScript
   template literal. Use double-quoted strings or arrays of lines (`fs.patch`'s `lines`), where backticks
   need no escaping. Once it has, pass such text in the `cell` tool's `texts` and use it by name.
-- **Until T141 lands and the person rebuilds `fx`,** a command not on the auto list waits for the
+- **Until T141 lands and the person rebuilds `lem`,** a command not on the auto list waits for the
   person, and a cell that waits longer than 10 minutes is stopped with only "timed out". Ask the
   person; do not retry with `pkill`.

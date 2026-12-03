@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Typed F# workflows (spec §8.4, T407): a workflow { } computation expression whose let! binds typed
+    views of nodes' values, compiling to the workflow IR (JSON). Self-contained (FSharp.Core and System
+    only): lem carries this file's source and writes it beside .fsx workflows as lem.fsx, which scripts
+    #load; the bundled lem.workflow.fsharp runs them with dotnet fsi. See docs/modules/workflows.md.
+  -->
+  <PropertyGroup>
+    <!-- Scripts compile it with dotnet fsi, without nullness checking; its reflection over people's records
+         works with nulls. -->
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Workflows.fs" />
+  </ItemGroup>
+</Project>

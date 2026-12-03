@@ -1,6 +1,6 @@
 // An in-memory forge (T405): a TypeScript safe-output applier for `forge.test/**`, loaded on the `bun` runtime by
-// tests/Fx.Extensions.Tests (SafeOutputs.fs), which runs the appliers' conformance suite on it as on
-// fx.outputs.github: a system other than GitHub is an extension, not a change to fx.
+// tests/Lem.Extensions.Tests (SafeOutputs.fs), which runs the appliers' conformance suite on it as on
+// lem.outputs.github: a system other than GitHub is an extension, not a change to lem.
 
 import {
   type Activation,
@@ -52,13 +52,13 @@ const applier: SafeOutputApplier = {
     const branch = field(call, "branch");
     const value: Json =
       call.kind === "create-pull-request"
-        ? { url: `${base}/pull/${n}`, number: n, branch: typeof branch === "string" ? branch : `fx/${n}` }
+        ? { url: `${base}/pull/${n}`, number: n, branch: typeof branch === "string" ? branch : `lem/${n}` }
         : call.kind === "create-issue"
           ? { url: `${base}/issues/${n}`, number: n }
           : call.kind === "add-comment"
             ? { url: `${base}/issues/${String(field(call, "number"))}#comment-${n}` }
             : call.kind === "push-branch"
-              ? { branch: typeof branch === "string" ? branch : `fx/${n}`, commit: n.toString(16).padStart(40, "0") }
+              ? { branch: typeof branch === "string" ? branch : `lem/${n}`, commit: n.toString(16).padStart(40, "0") }
               : null;
     if (value === null) return { error: `${call.kind}: not a kind this applier handles` };
     applied.set(call.key, value);

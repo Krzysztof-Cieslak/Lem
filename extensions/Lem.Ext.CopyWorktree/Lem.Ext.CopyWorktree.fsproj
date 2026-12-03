@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The bundled lem.copy.worktree package (spec §8.3, T304d): the `worktree` workspace-copy provider,
+    a git worktree per isolated workflow node, its changes back as a patch.
+    A native extension: like every package under extensions/, it references the public SDK (src/Lem.Sdk) and
+    nothing else. See README.md and docs/modules/workflows.md (Isolation).
+  -->
+  <ItemGroup>
+    <Compile Include="CopyWorktree.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="README.md" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Lem.Sdk\Lem.Sdk.fsproj" />
+  </ItemGroup>
+</Project>

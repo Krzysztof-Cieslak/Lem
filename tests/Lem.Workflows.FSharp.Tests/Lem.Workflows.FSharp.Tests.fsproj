@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Tests of F# workflows (T407): the workflow { } computation expression compiled to the IR and checked
+    by the workflows' own validation; the library's source as lem.workflow.fsharp carries it (generated);
+    the format's reading of dotnet fsi's output. Scripts run end to end in tests/Lem.Host.Tests.
+  -->
+  <PropertyGroup>
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="FSharpWorkflowTests.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Lem.Workflows.FSharp\Lem.Workflows.FSharp.fsproj" />
+    <ProjectReference Include="..\..\src\Lem.Workflows\Lem.Workflows.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.WorkflowFSharp\Lem.Ext.WorkflowFSharp.fsproj" />
+    <ProjectReference Include="..\Lem.Kernel.Tests\Lem.Kernel.Tests.fsproj" />
+  </ItemGroup>
+</Project>

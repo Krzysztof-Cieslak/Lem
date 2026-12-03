@@ -1,4 +1,4 @@
-// Schemas: the wire form of Fx.Contracts' `Schema` (`Codecs.schema`; the types are generated from it),
+// Schemas: the wire form of Lem.Contracts' `Schema` (`Codecs.schema`; the types are generated from it),
 // and JSON Schema emitted exactly as `Schema.toJsonSchema` does, so that a TypeScript codec and the
 // F# codec it mirrors describe a value with the same JSON.
 

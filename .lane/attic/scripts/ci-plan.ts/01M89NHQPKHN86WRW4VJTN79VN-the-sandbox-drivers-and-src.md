@@ -9,4 +9,4 @@ raw_hash: b6dcf169b715b882
 lines: 1-218
 ---
 
-The sandbox drivers and src/Fx.Sdk/Sandbox.fs, src/Fx.Environments/Sandbox.fs are in FULL_PATHS: what confines a process differs per kernel, OS and architecture (the seccomp program is per architecture).
+The sandbox drivers and src/Lem.Sdk/Sandbox.fs, src/Lem.Environments/Sandbox.fs are in FULL_PATHS: what confines a process differs per kernel, OS and architecture (the seccomp program is per architecture).

@@ -1,4 +1,4 @@
-# Goals (`Fx.Goals`, `Fx.Host` HostGoals)
+# Goals (`Lem.Goals`, `Lem.Host` HostGoals)
 
 Spec: §8.2 (goals), §8.1 (one run kernel), §7 (agents). Task: T214. Plan: [workflows-and-goals.md](../plans/workflows-and-goals.md).
 
@@ -10,12 +10,12 @@ all pass.
 
 | What | Where |
 |---|---|
-| `GoalSpec`, `Check`, `StopRules`, `GoalContext`, `Iteration`, `Checkpoint`, `CheckResult`, `Verdict` | `src/Fx.Goals/Model.fs` |
-| Their JSON (`GoalCodecs`): a goal (a run's input, `goal/start`), and what its steps record | `src/Fx.Goals/Codecs.fs` |
-| `Goal.validate`, `Goal.decide` (stop rules), `Goal.handoff` (what a worker reads), `Goal.workOf`, `Goal.protects`, `Goal.evidence` | `src/Fx.Goals/Goal.fs` |
-| The run program of kind `goal`, `HostGoals.start` | `src/Fx.Host/HostGoals.fs` |
-| `goal-check`: checks extensions contribute | `src/Fx.Sdk/Goals.fs`; TypeScript `GoalChecks` in `packages/sdk/src/extension.ts` |
-| `goal/start` (client protocol), `fx goal` (headless), `/goal` (TUI) | `ClientProtocol.fs`, `ClientServer.fs`, `Headless.fs`, `src/Fx.Cli`, `src/Fx.Tui` |
+| `GoalSpec`, `Check`, `StopRules`, `GoalContext`, `Iteration`, `Checkpoint`, `CheckResult`, `Verdict` | `src/Lem.Goals/Model.fs` |
+| Their JSON (`GoalCodecs`): a goal (a run's input, `goal/start`), and what its steps record | `src/Lem.Goals/Codecs.fs` |
+| `Goal.validate`, `Goal.decide` (stop rules), `Goal.handoff` (what a worker reads), `Goal.workOf`, `Goal.protects`, `Goal.evidence` | `src/Lem.Goals/Goal.fs` |
+| The run program of kind `goal`, `HostGoals.start` | `src/Lem.Host/HostGoals.fs` |
+| `goal-check`: checks extensions contribute | `src/Lem.Sdk/Goals.fs`; TypeScript `GoalChecks` in `packages/sdk/src/extension.ts` |
+| `goal/start` (client protocol), `lem goal` (headless), `/goal` (TUI) | `ClientProtocol.fs`, `ClientServer.fs`, `Headless.fs`, `src/Lem.Cli`, `src/Lem.Tui` |
 
 ## A goal
 
@@ -65,7 +65,7 @@ Steps of a goal's run (each durable, so a goal resumes by replay):
   `sameFailures` iterations failing the same checks with the same exit codes, or after `emptyDiffs`
   iterations that changed no file (known only with snapshots) (`Command.Stick`); otherwise another
   iteration.
-- **Resuming** (`run/resume`, `fx goal --resume`): a stuck or blocked goal is driven again; its
+- **Resuming** (`run/resume`, `lem goal --resume`): a stuck or blocked goal is driven again; its
   `<n>/verdict` step was already recorded when it was driven, so it goes on with iteration `n + 1`.
 - **Workers** are agent runs whose sessions are `agent-<goal>-<n>` (`agent-<goal>-session` with
   `continue`); `HostAgents` tracks the run each session works for, so their own invocations are its
@@ -77,17 +77,17 @@ Steps of a goal's run (each durable, so a goal resumes by replay):
 ## Starting and following goals
 
 - `goal/start {key, goal}` (collaborator) → the run's entry; the run id follows from the client's key.
-- `fx goal <objective> --verify <cmd>... [--hidden <cmd>] [--review <rubric>] [--protect <glob>]
+- `lem goal <objective> --verify <cmd>... [--hidden <cmd>] [--review <rubric>] [--protect <glob>]
   [--note <text>] [--usd <n>] [--max-iterations <n>] [--continue] [--agent <name>]` follows the goal
   headless, putting its workers' grant requests to the person; exit 0 complete, 3 stuck, blocked or out
-  of budget (`fx goal --resume <run>`), 1 failed, 130 interrupted.
+  of budget (`lem goal --resume <run>`), 1 failed, 130 interrupted.
 - `/goal <objective> -- <check command>` in the TUI starts one; `/runs` shows it (T215).
 
 ## Testing
 
-- `tests/Fx.Goals.Tests`: definitions and JSON, validation, every stop rule, the handoff (hidden output
+- `tests/Lem.Goals.Tests`: definitions and JSON, validation, every stop rule, the handoff (hidden output
   stays hidden), workers' ends, protected-path globs.
-- `tests/Fx.Host.Tests` (`goals:`): end to end with a scripted model and the bun-ts kernel: iterating
+- `tests/Lem.Host.Tests` (`goals:`): end to end with a scripted model and the bun-ts kernel: iterating
   until a check passes with a protected file put back; stuck, restarted and resumed; an extension's
   check; each replayed.
 - `packages/sdk/test/goal-check.test.ts`: a TypeScript goal check served over the extension protocol.
@@ -97,6 +97,6 @@ Steps of a goal's run (each durable, so a goal resumes by replay):
 | What | Task |
 |---|---|
 | Blocked goals as ledger decisions, answered with `run/answer` | T301, T306b |
-| `fx.goal.mark` (a plan whose items stick only when checks pass) and checkpoint commits in the user's repository | T214b |
+| `lem.goal.mark` (a plan whose items stick only when checks pass) and checkpoint commits in the user's repository | T214b |
 | Protected paths enforced by the sandbox (read-only mounts) as well as put back | T214c |
 | Goals as workflow nodes | T304 |

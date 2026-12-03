@@ -1,16 +1,16 @@
-# Module spec: the grants log (`Fx.Grants`, `Fx.Grants.Host`, `Fx.Sdk/Grants.fs`)
+# Module spec: the grants log (`Lem.Grants`, `Lem.Grants.Host`, `Lem.Sdk/Grants.fs`)
 
 Spec: §13 (with §1 principle 6, §4.2 `IGrants`, §4.4, §5 durable pending requests, §6.1, §8.2, §10.4,
-§10.6, §11, §16.2–16.5, §17, §18, §19.4). Tasks: T123, T132a (requests nobody can answer, `fx grants`),
+§10.6, §11, §16.2–16.5, §17, §18, §19.4). Tasks: T123, T132a (requests nobody can answer, `lem grants`),
 T134 (approval modes: `approvals.auto`), T134b (yolo approvals: `approvals.yolo`).
-Code: [`src/Fx.Grants`](../../src/Fx.Grants) (the pure core, shared with clients),
-[`src/Fx.Sdk/Grants.fs`](../../src/Fx.Sdk/Grants.fs) (the `IGrants` capability and the contribution
-types, public), [`src/Fx.Grants.Host`](../../src/Fx.Grants.Host) (the actor, the host-local store, the
-service and the client protocol), [`src/Fx.Components/Approvals.fs`](../../src/Fx.Components/Approvals.fs)
+Code: [`src/Lem.Grants`](../../src/Lem.Grants) (the pure core, shared with clients),
+[`src/Lem.Sdk/Grants.fs`](../../src/Lem.Sdk/Grants.fs) (the `IGrants` capability and the contribution
+types, public), [`src/Lem.Grants.Host`](../../src/Lem.Grants.Host) (the actor, the host-local store, the
+service and the client protocol), [`src/Lem.Components/Approvals.fs`](../../src/Lem.Components/Approvals.fs)
 (first installs).
-Tests: `tests/Fx.Grants.Tests` (patterns, rules and machine, with property tests; codecs and golden
-files; the Fable architecture test), `tests/Fx.Grants.Host.Tests` (the store conformance suite in memory
-and on SQLite, the service, the protocol over JSON-RPC, replay), `tests/Fx.Components.Tests/ApprovalsTests.fs`,
+Tests: `tests/Lem.Grants.Tests` (patterns, rules and machine, with property tests; codecs and golden
+files; the Fable architecture test), `tests/Lem.Grants.Host.Tests` (the store conformance suite in memory
+and on SQLite, the service, the protocol over JSON-RPC, replay), `tests/Lem.Components.Tests/ApprovalsTests.fs`,
 and the `grants-*` scenarios of the JIT-vs-native diff.
 
 The grants log records **permissions**: tool and command approvals, first installs, budget raises, model
@@ -26,8 +26,8 @@ and workflow approvals (spec §13.1). Choices among alternatives go to the decis
 | The effective rules | `Rules.fs` (`PolicyRule`, `RuleDecision`, `Rules.evaluate`) |
 | The machine's functions | `GrantLog.fs` (`initial`, `evolve`, `decide`, `react`, `recover`, `request`, `checkAnswer`) |
 | JSON | `Codecs.fs` (version 1 of the event schema), `Protocol.fs` (the client protocol's messages) |
-| The capability, stores, contribution types | `Fx.Sdk/Grants.fs` (`Grants`, `IGrants`, `GrantStore`, `GrantStores`, `GrantActions`, `GrantPolicy`) |
-| The host | `GrantMachine`, `GrantStoreLog`, `GrantsService`, `GrantsProtocol` (Fx.Grants.Host) |
+| The capability, stores, contribution types | `Lem.Sdk/Grants.fs` (`Grants`, `IGrants`, `GrantStore`, `GrantStores`, `GrantActions`, `GrantPolicy`) |
+| The host | `GrantMachine`, `GrantStoreLog`, `GrantsService`, `GrantsProtocol` (Lem.Grants.Host) |
 
 ## Actions
 
@@ -54,10 +54,10 @@ host builds the vocabulary with `Actions.withContributed` (a clash is an error).
 | `env.cost` | name: `<provider>/<spec>` | once, session, host | §9, §13.1 |
 | `safeOutput.apply` | name: `<type>/<target>` | once, session | §8.5 |
 | `workflow.approval` | name: `<workflow>/<gate>` | once | §8.3 `Approval` gates |
-| `workflow.run` | name: `typescript` | once, session | §8.4: a workflow a session's model wrote (`fx.workflow.run`, T403) |
+| `workflow.run` | name: `typescript` | once, session | §8.4: a workflow a session's model wrote (`lem.workflow.run`, T403) |
 | `env.credential` | name: a host variable | once, repo, host | §9.4, §18 (T138) |
 
-`env.credential` (T138; resource: the name of a host variable; scopes once, repo, host): a project's environment spec asks to give its commands that credential variable. The request names the project's repository (its directory) and offers once and repo only, so a yes never reaches another project; `fx grants allow env.credential <NAME> --scope repo` (in the project's directory) or `--scope host` grants it beforehand. A project's `secret:` variable asks `secret.read` on the secret's name the same way. Requests are keyed `<action>/<environment>/<attempt>/<variable>`. `fx grants --scope repo` is the project of the current directory; a request without a repository never offers `repo` (`GrantsCommand.allowing` then names a host grant, if offered).
+`env.credential` (T138; resource: the name of a host variable; scopes once, repo, host): a project's environment spec asks to give its commands that credential variable. The request names the project's repository (its directory) and offers once and repo only, so a yes never reaches another project; `lem grants allow env.credential <NAME> --scope repo` (in the project's directory) or `--scope host` grants it beforehand. A project's `secret:` variable asks `secret.read` on the secret's name the same way. Requests are keyed `<action>/<environment>/<attempt>/<variable>`. `lem grants --scope repo` is the project of the current directory; a request without a repository never offers `repo` (`GrantsCommand.allowing` then names a host grant, if offered).
 
 ## Resources and patterns
 
@@ -179,16 +179,16 @@ so events record them and clients see who did what by folding events alone.
   request with its status (`Pending | Answered grant | Rejected denial | Closed closure`), requests by
   key, and `Seq`. `RequestEntry.Resolution` is what a requester sees: `Allowed grant`, `Denied reasons`
   or `Cancelled reason`.
-- Events are version 1 of the event schema (`GrantMachine.schema`); `tests/Fx.Grants.Tests/golden/events-v1.jsonl`
+- Events are version 1 of the event schema (`GrantMachine.schema`); `tests/Lem.Grants.Tests/golden/events-v1.jsonl`
   is kept as written and must read forever.
 
 ## Stores
 
-A **`GrantStore`** (spec §13.2, §16.2; `Fx.Sdk`) is where the log lives: the machine host's event log for
+A **`GrantStore`** (spec §13.2, §16.2; `Lem.Sdk`) is where the log lives: the machine host's event log for
 one stream, in the SDK's types (`Append expected meta events`, `Read after max`, `Head`, `WaitPast`;
 `Duplicate` for a key it holds, `Conflict` for a wrong head, `ReadOnly` for a store that takes no
 appends). It is a privileged, in-process contribution type (`grant-store`). Every store passes
-`GrantStoreConformance` (`tests/Fx.Grants.Host.Tests/Conformance`).
+`GrantStoreConformance` (`tests/Lem.Grants.Host.Tests/Conformance`).
 
 - **Host-local** (built in): `GrantStoreLog.hostLocal log` is the stream `grants/host` of the host's
   event store (`SqliteEventStore` in the composition root), read and written with the event schema.
@@ -201,7 +201,7 @@ appends). It is a privileged, in-process contribution type (`grant-store`). Ever
 `GrantsService.start settings` (actions, policy rules, policy gates, store) starts one actor, the single
 writer of the store's stream, rebuilds the state and restarts the timers.
 
-- **`GrantsService.grants service : Grants`** is the `IGrants` capability (Fx.Sdk) agents, strategies and
+- **`GrantsService.grants service : Grants`** is the `IGrants` capability (Lem.Sdk) agents, strategies and
   extensions get. Its calls run in the service's environment with the caller's cancellation.
   - `Check query`: the effective rules and the policy gates now (`GrantCheck`: `Allowed grant | MustAsk
     reasons | Denied reasons`). Records nothing.
@@ -219,13 +219,13 @@ writer of the store's stream, rebuilds the state and restarts the timers.
     never answers "deny" on a person's behalf. Nobody decided, so the log records no person's
     decision, and the next request for the same thing (a new key: another call, another install
     attempt) asks a person again.
-  - `Grants.authorize ask` (Fx.Sdk) is request-then-await; cancelling the wait withdraws the request
+  - `Grants.authorize ask` (Lem.Sdk) is request-then-await; cancelling the wait withdraws the request
     (shielded) and rethrows the cancellation.
   - `Grants.gate grants toQuery` is a `Gate<'I>` backed by the capability, for any hook point: an intent
     that maps to a query is decided by the rules, other gates only tighten it.
 - **People** (through the protocol): `answer`, `grant` (session, repository or host; the id, person, time
-  and client are the host's), `revoke`. On the command line, `fx grants allow|deny|revoke|list`
-  ([host.md](host.md#fx-grants)) does the same for the OS user who runs it, signed in through
+  and client are the host's), `revoke`. On the command line, `lem grants allow|deny|revoke|list`
+  ([host.md](host.md#lem-grants)) does the same for the OS user who runs it, signed in through
   `local-os-user` as embedded mode signs them in, and only if they own the host. `endSession` is the host's. Command keys are derived from what
   they act on, so a retry deduplicates and a different command is never swallowed by an earlier refusal:
   `request/<ask key>`, `answer/<request>/<answer JSON>`, `grant/<grant id>`, `revoke/<grant>/<person>`,
@@ -234,7 +234,7 @@ writer of the store's stream, rebuilds the state and restarts the timers.
 
 ## The client protocol (`grants/*`, spec §17)
 
-`GrantsProtocol` defines each method once (Fx.Rpc), with typed errors (`GrantError`):
+`GrantsProtocol` defines each method once (Lem.Rpc), with typed errors (`GrantError`):
 
 | Method | Params → result | |
 |---|---|---|
@@ -249,7 +249,7 @@ writer of the store's stream, rebuilds the state and restarts the timers.
 
 `GrantsProtocol.handlers service caller` serves them; `caller` is the host server's answer to "who is on
 this connection" (`Attribution`, or `NotAPerson`). The TypeScript types are generated from the codecs
-(`tests/Fx.Grants.Tests/golden/grants.d.ts`, type-checked by `bun scripts/declarations.ts`).
+(`tests/Lem.Grants.Tests/golden/grants.d.ts`, type-checked by `bun scripts/declarations.ts`).
 
 ## How the rest plugs in
 
@@ -262,7 +262,7 @@ this connection" (`Attribution`, or `NotAPerson`). The TypeScript types are gene
 | **T128 recovery** | A pending request whose turn was lost stays pending (durable); recovery withdraws it or re-awaits it with the same key. A clean stop of the host cancels the turn, which withdraws its requests |
 | **T129 host server** | Composition: `GrantsService.start` on `GrantStoreLog.hostLocal` over the host's event store, with `Actions.withContributed` (`grant-action`), `GrantPolicy.rules` and `GrantPolicy.gates` from the extension host (`GrantPolicy.contributionTypes` into the catalog), and the contributed `grant-store` if host config selects one. Serves `GrantsProtocol.handlers` with the connection's principal; passes `Approvals.viaGrants` to the installer |
 | **T130 TUI** | The grants view: `grants/pending` + `grants/subscribe` for prompts (once / session / repo / host, with the request's suggestions as broader patterns), `grants/list` with revoke |
-| **T110 installs** | `Approvals.viaGrants` (`component.install`), keyed by what asks: the install, the holder whose `Ensure` started the attempt and the attempt (`component.install/<install>/<holder>/<attempt>`, [components.md](components.md)). An answer is final for that attempt only: "once" (or a request withdrawn because nobody could answer) never stands for a later run's environment; a host-wide grant (`fx grants allow component.install bun@*`) approves every later install at once |
+| **T110 installs** | `Approvals.viaGrants` (`component.install`), keyed by what asks: the install, the holder whose `Ensure` started the attempt and the attempt (`component.install/<install>/<holder>/<attempt>`, [components.md](components.md)). An answer is final for that attempt only: "once" (or a request withdrawn because nobody could answer) never stands for a later run's environment; a host-wide grant (`lem grants allow component.install bun@*`) approves every later install at once |
 | **T118/T124 egress, T208/T210 models** | A model-egress gate or model routing asks `provider.expose`, `model.enable` or `model.paidFallback` through `Grants.gate` / `Grants.authorize` |
 | **T214 goals, T306 gates, T405 safe outputs** | `budget.raise`, `workflow.approval`, `safeOutput.apply` |
 | **T109b** | `IGrants` in `IExtensionEnv` when the manifest lists `grants` (`ExtensionCapabilities.grantsFor`): requests name the extension as the requester (`system` on its behalf, never a person's or a session's), their keys are prefixed `ext/<id>/`, and it waits for and withdraws only the requests it made; checks pass through. Extension processes reach it over `host/grants/*` ([extensions.md](extensions.md#the-extension-protocol)) |

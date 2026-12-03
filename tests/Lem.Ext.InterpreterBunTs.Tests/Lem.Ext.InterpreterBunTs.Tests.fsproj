@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Tests of the lem.interpreter.bun-ts package: the kernel's files generated into KernelFiles.fs, the
+    interpreter provider conformance suite, the manifest and activation, the core bridge's
+    declarations and prompt (golden/), and the interpreter end to end on the pinned Bun (embedded
+    mode: local files and shell). Its kernel conformance runs in tests/Lem.Kernel.Tests.
+  -->
+  <ItemGroup>
+    <!-- The pinned Bun, shared with the kernel tests. -->
+    <Compile Include="..\Lem.Kernel.Tests\Repo.fs" Link="Bun\Repo.fs" />
+    <Compile Include="..\Lem.Kernel.Tests\PinnedBun.fs" Link="Bun\PinnedBun.fs" />
+    <!-- Test environments, the result type and the provider conformance suite. -->
+    <Compile Include="..\Lem.Interpreters.Tests\Support.fs" Link="Interpreters\Support.fs" />
+    <Compile Include="..\Lem.Interpreters.Tests\Conformance\InterpreterConformance.fs" Link="Interpreters\InterpreterConformance.fs" />
+    <Compile Include="KernelFilesTests.fs" />
+    <Compile Include="BunTsTests.fs" />
+    <Compile Include="LiveTests.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\extensions\Lem.Ext.InterpreterBunTs\Lem.Ext.InterpreterBunTs.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.RuntimeBun\Lem.Ext.RuntimeBun.fsproj" />
+    <ProjectReference Include="..\..\src\Lem.Interpreters\Lem.Interpreters.fsproj" />
+    <ProjectReference Include="..\..\src\Lem.Envd.Live\Lem.Envd.Live.fsproj" />
+    <ProjectReference Include="..\..\src\Lem.Effects.Live\Lem.Effects.Live.fsproj" />
+  </ItemGroup>
+</Project>

@@ -1,4 +1,4 @@
-# Workflows (`Fx.Workflows`, `Fx.Host` HostWorkflows)
+# Workflows (`Lem.Workflows`, `Lem.Host` HostWorkflows)
 
 Spec: §8.3, §8.4 (with §8.1, §8.2, §7). Task: T304a. Plans: [t304-workflows.md](../plans/t304-workflows.md),
 [workflows-and-goals.md](../plans/workflows-and-goals.md).
@@ -10,12 +10,12 @@ authoring form compiles to one IR, JSON, which a run of kind `workflow` executes
 
 | What | Where |
 |---|---|
-| `Workflow`, `Node`, `NodeKind`, `InputSpec`, `Plan`, `Catalogs` | `src/Fx.Workflows/Model.fs` |
-| Expressions: `Expr.parse`, `eval`, `template`, `render`, `interpolate`, `condition` | `src/Fx.Workflows/Expr.fs` |
-| `Ir.parse` (JSON → `Workflow`), `Ir.inputs` (inputs checked, defaults) | `src/Fx.Workflows/Ir.fs` |
-| `Validate.workflow` / `json`: graph, expressions, typed edges, waves | `src/Fx.Workflows/Validate.fs` |
-| The run program, `HostWorkflows.check`, `start` | `src/Fx.Host/HostWorkflows.fs` |
-| `workflow/start`, `workflow/validate`, `fx workflow run|validate` | `ClientProtocol.fs`, `ClientServer.fs`, `Headless.fs`, `src/Fx.Cli` |
+| `Workflow`, `Node`, `NodeKind`, `InputSpec`, `Plan`, `Catalogs` | `src/Lem.Workflows/Model.fs` |
+| Expressions: `Expr.parse`, `eval`, `template`, `render`, `interpolate`, `condition` | `src/Lem.Workflows/Expr.fs` |
+| `Ir.parse` (JSON → `Workflow`), `Ir.inputs` (inputs checked, defaults) | `src/Lem.Workflows/Ir.fs` |
+| `Validate.workflow` / `json`: graph, expressions, typed edges, waves | `src/Lem.Workflows/Validate.fs` |
+| The run program, `HostWorkflows.check`, `start` | `src/Lem.Host/HostWorkflows.fs` |
+| `workflow/start`, `workflow/validate`, `lem workflow run|validate` | `ClientProtocol.fs`, `ClientServer.fs`, `Headless.fs`, `src/Lem.Cli` |
 
 ## The IR
 
@@ -70,7 +70,7 @@ authoring form compiles to one IR, JSON, which a run of kind `workflow` executes
 - **Result**: `result` (templates) is the run's output; without it, every node's value by id.
 - **Types** (T304e): `types: {Name: <JSON Schema>}` declares types (the subset extension nodes use:
   `type`, `properties`, `required`, `additionalProperties: false`, `items`, `enum`; `JsonSchemaLite`, now
-  in `Fx.Contracts`), and an agent node's `output` asks the agent for one: a declared type's name, or a
+  in `Lem.Contracts`), and an agent node's `output` asks the agent for one: a declared type's name, or a
   JSON Schema inline (its `title` names it). Paths into the node's value are checked against it at load
   (`classify.kind == 'flaky'`), names resolve in bodies too, and an unknown name is a problem. The
   invocation carries the type (`outputType: {name, schema}`): the agent is told it (its rendered schema)
@@ -88,8 +88,8 @@ authoring form compiles to one IR, JSON, which a run of kind `workflow` executes
 
 ## Extension points (T304c)
 
-Extensions add node kinds and file formats, in F# (`Fx.Sdk.WorkflowNodes`, `WorkflowFormats`) or
-TypeScript (`WorkflowNodes`, `WorkflowFormats` in `@fx/sdk`); both are code contributions.
+Extensions add node kinds and file formats, in F# (`Lem.Sdk.WorkflowNodes`, `WorkflowFormats`) or
+TypeScript (`WorkflowNodes`, `WorkflowFormats` in `@lem/sdk`); both are code contributions.
 
 - **`workflow-node`**: `{node: "<id>" | "<extension>/<id>", settings: {...}}` in a
   workflow. The kind declares its `settings` and `output` as JSON Schema (a subset: `type`,
@@ -103,13 +103,13 @@ TypeScript (`WorkflowNodes`, `WorkflowFormats` in `@fx/sdk`); both are code cont
   extensions: [".lines"]}` and `Compile {path, text}` giving `{workflow}` (the IR; an array for several)
   or `{problems}` (none: not a workflow). It compiles in a format environment (`IFormatEnv`: its
   extension's environment and the host's files and shell). The catalog reads files whose name ends with
-  one of a format's extensions with it (`.json` is built in); `fx workflow run|validate <file>` too.
+  one of a format's extensions with it (`.json` is built in); `lem workflow run|validate <file>` too.
   Problems show as the catalog's issues.
 
 ## Markdown workflows (T305b)
 
-`.md` files in the workflow folders are workflows, read by the bundled `fx.workflow.markdown`
-(`extensions/Fx.Ext.WorkflowMarkdown`, a `workflow-format`):
+`.md` files in the workflow folders are workflows, read by the bundled `lem.workflow.markdown`
+(`extensions/Lem.Ext.WorkflowMarkdown`, a `workflow-format`):
 
 ~~~markdown
 ---
@@ -157,12 +157,12 @@ Review the change: ${{ fix.diff }}
 ## F# workflows (T407)
 
 `.fsx` scripts in the workflow folders are workflows, written with a typed computation expression and
-read by the bundled `fx.workflow.fsharp` (`extensions/Fx.Ext.WorkflowFSharp`, a `workflow-format`):
+read by the bundled `lem.workflow.fsharp` (`extensions/Lem.Ext.WorkflowFSharp`, a `workflow-format`):
 
 ```fsharp
-// .fx/workflows/fix-ci.fsx
-#load "fx.fsx"
-open Fx.Workflows.FSharp
+// .lem/workflows/fix-ci.fsx
+#load "lem.fsx"
+open Lem.Workflows.FSharp
 
 type Inputs = { [<Doc "The failing run">] RunId: Expr<string>; [<Default false>] Strict: Expr<bool> }
 
@@ -179,9 +179,9 @@ let fixCi =
     }
 ```
 
-- **The library** is `src/Fx.Workflows.FSharp` (FSharp.Core and System only). fx carries its source
-  (`Library.fs`, generated) and writes it beside the scripts as **`fx.fsx`** (again when fx's differs);
-  scripts `#load "fx.fsx"`, so editors check them against the same types.
+- **The library** is `src/Lem.Workflows.FSharp` (FSharp.Core and System only). lem carries its source
+  (`Library.fs`, generated) and writes it beside the scripts as **`lem.fsx`** (again when lem's differs);
+  scripts `#load "lem.fsx"`, so editors check them against the same types.
 - **Typed views.** `let!` binds a node's value as an F# value: `RunValue`, `GoalValue`, an agent's
   output (`TaskResult`, `Review`, `Plan`, or a record of `Expr<_>`), an extension node's or a sub's
   (`node<'Out>`, `sub<'Out>`; `AnyValue` when untyped), inputs from a record of `Expr<_>`
@@ -197,9 +197,9 @@ let fixCi =
   `loop` (iteration, previous, `until` over the result); body nodes in `steps { }`. Modifiers:
   `titled`, `needs`, `whenever`, `retry`, `continueOnError`, `costing`, `isolated`, `isolatedWith`,
   `resuming`. Settings: `do! description`, `do! command`, `do! budget`, `do! instructions`.
-- **Running scripts.** fx is Native AOT and carries no F# compiler: the format runs
-  `dotnet fsi --quiet <script>` (the .NET SDK must be installed) with `FX_WORKFLOWS_EXPORT=1`, and
-  the library prints `FX-WORKFLOW <IR>` for each workflow defined. A script may define several
+- **Running scripts.** lem is Native AOT and carries no F# compiler: the format runs
+  `dotnet fsi --quiet <script>` (the .NET SDK must be installed) with `LEM_WORKFLOWS_EXPORT=1`, and
+  the library prints `LEM-WORKFLOW <IR>` for each workflow defined. A script may define several
   workflows; one that defines none (shared types other scripts load) is not a workflow; compile errors
   are the catalog's issues with their lines (`line 4: FS0039: …`). The IR is cached by the script's
   text within a host (an edit compiles again; a file it `#load`s does not invalidate it).
@@ -210,7 +210,7 @@ let fixCi =
 
 - **`wait: {approval: "Ship ${{ inputs.what }}?", timeout?: 3600}`** asks people: a grant request of
   `workflow.approval` on `<workflow>/<node>` (the run in its context, `Once` only), shown with the
-  other pending requests (the TUI's cards, `fx workflow run`'s prompts, `grants/pending`) and answered
+  other pending requests (the TUI's cards, `lem workflow run`'s prompts, `grants/pending`) and answered
   there, or with **`run/answer {run, gate?, approve, reason?}`** (owner; `gate` names the node when more
   than one is open). Its value: `{approved, timedOut, reason?, grant?}` — a denial is a value, so
   `when: approve.approved` branches on it; the reason says who denied it. A `timeout` withdraws the
@@ -241,18 +241,18 @@ outputs its agents may ask for; they are applied after its graph, by an applier,
 ```
 
 - **Kinds** (`safe-output-kind`, data): an intent schema and a result schema, provider-neutral. Bundled:
-  `fx.outputs` (`create-pull-request`, `create-issue`, `add-comment`, `push-branch`). An unknown kind is a
+  `lem.outputs` (`create-pull-request`, `create-issue`, `add-comment`, `push-branch`). An unknown kind is a
   load problem.
 - **Appliers** (`safe-output-applier`, code, privileged: the binary, host config or policy): the kinds
   they handle, the targets they serve (globs over `host/owner/repo`), and `validate` (problems),
   `preview` (Markdown) and `apply` (idempotent by key), running with the workspace's shell
-  (`IOutputEnv`). Bundled: `fx.outputs.github` (`github.com/**`, through `gh` and git; see its README). A
-  TypeScript in-memory forge passes the same conformance suite (tests/Fx.Extensions.Tests/SafeOutputs.fs),
+  (`IOutputEnv`). Bundled: `lem.outputs.github` (`github.com/**`, through `gh` and git; see its README). A
+  TypeScript in-memory forge passes the same conformance suite (tests/Lem.Extensions.Tests/SafeOutputs.fs),
   so another forge or tracker is an extension. There is no generic (webhook) kind.
 - **Where they go** (`outputs/resolve`, recorded before any node runs): `target`, else the workspace's
   `origin` remote as `host/owner/repo`; the applier is the first that handles the kind and serves the
   target. None: the run fails at once.
-- **Agents ask**: an agent node of such a workflow gets `fx.outputs.<kind>(intent)` (camelCase; typed by
+- **Agents ask**: an agent node of such a workflow gets `lem.outputs.<kind>(intent)` (camelCase; typed by
   the intent schema; its session's allowed bindings gain `outputs.*`). The intent is checked against the
   schema and recorded in the workflow's run as a step `outputs/<kind>/<n>` (kind `intent`): `n` up to
   `max` (default 1), so the run keeps the limit, and the same intent again answers with its slot. Nothing
@@ -271,38 +271,38 @@ outputs its agents may ask for; they are applied after its graph, by an applier,
 A workflow can be plain code: TypeScript run by the **deterministic workflow worker** (spec §8.4).
 
 ```ts
-// .fx/workflows/fix-ci.ts
+// .lem/workflows/fix-ci.ts
 export const workflow = { name: "fix-ci", inputs: { runId: "string" }, budget: { usd: 15 } }
 
-export default async (fx, inputs) => {
-  const logs = await fx.run(`gh run view ${inputs.runId} --log-failed`)
-  const kind = await fx.agent("explorer", { logs: logs.stdout }, { output: "FailureKind" })
-  if (kind.kind === "flaky") return fx.run(`gh run rerun ${inputs.runId} --failed`)
-  const [fix, review] = await fx.all([fx.goal({ objective: "CI passes", verify: ["dotnet test"] }), fx.agent("reviewer", {})])
-  await fx.approval("Open the PR?")
+export default async (lem, inputs) => {
+  const logs = await lem.run(`gh run view ${inputs.runId} --log-failed`)
+  const kind = await lem.agent("explorer", { logs: logs.stdout }, { output: "FailureKind" })
+  if (kind.kind === "flaky") return lem.run(`gh run rerun ${inputs.runId} --failed`)
+  const [fix, review] = await lem.all([lem.goal({ objective: "CI passes", verify: ["dotnet test"] }), lem.agent("reviewer", {})])
+  await lem.approval("Open the PR?")
 }
 ```
 
 - **The IR**: `script: {language: "typescript", code, path?}` instead of `nodes` (not both). The metadata
   (`name`, `description`, `inputs`, `budget`, `instructions`, `command`, `types`, `outputs`) is the IR's,
-  so the catalog, `/workflow`, `fx workflow run|validate`, inputs, budgets and safe outputs work as for
+  so the catalog, `/workflow`, `lem workflow run|validate`, inputs, budgets and safe outputs work as for
   any workflow.
 - **Files**: `.ts` files of the catalog (`TypeScriptFile.read`): `export const workflow = { ... }` is an
   object literal (no expressions: the catalog reads it without running the file), and `export default` the
-  function the worker runs (`async (fx, inputs) => ...`).
+  function the worker runs (`async (lem, inputs) => ...`).
 - **The worker** (`WorkflowWorker`): the bun-ts kernel in its deterministic mode (kernel-protocol.md:
   no timers, `fetch`, `performance`, `crypto`; `Date.now()`, `new Date()`, `Math.random()` throw;
   `import()` rejects), started for the run in the workspace's environment with the workspace read-only
-  and no network (`WorkflowWorker.overrides`). The code is one cell: a prelude (the `fx` API), the code
+  and no network (`WorkflowWorker.overrides`). The code is one cell: a prelude (the `lem` API), the code
   with its `export`s removed, and the run; its value comes back through `done`.
-- **Each `fx.*` call is a node of the run**: `run(command)`, `agent(name, input)`, `goal(spec)`,
+- **Each `lem.*` call is a node of the run**: `run(command)`, `agent(name, input)`, `goal(spec)`,
   `workflow(name | IR, inputs)` (a sub workflow; one of the catalog by name is resolved once and recorded),
   `approval(question, {timeout})`, `timer(seconds)`, `until(instant)`, `node(kind, settings)`; options
   take the node members `title`, `budget`, `retry`, `continueOnError`, `isolation`, `env`, `output` and
   `id`. Each runs as a one-node graph (so isolation, environments, gates, agents' typed outputs and safe
   outputs behave as in the IR) under its id: `s1`, `s2`, … by call order, or the `id` given (two calls
-  with one id fail). A failed node throws in the code (catch it, or the run fails with it); `fx.all` and
-  `fx.race` are `Promise.all` and `race`.
+  with one id fail). A failed node throws in the code (catch it, or the run fails with it); `lem.all` and
+  `lem.race` are `Promise.all` and `race`.
 - **The graph of what ran**: each call's step `<id>/call` records `{kind, after}`, `after` the steps that
   ended since the call before (sorted): calls side by side share them. T307 draws it; the full graph
   before a run starts is the builder's (below).
@@ -311,8 +311,8 @@ export default async (fx, inputs) => {
   deterministic. `RunReplay.check` replays the same way (`Worker` in the replay services). Exceptions a
   step throws (a replay's divergence, a run that cannot go on) leave the worker as they are, not as
   errors the code could catch.
-- **Model-written workflows**: `fx.workflow.run(code, inputs?)` in a session's cell runs TypeScript (the
-  body of `async (fx, inputs) => { ... }`, or a file with `export const workflow`) as a workflow and
+- **Model-written workflows**: `lem.workflow.run(code, inputs?)` in a session's cell runs TypeScript (the
+  body of `async (lem, inputs) => { ... }`, or a file with `export const workflow`) as a workflow and
   waits for its end: `{ run, output }`. It needs the `workflow.run` grant (once or for the session, as
   the person answers); the run is a child of the session's run when the session is an agent's (its
   budget carved from the agent's), else a root run; sessions journal the call (`Workflows.Run`).
@@ -353,10 +353,10 @@ export function graph(w) {
 
 ## Templates (T406, spec §8.6)
 
-fx ships workflows in the catalog (`fx.workflow.templates`, Markdown workflows through the **`workflow`
+lem ships workflows in the catalog (`lem.workflow.templates`, Markdown workflows through the **`workflow`
 contribution type**: an extension's workflow files, `{path, text}`, read by the format of their
 extension). A host's or a trusted project's workflow of the same name replaces one: copy a template to
-`.fx/workflows/` to adapt it.
+`.lem/workflows/` to adapt it.
 
 | Template | Inputs | What it does |
 |---|---|---|
@@ -368,14 +368,14 @@ extension). A host's or a trusted project's workflow of the same name replaces o
 
 Catalog entries from extensions have the origin `extension <id>`; `WorkflowTools.Shipped` holds them.
 Tests: the host suite checks every template validates against the built-in agents and runs
-`implement-review-qa`, `ralph` and `spec` end to end with a scripted model; each template has `fx test`
-files (`extensions/Fx.Ext.WorkflowTemplates/tests`, run by the host suite). `implement-review-qa` fails
+`implement-review-qa`, `ralph` and `spec` end to end with a scripted model; each template has `lem test`
+files (`extensions/Lem.Ext.WorkflowTemplates/tests`, run by the host suite). `implement-review-qa` fails
 when the reviewer has not approved after three rounds (its loop's `until` does not hold).
 
-## Workflow tests: `fx test` (T408, spec §15)
+## Workflow tests: `lem test` (T408, spec §15)
 
-`fx test [<file.test.json | directory>...] [--json]` runs workflow tests (default: `.fx/tests`), each in a
-host of its own: a fresh workspace (a git repository with the project's `.fx` and the test's `files`), a
+`lem test [<file.test.json | directory>...] [--json]` runs workflow tests (default: `.lem/tests`), each in a
+host of its own: a fresh workspace (a git repository with the project's `.lem` and the test's `files`), a
 fresh data directory (the host's `workflows` and `agents`; installed components shared), and the test's
 **fakes** instead of the work. Deterministic and offline: nothing needs a model, and nothing the test does
 not fake runs (but sub workflows, fan-outs, loops and gates, which are what is tested).
@@ -427,8 +427,8 @@ not fake runs (but sub workflows, fan-outs, loops and gates, which are what is t
   not faked) on a **scripted model** (`ScriptedModel`: the Claude API's Messages stream, each request the
   next reply; no key leaves) in the test's workspace: its cells run in the kernel for real.
   `expect.output` (what its output holds), `expect.files` (`{path: text | null}`, the workspace after),
-  `expect.outputs` (its `fx.outputs` intents when the test declares `outputs`).
-- The templates' tests are `extensions/Fx.Ext.WorkflowTemplates/tests/*.test.json` (`fix-ci` proposes its
+  `expect.outputs` (its `lem.outputs` intents when the test declares `outputs`).
+- The templates' tests are `extensions/Lem.Ext.WorkflowTemplates/tests/*.test.json` (`fix-ci` proposes its
   pull request through `$outputs`); the host suite runs them.
 
 ## Expressions
@@ -481,7 +481,7 @@ program validates again, then runs the waves in order, a wave's nodes at once (`
 - **Isolation** (`isolation: "<provider>"`, or `{ provider, settings, resolver, merge: "apply" | "none" }`;
   T304d): the node's work (each item's, on a fan-out) happens in its own **copy of the workspace**, made
   by a **workspace-copy provider** (`workspace-copy`, an extension point in F# and TypeScript:
-  `Fx.Sdk.WorkspaceCopies`, `WorkspaceCopies` in `@fx/sdk`). A provider:
+  `Lem.Sdk.WorkspaceCopies`, `WorkspaceCopies` in `@lem/sdk`). A provider:
   - **prepares** a copy from the enclosing workspace (`CopySource`: key, run, workspace directory, the
     workflow's `settings`): a local `directory`, and/or `environment` spec members laid over the
     workspace's spec (a sandbox driver, a network policy, another provider: a remote machine), and
@@ -505,7 +505,7 @@ program validates again, then runs the waves in order, a wave's nodes at once (`
   Providers are extensions' contributions; two are bundled (`extensions/`), and like any built-in they
   can be turned off in host config (`extensions.disabled`).
 
-  **`worktree`** (the bundled `fx.copy.worktree`): a git worktree detached at a commit of the workspace's current
+  **`worktree`** (the bundled `lem.copy.worktree`): a git worktree detached at a commit of the workspace's current
   state (uncommitted and untracked files included, made through an index of its own: the user's index
   and branch stay as they are) under the host's data directory (`worktrees/<run>/`); changes come back
   as a binary patch applied with `git apply` (`--check` first; a conflict keeps the worktree). Settings:
@@ -514,9 +514,9 @@ program validates again, then runs the waves in order, a wave's nodes at once (`
   `env` lays the copy's environment over that spec (T304f); copies on another machine are a provider's
   work there (T501, T509).
 
-  **`lane`** (the bundled `fx.copy.lane`, T304g) makes each copy a lane (`lane new`, so `lane ls` shows them
+  **`lane`** (the bundled `lem.copy.lane`, T304g) makes each copy a lane (`lane new`, so `lane ls` shows them
   and the repository's lane notes travel with the work), commits its work on the lane's branch
-  (`fx: <key>`), and brings it back by `land`:
+  (`lem: <key>`), and brings it back by `land`:
   - **`patch`** (the default): the lane branches from a commit of the workspace's current state, made
     as the worktree provider makes it, so uncommitted and untracked work is in every lane, also when
     the workflow runs inside a lane (`lane new --dirty` reads the main checkout's state, not the current
@@ -528,7 +528,7 @@ program validates again, then runs the waves in order, a wave's nodes at once (`
     checkout; the provider then brings the checkout's index and files from the old commit to the new
     one (`git read-tree -m -u`). A rebase that conflicts is aborted and the lane kept.
 
-  Settings: `land`, `prefix` (lanes' names: `<prefix>-<key>-<hash>`, `fx` by default). A lane whose
+  Settings: `land`, `prefix` (lanes' names: `<prefix>-<key>-<hash>`, `lem` by default). A lane whose
   changes did not come back (a conflict, `merge: "none"`) is kept, its branch ready to review, push or
   merge by hand; the others are removed (`lane rm`). It needs `lane` installed and set up in the
   repository (`lane init`). It runs one lane operation at a time (`lane new` writes the
@@ -548,17 +548,17 @@ program validates again, then runs the waves in order, a wave's nodes at once (`
 
 ## The catalog (T305a)
 
-Workflows by name: the host's `<data>/workflows` and, in a trusted project, `.fx/workflows` (the
+Workflows by name: the host's `<data>/workflows` and, in a trusted project, `.lem/workflows` (the
 project's replaces the host's of the same name; two of one name in one place is an issue). Each file is
 read by the format its extension names (`.json`, built in, or an extension's `workflow-format`:
-`.md`, the bundled `fx.workflow.markdown`) into the IR; its `name` is its name in the catalog. Files that do not read
+`.md`, the bundled `lem.workflow.markdown`) into the IR; its `name` is its name in the catalog. Files that do not read
 are listed as issues. The catalog is read afresh when asked (`HostWorkflows.load`), so a new file shows
 without a restart.
 
 - `workflow/list` (viewer): `{workflows: [{name, description?, inputs: [{name, type, description?,
   default?}], command, origin, path}], issues: [{path, message}]}`.
 - A workflow can be given by **name** wherever it is given: `workflow/start` and `workflow/validate`
-  (`workflow` a JSON string), `fx workflow run|validate <name>`, and `sub: {workflow: "<name>"}`.
+  (`workflow` a JSON string), `lem workflow run|validate <name>`, and `sub: {workflow: "<name>"}`.
 - `sub`s by name are **inlined** when a run starts (`WorkflowCatalog.inlineSubs`, recursively; unknown
   names and cycles are problems), so a run's input holds all it runs and replays without the catalog.
 - `command: true` (a top-level member) offers the workflow as a TUI command of its own, `/<name>`,
@@ -569,11 +569,11 @@ without a restart.
 - `workflow/start {key, workflow, inputs}` (collaborator; `workflow` is the IR or a catalog name) checks the workflow and its inputs and
   creates a root run (its id from the client's key: starting again with the key starts nothing new);
   `workflow/validate {workflow, inputs?}` (viewer) answers `{problems}`.
-- `fx workflow run <file.json> [--input name=value]... [--json]` runs one headless (a model is needed
+- `lem workflow run <file.json> [--input name=value]... [--json]` runs one headless (a model is needed
   only when the workflow has agents: agent and goal nodes, resolvers) (values are JSON,
   else text), putting its agents' grant requests to the person, printing each step's end and the
   result; exit 0 complete, 3 stuck, blocked or out of budget, 1 failed, 130 interrupted.
-  `fx workflow validate <file.json>` checks one.
+  `lem workflow validate <file.json>` checks one.
 - In the TUI: `/workflow` (a picker of the catalog), `/workflow <name> key=value…`, and `/<name>` for
   workflows with `command: true`; a workflow picked without inputs written opens a form for them (one
   field per input, typed by the catalog's `type`, defaults filled in, checked as typed: T305c, tui.md);
@@ -581,14 +581,14 @@ without a restart.
 
 ## Testing
 
-- `tests/Fx.Workflows.Tests`: expressions and templates, parsing, waves, typed edges, graph problems,
+- `tests/Lem.Workflows.Tests`: expressions and templates, parsing, waves, typed edges, graph problems,
   refused kinds, inputs.
-- `tests/Fx.Host.Tests` (`workflows:`): commands, an agent reading a command's value and the
+- `tests/Lem.Host.Tests` (`workflows:`): commands, an agent reading a command's value and the
   instructions, a skipped branch, a goal and its diff, a failure continued, the result, replay; a failing
   node retried and failing the workflow; `workflow/start` twice with one key; `workflow/validate`; a
-  host restart mid-workflow: done nodes stay done, the command cut short runs again; `fx workflow run`'s
+  host restart mid-workflow: done nodes stay done, the command cut short runs again; `lem workflow run`'s
   path (`Headless.workflow`).
-- `tests/Fx.Cli.Tests`: `fx workflow` arguments.
+- `tests/Lem.Cli.Tests`: `lem workflow` arguments.
 
 ## Left for later
 
@@ -597,6 +597,6 @@ without a restart.
 | Copies of the workspace on another machine (an SSH or cloud environment): a copy provider's work there | T501, T509 |
 | Per-node environments, isolation (worktrees) | T304d |
 | Markdown workflows, `/commands` | T305 |
-| TypeScript workflows, `fx.workflow.run` | T403 |
+| TypeScript workflows, `lem.workflow.run` | T403 |
 | Safe outputs (`output` nodes) | T405 |
 | Triggers | T404 |

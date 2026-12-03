@@ -1,16 +1,16 @@
-# Module spec: JSON-RPC (`src/Fx.Rpc`)
+# Module spec: JSON-RPC (`src/Lem.Rpc`)
 
 Our own JSON-RPC 2.0 (spec §17, §20): the client protocol (clients ↔ host, over WebSocket), the
 environment protocol (host ↔ envd, over stdio or WebSocket, with binary channels), the kernel and
 extension protocols (over stdio), and embedded mode (in process, spec §3). Task: T107.
 
-- **Dependencies:** `Fx.Prelude`, `Fx.Contracts` (JSON and codecs; no System.Text.Json), `Fx.Effects`
+- **Dependencies:** `Lem.Prelude`, `Lem.Contracts` (JSON and codecs; no System.Text.Json), `Lem.Effects`
   (`Eff`, `IClock`, scopes). No ASP.NET Core: the WebSocket transport takes any
-  `System.Net.WebSockets.WebSocket`; `Fx.Transport.Http` provides the Kestrel server
+  `System.Net.WebSockets.WebSocket`; `Lem.Transport.Http` provides the Kestrel server
   (`LocalServer`) and the client that dials it (`LocalClient`).
 - **No I/O of its own.** Transports wrap streams and sockets that a composition root opened; the clock
-  comes from the environment. So `src/Fx.Rpc` needs no `analyzers.json` entry.
-- **Tests:** `tests/Fx.Rpc.Tests` (unit tests, properties, and the conformance suite over every
+  comes from the environment. So `src/Lem.Rpc` needs no `analyzers.json` entry.
+- **Tests:** `tests/Lem.Rpc.Tests` (unit tests, properties, and the conformance suite over every
   transport) and the `rpc-*` scenarios of the JIT-vs-native diff.
 
 ## Files
@@ -60,7 +60,7 @@ let! reply = Rpc.callWith { CallOptions.timeout (TimeSpan.FromSeconds 30.0) with
 
 ## Wire format (JSON-RPC 2.0)
 
-- Strict JSON from `Fx.Contracts` (duplicate keys rejected, depth 128). Messages are written compactly
+- Strict JSON from `Lem.Contracts` (duplicate keys rejected, depth 128). Messages are written compactly
   with members in a fixed order: `jsonrpc`, `id`, `method`, `params` / `result` / `error`.
 - **Ids** are strings or integers that fit int64; the writer allocates integers. `null` ids and
   fractional numbers are rejected as invalid requests (JSON-RPC discourages both, and a response to a
@@ -116,7 +116,7 @@ The client sends `initialize`; nothing else is accepted before it (`NotInitializ
 {"protocolVersions":["1"],"peer":{"name":"…","version":"…"},
  "capabilities":{"maxMessageSize":16777216,"maxPendingRequests":256,
                  "channels":{"initialWindow":262144,"maxFramePayload":65536,"maxChannels":256},
-                 "methods":["fs/read", "_fx/debug/ping", …]},
+                 "methods":["fs/read", "_lem/debug/ping", …]},
  "identity": …, "_meta": {…}}
 ```
 
@@ -276,7 +276,7 @@ connection's limits: `ConnectionLimits.frames`.
 
 ## Testing
 
-- `RpcConformance.tests name connect` (`tests/Fx.Rpc.Tests/Conformance`) is the protocol's
+- `RpcConformance.tests name connect` (`tests/Lem.Rpc.Tests/Conformance`) is the protocol's
   conformance suite: a function from a way to reach the test service (`Link`: the client's transport,
   a crash, a dispose) to tests. It covers the handshake, typed results and errors, issue paths,
   `_meta`, extension methods, ordering, concurrency, batches, cancellation, timeouts on a fake clock,
@@ -287,8 +287,8 @@ connection's limits: `ConnectionLimits.frames`.
   stream over in-memory pipes, a child process on stdio (started directly, and through `LocalShell`
   with `ProcTransport`), and WebSocket over loopback and a Unix socket. T108's transport-parity suite
   (`docs/modules/extensions.md`) follows the same pattern for extensions.
-- The test service (`TestService`) and the child peer live in `tests/aot/Fx.Aot.Scenarios`
-  (`Scenarios/Rpc/`): `Fx.Aot.Scenarios rpc-peer` serves it on stdio, so the same program is the child
+- The test service (`TestService`) and the child peer live in `tests/aot/Lem.Aot.Scenarios`
+  (`Scenarios/Rpc/`): `Lem.Aot.Scenarios rpc-peer` serves it on stdio, so the same program is the child
   on the JIT and natively.
 - Scenarios: `rpc-wire-parse`, `rpc-wire-write`, `rpc-framing`, `rpc-channel-frames` (pure), and one
   conversation (`Transcript`) over `rpc-in-process`, `rpc-stream`, `rpc-stdio-child` (with a crash),
@@ -297,7 +297,7 @@ connection's limits: `ConnectionLimits.frames`.
 ## Left to later tasks
 
 - **Kernel protocol (T116):** kernels share their stdout with the code they run, so the kernel
-  transport (`src/Fx.Kernel`, [kernel-protocol.md](kernel-protocol.md)) reads it with its own framing:
+  transport (`src/Lem.Kernel`, [kernel-protocol.md](kernel-protocol.md)) reads it with its own framing:
   messages after stray bytes are recovered and the rest reported, never answered with a parse error.
 - **HTTP/SSE fallback** (spec §17 "offset-read mirror") and **Dialback** with Noise (spec §3) are
   transports for T129 and later.

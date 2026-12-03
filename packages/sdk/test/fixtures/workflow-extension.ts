@@ -1,5 +1,5 @@
 // A TypeScript extension contributing a workflow node kind and a workflow format (T304c), loaded on the
-// `bun` runtime by tests/Fx.Extensions.Tests (WorkflowExtensions.fs) and called through the F# SDK's
+// `bun` runtime by tests/Lem.Extensions.Tests (WorkflowExtensions.fs) and called through the F# SDK's
 // contribution types, as the host's workflows call them.
 
 import {

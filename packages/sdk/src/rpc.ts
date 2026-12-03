@@ -24,7 +24,7 @@ export const errorCodes: ErrorCodes = {
   shuttingDown: -32006,
 };
 
-/** The JSON-RPC protocol versions this side speaks (`Fx.Rpc.Protocol.versions`). */
+/** The JSON-RPC protocol versions this side speaks (`Lem.Rpc.Protocol.versions`). */
 export const rpcVersions = ["1"];
 
 /** An error answer. `ApplicationError` carries a method's typed error in `data`. */

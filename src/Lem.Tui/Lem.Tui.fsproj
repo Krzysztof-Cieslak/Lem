@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The TUI's pure core (spec §19.1–19.5, §20: an Elm-style F# TUI): the model, its update and view
+    over the client protocol's events (sessions, their context log, grants, environments); text
+    width, rows and frames, VT output as the difference between frames, key decoding, the prompt
+    editor; the `Tty` capability with its fake (`FakeTty` over `VtScreen`) and the loop that runs it
+    all (`Runtime`). No I/O: the terminal and the connection to the host are the shell's
+    (src/Lem.Tui.Live). Spec: docs/modules/tui.md.
+  -->
+  <ItemGroup>
+    <Compile Include="Text.fs" />
+    <Compile Include="Ui.fs" />
+    <Compile Include="Vt.fs" />
+    <Compile Include="Theme.fs" />
+    <Compile Include="Markdown.fs" />
+    <Compile Include="Wordmark.fs" />
+    <Compile Include="VtScreen.fs" />
+    <Compile Include="Keys.fs" />
+    <Compile Include="Editor.fs" />
+    <Compile Include="Timeline.fs" />
+    <Compile Include="Items.fs" />
+    <Compile Include="Commands.fs" />
+    <Compile Include="App.fs" />
+    <Compile Include="View.fs" />
+    <Compile Include="Tty.fs" />
+    <Compile Include="Runtime.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Lem.Prelude\Lem.Prelude.fsproj" />
+    <ProjectReference Include="..\Lem.Contracts\Lem.Contracts.fsproj" />
+    <ProjectReference Include="..\Lem.Effects\Lem.Effects.fsproj" />
+    <ProjectReference Include="..\Lem.Machines\Lem.Machines.fsproj" />
+    <ProjectReference Include="..\Lem.Machines.Host\Lem.Machines.Host.fsproj" />
+    <ProjectReference Include="..\Lem.Store\Lem.Store.fsproj" />
+    <ProjectReference Include="..\Lem.Models\Lem.Models.fsproj" />
+    <ProjectReference Include="..\Lem.Prompt\Lem.Prompt.fsproj" />
+    <ProjectReference Include="..\Lem.Sessions\Lem.Sessions.fsproj" />
+    <ProjectReference Include="..\Lem.Runs\Lem.Runs.fsproj" />
+    <ProjectReference Include="..\Lem.Grants\Lem.Grants.fsproj" />
+    <ProjectReference Include="..\Lem.Variants\Lem.Variants.fsproj" />
+  </ItemGroup>
+</Project>

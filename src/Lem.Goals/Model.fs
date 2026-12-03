@@ -1,0 +1,169 @@
+namespace Lem.Goals
+
+open Lem.Contracts
+open Lem.Runs
+
+/// A check that verifies a goal (spec §8.2): the harness runs it after every iteration, never the
+/// model. Each has a name, unique in its goal.
+[<RequireQualifiedAccess>]
+type Check =
+    /// A command line run in the workspace; it passes when it exits with `expect`. The worker sees its
+    /// output.
+    | Command of name: string * run: string * expect: int
+    /// A command the worker never sees: only that it passed or failed (anti-reward-hacking).
+    | Hidden of name: string * run: string * expect: int
+    /// An agent (a reviewer) that judges the change against a rubric; it passes when its verdict is
+    /// `approve`.
+    | Evaluator of name: string * agent: string * rubric: string
+    /// A check an extension contributes (`goal-check`), with its settings.
+    | Ext of name: string * check: string * settings: Json
+
+    member this.Name =
+        match this with
+        | Command(name, _, _)
+        | Hidden(name, _, _)
+        | Evaluator(name, _, _)
+        | Ext(name, _, _) -> name
+
+    override this.ToString() =
+        match this with
+        | Command(name, run, _) -> $"command {name}: {run}"
+        | Hidden(name, _, _) -> $"hidden {name}"
+        | Evaluator(name, agent, _) -> $"evaluator {name}: {agent}"
+        | Ext(name, check, _) -> $"check {name}: {check}"
+
+/// What each iteration's worker starts from (spec §8.2).
+[<RequireQualifiedAccess>]
+type GoalContext =
+    /// A fresh session per iteration, told the objective and the progress so far (the default: Ralph).
+    | FreshHandoff
+    /// One session for every iteration: each is a new prompt in it.
+    | Continue
+
+    override this.ToString() =
+        match this with
+        | FreshHandoff -> "freshHandoff"
+        | Continue -> "continue"
+
+/// When a goal stops without completing (spec §8.2: stop rules in code).
+type StopRules =
+    {
+        /// It is stuck after this many iterations.
+        MaxIterations: int
+        /// It completes no earlier than this many iterations.
+        MinIterations: int
+        /// It is stuck when this many iterations in a row failed the same checks the same way.
+        SameFailures: int
+        /// It is stuck when this many iterations in a row changed no file.
+        EmptyDiffs: int
+    }
+
+    static member Defaults =
+        {
+            MaxIterations = 10
+            MinIterations = 1
+            SameFailures = 3
+            EmptyDiffs = 2
+        }
+
+    override this.ToString() =
+        $"stop after {this.MaxIterations} iterations"
+
+/// A goal (spec §8.2): an objective, the checks that verify it, what the worker must not touch, and
+/// the budgets and rules it runs under. The model only proposes completion; the checks decide.
+type GoalSpec =
+    {
+        Objective: string
+        Verify: Check list
+        /// Globs of workspace paths the worker must not change: changes to them are put back after each
+        /// iteration, and the worker is told.
+        Protect: string list
+        /// Constraints the worker is told, in words.
+        Notes: string list
+        /// The agent that does each iteration's work (`implementer` by default).
+        Agent: string
+        Context: GoalContext
+        Stop: StopRules
+        /// The whole goal's budget (the run's).
+        Budget: Budget
+        /// What each iteration may spend at most (carved from what is left).
+        Iteration: Budget
+    }
+
+    override this.ToString() = $"goal: {this.Objective}"
+
+/// How an iteration's work ended.
+[<RequireQualifiedAccess>]
+type WorkEnd =
+    /// The worker finished its turn and says it is done (a proposal: the checks decide).
+    | Proposed of summary: string
+    /// The worker needs a person's answer.
+    | Asked of questions: string list
+    /// The work failed (the worker's run failed, or its turn ended otherwise).
+    | Failed of reason: string
+
+    override this.ToString() =
+        match this with
+        | Proposed _ -> "proposed"
+        | Asked _ -> "asked"
+        | Failed reason -> "failed: " + reason
+
+/// The workspace after an iteration: a checkpoint (a snapshot), what changed since the one before, and
+/// the protected paths whose changes were put back.
+type Checkpoint =
+    {
+        /// The snapshot's commit and tree (envd's shadow repository); empty when snapshots are
+        /// unavailable.
+        Commit: string
+        Tree: string
+        Changed: string list
+        Restored: string list
+    }
+
+    override this.ToString() =
+        $"checkpoint {this.Commit} ({this.Changed.Length} changed)"
+
+/// What a check showed.
+type CheckResult =
+    {
+        Name: string
+        Passed: bool
+        /// The command's exit code, for commands.
+        Exit: int option
+        /// What the worker may read: the output's tail, the evaluator's findings; for a hidden check,
+        /// only that it passed or failed.
+        Summary: string
+        Hidden: bool
+    }
+
+    override this.ToString() =
+        let verdict = if this.Passed then "passed" else "failed"
+        $"{this.Name} {verdict}"
+
+/// An iteration as its steps recorded it.
+type Iteration =
+    {
+        Number: int
+        Work: WorkEnd
+        Checkpoint: Checkpoint
+        Checks: CheckResult list
+    }
+
+    member this.Passed = not this.Checks.IsEmpty && this.Checks |> List.forall _.Passed
+
+    override this.ToString() = $"iteration {this.Number}"
+
+/// What a goal does after an iteration.
+[<RequireQualifiedAccess>]
+type Verdict =
+    | Next
+    | Complete of Evidence list
+    | Stuck of signal: string
+    | Blocked of questions: string list
+
+    override this.ToString() =
+        match this with
+        | Next -> "next"
+        | Complete _ -> "complete"
+        | Stuck signal -> "stuck: " + signal
+        | Blocked _ -> "blocked"

@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    TypeScript declarations (`.d.ts`) generated from contract schemas (spec §4.1, §17): the types of
+    `@lem/sdk` (T109) and the kernel's `<global>.d.ts` host bridge (T117). Pure text generation, no I/O
+    or reflection, so the host can generate declarations at run time in the Native AOT binary.
+    Spec: docs/modules/typescript.md.
+  -->
+
+  <PropertyGroup Label="Package">
+    <IsPackable>true</IsPackable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <Description>TypeScript declarations generated from contract schemas: for SDKs, clients and kernels' host bridges.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Names.fs" />
+    <Compile Include="Declarations.fs" />
+    <Compile Include="Docs.fs" />
+    <Compile Include="Emit.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Lem.Contracts\Lem.Contracts.fsproj" />
+  </ItemGroup>
+</Project>

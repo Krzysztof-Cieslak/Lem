@@ -1,0 +1,17 @@
+────────────────────────
+› ◇ Run      dotn… ✗ 48s
+│     exit 1
+│     Failed: 2, Passed:
+│     212
+  ◇ Cell     reru… ✓ 46s
+      // intent: rerun
+      the tests
+      const r = await le
+      m.shell.run("dotne
+      t test
+      tests/Billing")
+┃ ›
+┃ anthropic/claude-sonn…
+lem    ↑ ↑↓ move  ● idle
+────────────────────────
+cursor hidden

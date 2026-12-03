@@ -1,6 +1,6 @@
 // The extension protocol's server over an in-memory connection: the handshake, every method's typed
 // errors, defects, cancellation and deactivation. The F# host runs the same server against the
-// transport-parity and server conformance suites (tests/Fx.Extensions.Tests) on the pinned Bun.
+// transport-parity and server conformance suites (tests/Lem.Extensions.Tests) on the pinned Bun.
 
 import { describe, expect, test } from "bun:test";
 import { Codec } from "../src/codec.ts";

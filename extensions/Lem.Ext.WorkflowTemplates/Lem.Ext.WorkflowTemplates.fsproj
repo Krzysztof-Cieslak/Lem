@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The bundled lem.workflow.templates package (spec §8.6, T406): workflows lem ships (ralph,
+    implement-review-qa, implement-parallel, spec, fix-ci) as Markdown workflows, through the
+    `workflow` contribution type. A native extension: it references the public SDK (src/Lem.Sdk) and
+    nothing else. See README.md and docs/modules/workflows.md (Templates).
+  -->
+  <ItemGroup>
+    <Compile Include="Templates.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="README.md" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Lem.Sdk\Lem.Sdk.fsproj" />
+  </ItemGroup>
+</Project>

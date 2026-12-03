@@ -9,4 +9,4 @@ raw_hash: 6a888481ef8b3b81
 lines: 1-862
 ---
 
-Every message and path must match Fx.Contracts' codecs: test/fixtures/codecs.json (generated from the F# side) is the contract. Numbers are described with JavaScript's shortest text, so fixtures use numbers whose JSON text is already that.
+Every message and path must match Lem.Contracts' codecs: test/fixtures/codecs.json (generated from the F# side) is the contract. Numbers are described with JavaScript's shortest text, so fixtures use numbers whose JSON text is already that.

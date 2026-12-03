@@ -1,15 +1,15 @@
-# Module spec: environments (`Fx.Sdk` contract, `src/Fx.Environments`, `fx.env.local`)
+# Module spec: environments (`Lem.Sdk` contract, `src/Lem.Environments`, `lem.env.local`)
 
 Spec: §9 (9.1 contribution types, 9.2 provider contract and bootstrap, 9.3 workspaces, 9.4 specs, 9.5
 lifecycle), §3 (embedded mode), §6.1 (components in the environment), §16.4–16.5 (built-ins,
 privileged contributions), §18 (credentials, trust). Task: T112.
-Code: the contract in [`src/Fx.Sdk/Environment.fs`](../../src/Fx.Sdk/Environment.fs) (public: extensions
-contribute providers); the host's side in [`src/Fx.Environments`](../../src/Fx.Environments) (pure apart
+Code: the contract in [`src/Lem.Sdk/Environment.fs`](../../src/Lem.Sdk/Environment.fs) (public: extensions
+contribute providers); the host's side in [`src/Lem.Environments`](../../src/Lem.Environments) (pure apart
 from the capabilities it is handed); the local provider in
-[`extensions/Fx.Ext.EnvLocal`](../../extensions/Fx.Ext.EnvLocal); embedded envd in `EnvdMain.embed`
-([`src/Fx.Envd.Live`](../../src/Fx.Envd.Live)).
-Tests: `tests/Fx.Environments.Tests` (specs, the lifecycle machine and its replay, the provider
-conformance suite on `fx.env.local` in process and piped, sandboxed environments), `tests/Fx.Extensions.Tests` (the package
+[`extensions/Lem.Ext.EnvLocal`](../../extensions/Lem.Ext.EnvLocal); embedded envd in `EnvdMain.embed`
+([`src/Lem.Envd.Live`](../../src/Lem.Envd.Live)).
+Tests: `tests/Lem.Environments.Tests` (specs, the lifecycle machine and its replay, the provider
+conformance suite on `lem.env.local` in process and piped, sandboxed environments), `tests/Lem.Extensions.Tests` (the package
 loads, a project cannot contribute providers, architecture), and the `environments-*` scenarios of the
 JIT-vs-native diff.
 
@@ -25,7 +25,7 @@ spec (config) ──check──▶ EnvsHost (lifecycle actor) ──Create/Platf
                          EnvClient: Fs, FsOps, Shell, Terminal, Blobs, Snapshots  ──▶ host code (IEnvs.Open)
 ```
 
-## The provider contract (`Fx.Sdk`)
+## The provider contract (`Lem.Sdk`)
 
 ```fsharp
 type TransportKind = InProcess | Piped | Direct | Dialback
@@ -60,7 +60,7 @@ type EnvProvider =
 - **`Platform`** reports `EnvMachine = { Target; DataDir; SameHost }` before envd runs: what envd and
   components must be built for, the product's per-user data directory there, and whether the
   environment *is* the host's machine (then the host's binary and installs are usable as they are).
-  envd reports the rest (`Platform` in `Fx.Envd`: shell, features, case sensitivity) at the handshake.
+  envd reports the rest (`Platform` in `Lem.Envd`: shell, features, case sensitivity) at the handshake.
 - **`Destroy`** releases what the lease holds and nothing else: an `existing` workspace stays.
   Destroying what is gone succeeds.
 - **`Config: Codec<Json>`** checks the spec's `config` member; strict (unknown settings are refused).
@@ -120,17 +120,17 @@ Config files are JSON (as for variants, [variants.md](variants.md)); `EnvSpecs.o
 The host strips the variables that look like credentials (`HostEnvironment.scrub`) before an environment on its machine starts. A person can give the environment's commands variables on purpose, credentials included:
 
 - **Where they are chosen.** The privileged variant `env.variables` (host config or the command line, never a project) applies to every environment without asking. An environment spec's `variables` (`environments.<name>.variables`, host or trusted project config) applies to that spec. For the same name (compared without case) the person's slot wins. `env.deny` (privileged; patterns with `*`, without case) removes names from both.
-- **Values.** `host:<NAME>` is the host's own variable; `secret:<name>` is an fx secret, resolved by the host's secret sources (auth.md); anything else is a literal. Config refuses a literal for a credential-like name (`HostEnvironment.isCredential`), runtime injection vectors (`InjectionVectors`) and bad names or secret names, as issues in the file (`EnvVariables.check`, from `EnvSpecs.ofConfig` and the slot's codec).
+- **Values.** `host:<NAME>` is the host's own variable; `secret:<name>` is an lem secret, resolved by the host's secret sources (auth.md); anything else is a literal. Config refuses a literal for a credential-like name (`HostEnvironment.isCredential`), runtime injection vectors (`InjectionVectors`) and bad names or secret names, as issues in the file (`EnvVariables.check`, from `EnvSpecs.ofConfig` and the slot's codec).
 - **Consent.** A variable is a credential when its name or the host variable it reads looks like one, or it is a secret. A project's credentials need a person's grant: `env.credential` on the host variable's name, or `secret.read` on the secret's name, for the project's repository (its directory), offering once (this start) or the project, never the host. The key is `<action>/<environment>/<attempt>/<variable>`, so an answer never stands for a later start. Which file a spec came from decides (`EnvVariableConsent.origin`): the project's when its config defines a spec of that name, or when no host file holds these variables.
 - **Resolution.** Each time envd starts, the bootstrap calls `EnvsSettings.Variables` (the host's `EnvVariableConsent.resolver`): a host variable is looked up before asking, a secret only after a consent. A credential under 8 characters is left out: redacting it would mangle output. Only environments on the host's machine get variables yet (remote ones with T501, over the environment protocol). The values extend the scrubbed base envd hands every command (`EmbeddedLaunch.Environment`, the piped envd's own variables), so shell commands, terminals and setup get them; kernels start with an allowlist and never do. Values are never persisted.
-- **The record.** `EnvBootstrapped.variables` (absent when none, so version 1's events read and write as they were) and `EnvRecord.Variables` hold each variable's name, source (`host:…`, `secret:…`, `literal`), origin (`person`, `host`, `project`), whether it is a credential, and its outcome (passed, granted by a grant, denied, unavailable, with the reason). `Envs.variables` gives the names passed (`EnvSummary.variables`, the TUI's info line, `fx run`'s env line); `Envs.warnings` names those left out.
+- **The record.** `EnvBootstrapped.variables` (absent when none, so version 1's events read and write as they were) and `EnvRecord.Variables` hold each variable's name, source (`host:…`, `secret:…`, `literal`), origin (`person`, `host`, `project`), whether it is a credential, and its outcome (passed, granted by a grant, denied, unavailable, with the reason). `Envs.variables` gives the names passed (`EnvSummary.variables`, the TUI's info line, `lem run`'s env line); `Envs.warnings` names those left out.
 - **Redaction.** `EnvHandle.Redaction` holds the credentials passed. `Redacting.client` wraps a client so whatever a turn reads holds none of them: process and terminal output (the end of a piece is held back only while it could begin a value), kernels' output, whole files, file ranges (masked to the same length, read with enough around them to find a value crossing their ends) and search results. The CodeAct hands use it below the recording taps, so the journal only ever holds redacted output; setup failures are redacted before they are recorded; the host cleans model requests of every live value too. A value inside another is named by the outer one; overlapping values are one region. Encoded copies are not caught (T601).
 
 ## The lifecycle (spec §9.5)
 
 `Lifecycle.machine` runs as **one actor per host** on the stream `environments/<host>`, so listing and
 reconciling environments is a fold. Its events are kept forever (`EnvLog.schema`, version 1; golden
-file `tests/Fx.Environments.Tests/golden/events-v1.jsonl`).
+file `tests/Lem.Environments.Tests/golden/events-v1.jsonl`).
 
 | Phase | Meaning | Step in flight |
 |---|---|---|
@@ -199,7 +199,7 @@ the host's variables **scrubbed** (`HostEnvironment.scrub`): runtime injection v
 (`InjectionVectors`) and names that look like credentials (`*_API_KEY*`, `*_TOKEN`, `*SECRET*`,
 `*PASSWORD*`, `*_PRIVATE_KEY*`, `*_CREDENTIALS*`, …, without case). Piped envd starts with exactly those;
 embedded envd uses them as the base of every process it starts (`EnvdOptions.Environment`,
-`BaseEnvironment` in `Fx.Envd`). The list is a guardrail, not a boundary: sandboxes are
+`BaseEnvironment` in `Lem.Envd`). The list is a guardrail, not a boundary: sandboxes are
 ([sandbox.md](sandbox.md): credential files are denied paths). Without one (the default) an agent's
 processes can read the user's credential files, the product's own credentials file in its data
 directory included: credentials stay on the host in that the model never gets them through the
@@ -234,7 +234,7 @@ Continuations: actors reply, and the in-memory log wakes subscribers, on the app
 host hands those results on asynchronously (`later`), so code that reads the log or sends again never
 runs inside an append.
 
-## `fx.env.local`
+## `lem.env.local`
 
 A native extension (`Product.extensionId "env.local"`) contributing the `local` provider: the host's
 own machine. Caps: transports `in-process` (default) and `piped`; materializes `existing`; no
@@ -252,7 +252,7 @@ suspend, fork or snapshots; config `{}`.
 
 ## Conformance suite v1
 
-`ProviderConformance.tests subject` (`tests/Fx.Environments.Tests/Conformance`) is a function from a
+`ProviderConformance.tests subject` (`tests/Lem.Environments.Tests/Conformance`) is a function from a
 provider and how a host starts with it (`Subject`: the provider, a transport, specs for fresh
 workspaces holding `hello.txt`, a failing spec, `Start`, the provider's environment, a way to lose a
 lease) to tests. Everything goes through `EnvsHost` and envd's capability records:
@@ -274,7 +274,7 @@ lease) to tests. Everything goes through `EnvsHost` and envd's capability record
 - a failed creation is `failed` with a reason and can be destroyed;
 - `Create` and `Destroy` are idempotent per id at the provider.
 
-`fx.env.local` passes it in process and piped (the `fx` binary next to the tests), on Linux, macOS and
+`lem.env.local` passes it in process and piped (the `lem` binary next to the tests), on Linux, macOS and
 Windows. A new provider is done when it passes it for every transport it offers.
 
 ## Native AOT
@@ -291,10 +291,10 @@ reconciles, destroy; piped runs the scenarios program's own `envd --stdio` mode)
 |---|---|
 | Network allowlists (the egress proxy); agents' overrides from their definitions | with the egress proxy; T213 ([sandbox.md](sandbox.md)) |
 | Choosing an environment per session (the host's composition and `env/*` are [host.md](host.md)) | T130 |
-| envd for other targets (upload), installing components over the environment protocol, `fx.env.ssh`, `Direct` over WebSocket | T501 |
+| envd for other targets (upload), installing components over the environment protocol, `lem.env.ssh`, `Direct` over WebSocket | T501 |
 | `Dialback` through a relay; reconnecting transports | T504 |
 | Materialize `mount`, `git`, `upload`, `snapshot`; export after diff review; `host-push` and `prebaked` placement | T503 |
-| `fx.env.docker`, benchmark containers; suspend, fork and provider snapshots | T216, T502 |
+| `lem.env.docker`, benchmark containers; suspend, fork and provider snapshots | T216, T502 |
 | Providers in extension processes and on Bun (a remote form of the contribution type) | T510 |
 | Policy: idle suspend, TTL, budgets; cost tracking | with the run kernel's budgets (T212) |
 | Kernels per session on an opened environment (`EnvHands.ofHandle`: assets at `EnvLayout.Assets`, owned directories per launch under `EnvLayout.Owned`) are T127's ([codeact.md](codeact.md)); serving runtimes and kernels to a remote envd | T129, T501 |

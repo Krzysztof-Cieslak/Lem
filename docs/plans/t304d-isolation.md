@@ -46,8 +46,8 @@ branch for a person to review). A `lane` provider is T304g; remote machines need
 
 ## Tests
 
-- `tests/Fx.Workflows.Tests`: the syntax, refused combinations.
-- `tests/Fx.Host.Tests` (`workflows:`), on a git repository: a fan-out of 3 items, each writing the
+- `tests/Lem.Workflows.Tests`: the syntax, refused combinations.
+- `tests/Lem.Host.Tests` (`workflows:`), on a git repository: a fan-out of 3 items, each writing the
   same new file name and its own file in its own worktree (no interference), merged in item order with
   a conflict detected (no resolver: the node fails naming the file), and a fan-out whose items touch
   different files merged cleanly with an uncommitted change made before it present in every copy; an

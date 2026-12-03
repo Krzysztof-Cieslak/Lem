@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <!-- Shared conformance suites: envd's proxies pass the same tests as the interpreters they stand for. -->
+    <Compile Include="..\Lem.Effects.Tests\Conformance\FsConformance.fs" Link="Conformance\FsConformance.fs" />
+    <Compile Include="..\Lem.Store.Tests\Conformance\BlobsConformance.fs" Link="Conformance\BlobsConformance.fs" />
+    <Compile Include="Conformance\FsOpsConformance.fs" />
+    <Compile Include="PureTests.fs" />
+    <Compile Include="Support.fs" />
+    <Compile Include="EnvdTests.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Lem.Envd\Lem.Envd.fsproj" />
+    <ProjectReference Include="..\..\src\Lem.Effects.Live\Lem.Effects.Live.fsproj" />
+  </ItemGroup>
+</Project>

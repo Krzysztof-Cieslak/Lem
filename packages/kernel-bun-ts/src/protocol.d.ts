@@ -1,4 +1,4 @@
-// Generated from F# codecs by Fx.Contracts.TypeScript. Do not edit: change the codecs and regenerate.
+// Generated from F# codecs by Lem.Contracts.TypeScript. Do not edit: change the codecs and regenerate.
 
 /** Something a cell did, reported by a kernel-side wrapper. */
 export interface Activity {

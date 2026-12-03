@@ -13,7 +13,7 @@ by the program, with `SIGWINCH` on Linux and macOS), Ctrl+C, exit codes, end of 
 the same on the JIT and as a native binary. PowerShell 7 (`pwsh`), Windows PowerShell 5.1 and `cmd`
 start on ConPTY. Evidence:
 
-- `tests/Fx.Pty.Tests` on Linux x64, macOS arm64 and Windows x64 (CI's `os` jobs): real terminals,
+- `tests/Lem.Pty.Tests` on Linux x64, macOS arm64 and Windows x64 (CI's `os` jobs): real terminals,
   including a controlling-terminal check, `SIGWINCH`, `SIGINT`, `SIGPIPE` and both PowerShells;
 - seven `pty-*` scenarios in the JIT-vs-native diff on `linux-x64`, `linux-arm64`, `linux-musl-x64`,
   `linux-musl-arm64`, `osx-arm64`, `osx-x64`, `win-x64` and `win-arm64` (CI's Native AOT steps). Each fact they
@@ -22,23 +22,23 @@ start on ConPTY. Evidence:
 - the probe (`docs/spikes/pty-probe`, workflow `pty-probe.yml`) records what a terminal looks like on
   every target: [measurements](#measurements).
 
-Changes to the spec: §20 names `Fx.Pty` (posix_spawn + ConPTY) instead of Porta.Pty
+Changes to the spec: §20 names `Lem.Pty` (posix_spawn + ConPTY) instead of Porta.Pty
 ([why](#options-considered)).
 
 ## What was built
 
 | Path | What |
 |---|---|
-| `src/Fx.Pty/Terminal.fs` | The capability shape: `PtySpec`, `PtySize`, `Pty` (a running program: `Read`, `Write`, `Resize`, `Wait`, `Kill`, `Close`), `PtyError`, the `Terminal` record (`Spawn`), `ITerminal` and the `Terminal.*` effects (`withPty` closes the terminal after use) |
-| `src/Fx.Pty/VtText.fs` | Pure: `VtText.strip`/`plain`/`lines` remove VT sequences; `Transcript` collects output and waits for text in it |
-| `src/Fx.Pty/Native/Posix.fs`, `Native/Windows.fs` | The P/Invoke layer: blittable signatures, per-OS constants, structure offsets |
-| `src/Fx.Pty/PtyStreams.fs` | Two dedicated threads per terminal for the blocking reads and writes; a bounded output channel |
-| `src/Fx.Pty/UnixPty.fs`, `WindowsPty.fs` | How a terminal starts and stops on each OS (below) |
-| `src/Fx.Pty/LocalTerminal.fs` | The interpreter: `LocalTerminal.create shell cwd : Terminal` |
-| `tests/Fx.Pty.Tests` | VT stripping, and real terminals on Linux, macOS and Windows |
-| `tests/aot/Fx.Aot.Scenarios/Scenarios/Pty.fs` | The `pty-*` scenarios |
+| `src/Lem.Pty/Terminal.fs` | The capability shape: `PtySpec`, `PtySize`, `Pty` (a running program: `Read`, `Write`, `Resize`, `Wait`, `Kill`, `Close`), `PtyError`, the `Terminal` record (`Spawn`), `ITerminal` and the `Terminal.*` effects (`withPty` closes the terminal after use) |
+| `src/Lem.Pty/VtText.fs` | Pure: `VtText.strip`/`plain`/`lines` remove VT sequences; `Transcript` collects output and waits for text in it |
+| `src/Lem.Pty/Native/Posix.fs`, `Native/Windows.fs` | The P/Invoke layer: blittable signatures, per-OS constants, structure offsets |
+| `src/Lem.Pty/PtyStreams.fs` | Two dedicated threads per terminal for the blocking reads and writes; a bounded output channel |
+| `src/Lem.Pty/UnixPty.fs`, `WindowsPty.fs` | How a terminal starts and stops on each OS (below) |
+| `src/Lem.Pty/LocalTerminal.fs` | The interpreter: `LocalTerminal.create shell cwd : Terminal` |
+| `tests/Lem.Pty.Tests` | VT stripping, and real terminals on Linux, macOS and Windows |
+| `tests/aot/Lem.Aot.Scenarios/Scenarios/Pty.fs` | The `pty-*` scenarios |
 | `docs/spikes/pty-probe/probe.fsx`, `.github/workflows/pty-probe.yml` | The probe |
-| `tools/Fx.Analyzers` | `EFF008` (calls to P/Invoke functions) and the .NET 11 process APIs under `EFF006` |
+| `tools/Lem.Analyzers` | `EFF008` (calls to P/Invoke functions) and the .NET 11 process APIs under `EFF006` |
 
 ```fsharp
 let terminal = LocalTerminal.create (LocalTerminal.defaultShell ()) workspace
@@ -132,7 +132,7 @@ Native AOT the P/Invoke return path itself polls for a GC that will never come.
 | .NET 11 `Process.Start` with `StandardInputHandle` = slave and `StartDetached` | **No controlling terminal on any OS** (`dup2`, then `setsid`, never an open), and .NET reconfigures its own terminal while the child runs. Its `UnixProcessStartArguments` callback gives the useful half: resolution, `argv`/`envp`, reaping |
 | `posix_spawn` + `POSIX_SPAWN_SETSID` + file actions **(chosen)** | Safe (no managed code in the child), in libc everywhere, no extra files. Linux acquires the controlling terminal directly; macOS needs the `/bin/sh` launcher |
 | A tiny native helper (C shim, or `spawn-helper` like node-pty) | Safe, but a native build per target (8), files next to the single binary or static linking, and a separate build for the JIT side of tests |
-| Re-executing the fx binary as the helper (`fx <hidden verb>` does `TIOCSCTTY` and `execve`) | Clean in production (envd is the fx binary, Native AOT starts in milliseconds), but tests and scenarios run on the JIT, where "the binary" is `dotnet` + an assembly. The fallback if the macOS launcher ever gets in the way |
+| Re-executing the lem binary as the helper (`lem <hidden verb>` does `TIOCSCTTY` and `execve`) | Clean in production (envd is the lem binary, Native AOT starts in milliseconds), but tests and scenarios run on the JIT, where "the binary" is `dotnet` + an assembly. The fallback if the macOS launcher ever gets in the way |
 | **Porta.Pty 2.2.4** (spec §20 named it) | AOT-ready interop (source-generated), but its fork happens in a native shim it ships for `linux-x64`, `linux-arm64`, `osx-*` only (**no musl**), next to the binary; on Windows it ships `conpty.dll` + `OpenConsole.exe` (2.2 MB) from the out-of-band ConPTY package. Breaks the single binary, adds prebuilt native code to the supply chain, and its stream/event API is not a data-in/data-out capability. **Rejected** |
 
 Library placement differs per libc (`openpty`/`forkpty` in `libutil` on glibc before 2.34, in `libc`
@@ -254,7 +254,7 @@ after, in `libc` on musl, in `libSystem` on macOS); the functions used here (`op
   spaces (ConPTY may turn spaces into cursor moves and wraps long lines).
 - Wait for a "ready" marker before typing, resizing or killing; type `\r` for Enter.
 - Bound every wait (`CancellationTokenSource(120 s)` in scenarios, 60 s in tests); a hang then fails one case.
-- `Fx.Aot.Tests` runs the scenarios twice and in parallel: terminals are independent, so that holds.
+- `Lem.Aot.Tests` runs the scenarios twice and in parallel: terminals are independent, so that holds.
 
 ## Measurements
 
@@ -305,7 +305,7 @@ final frame is not fixed.
 ## Recommendations for T111
 
 1. **Make `Terminal` a capability** like `Shell`: keep `Terminal`/`ITerminal`/`Terminal.*` (or move them
-   to `Fx.Effects`), add a deterministic fake (`ScriptedTerminal`: canned output chunks, recorded input
+   to `Lem.Effects`), add a deterministic fake (`ScriptedTerminal`: canned output chunks, recorded input
    and resizes) and turn `LocalTerminalTests` into a conformance suite that the fake (for what it can
    honour) and the envd-backed interpreter also pass. Journal `Read` results like `Proc` output (T131).
 2. **Sequenced, resumable output** belongs on top of `Pty.Read`: an append-only log per terminal with

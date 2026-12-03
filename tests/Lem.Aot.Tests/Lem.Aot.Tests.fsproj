@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Tests for the JIT-vs-native diff harness in tests/aot. -->
+
+  <ItemGroup>
+    <Compile Include="DiffTests.fs" />
+    <Compile Include="ScenarioTests.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\aot\Lem.Aot.Diff\Lem.Aot.Diff.fsproj" />
+    <ProjectReference Include="..\aot\Lem.Aot.Scenarios\Lem.Aot.Scenarios.fsproj" />
+  </ItemGroup>
+</Project>

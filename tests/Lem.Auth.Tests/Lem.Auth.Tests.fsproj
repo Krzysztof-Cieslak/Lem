@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Service credentials (docs/modules/auth.md): the credential-store conformance suite on the built-in
+    stores (lem.store.ephemeral, lem.store.file, lem.store.keyring; the OS keyring on Windows and with
+    KEYRING_TESTS=1), lem.auth.standard's methods and sources, the host's auth service (src/Lem.Auth),
+    the `auth` commands, and loading the built-ins.
+  -->
+  <ItemGroup>
+    <Compile Include="Conformance\CredentialStoreConformance.fs" />
+    <Compile Include="Support.fs" />
+    <Compile Include="StoreTests.fs" />
+    <Compile Include="MethodTests.fs" />
+    <Compile Include="ServiceTests.fs" />
+    <Compile Include="CommandTests.fs" />
+    <Compile Include="LoadTests.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Lem.Auth\Lem.Auth.fsproj" />
+    <ProjectReference Include="..\..\src\Lem.Keyring\Lem.Keyring.fsproj" />
+    <ProjectReference Include="..\..\src\Lem.Extensions\Lem.Extensions.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.AuthStandard\Lem.Ext.AuthStandard.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.StoreKeyring\Lem.Ext.StoreKeyring.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.StoreFile\Lem.Ext.StoreFile.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.StoreEphemeral\Lem.Ext.StoreEphemeral.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.ModelAnthropic\Lem.Ext.ModelAnthropic.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.ModelOpenAI\Lem.Ext.ModelOpenAI.fsproj" />
+  </ItemGroup>
+</Project>

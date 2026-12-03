@@ -9,4 +9,4 @@ raw_hash: ec4b87124d369300
 lines: 1-4
 ---
 
-Must import the root Directory.Build.targets directly: otherwise tests/Directory.Build.targets (or nothing) applies and the FxNativeAot publish guard is lost.
+Must import the root Directory.Build.targets directly: otherwise tests/Directory.Build.targets (or nothing) applies and the LemNativeAot publish guard is lost.

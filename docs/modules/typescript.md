@@ -1,19 +1,19 @@
-# TypeScript declarations (`Fx.Contracts.TypeScript`)
+# TypeScript declarations (`Lem.Contracts.TypeScript`)
 
 Spec: §4.1 (the same codecs produce client and SDK types), §17 (generated types for clients, extensions,
-kernels and the workflow worker), §6.5 (the generated `fx` host bridge), §16.1 (`@fx/sdk`), §20 (naming).
-Task: T102. Code: [`src/Fx.Contracts.TypeScript`](../../src/Fx.Contracts.TypeScript) (pure: no I/O, no
-reflection). Tests: `tests/Fx.Contracts.TypeScript.Tests`, `bun scripts/declarations.ts` and the
+kernels and the workflow worker), §6.5 (the generated `lem` host bridge), §16.1 (`@lem/sdk`), §20 (naming).
+Task: T102. Code: [`src/Lem.Contracts.TypeScript`](../../src/Lem.Contracts.TypeScript) (pure: no I/O, no
+reflection). Tests: `tests/Lem.Contracts.TypeScript.Tests`, `bun scripts/declarations.ts` and the
 `typescript-*` scenarios of the JIT-vs-native diff.
 
 The generator turns `Schema` values (spec §4.1, [contracts.md](contracts.md)) into a TypeScript declaration
 file (`.d.ts`): one string, deterministic, formatted, with a header that marks it generated. AGENTS.md:
-types for `@fx/sdk` and `fx.d.ts` come from the F# codecs, never by hand.
+types for `@lem/sdk` and `lem.d.ts` come from the F# codecs, never by hand.
 
 | Consumer | Layout | What it declares |
 |---|---|---|
-| `@fx/sdk` (`packages/sdk/src/generated/contracts.d.ts`, [sdk.md](sdk.md)), clients, the workflow worker | `Layout.Module` | `export interface` / `export type` for contract types; `export declare` members for RPC surfaces |
-| The bun-ts kernel's `<global>.d.ts` (`fx.interpreter.bun-ts`, [interpreters.md](interpreters.md)) | `Layout.Global(Product.kernelGlobal, doc)` | The host bridge (`fx.shell.run`, `fx.finish`, …) and the types it uses, in `declare namespace fx` |
+| `@lem/sdk` (`packages/sdk/src/generated/contracts.d.ts`, [sdk.md](sdk.md)), clients, the workflow worker | `Layout.Module` | `export interface` / `export type` for contract types; `export declare` members for RPC surfaces |
+| The bun-ts kernel's `<global>.d.ts` (`lem.interpreter.bun-ts`, [interpreters.md](interpreters.md)) | `Layout.Global(Product.kernelGlobal, doc)` | The host bridge (`lem.shell.run`, `lem.finish`, …) and the types it uses, in `declare namespace lem` |
 | The kernel protocol's TypeScript side (T116) | `Layout.Module` | The protocol's message types, if T116 defines them as codecs |
 
 The host generates a kernel's declarations at run time (bindings are generated host-side, spec §6.2), so the
@@ -44,12 +44,12 @@ let kernelTypings (bindings: Method list) =
   members use is declared too, so a file needs no imports. Name an anonymous schema to declare it:
   `Schema.ofKind (SchemaKind.Named { Name = "VariantsConfig"; Body = schema })`.
 - A **method** is a remote call: TypeScript sees `name(parameters): Promise<Returns>`. Arguments are passed
-  by position, so parameter names only document them. Methods that take a callback (`fx.fs.edit(matches,
+  by position, so parameter names only document them. Methods that take a callback (`lem.fs.edit(matches,
   fn)`, spec §6.8) are kernel-side wrappers around a host call; T117 writes them, and declares them in its
   own file or extends this model.
 - A **group** is an object of members: `const shell: { run(…): … }` at the top level, a property inside
   another group. `Member.ofPaths` builds groups from the dotted names kernels use (`shell.run`).
-- The **global** is the kernel global, `Fx.Product.kernelGlobal`: never hardcode the product name. The
+- The **global** is the kernel global, `Lem.Product.kernelGlobal`: never hardcode the product name. The
   file name is the caller's choice (`<global>.d.ts` for kernels).
 
 ## Mapping
@@ -83,12 +83,12 @@ let kernelTypings (bindings: Method list) =
 TypeScript object types are open, so `Codec.strict` (unknown fields rejected) is not visible in the types;
 object literals still get TypeScript's excess-property check.
 
-**Numbers.** Fx.Contracts writes `int64` and `decimal` as exact JSON numbers, so they are `number` here.
+**Numbers.** Lem.Contracts writes `int64` and `decimal` as exact JSON numbers, so they are `number` here.
 `JSON.parse` rounds them beyond 2^53 or 15–17 significant digits. Contracts that carry such values keep them
 in range (store instants are microseconds, sequence numbers count events), or a TypeScript reader that
 needs them exactly parses with a lossless JSON reader. Known gap: `Codec.float` writes NaN and the
 infinities as the strings `"NaN"`, `"Infinity"` and `"-Infinity"`, but its schema says `number`, so neither
-JSON Schema nor these types allow them (a follow-up for Fx.Contracts: an `AnyOf` schema for `float`).
+JSON Schema nor these types allow them (a follow-up for Lem.Contracts: an `AnyOf` schema for `float`).
 
 ## Documentation
 
@@ -169,9 +169,9 @@ is not a group. Check extension-contributed schemas and bindings when the contri
 
 - **Types only, no generated runtime codecs.** The F# codecs are the authority: the host decodes every
   value it receives with them and answers with model-readable issues, and the values it sends were encoded
-  by them. TypeScript authors who define *their own* contracts use `@fx/sdk`'s hand-written codec
+  by them. TypeScript authors who define *their own* contracts use `@lem/sdk`'s hand-written codec
   combinators, which produce the same `Schema` in its wire form (`Codecs.schema`); the few F# contracts
-  `@fx/sdk` decodes at run time (manifests, the extension protocol's messages) are hand-written mirrors
+  `@lem/sdk` decodes at run time (manifests, the extension protocol's messages) are hand-written mirrors
   whose schemas are compared with the F# ones by cross-language fixtures ([sdk.md](sdk.md)).
 - **`unknown` for any JSON value**, not a recursive `JsonValue` type: interfaces lack implicit index
   signatures, so typed values would not be assignable to a `JsonValue` parameter.
@@ -180,9 +180,9 @@ is not a group. Check extension-contributed schemas and bindings when the contri
 
 ## Testing
 
-- **Golden files** (`tests/Fx.Contracts.TypeScript.Tests/golden`): a domain that uses every schema
-  construct, names TypeScript cannot use, the real contracts (Fx.Contracts issues, limits and previews;
-  Fx.Store envelopes and blob references; Fx.Variants slot declarations, resolved values, profiles,
+- **Golden files** (`tests/Lem.Contracts.TypeScript.Tests/golden`): a domain that uses every schema
+  construct, names TypeScript cannot use, the real contracts (Lem.Contracts issues, limits and previews;
+  Lem.Store envelopes and blob references; Lem.Variants slot declarations, resolved values, profiles,
   policies, recorded reads and the core slots' config), and a kernel's host bridge as a global script.
   After an intended change, run the tests with `UPDATE_GOLDEN=1` and review the diff. Adding a core slot
   changes `variants.d.ts` and `fixtures.ts`.

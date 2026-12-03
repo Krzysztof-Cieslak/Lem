@@ -1,5 +1,5 @@
 // Workflow extension points (`workflow-node`, `workflow-format`, T304c) from a TypeScript extension: served
-// over the extension protocol as the F# host's workflows call them (Fx.Sdk WorkflowNodes, WorkflowFormats).
+// over the extension protocol as the F# host's workflows call them (Lem.Sdk WorkflowNodes, WorkflowFormats).
 
 import { describe, expect, test } from "bun:test";
 import { type Activation, Declare, type Extension, WorkflowFormats, WorkflowNodes, contribution } from "../src/extension.ts";

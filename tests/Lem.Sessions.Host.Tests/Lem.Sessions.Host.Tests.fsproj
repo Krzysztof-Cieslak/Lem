@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <Compile Include="Golden.fs" />
+    <Compile Include="Support.fs" />
+    <Compile Include="HostTests.fs" />
+    <Compile Include="ReplayTests.fs" />
+    <Compile Include="SqliteTests.fs" />
+    <Compile Include="DeclarationTests.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="golden\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Expecto.FsCheck" />
+    <PackageReference Include="FsCheck" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Lem.Sessions.Host\Lem.Sessions.Host.fsproj" />
+    <ProjectReference Include="..\..\src\Lem.Store.Live\Lem.Store.Live.fsproj" />
+    <ProjectReference Include="..\..\src\Lem.Contracts.TypeScript\Lem.Contracts.TypeScript.fsproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <!-- The conformance suites are shared with Lem.Effects.Tests: the fakes and the real interpreters pass the same tests. -->
+    <Compile Include="..\Lem.Effects.Tests\Conformance\FsConformance.fs" Link="Conformance\FsConformance.fs" />
+    <Compile Include="..\Lem.Effects.Tests\Conformance\IdsConformance.fs" Link="Conformance\IdsConformance.fs" />
+    <Compile Include="Conformance\ShellConformance.fs" />
+    <Compile Include="..\Lem.Effects.Tests\Conformance\HttpConformance.fs" Link="Conformance\HttpConformance.fs" />
+    <Compile Include="..\Lem.Effects.Tests\Conformance\HostVariablesConformance.fs" Link="Conformance\HostVariablesConformance.fs" />
+    <Compile Include="LiveEnv.fs" />
+    <Compile Include="SystemClockTests.fs" />
+    <Compile Include="SystemIdsTests.fs" />
+    <Compile Include="LocalFsTests.fs" />
+    <Compile Include="LocalShellTests.fs" />
+    <Compile Include="SystemHttpTests.fs" />
+    <Compile Include="SystemVariablesTests.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Lem.Effects.Live\Lem.Effects.Live.fsproj" />
+  </ItemGroup>
+</Project>

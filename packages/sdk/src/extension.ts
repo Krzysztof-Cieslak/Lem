@@ -1,5 +1,5 @@
 // Writing an extension in TypeScript (spec §16.1–16.3): contribution types and hooks, methods with
-// typed errors, activation, and the `Extension` value the server runs. It mirrors Fx.Sdk: a manifest
+// typed errors, activation, and the `Extension` value the server runs. It mirrors Lem.Sdk: a manifest
 // declares, `activate` provides exactly what it declares (the host checks), and code runs in the
 // extension's environment. Hook points belong to the host (or a native extension); a TypeScript
 // extension names them with `Hook.gate`, `Hook.transform`, `Hook.observe` and `Hook.contribute` and the

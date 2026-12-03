@@ -1,5 +1,5 @@
 {
-  "name": "@fx/sdk",
+  "name": "@lem/sdk",
   "version": "0.0.0",
   "description": "The public TypeScript SDK for extensions: codecs, the extension API and the extension protocol's server.",
   "license": "MIT",

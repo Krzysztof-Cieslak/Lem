@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Tests of the lem.runtime.bun package: the runtime conformance suite on its RuntimeSpec, its pins
+    and data, plan → lockfile → install → launch offline, and (NETWORK_TESTS=1) the real Bun installed
+    from GitHub and launched hardened, with a positive control for each hardening measure.
+  -->
+  <ItemGroup>
+    <!-- Archives, installer environments and temporary directories, shared with the installer's tests. -->
+    <Compile Include="..\Lem.Components.Tests\Support.fs" Link="Support.fs" />
+    <Compile Include="..\Lem.Components.Live.Tests\LiveEnv.fs" Link="LiveEnv.fs" />
+    <Compile Include="RuntimeConformance.fs" />
+    <Compile Include="BunTests.fs" />
+    <Compile Include="InstallTests.fs" />
+    <Compile Include="LiveTests.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\extensions\Lem.Ext.RuntimeBun\Lem.Ext.RuntimeBun.fsproj" />
+    <ProjectReference Include="..\..\src\Lem.Components.Live\Lem.Components.Live.fsproj" />
+    <ProjectReference Include="..\..\src\Lem.Effects.Live\Lem.Effects.Live.fsproj" />
+  </ItemGroup>
+</Project>

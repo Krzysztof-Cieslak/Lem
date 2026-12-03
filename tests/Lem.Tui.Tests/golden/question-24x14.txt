@@ -1,0 +1,17 @@
+────────────────────────
+┃ deploy it
+
+  I can deploy now.
+  Deploy to staging or
+  production?
+
+  ? Needs input
+  ▣ lem · anthropic/cla…
+
+┃ Question
+┃ Type the answer below…
+┃ ›
+┃ anthropic/claude-sonn…
+lem · …/s… ● needs input
+────────────────────────
+cursor 11,4

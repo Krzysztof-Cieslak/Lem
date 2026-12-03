@@ -3,7 +3,7 @@ name: PTY probe
 # What a terminal looks like on every target (docs/spikes/pty.md): the raw output ConPTY adds,
 # terminal queries, latency, throughput, exit codes and terminal settings. Measurements only (the CI
 # workflow tests behaviour) on eight runners, so never on pull requests: weekly, or by hand
-# (`gh workflow run "PTY probe" --ref <branch>` after changing the probe or Fx.Pty).
+# (`gh workflow run "PTY probe" --ref <branch>` after changing the probe or Lem.Pty).
 on:
   workflow_dispatch:
   schedule:
@@ -61,8 +61,8 @@ jobs:
           --env DOTNET_CLI_TELEMETRY_OPTOUT --env DOTNET_NOLOGO --env DOTNET_SKIP_FIRST_TIME_EXPERIENCE
           --volume "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" --workdir "$GITHUB_WORKSPACE"
           "$ALPINE_SDK_IMAGE" sleep infinity
-      - name: Build Fx.Pty
-        run: $IN dotnet build src/Fx.Pty --configuration Release
+      - name: Build Lem.Pty
+        run: $IN dotnet build src/Lem.Pty --configuration Release
       - name: Probe
         run: |
           echo "### PTY probe, ${{ matrix.rid }} (${{ matrix.os }})" >> "$GITHUB_STEP_SUMMARY"

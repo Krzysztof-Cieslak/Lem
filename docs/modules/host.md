@@ -1,19 +1,19 @@
-# Module spec: the host (`src/Fx.Host`, `fx run`, `fx serve`, `fx trust`, `fx variants`, `fx auth`, `fx replay`, `fx grants`)
+# Module spec: the host (`src/Lem.Host`, `lem run`, `lem serve`, `lem trust`, `lem variants`, `lem auth`, `lem replay`, `lem grants`)
 
 Spec: §3 (the host, embedded mode), §5 (sessions persist; reconnect; crash recovery), §11 (identity;
 service credentials, §11.3–11.5), §13 (grants), §15 (variants), §16.1 (bootstrap order), §16.4–16.5
 (built-ins, trust), §17 (the client protocol), §18 (trust before execution; credentials on the host),
-§19.5 (`fx run -p … --json`), §15 (recorded sessions, `fx replay`). Tasks: T129a (the composition,
-embedded mode, `fx run`, `fx auth`), T129b (the client protocol, `fx serve`), T131 (recording,
-`fx replay`), T132a (headless approvals, `fx grants`, running unattended).
-Code: [`src/Fx.Host`](../../src/Fx.Host) (the composition root: pure apart from the capabilities it is
-handed; `Live.fs` builds the live interpreters), [`src/Fx.Cli`](../../src/Fx.Cli) (`Cli.parse` is pure,
+§19.5 (`lem run -p … --json`), §15 (recorded sessions, `lem replay`). Tasks: T129a (the composition,
+embedded mode, `lem run`, `lem auth`), T129b (the client protocol, `lem serve`), T131 (recording,
+`lem replay`), T132a (headless approvals, `lem grants`, running unattended).
+Code: [`src/Lem.Host`](../../src/Lem.Host) (the composition root: pure apart from the capabilities it is
+handed; `Live.fs` builds the live interpreters), [`src/Lem.Cli`](../../src/Lem.Cli) (`Cli.parse` is pure,
 `Program` is the entry point).
-Tests: `tests/Fx.Host.Tests`, `tests/Fx.Cli.Tests`, the `host-*` scenarios of the JIT-vs-native diff and
+Tests: `tests/Lem.Host.Tests`, `tests/Lem.Cli.Tests`, the `host-*` scenarios of the JIT-vs-native diff and
 the CI's embedded-host smoke test.
 
 The host is the "brain" of spec §3: sessions, the agent loop, grants, service credentials, identity,
-environments and model access, over one event store. `Fx.Host` is where everything built so far is put together; nothing
+environments and model access, over one event store. `Lem.Host` is where everything built so far is put together; nothing
 else references the live interpreters and the built-in extensions together.
 
 | Piece | Where |
@@ -29,9 +29,9 @@ else references the live interpreters and the built-in extensions together.
 | The start, the running host and its stop (`Host`) | `Host.fs` |
 | Activity lines and the result card (`Activity`) | `Activity.fs` |
 | Signing in, creating and prompting sessions (`HostSessions`) | `HostSessions.fs` |
-| `fx run -p` (`Headless`) | `Headless.fs` |
-| `fx grants`' commands, the command that allows a request, its lines (`GrantsCommand`) | `GrantsCommand.fs` |
-| `fx trust`, `fx variants`, `fx auth`, `fx replay`, `fx grants` (`Commands`) | `Commands.fs` |
+| `lem run -p` (`Headless`) | `Headless.fs` |
+| `lem grants`' commands, the command that allows a request, its lines (`GrantsCommand`) | `GrantsCommand.fs` |
+| `lem trust`, `lem variants`, `lem auth`, `lem replay`, `lem grants` (`Commands`) | `Commands.fs` |
 | The client protocol's messages (`ClientProtocol`) | `ClientProtocol.fs` |
 | Its handlers and serving a connection (`ClientServer`) | `ClientServer.fs` |
 | The local listener (`Listening`, `Serve`) and clients (`HostClient`) | `Clients.fs` |
@@ -39,8 +39,8 @@ else references the live interpreters and the built-in extensions together.
 
 ## The data directory
 
-One per user: `FX_HOME` if set (absolute), else `~/.<product>` (Unix) or `%LOCALAPPDATA%\<product>`
-(Windows); names come from `Fx.Product`.
+One per user: `LEM_HOME` if set (absolute), else `~/.<product>` (Unix) or `%LOCALAPPDATA%\<product>`
+(Windows); names come from `Lem.Product`.
 
 | Path | What |
 |---|---|
@@ -52,10 +52,10 @@ One per user: `FX_HOME` if set (absolute), else `~/.<product>` (Unix) or `%LOCAL
 | `trust.json` | the trusted projects |
 | `machine-id` | the host's stable machine id (identity.md), random, created once |
 | `runtimes/` | the component installer's root (the same `runtimes` environments on this machine use) |
-| `extensions/<id>/` | bundled packages' files, written from the binary with hash checks at each start (`fx.exthost.bun`: its TypeScript, `fx.runtime.bun`'s config files, its owned `home`, `cache`, `tmp`) |
+| `extensions/<id>/` | bundled packages' files, written from the binary with hash checks at each start (`lem.exthost.bun`: its TypeScript, `lem.runtime.bun`'s config files, its owned `home`, `cache`, `tmp`) |
 | `credentials/` | the file credential store's owner-only files (`LocalPrivateFiles`), when it is the store in use |
-| `environments/` | `fx.env.local`'s leases and envd's state |
-| `listener.token` | the local listener's token, owner-only (`TokenFile`), new each `fx serve` |
+| `environments/` | `lem.env.local`'s leases and envd's state |
+| `listener.token` | the local listener's token, owner-only (`TokenFile`), new each `lem serve` |
 | `listener.json` | where a serving host listens: `{"kind": "unix-socket" \| "named-pipe" \| "loopback", "address"}` |
 | `host.sock` | the listener's Unix socket (Linux, macOS) |
 
@@ -63,28 +63,28 @@ One per user: `FX_HOME` if set (absolute), else `~/.<product>` (Unix) or `%LOCAL
 
 - **Files are JSON, read strictly**: an unknown member is an issue with its path, so typos are seen.
   Host config may have `variants`, `environments` and `extensions` (`{"disabled": [ids], "packages":
-  [dirs]}`); a project's `.fx/config.json` `variants`, `environments` and `extensions` (`{"packages":
+  [dirs]}`); a project's `.lem/config.json` `variants`, `environments` and `extensions` (`{"packages":
   [dirs]}` only: turning extensions off is the host's).
 - **Extension packages** (T115c): `extensions.packages` lists directories holding a package's
-  `fx.extension.json` (and its files: `extension.js` for `bun`, the executable its `launch` names for
+  `lem.extension.json` (and its files: `extension.js` for `bun`, the executable its `launch` names for
   `process`); a relative path is from the config file's directory. They load after the built-ins, host
   config's as `HostConfig` and a trusted project's as `Project` (which may not contribute privileged
   types: workspace copies, workflow formats, sandbox drivers, …). A package whose manifest is missing or
   does not check stops the start, naming the config file. TypeScript packages run on the pinned Bun
-  (`fx.exthost.bun`), whose first install is a person's grant (`fx grants allow component.install
+  (`lem.exthost.bun`), whose first install is a person's grant (`lem grants allow component.install
   bun@*`). F# packages run as their own process (`runtime: process`, `launch` naming the executable,
-  served with `Fx.Sdk.Process`'s `ExtensionProcess.run`): fx installs nothing for them, so publish them
-  self-contained or Native AOT (one executable per platform), or rely on an installed .NET runtime. fx
-  itself is Native AOT and loads no assemblies: F# runs in fx's process only for built-ins.
+  served with `Lem.Sdk.Process`'s `ExtensionProcess.run`): lem installs nothing for them, so publish them
+  self-contained or Native AOT (one executable per platform), or rely on an installed .NET runtime. lem
+  itself is Native AOT and loads no assemblies: F# runs in lem's process only for built-ins.
 - **Layers** (variants.md): host config < trusted project config < explicit (the command line:
   `--variant slot=value`, `--model` is `model.role.main`, `--surface` is `agent.actionSurface`), under
   the policy file's pins and forbids. Any issue stops the start, every issue listed.
 - **Trust before execution** (spec §18): a project's config (and so its environments' setup commands)
   is read only once the project is trusted. Trust is host-local (`trust.json`), never in the project:
   a cloned repository cannot trust itself. A trusted directory covers what is below it.
-  `fx trust [<dir>]`, `fx trust --remove [<dir>]`, `fx trust --list`. The TUI says when a project is
+  `lem trust [<dir>]`, `lem trust --remove [<dir>]`, `lem trust --list`. The TUI says when a project is
   not trusted and how to trust it.
-- `fx variants [list|explain|schema]`: every slot (id, default, choices, privileged, description),
+- `lem variants [list|explain|schema]`: every slot (id, default, choices, privileged, description),
   the values in effect here and where they come from, or the JSON Schema of `variants` for editors.
   Neither takes the lock nor opens a store.
 
@@ -102,7 +102,7 @@ In this order; any expected failure is an `Error` with every line, and what star
    `HostOptions.Extensions`, through `ExtensionHost.bootstrapInBinary` with the host's catalog
    (models, identity, grants, service credentials) and host config's disabled list. Failed or rejected
    ones become warnings. The registry, grants and components below are made from what this phase loads;
-   the process and hosted extensions (`fx.exthost.bun`, packages on `bun`) load at the end of step 7,
+   the process and hosted extensions (`lem.exthost.bun`, packages on `bun`) load at the end of step 7,
    so their slots, grant actions and component definitions are not read.
 4. **The variant registry**: `HostSlots.core` (the variants module's, the render's, CodeAct's,
    identity's, service credentials', the sandbox's (`SandboxSlots`, privileged: `sandbox.driver`,
@@ -124,12 +124,12 @@ In this order; any expected failure is an `Error` with every line, and what star
    the components phase, where each admitted extension's `requires` is planned from the definitions in
    effect (`Host.planFor`) and installed by the same installer, held by `extension:<id>`
    (`Components.installWith`); extension processes, their launches' `${bin.<name>}` the installed
-   commands (`fx.exthost.bun` on the installed Bun); then extensions on contributed runtimes. Installs
+   commands (`lem.exthost.bun` on the installed Bun); then extensions on contributed runtimes. Installs
    for extensions never ask (`ExtensionInstalls`: nobody is attached while the host starts): an
    install already in `runtimes/` is found, yolo approvals or a grant the rules give at once
-   (`fx grants allow component.install bun@*`) approve one, anything else refuses it, and the extension
+   (`lem grants allow component.install bun@*`) approve one, anything else refuses it, and the extension
    fails; the next start tries again. Failures become warnings, except an extension that only
-   contributes runtimes none of the candidates runs on (`Setup.unneeded`: `fx.exthost.bun` with no
+   contributes runtimes none of the candidates runs on (`Setup.unneeded`: `lem.exthost.bun` with no
    package on `bun`), which stays in the report: with a Bun package, its warning says how to allow
    the install.
 8. **Identity**: the machine id, `PeerCredentials.currentAccount`, session tokens and the
@@ -197,10 +197,10 @@ prompts only where someone can answer (`Headless.prompts`). Tests replace them w
   `Instructions.sandbox`).
 - Hands are per turn, the **kernel is per session**: it lives in the hands' environment with the
   host's scope, across turns, until it dies, is killed or the host stops (codeact.md, T135). How each
-  kernel ended is journaled (`kernelEnded`); the cell in the new kernel says why, and `fx run` shows it
+  kernel ended is journaled (`kernelEnded`); the cell in the new kernel says why, and `lem run` shows it
   (`  ↻ new kernel  <why>; names from earlier cells are gone`) as the TUI does.
 - The workspace's **environment**: the spec named `default` in host config (or trusted project
-  config), on the project's directory unless it names another; otherwise `fx.env.local` on the
+  config), on the project's directory unless it names another; otherwise `lem.env.local` on the
   project, envd in the host's process. One per workspace, created with the first session; one that
   failed is destroyed so the next try starts afresh.
 
@@ -210,7 +210,7 @@ JSON-RPC 2.0 ([rpc.md](rpc.md)) on a WebSocket at `/rpc` of the local listener, 
 embedded mode, with the same messages. Every method is a value with codecs in `ClientProtocol`; the
 host's handlers are `ClientServer.handlers`, and clients call the same values (`Rpc.call peer
 ClientProtocol.prompt …`). The TypeScript types are generated from the codecs
-(`tests/Fx.Host.Tests/golden/client.d.ts`, type-checked by `bun scripts/declarations.ts`).
+(`tests/Lem.Host.Tests/golden/client.d.ts`, type-checked by `bun scripts/declarations.ts`).
 
 **`initialize`** signs the client in (identity.md: `{"identity": {"kind": "provider", "provider":
 "local-os-user"}}`, or a session token) and says which request kinds it can answer: `{"answers":
@@ -250,9 +250,9 @@ ClientProtocol.prompt …`). The TypeScript types are generated from the codecs
   `unknownEnvironment`, `rejected` with the session's code, `cannotAnswer`, `invalid`, `unavailable`).
 - **Revocation** ends every connection the token opened (`SessionTokens.Revocation`).
 
-### The local listener and `fx serve`
+### The local listener and `lem serve`
 
-`fx serve [--tcp [<port>]]` starts the host for the current directory and serves until Ctrl+C:
+`lem serve [--tcp [<port>]]` starts the host for the current directory and serves until Ctrl+C:
 
 - on its Unix socket (`host.sock`; Linux and macOS) or a named pipe of its own (`<product>-<machine
   id>`; Windows), where the OS reports the client's account (`local-os-user`'s proof), or on loopback
@@ -263,8 +263,8 @@ ClientProtocol.prompt …`). The TypeScript types are generated from the codecs
 - `listener.json` says where; `HostClient.locate` reads it and the token, `HostClient.connect` dials.
 
 Embedded mode is the same protocol in process: `HostClient.embedded host service answers` (the
-in-process transport, signed in as the OS user). The TUI ([tui.md](tui.md)) uses it (`fx`), or a
-serving host (`fx attach`).
+in-process transport, signed in as the OS user). The TUI ([tui.md](tui.md)) uses it (`lem`), or a
+serving host (`lem attach`).
 
 **Streaming** (T130): the host wraps CodeAct's runner (`Streams.runner`) so each turn's model access
 taps its responses (`ChatStream.tap`): text deltas and tool calls started go to the session's
@@ -272,7 +272,7 @@ taps its responses (`ChatStream.tap`): text deltas and tool calls started go to 
 when complete. A `session/context` request subscribes to the stream before it replays the log, so
 nothing written after the request is handled is missed (T129c).
 
-## Service credentials and `fx auth`
+## Service credentials and `lem auth`
 
 `ModelAccess.Auth` is `AuthService.modelAuth` over the service the host started (auth.md): each
 provider's methods in order, the first that resolves wins. The built-in providers list a stored
@@ -281,7 +281,7 @@ provider's methods in order, the first that resolves wins. The built-in provider
 envd and kernels get the host's variables scrubbed (`HostEnvironment.scrub`).
 
 ```
-fx auth login <provider> [--method <kind>] | logout <provider> | list | status
+lem auth login <provider> [--method <kind>] | logout <provider> | list | status
 ```
 
 `Commands.auth` starts the service the host would (config, built-ins, resolution, `Setup.auth`) and
@@ -291,23 +291,23 @@ is later). The entry point's `FlowRunner` runs a login's flow at the terminal: a
 does not echo (or a line of standard input when it is redirected), a device code to enter elsewhere;
 browser logins are not supported on the command line yet. Output never holds a secret.
 
-## `fx replay`
+## `lem replay`
 
 ```
-fx replay <session> [--json] [--stall <seconds>]
+lem replay <session> [--json] [--stall <seconds>]
 ```
 
 `Commands.replay` replays a session the data directory recorded, exactly ([replay.md](replay.md)): under
-the data directory's lock (as `fx auth`: beside a running host it fails), on the host's stores (only
+the data directory's lock (as `lem auth`: beside a running host it fails), on the host's stores (only
 read), with the built-ins' interpreter providers and runtimes (`Setup.interpreter`), the host's kernel
 options (`Setup.kernelOptions`) and the model catalog. No model, kernel, file or clock is touched. The
 report goes to standard output (`--json`: one object); exit code 0 when replay matched the recording, 1
 with the first difference (or when the session was not recorded), 2 for bad arguments.
 
-## Embedded mode and `fx run -p`
+## Embedded mode and `lem run -p`
 
 ```
-fx run -p <prompt> [--json] [--model <provider/model>] [--surface cells-only|hybrid]
+lem run -p <prompt> [--json] [--model <provider/model>] [--surface cells-only|hybrid]
        [--variant <slot>=<value>]... [--time-limit <duration>] [--session <id>] [--title <text>]
 ```
 
@@ -343,7 +343,7 @@ A host in the process, on the current directory (spec §3 embedded mode, §19.5)
    answers it on the person's behalf, and the run says so and names the command that allows it
    beforehand when the request offers host scope (`GrantPrompts.unasked`: `! … needs a person's
    approval, and nobody can answer here (input is not a terminal): not done. Allow it beforehand with
-   <command>, or run from a terminal.`, the command being e.g. `fx grants allow component.install
+   <command>, or run from a terminal.`, the command being e.g. `lem grants allow component.install
    bun@1.4.5`, the resource quoted for the shell and escaped as an exact pattern). The requester gets no
    answer (an install fails `not approved: withdrawn: …`; a cell's call fails `its grant request was
    not answered`), and since requests are keyed by what asks (a turn's call; an install attempt), the
@@ -367,16 +367,16 @@ A host in the process, on the current directory (spec §3 embedded mode, §19.5)
 Exit codes: 0 done (or waiting), 3 needs input (the questions are printed; also when the time limit
 ran out), 130 interrupted, 1 failed or abandoned, 2 bad arguments.
 
-`fx` without arguments runs the TUI on a host in this process ([tui.md](tui.md)); without a terminal
+`lem` without arguments runs the TUI on a host in this process ([tui.md](tui.md)); without a terminal
 it prints the usage.
 
-## `fx grants`
+## `lem grants`
 
 ```
-fx grants list [--all]
-fx grants allow <action> <pattern> [--scope host|session:<id>] [--reason <text>]
-fx grants deny <action> <pattern> [--scope host|session:<id>] [--reason <text>]
-fx grants revoke <id> [--reason <text>]
+lem grants list [--all]
+lem grants allow <action> <pattern> [--scope host|session:<id>] [--reason <text>]
+lem grants deny <action> <pattern> [--scope host|session:<id>] [--reason <text>]
+lem grants revoke <id> [--reason <text>]
 ```
 
 `Commands.grants` lets the person who runs it grant beforehand what a run would ask them, or forbid
@@ -387,7 +387,7 @@ it, on this data directory's grants log ([grants.md](grants.md)):
   `grants/grant` and `grants/revoke`). Grants record that principal as `By` and `Direct "cli/…"` as
   their origin. No agent or extension reaches this: it is a command a person types, and the grants
   machine refuses anything but a person.
-- **Under the data directory's lock**, as `fx auth`: it reads config, loads the built-ins (for the
+- **Under the data directory's lock**, as `lem auth`: it reads config, loads the built-ins (for the
   actions extensions contribute), opens the stores and the grants log, and stops. Beside a running
   host it fails (`a host is running on …: stop it first`); grants over the client protocol to a
   serving host are left for later.
@@ -404,22 +404,22 @@ it, on this data directory's grants log ([grants.md](grants.md)):
 
 ## Running unattended
 
-A person who wants `fx run -p` to run without a terminal (CI, a script) decides beforehand what it may
+A person who wants `lem run -p` to run without a terminal (CI, a script) decides beforehand what it may
 do; nothing is ever approved for them:
 
-1. **Credentials**: `fx auth login <provider>` once, or the provider's variable (`ANTHROPIC_API_KEY`,
+1. **Credentials**: `lem auth login <provider>` once, or the provider's variable (`ANTHROPIC_API_KEY`,
    `OPENAI_API_KEY`). A run without them fails before anything is installed.
 2. **Installs**: the first install of a component is a person's grant, unless yolo approvals hold
-   (`codeact.grants.mode = yolo`, or `fx grants allow approvals.yolo '*'`).
-   Allow it once per data directory: `fx grants allow component.install bun@1.4.5` (the command a
-   headless run prints), or `fx grants allow component.install 'bun@*'` for every version.
+   (`codeact.grants.mode = yolo`, or `lem grants allow approvals.yolo '*'`).
+   Allow it once per data directory: `lem grants allow component.install bun@1.4.5` (the command a
+   headless run prints), or `lem grants allow component.install 'bun@*'` for every version.
 3. **What turns do**: the CodeAct guard asks for commands outside `codeact.grants.allowCommands`,
    writes outside the workspace or to protected paths, reads outside it and network bindings
    ([codeact.md](codeact.md#grants-spec-13-18-t127b)). Without a terminal those requests are withdrawn
    and the call fails "not answered" (the model reads it). Allow what the run needs beforehand
-   (`fx grants allow shell.exec 'git **'`, `fx grants allow fs.write '/tmp/out/**'`), or choose the
+   (`lem grants allow shell.exec 'git **'`, `lem grants allow fs.write '/tmp/out/**'`), or choose the
    guard's mode: `codeact.grants.mode` is **privileged**, so it is set on the command line
-   (`fx run --variant codeact.grants.mode=deny …`) or in host config (`<data directory>/config.json`:
+   (`lem run --variant codeact.grants.mode=deny …`) or in host config (`<data directory>/config.json`:
    `{"variants": {"codeact.grants.mode": "deny"}}`), never by a project's config or a session
    override, and policy may pin or forbid it. `deny` refuses what no grant allows without asking
    anyone (the unattended choice); `auto` runs unasked commands written plainly in the
@@ -429,8 +429,8 @@ do; nothing is ever approved for them:
    downloads, installs and first installs of components, writes and reads outside the workspace, the
    network; deny grants and policy still refuse), sandbox or not, and says so once (`approvals: yolo ·
    unsandboxed: …`): an unattended run that should never stop for a person. The sandbox applies either way. Auto approvals are also a
-   grant: `fx grants allow approvals.auto '*'` turns them on for every session of this host (with
-   `deny`, what they cover runs and the rest is refused); so are yolo approvals (`fx grants allow
+   grant: `lem grants allow approvals.auto '*'` turns them on for every session of this host (with
+   `deny`, what they cover runs and the rest is refused); so are yolo approvals (`lem grants allow
    approvals.yolo '*'`: every session, and the host's first installs).
 4. **The sandbox** is off by default ([sandbox.md](sandbox.md) "Opt-in"): the run's commands and kernel
    have the user's rights (they can read the user's credentials, the product's own credentials file
@@ -445,7 +445,7 @@ do; nothing is ever approved for them:
    run such steps without the sandbox.
 5. **Credentials for commands** (T138): choose them in host config (`env.variables`), which needs no
    consent; a project's environment spec that asks for one is withdrawn without a terminal, so grant it
-   beforehand in the project's directory: `fx grants allow env.credential GH_TOKEN --scope repo` (or
+   beforehand in the project's directory: `lem grants allow env.credential GH_TOKEN --scope repo` (or
    `secret.read <name>` for a `secret:` reference).
 6. **Time**: a caller that kills the run after a while (a CI job's timeout, an eval harness) passes
    `--time-limit` a little shorter than that, so the turn knows the limit and ends on its own, its work
@@ -455,26 +455,26 @@ do; nothing is ever approved for them:
 
 ## Chosen variables (T138)
 
-The host resolves the variables environments' commands get (environments.md, "Variables"): `EnvVariableConsent.resolver`, built in `Host.start` with the person's `env.variables` and `env.deny`, the host's variables, its secret sources (service credentials start before environments for this) and the grants log. A project's credential asks the person: the TUI shows a card, `fx run` prompts at a terminal (`[r] always for this project`), and without a terminal the request is withdrawn and the run names `fx grants allow env.credential <NAME> --scope repo`, to run in the project's directory. A variable left out is a warning on `fx run`'s env line, which names the variables passed (`vars: GH_TOKEN`). Model requests are cleaned of every live credential value (`Host.redactingLlm`) before the egress hooks.
+The host resolves the variables environments' commands get (environments.md, "Variables"): `EnvVariableConsent.resolver`, built in `Host.start` with the person's `env.variables` and `env.deny`, the host's variables, its secret sources (service credentials start before environments for this) and the grants log. A project's credential asks the person: the TUI shows a card, `lem run` prompts at a terminal (`[r] always for this project`), and without a terminal the request is withdrawn and the run names `lem grants allow env.credential <NAME> --scope repo`, to run in the project's directory. A variable left out is a warning on `lem run`'s env line, which names the variables passed (`vars: GH_TOKEN`). Model requests are cleaned of every live credential value (`Host.redactingLlm`) before the egress hooks.
 
-To give `gh` and `git push` a token: `{"variants": {"env.variables": {"GH_TOKEN": "host:GH_TOKEN"}}}` in `~/.fx/config.json`. Approvals are unchanged: `gh **`, `git push **` and `git fetch **` still ask under `auto`.
+To give `gh` and `git push` a token: `{"variants": {"env.variables": {"GH_TOKEN": "host:GH_TOKEN"}}}` in `~/.lem/config.json`. Approvals are unchanged: `gh **`, `git push **` and `git fetch **` still ask under `auto`.
 
 ## Native AOT
 
-`fx` carries the whole host, Kestrel included (`Fx.Transport.Http`). Scenarios: `host-composition`
+`lem` carries the whole host, Kestrel included (`Lem.Transport.Http`). Scenarios: `host-composition`
 (paths, config, trust, the static list, parsing `auth`, the index's JSON, the host's slots),
-`host-embedded` (on the JIT and natively: `fx auth` login, list and status on the file store, a host
+`host-embedded` (on the JIT and natively: `lem auth` login, list and status on the file store, a host
 started with its lock, built-ins, SQLite stores and service credentials, the stored key resolving,
-`fx auth` refused beside it, `fx grants` allow, list and revoke and refused beside a running host,
-sign-in, a headless run in an embedded environment, a restart that continues the session, `fx replay`
+`lem auth` refused beside it, `lem grants` allow, list and revoke and refused beside a running host,
+sign-in, a headless run in an embedded environment, a restart that continues the session, `lem replay`
 of it), `host-protocol-codecs` (the protocol's JSON, least roles) and `host-protocol`
 (a client in process and over loopback with the token file: sign-in, a session created, prompted and
-followed, the typed errors, environments, a wrong token). The diff also runs `fx variants list`,
-`fx variants schema`, `fx replay`'s usage error, `fx grants --help` and a scope it does not offer. CI
-smoke-tests the published binary (`.github/scripts/aot-smoke.sh host`): `fx variants list`; `fx run -p`
+followed, the typed errors, environments, a wrong token). The diff also runs `lem variants list`,
+`lem variants schema`, `lem replay`'s usage error, `lem grants --help` and a scope it does not offer. CI
+smoke-tests the published binary (`.github/scripts/aot-smoke.sh host`): `lem variants list`; `lem run -p`
 in an empty project without credentials, which stops before installing anything; with a key that is
 never sent, which stops at the first install's approval (no terminal), withdraws it and names
-`fx grants allow component.install bun@…`; and `fx grants` list, allow and revoke.
+`lem grants allow component.install bun@…`; and `lem grants` list, allow and revoke.
 
 ## Testing
 
@@ -482,13 +482,13 @@ never sent, which stops at the first install's approval (no terminal), withdraws
 - `HostTests` (no network): start, lock and machine id; config errors; trust and project config
   (a trusted project cannot select `codeact.grants.mode = auto`; host config can; a policy file that
   forbids it stops the start and denies `approvals.auto`);
-  `fx variants`; `fx auth` (a pasted key stored in the file store, listed, resolved by the host's
+  `lem variants`; `lem auth` (a pasted key stored in the file store, listed, resolved by the host's
   model access, refused beside a running host, logged out); a session in an embedded environment whose turn fails at its hands (no interpreter),
   continued after a restart; installs with downloads that fail (no network): headless first (the
-  request withdrawn, no person's denial, the `fx grants allow` command shown), then a terminal's deny
-  once and allow once, each asked again, then headless again; a grant made with `fx grants` that a
-  headless run installs by without asking, listed and revoked; `fx grants`' refusals (a bad or unknown
-  action, an unknown session or grant, a running host); `fx run` failing on a missing model or missing
+  request withdrawn, no person's denial, the `lem grants allow` command shown), then a terminal's deny
+  once and allow once, each asked again, then headless again; a grant made with `lem grants` that a
+  headless run installs by without asking, listed and revoked; `lem grants`' refusals (a bad or unknown
+  action, an unknown session or grant, a running host); `lem run` failing on a missing model or missing
   credentials before anything is asked or installed; a request left pending by a host that stopped
   while it asked, put to the next run's person; the sandbox (T137): off by default (`env: … · sandbox:
   off`, no warning), `auto` from host config confining or warning, a driver the command line names that
@@ -502,34 +502,34 @@ never sent, which stops at the first install's approval (no terminal), withdraws
   grant and its revocation, without a sandbox too; with the host's mode `auto`, off is a session deny
   grant; with `sandbox.driver = auto`, the confining driver and why; a policy that forbids it; viewers
   read, cannot switch); yolo (T134b): a session grant of `approvals.yolo` that `auto` and `ask` revoke,
-  `fx run`'s notice, the host's mode `yolo` (down is a session deny grant), a policy that forbids `auto`
+  `lem run`'s notice, the host's mode `yolo` (down is a session deny grant), a policy that forbids `auto`
   forbidding yolo too, and first installs approved by the host's mode or a session of the environment
   (`YoloInstalls.approval`).
 - `LiveTests` (the network for Bun; cached in `artifacts/host-tests/downloads`; skipped offline,
-  required in CI): `fx run -p` with TypeScript cells on bun-ts, Bun installed by the host's installer
+  required in CI): `lem run -p` with TypeScript cells on bun-ts, Bun installed by the host's installer
   after the person approves; a restart that continues the session without asking again; a turn the
   host stopped during a model call, abandoned at the next start; a cell the host stopped during, a
-  decision at the next start that `fx run` cannot make without a terminal, then a person's `failed`
+  decision at the next start that `lem run` cannot make without a terminal, then a person's `failed`
   and the turn going on; a cell's command that asks the grants log and runs once a person allows it;
   then another command with nobody at a terminal (withdrawn, the model reads that it was not answered,
-  the run names `fx grants allow shell.exec …`), the same command in a later run from a terminal
-  (asked again, allowed once, run) and in a run after that without one (asked again); `fx run -p` in two host
-  processes recorded and `fx replay` matching it, and nothing journaled with `session.record` off; a
+  the run names `lem grants allow shell.exec …`), the same command in a later run from a terminal
+  (asked again, allowed once, run) and in a run after that without one (asked again); `lem run -p` in two host
+  processes recorded and `lem replay` matching it, and nothing journaled with `session.record` off; a
   long turn compacting (spec §5) beside a cell when the provider's count reached the threshold of the
-  catalog's window and when a cell asks (`fx.history.compact`): two `◇ compacted` lines, each summary
-  request the call before it on the Messages API's wire plus the instruction, and `fx replay` matching;
+  catalog's window and when a cell asks (`lem.history.compact`): two `◇ compacted` lines, each summary
+  request the call before it on the Messages API's wire plus the instruction, and `lem replay` matching;
   one kernel for a session's turns (with `sandbox.driver = auto`, sandboxed where a driver confines): a name declared in turn 1 used
   in turn 2 after the host idled longer than its thread pool keeps idle threads (`ThreadTimeoutMs` is 1 s
   in this project, so a kernel that died with the thread that started it would die here, T135), then a
   kernel that kills itself: its cell's receipt and the journal say how (SIGKILL, exit code 137), the next
-  cell's receipt and `fx run`'s activity say why a new kernel started, and `fx replay` matches; auto
+  cell's receipt and `lem run`'s activity say why a new kernel started, and `lem replay` matches; auto
   approvals (T134) without a sandbox and with `sandbox.driver = auto`: a build's commands and a script in
-  the workspace unasked (journaled as auto approvals, `fx run`'s `✓ auto-approved` line and its one
+  the workspace unasked (journaled as auto approvals, `lem run`'s `✓ auto-approved` line and its one
   `approvals: auto` line, `· unsandboxed` without a driver), a download, a write outside the workspace and
   the first install asked; unsandboxed the script writes outside the workspace with the user's rights,
   sandboxed it cannot.
 - `GrantPromptTests`: what the terminal shows of a grant request, replies as answers, what a run shows
-  when nobody can answer (the `fx grants allow` command for requests that offer host scope, quoted for
+  when nobody can answer (the `lem grants allow` command for requests that offer host scope, quoted for
   the shell, the resource escaped as an exact pattern).
 
 ## Left to later tasks
@@ -538,10 +538,10 @@ never sent, which stops at the first install's approval (no terminal), withdraws
 |---|---|
 | `auth/*` over the client protocol (status, list, logout; logins forwarded to a capable client); browser logins on the command line (a loopback listener) | T509 |
 | Extensions from host config (process and Bun packages, pins: `HostOptions.Extensions` stands for them); their slots, grant actions and component definitions (the registry and grants are made before they load) | with host-config extensions |
-| Persisting the installer's journal in the event store; the project's lockfile (`.fx/`), frozen-lockfile checks | with T211 |
+| Persisting the installer's journal in the event store; the project's lockfile (`.lem/`), frozen-lockfile checks | with T211 |
 | Machine retry delays and store page sizes as slots | when tuned |
 | Choosing an environment per session (the picker) | later (after T130) |
-| An interactive trust prompt (trusting from the TUI, then reading the project's config without a restart); the TUI only says `fx trust` | later |
+| An interactive trust prompt (trusting from the TUI, then reading the project's config without a restart); the TUI only says `lem trust` | later |
 | Epoch-fenced takeover and sharing with other people | T507 |
 | The HTTP/SSE offset-read mirror of the protocol (spec §17 fallbacks), binary channels for bulk data (`blobs/*`, `pty/*`) | with their method groups |
-| `fx grants` over the client protocol to a host `fx serve` runs (today it needs the data directory's lock); repository-scoped grants once requests name the workspace's repository | later |
+| `lem grants` over the client protocol to a host `lem serve` runs (today it needs the data directory's lock); repository-scoped grants once requests name the workspace's repository | later |

@@ -1,0 +1,59 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The public F# SDK for extensions (spec §16.1): what an extension may see of the host. Built-in
+    extensions (extensions/) reference this project and nothing else; the architecture tests in
+    Lem.Extensions.Tests enforce it from the compiled metadata. It may expose only the projects it
+    references here (Prelude, Contracts, Contracts.TypeScript, Effects, Variants, Models, Grants,
+    Identity): never the core (Lem.Extensions, Lem.Rpc, the machine host, the live interpreters).
+    Contracts.TypeScript is there for interpreters, which generate their kernels' declarations from
+    the bindings' schemas (docs/modules/interpreters.md). Pure: the EFF analyzers apply to every file.
+    Spec: docs/modules/extensions.md.
+  -->
+  <PropertyGroup Label="Package">
+    <IsPackable>true</IsPackable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <Description>The public SDK for extensions: manifests, contribution types, the hook algebra, methods and activation.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Versions.fs" />
+    <Compile Include="Capabilities.fs" />
+    <Compile Include="ExtensionEnv.fs" />
+    <Compile Include="InjectionVectors.fs" />
+    <Compile Include="Manifest.fs" />
+    <Compile Include="Remote.fs" />
+    <Compile Include="Contribution.fs" />
+    <Compile Include="Hooks.fs" />
+    <Compile Include="Goals.fs" />
+    <Compile Include="Frontmatter.fs" />
+    <Compile Include="WorkspaceCopies.fs" />
+    <Compile Include="WorkflowExtensions.fs" />
+    <Compile Include="SafeOutputs.fs" />
+    <Compile Include="Methods.fs" />
+    <Compile Include="Extension.fs" />
+    <Compile Include="BasicExtensionEnv.fs" />
+    <Compile Include="VariantSlots.fs" />
+    <Compile Include="Semver.fs" />
+    <Compile Include="Component.fs" />
+    <Compile Include="Runtime.fs" />
+    <Compile Include="Models\Wire.fs" />
+    <Compile Include="Models\Access.fs" />
+    <Compile Include="Models\Egress.fs" />
+    <Compile Include="Interpreter.fs" />
+    <Compile Include="Grants.fs" />
+    <Compile Include="Environment.fs" />
+    <Compile Include="Sandbox.fs" />
+    <Compile Include="Identity.fs" />
+    <Compile Include="Credentials.fs" />
+    <Compile Include="Auth.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Lem.Prelude\Lem.Prelude.fsproj" />
+    <ProjectReference Include="..\Lem.Contracts\Lem.Contracts.fsproj" />
+    <ProjectReference Include="..\Lem.Contracts.TypeScript\Lem.Contracts.TypeScript.fsproj" />
+    <ProjectReference Include="..\Lem.Effects\Lem.Effects.fsproj" />
+    <ProjectReference Include="..\Lem.Variants\Lem.Variants.fsproj" />
+    <ProjectReference Include="..\Lem.Models\Lem.Models.fsproj" />
+    <ProjectReference Include="..\Lem.Grants\Lem.Grants.fsproj" />
+    <ProjectReference Include="..\Lem.Identity\Lem.Identity.fsproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The single native binary: CLI, host, envd and TUI (spec §20). -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>$(LemProductName)</AssemblyName>
+    <!--
+      Native AOT for RID-specific builds only (dotnet publish -r <rid>): PublishAot in a RID-less
+      evaluation makes restore add the host RID, so the committed lockfile would differ per OS.
+      LemNativeAot makes Directory.Build.targets reject a publish without a RID.
+    -->
+    <LemNativeAot>true</LemNativeAot>
+    <PublishAot Condition="'$(RuntimeIdentifier)' != ''">true</PublishAot>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Cli.fs" />
+    <Compile Include="Program.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Lem.Prelude\Lem.Prelude.fsproj" />
+    <ProjectReference Include="..\Lem.Sqlite\Lem.Sqlite.fsproj" />
+    <ProjectReference Include="..\Lem.Envd.Live\Lem.Envd.Live.fsproj" />
+    <ProjectReference Include="..\Lem.Host\Lem.Host.fsproj" />
+    <ProjectReference Include="..\Lem.Tui.Live\Lem.Tui.Live.fsproj" />
+  </ItemGroup>
+</Project>

@@ -1,5 +1,5 @@
 // Unit tests of the kernel's pure parts. The kernel's behaviour is tested by the conformance suite
-// (tests/Fx.Kernel.Tests), which runs this kernel on the pinned Bun.
+// (tests/Lem.Kernel.Tests), which runs this kernel on the pinned Bun.
 
 import { describe, expect, test } from "bun:test";
 import vm from "node:vm";

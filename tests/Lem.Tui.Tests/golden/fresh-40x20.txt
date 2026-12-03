@@ -1,0 +1,23 @@
+────────────────────────────────────────
+
+
+
+
+            █    ████ █   █
+            █    █    ██ ██
+            █    ███  █ █ █
+            █    █    █   █
+            ████ ████ █   █
+
+  ┃ ›
+  ┃ anthropic/claude-sonnet-5-5 · env…
+
+  …/src/billing:main   Ctrl+P commands
+
+
+
+
+
+lem · …/src/billing:main · sessi… ● idle
+────────────────────────────────────────
+cursor 10,6

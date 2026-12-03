@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The bundled lem.workflow.fsharp package (spec §8.4, T407): F# workflows, .fsx scripts in the workflow
+    folders written with the workflow { } computation expression (src/Lem.Workflows.FSharp, carried here
+    as Library.fs and written beside the scripts as lem.fsx), compiled with dotnet fsi into the workflow
+    IR, as a workflow-format for .fsx files. A native extension: it references the public SDK
+    (src/Lem.Sdk) and nothing else. See README.md and docs/modules/workflows.md (F# workflows).
+  -->
+  <ItemGroup>
+    <Compile Include="Library.fs" />
+    <Compile Include="WorkflowFSharp.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="README.md" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Lem.Sdk\Lem.Sdk.fsproj" />
+  </ItemGroup>
+</Project>

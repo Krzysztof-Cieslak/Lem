@@ -1,12 +1,12 @@
-# Prompt render (`Fx.Prompt`)
+# Prompt render (`Lem.Prompt`)
 
 Spec: §5 (prompt = pure render; stable receipts; cache breakpoints; content exclusions; `SeenRanges`;
 compaction), with §2 (cache-friendly transcript), §6.6–6.8 (references, pins, previews, the repo map, the edit
 guard), §7.3 (agents in the prefix), §10.3 (cache mapping), §15 (variants) and §18 (content exclusions).
 Tasks: T126, T206 (compaction). Builds on [models.md](models.md) (the canonical request), [sessions.md](sessions.md) (the session's
 events), [variants.md](variants.md) and [contracts.md](contracts.md).
-Code: [`src/Fx.Prompt`](../../src/Fx.Prompt) (pure: no I/O; the EFF analyzers apply to every file).
-Tests: `tests/Fx.Prompt.Tests` and the `prompt-*` scenarios of the JIT-vs-native diff.
+Code: [`src/Lem.Prompt`](../../src/Lem.Prompt) (pure: no I/O; the EFF analyzers apply to every file).
+Tests: `tests/Lem.Prompt.Tests` and the `prompt-*` scenarios of the JIT-vs-native diff.
 
 The prompt is a projection of the log (spec §1, principle 4): the same log renders the same bytes, and
 appending to the log only appends to what renders. That is what makes a conversation cacheable, and what
@@ -21,8 +21,8 @@ let request  = Render.request cfg template rendered       // the canonical ChatR
 
 | Piece | Where |
 |---|---|
-| Content: `Piece`, `Block`, `FileView`, `Reference`, `Paths` (`LineRange` is `Fx.Models`') | `Content.fs` |
-| Content exclusions in the render (`Withhold`; the matcher is `Fx.Models.Exclusions`) | `Withhold.fs` |
+| Content: `Piece`, `Block`, `FileView`, `Reference`, `Paths` (`LineRange` is `Lem.Models`') | `Content.fs` |
+| Content exclusions in the render (`Withhold`; the matcher is `Lem.Models.Exclusions`) | `Withhold.fs` |
 | `SeenRanges` | `SeenRanges.fs` |
 | Context events and their JSON (`ContextEvent`, `ContextCodecs`) | `Events.fs` |
 | The fold (`LogItem`, `Transcript`, `Entry`, `Visible`, `reconcile`) | `Transcript.fs` |
@@ -79,7 +79,7 @@ The history is the fold of two kinds of facts, in log order, each at its positio
 | `Updated {changed, removed}` | sections of the frame that changed since, stated in the history where they changed |
 | `Replied {turn, step, shown, parts, used?}` | a model's reply, as the provider returned it (provider state included), with the suffix (`shown`) its prompt ended with, and what the call used (`used`: the model, its tokens, its context window, its cost in US dollars at the catalog's prices then; for people, the render never reads it; absent in replies recorded before it was kept) |
 | `Returned {turn, step, call?, name, pieces, isError, restarted?, approvals?, jobs?, jobsEnded?}` | a **stable receipt**: a tool call's or cell's result as the model will see it from now on; `restarted` (`{launch, reason}`) when the cell ran in a new kernel (T135): for people, the render never reads it (the receipt's first piece says it to the model); `approvals` (`[{action, resource, by: auto \| person}]`, at most 16) how its host calls ran that no grant in force allowed (T134): for people and audits, never rendered; `jobs` (`[{id, name, command}]`, at most 16) the background jobs it started (T143): for people, never rendered; `jobsEnded` (job ids, at most 16) the background jobs whose end its host calls showed (T145): the render reads it only to leave out later notices of those ends (below); each written only when not empty, and absent in receipts recorded before it was kept |
-| `Pinned {name, pin}`, `Unpinned name` | `fx.context.pin` (a value as it was) and `pinFile` (a live view of a file's lines) |
+| `Pinned {name, pin}`, `Unpinned name` | `lem.context.pin` (a value as it was) and `pinFile` (a live view of a file's lines) |
 | `Collapsed {from, to, summary}` | compaction (T206): the entries from `from` to `to` show as the summary; the originals stay in the log |
 
 Where context events are stored is the strategy's choice: the CodeAct strategy (T127, [codeact.md](codeact.md))
@@ -88,7 +88,7 @@ needs only one order and distinct positions. A fork's history is its parent's it
 followed by its own (`Transcript.ofItems`); positions name their stream, so they stay distinct.
 
 `ContextCodecs.event` is version 1 of their JSON (`ContextCodecs.Version`). Events are facts kept forever:
-change one's JSON only through a new version and an upcaster. `tests/Fx.Prompt.Tests/golden/context-events-v1.jsonl`
+change one's JSON only through a new version and an upcaster. `tests/Lem.Prompt.Tests/golden/context-events-v1.jsonl`
 is what version 1 wrote, for every kind of event; it is written once and never rewritten.
 
 ## The transcript (`Transcript`)
@@ -248,7 +248,7 @@ a pure projection of what a rendered prompt shows. The edit guard (T204b) reads 
 
 ## Content exclusions
 
-The render uses the shared matcher, `Fx.Models.Exclusions` ([egress.md](egress.md#the-matcher-fxmodelsexclusions)):
+The render uses the shared matcher, `Lem.Models.Exclusions` ([egress.md](egress.md#the-matcher-lemmodelsexclusions)):
 the same patterns, semantics and precedence as the host bindings and the model-egress hooks. `RenderConfig.Exclusions`
 is the value `ContentExclusions.compile` makes from the session's settings (policy, host and project lists, patterns
 that only ever add up; T127 builds it). Patterns follow `.gitignore` without negations or escapes: `*`, `?`,
@@ -302,7 +302,7 @@ strategy gives both in its prompt style, codeact.md "Prompt style"), `agents`
 
 `PromptSettings.read` reads them (and `values.previewLimits`) through `IVariants`; `PromptSettings.config
 settings sections exclusions caching` makes a `RenderConfig`. They are core slots defined next to the code that
-reads them: `Fx.Variants` cannot reference this project, so the host registers `PromptSlots.all` with
+reads them: `Lem.Variants` cannot reference this project, so the host registers `PromptSlots.all` with
 `Slots.all` (T129). Defaults are provisional until evals decide.
 
 ## What a strategy does for each call (T127)
@@ -327,7 +327,7 @@ through its JSON renders the same bytes, the cache key, a collapse with stale re
 
 ## Testing
 
-`tests/Fx.Prompt.Tests`: one test per rule; a simulated session (`Support.Sim`) that drives the real session
+`tests/Lem.Prompt.Tests`: one test per rule; a simulated session (`Support.Sim`) that drives the real session
 machine and records context events as a strategy would; FsCheck properties over random sessions (appending
 never changes the prefix or the history before it; every call's request is a prefix of every later one and
 within the breakpoint limit; requests with no call open are valid for a provider; rendering is deterministic,

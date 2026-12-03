@@ -2,7 +2,7 @@
   "name": "sample-extension",
   "version": "1.0.0",
   "private": true,
-  "description": "The TypeScript sample extension: the same contract as extensions/Fx.Ext.Sample, written against the TypeScript SDK; the subject of the transport-parity tests on the pinned Bun.",
+  "description": "The TypeScript sample extension: the same contract as extensions/Lem.Ext.Sample, written against the TypeScript SDK; the subject of the transport-parity tests on the pinned Bun.",
   "type": "module",
   "scripts": {
     "typecheck": "bun check --no-script"

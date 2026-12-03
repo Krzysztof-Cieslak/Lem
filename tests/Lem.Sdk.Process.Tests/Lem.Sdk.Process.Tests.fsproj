@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <Compile Include="Repo.fs" />
+    <Compile Include="ProtocolTests.fs" />
+    <Compile Include="SdkDeclarations.fs" />
+    <Compile Include="GeneratedTests.fs" />
+    <Compile Include="Fixtures.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Lem.Sdk.Process\Lem.Sdk.Process.fsproj" />
+    <ProjectReference Include="..\..\src\Lem.Contracts.TypeScript\Lem.Contracts.TypeScript.fsproj" />
+    <!-- The F# sample, whose manifest the TypeScript sample must declare. -->
+    <ProjectReference Include="..\..\extensions\Lem.Ext.Sample\Lem.Ext.Sample.fsproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <Compile Include="Golden.fs" />
+    <Compile Include="Script.fs" />
+    <Compile Include="Screens.fs" />
+    <Compile Include="UnitTests.fs" />
+    <Compile Include="MarkdownTests.fs" />
+    <Compile Include="AppTests.fs" />
+    <Compile Include="RuntimeTests.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="golden\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Lem.Tui\Lem.Tui.fsproj" />
+    <!-- The session kinds and cards CodeAct opens, so scripted streams are what a host records. -->
+    <ProjectReference Include="..\..\src\Lem.CodeAct\Lem.CodeAct.fsproj" />
+    <ProjectReference Include="..\..\src\Lem.Effects.Live\Lem.Effects.Live.fsproj" />
+  </ItemGroup>
+</Project>

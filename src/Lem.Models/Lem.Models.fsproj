@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Models (spec §10.2–10.3): the canonical chat model (typed parts, opaque provider state, requests,
+    streamed events and the fold that aggregates them), typed errors, model catalogs and provider
+    definitions, the ILlm capability, the event-stream (SSE, NDJSON) parsers adapters share, and the
+    HTTP cassettes that record and replay wire exchanges. Pure: no I/O, so the EFF analyzers apply
+    to every file. Lem.Sdk exposes it to extensions; the wire contract, the model-egress hooks and the
+    entry point that runs them are in Lem.Sdk. Spec: docs/modules/models.md.
+  -->
+  <PropertyGroup Label="Package">
+    <IsPackable>true</IsPackable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <Description>The canonical chat model: typed parts, provider state, streamed events, typed errors, ILlm, event-stream parsers and HTTP cassettes.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Model.fs" />
+    <Compile Include="Chat.fs" />
+    <Compile Include="Events.fs" />
+    <Compile Include="Aggregate.fs" />
+    <Compile Include="Stream.fs" />
+    <Compile Include="Llm.fs" />
+    <Compile Include="Sse.fs" />
+    <Compile Include="Provider.fs" />
+    <Compile Include="Cassette.fs" />
+    <Compile Include="Replay.fs" />
+    <Compile Include="Fit.fs" />
+    <Compile Include="Exclusions.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Lem.Prelude\Lem.Prelude.fsproj" />
+    <ProjectReference Include="..\Lem.Contracts\Lem.Contracts.fsproj" />
+    <ProjectReference Include="..\Lem.Effects\Lem.Effects.fsproj" />
+  </ItemGroup>
+</Project>

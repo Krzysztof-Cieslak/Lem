@@ -1,0 +1,23 @@
+────────────────────────────────────────
+          RetryPolicy.
+    Evidence  dotnet test tests/Billing
+              → 214 passed
+    Verify    dotnet test tests/Billing
+  ▣ lem · anthropic/claude-sonnet-5-5 ·…
+
+┃ Workflow deploy                  esc
+┃ Ships the build to an environment
+┃
+┃   target    text     staging
+┃ › replicas  integer  2x▏
+┃     ✗ not a whole number
+┃   dry-run   boolean  true
+┃   labels    object   {"team":"web"}
+┃   How many to run
+┃
+┃ tab next · enter start · esc cancel
+┃ ›
+┃ anthropic/claude-sonnet-5-5 · env: de…
+lem · …/src/billing:main · sessi… ● idle
+────────────────────────────────────────
+cursor hidden

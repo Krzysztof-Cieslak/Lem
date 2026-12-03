@@ -10,4 +10,4 @@ vouched: 2026-11-24T20:49:43Z
 lines: 1-11
 ---
 
-Keep removing the Microsoft.Testing.Extensions.Telemetry builder hook (98058041-...) here, in a .targets file: package props import after Directory.Build.props, and fx allows no telemetry of any kind, test runs included.
+Keep removing the Microsoft.Testing.Extensions.Telemetry builder hook (98058041-...) here, in a .targets file: package props import after Directory.Build.props, and lem allows no telemetry of any kind, test runs included.

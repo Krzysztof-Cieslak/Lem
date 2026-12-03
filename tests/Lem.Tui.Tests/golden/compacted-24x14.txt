@@ -1,0 +1,17 @@
+────────────────────────
+
+  ◇ Cell     rea… ✓ 0.3s
+  ◇ Cell     por… ✓ 9.0s
+  ◇ Compact  the earlie…
+  ◇ Cell     run… ✓ 3.0s
+  ▸ 3 c… [Ctrl+O expand]
+
+  ✓ Done  Ported the
+          parser
+  ▣ lem · anthropic/cla…
+
+┃ ›
+┃ anthropic/claude-sonn…
+lem · …/src/bill… ● idle
+────────────────────────
+cursor 11,4

@@ -6,8 +6,8 @@ each invocation is a child session under a run of kind `agent`, with a budget ca
 
 ## Decisions
 
-1. **`src/Fx.Agents`** holds the pure part: `AgentDef` and its JSON, the frontmatter parser (a YAML
-   subset: scalars, quoted strings, flow and block lists and maps), Markdown agents (`.fx/agents/*.md`),
+1. **`src/Lem.Agents`** holds the pure part: `AgentDef` and its JSON, the frontmatter parser (a YAML
+   subset: scalars, quoted strings, flow and block lists and maps), Markdown agents (`.lem/agents/*.md`),
    import from Claude Code (`.claude/agents/*.md`) and OpenCode (`.opencode/agent/*.md`), typed handoffs
    (named types with codecs: `TaskRequest`, `TaskResult`, `ReviewRequest`, `Review`, `QaRequest`, `QaReport`,
    `PlanRequest`, `Plan`, `ExploreRequest`, `Exploration`), capability attenuation, the five built-ins and
@@ -29,15 +29,15 @@ each invocation is a child session under a run of kind `agent`, with a budget ca
    budget; invoked from an agent's session, it is a child run of that session's run (`StartChild`), so the
    budget is carved and the depth limited by the run machine. A session runs at most
    `agents.concurrency` (4) invocations at once.
-6. **From cells:** `fx.agents.<name>(input, options?)` with the input and output types of the agent, and
-   `fx.agents.list()`. The declarations (the agent list) are part of the bridge's declarations in the
+6. **From cells:** `lem.agents.<name>(input, options?)` with the input and output types of the agent, and
+   `lem.agents.list()`. The declarations (the agent list) are part of the bridge's declarations in the
    cached prefix. The result is data with a handle in it: `{ agent, summary, output, run }`, where `run`
    is an `AgentRun` handle (resume it, or pass it on).
 7. **Handles inside data** (from T201b): an inline value may carry the paths of the references it holds
    (`{"kind": "inline", "value": …, "refs": [{"path": […], "value": {…}}]}`, `Value.Data`); the slots hold
    `null` in the JSON, so data that only looks like a reference never becomes one. The bun-ts kernel encodes
    and decodes them.
-8. **Authoring in TypeScript:** `@fx/sdk`'s `agent({...})` builds the same definition (input and output
+8. **Authoring in TypeScript:** `@lem/sdk`'s `agent({...})` builds the same definition (input and output
    types as codecs, so their schemas match); TypeScript extensions contribute agents as `agent` data
    contributions, which the catalog reads.
 9. **Recording:** agent invocations are host calls the hands' `Agents` capability answers; the recording

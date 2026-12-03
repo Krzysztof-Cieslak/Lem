@@ -1,6 +1,6 @@
 // Workspace copies (`workspace-copy`, T304d) from a TypeScript extension: served over the extension
 // protocol as `{op, input}` (prepare, collect, merge, discard), as the F# host's workflows call them
-// (Fx.Sdk WorkspaceCopies). The provider here keeps its copies in memory, as a lane or a remote machine
+// (Lem.Sdk WorkspaceCopies). The provider here keeps its copies in memory, as a lane or a remote machine
 // would keep them elsewhere, and merges its own way.
 
 import { describe, expect, test } from "bun:test";

@@ -1,8 +1,8 @@
-# Machines and the machine host (`Fx.Machines`, `Fx.Machines.Host`)
+# Machines and the machine host (`Lem.Machines`, `Lem.Machines.Host`)
 
 Spec: §4.4 (with §1 principles 2 and 4, §3, §5, §8.1, §17 and §19.3). Task: T104.
-Code: [`src/Fx.Machines`](../../src/Fx.Machines) (pure, shared with clients) and [`src/Fx.Machines.Host`](../../src/Fx.Machines.Host) (the runner).
-Tests: `tests/Fx.Machines.Tests`, `tests/Fx.Machines.Host.Tests`, and the `machines-*` scenarios of the JIT-vs-native diff.
+Code: [`src/Lem.Machines`](../../src/Lem.Machines) (pure, shared with clients) and [`src/Lem.Machines.Host`](../../src/Lem.Machines.Host) (the runner).
+Tests: `tests/Lem.Machines.Tests`, `tests/Lem.Machines.Host.Tests`, and the `machines-*` scenarios of the JIT-vs-native diff.
 
 ## Machines
 
@@ -32,7 +32,7 @@ type Machine<'Cmd, 'Evt, 'S, 'Intent> =
 | `Machine.run` | runs commands as a host would (rejected ones change nothing), for tests and simulations |
 | `Machine.mapIntent`, `mapCommand` | adapt a machine's intents or commands |
 
-**Fable.** `Fx.Machines` references only FSharp.Core: no tasks, threads, I/O or reflection. `ArchitectureTests` reads the compiled assembly's metadata and fails on any other reference. The effectful runner is a separate project, `Fx.Machines.Host`.
+**Fable.** `Lem.Machines` references only FSharp.Core: no tasks, threads, I/O or reflection. `ArchitectureTests` reads the compiled assembly's metadata and fails on any other reference. The effectful runner is a separate project, `Lem.Machines.Host`.
 
 ## What travels to and from an actor
 
@@ -60,8 +60,8 @@ type Machine<'Cmd, 'Evt, 'S, 'Intent> =
 - Sequence numbers start at 1, with no gaps. Streams are independent.
 - **A stream never holds two commits with one key.** So a command takes effect at most once even when the writer does not know the key (a retry after a lost reply, an actor that did not read the whole log), and the caller learns where its events went.
 - Every event carries `EventMeta`: when the actor handled the command (`At`, on `IClock`), who sent it (`By`), its key (`Key`) and its cause (`Cause`). Events of one commit share it.
-- **Interpreters.** `InMemoryEventLog` is for tests, simulations and `fx test`. Its calls complete synchronously, and an append wakes waiting readers inline, before it returns. The durable store is `SqliteEventStore` ([store.md](store.md)). Every interpreter passes `EventLogConformance`, a function from a log to a `Test`.
-- **Events are typed values here.** The durable store keeps them as codec JSON with a schema version; `EventLog.typed` (Fx.Store) gives the typed view ([store.md](store.md)).
+- **Interpreters.** `InMemoryEventLog` is for tests, simulations and `lem test`. Its calls complete synchronously, and an append wakes waiting readers inline, before it returns. The durable store is `SqliteEventStore` ([store.md](store.md)). Every interpreter passes `EventLogConformance`, a function from a log to a `Test`.
+- **Events are typed values here.** The durable store keeps them as codec JSON with a schema version; `EventLog.typed` (Lem.Store) gives the typed view ([store.md](store.md)).
 - `EventLog.next`, `readAll` and `subscribe` are built on `Read` and `WaitPast`.
   - **`subscribe log stream after handle`** is spec §5's `subscribe(afterSeq)`. It replays the events after `after`, then follows new commits, in order, without gaps or repeats.
   - It reads in pages, so a slow subscriber never holds up writers. It stops when `handle` returns false, or when its scope is cancelled.
@@ -154,7 +154,7 @@ When an actor stops:
 ### Lifecycle
 
 - **`Actor.start`** rebuilds the state, the head and the key index from the log, starts the loop, then runs `Recover`.
-- **`Actor.startFrom snapshot`** does the same from a snapshot (spec §5: snapshot + tail): it folds only the events after it. The snapshot must be at a commit boundary at or below the head; `Actor.snapshot` gives one, and `ActorSnapshots` (Fx.Store) loads the latest stored one. The keys of the commits up to the snapshot are not in memory: a command or interrupt with a key the actor has not seen is looked up in the log first (one indexed read per new key), so it still gets its first outcome and a retried interrupt still cancels nothing.
+- **`Actor.startFrom snapshot`** does the same from a snapshot (spec §5: snapshot + tail): it folds only the events after it. The snapshot must be at a commit boundary at or below the head; `Actor.snapshot` gives one, and `ActorSnapshots` (Lem.Store) loads the latest stored one. The keys of the commits up to the snapshot are not in memory: a command or interrupt with a key the actor has not seen is looked up in the log first (one indexed read per new key), so it still gets its first outcome and a retried interrupt still cancels nothing.
   - The actor outlives the scope that started it.
   - Its loop runs without cancellation, so a stopping actor never abandons an append half-way.
 - **`Actor.stop`**: the command in progress finishes, then the actor stops as above.
@@ -213,10 +213,10 @@ How it works:
 
 ## Testing
 
-- `tests/Fx.Machines.Tests`:
+- `tests/Lem.Machines.Tests`:
   - the pure helpers, with property tests (the state after any commands is the replay of their events);
   - the Fable architecture test.
-- `tests/Fx.Machines.Host.Tests`:
+- `tests/Lem.Machines.Host.Tests`:
   - `EventLogConformance`;
   - the actor's guarantees, one test each, on a session-like `Chat` machine;
   - process managers, and the registry.

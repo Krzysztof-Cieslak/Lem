@@ -1,21 +1,21 @@
-# Module spec: components (`Fx.Sdk` model, `src/Fx.Components`, `src/Fx.Components.Live`)
+# Module spec: components (`Lem.Sdk` model, `src/Lem.Components`, `src/Lem.Components.Live`)
 
 Spec: §6.1 (with §1 principle 12, §6.2–6.3, §9.2, §13, §15, §16.1, §18). Task: T110.
-Code: the model in [`src/Fx.Sdk`](../../src/Fx.Sdk) (`Semver.fs`, `Component.fs`); the planner,
+Code: the model in [`src/Lem.Sdk`](../../src/Lem.Sdk) (`Semver.fs`, `Component.fs`); the planner,
 lockfile, archive unpacking, installer machine, pipeline, capabilities and fakes in
-[`src/Fx.Components`](../../src/Fx.Components) (pure); the real fetch and file interpreters in
-[`src/Fx.Components.Live`](../../src/Fx.Components.Live).
-Tests: `tests/Fx.Sdk.Tests/ComponentTests.fs`, `tests/Fx.Components.Tests` (archives, planner and
-lockfile, machine, the installer conformance suite on the fakes), `tests/Fx.Components.Live.Tests`
+[`src/Lem.Components`](../../src/Lem.Components) (pure); the real fetch and file interpreters in
+[`src/Lem.Components.Live`](../../src/Lem.Components.Live).
+Tests: `tests/Lem.Sdk.Tests/ComponentTests.fs`, `tests/Lem.Components.Tests` (archives, planner and
+lockfile, machine, the installer conformance suite on the fakes), `tests/Lem.Components.Live.Tests`
 (the same suite on a real disk, the live interpreters, the pinned Bun over the network), and the
 `components-*` scenarios of the JIT-vs-native diff.
 
-fx installs the programs it runs itself (the pinned Bun first), in its own directory, never through
+lem installs the programs it runs itself (the pinned Bun first), in its own directory, never through
 `PATH` or user-global installs. A **component** is one version of such a program; the **planner**
-(host side) resolves what extensions require into the lockfile `fx.components.lock`; the
+(host side) resolves what extensions require into the lockfile `lem.components.lock`; the
 **installer** (environment side) installs lockfile entries safely and recoverably.
 
-## The model (in `Fx.Sdk`)
+## The model (in `Lem.Sdk`)
 
 Extensions contribute components, so the model is part of the public SDK.
 
@@ -45,8 +45,8 @@ and InstallMethod =
 - **Targets** (`TargetTriple`) are `<os>-<arch>[-<libc>]`: `linux-x64-glibc`, `linux-arm64-musl`,
   `macos-arm64`, `windows-x64`, … (`TargetTriple.all`, the product's eight targets);
   `TargetTriple.ofRid` gives a .NET runtime identifier's. There is no CPU feature level: Bun's x64
-  `-baseline` builds are byte-identical to its default ones in 1.4.5, so `fx.runtime.bun` installs
-  them everywhere (extensions/Fx.Ext.RuntimeBun/README.md).
+  `-baseline` builds are byte-identical to its default ones in 1.4.5, so `lem.runtime.bun` installs
+  them everywhere (extensions/Lem.Ext.RuntimeBun/README.md).
 - **Digests** are `sha256:<64 lowercase hex>`.
 - **Archive formats**: `zip`, `tar.gz`, `tar`. `tar.xz` and `tar.zst` need decompressors .NET 11
   lacks (no LZMA, no Zstandard); adding them means a pinned, digest-checked native library like
@@ -60,7 +60,7 @@ and InstallMethod =
 - **Codecs** for everything (`Component.codec`, strict: unknown members are issues), with paths in
   their issues. `InstallMethod`'s codec is built by `TaggedUnion` (in `Component.fs`) from one record
   codec per case: `Codec.union` refuses more than four cases under Native AOT (IL3054) in this
-  version of `Fx.Contracts`. When T101b's `Codec.union { }` lands, it can replace the helper; the JSON
+  version of `Lem.Contracts`. When T101b's `Codec.union { }` lands, it can replace the helper; the JSON
   stays the same.
 - **Contribution type**: `ComponentDefinitions.contributionType` (`component`, data, privileged as
   spec §16.5 requires), in the host's core catalog. The contribution id is free (`bun-1.4.5`); the
@@ -100,7 +100,7 @@ being the first 12 hex digits of the SHA-256 of the canonical JSON of what deter
 version, target, method with its digest, layout). Exports and the probe are not in it.
 
 ```
-<root>/<id>/<version>-<hash>/   an active install, with its receipt (.fx-receipt.json)
+<root>/<id>/<version>-<hash>/   an active install, with its receipt (.lem-receipt.json)
 <root>/.staging/<key>/          unpacking and probing
 <root>/.downloads/<key>[.partial]
 <root>/.locks/<key>.lock, root.lock
@@ -108,8 +108,8 @@ version, target, method with its digest, layout). Exports and the probe are not 
 <root>/.trash/                  what a prune or a repair is deleting
 ```
 
-The root is given by the composition root: `InstallRoot.defaultFor` is `~/.fx/runtimes`, or
-`%LOCALAPPDATA%\fx\runtimes` on Windows (names from `Fx.Product`).
+The root is given by the composition root: `InstallRoot.defaultFor` is `~/.lem/runtimes`, or
+`%LOCALAPPDATA%\lem\runtimes` on Windows (names from `Lem.Product`).
 
 ### The machine
 
@@ -214,7 +214,7 @@ Pure: it reads a stream (`System.Formats.Tar`, `GZipStream`, `ZipArchive`) and w
 |---|---|---|---|
 | `IFetch` | `Fetch` | download a URL to a file, hashing it (`FileHash`), with a byte limit; `FetchError.Transient` | `HttpFetch` (HttpClient; redirects, no https→http downgrade, a stall timeout, errors without exception messages); `FakeFetch` (served from memory, scripted failures, held downloads) |
 | `IInstallFiles` | `InstallFiles` | hash a file, unpack an archive, delete a tree without following links, replace a file atomically, try a lock | `LocalInstallFiles`; `InMemoryInstallFiles` (over any `Fs`) |
-| `IComponents` | `Components` | `Ensure { Holder; Requires }`: install from the lockfile and say where (`InstalledComponent`, in `Fx.Sdk`: dir, bins, env; runtimes launch from it) | `ComponentInstaller.components actor lockfile target newKey` |
+| `IComponents` | `Components` | `Ensure { Holder; Requires }`: install from the lockfile and say where (`InstalledComponent`, in `Lem.Sdk`: dir, bins, env; runtimes launch from it) | `ComponentInstaller.components actor lockfile target newKey` |
 
 The installer also uses `IFs` (receipts, roots, renames), `IShell` (probes), `IClock` (retries, lock
 waits, the probe timeout) and `ITrace`.
@@ -232,7 +232,7 @@ environments' lockfile (interpreters' requirements) is recorded in the profile (
 
 ## Conformance suite v1
 
-`InstallerConformance.tests name create` (`tests/Fx.Components.Tests/Conformance`) is a function from
+`InstallerConformance.tests name create` (`tests/Lem.Components.Tests/Conformance`) is a function from
 an installer environment (filesystem, install files, fetch, shell, clock) to tests. The in-memory
 fakes and the live interpreters on a temporary directory both pass it, on Linux, macOS and Windows:
 
@@ -251,7 +251,7 @@ fakes and the live interpreters on a temporary directory both pass it, on Linux,
 - transient download failures are retried, others are not;
 - methods other than `archive` are refused with an error that names T211.
 
-`tests/Fx.Ext.RuntimeBun.Tests` (`NETWORK_TESTS=1`; its own CI step on Linux, macOS and Windows, and
+`tests/Lem.Ext.RuntimeBun.Tests` (`NETWORK_TESTS=1`; its own CI step on Linux, macOS and Windows, and
 in the musl targets' Alpine containers) installs the pinned Bun for the runner's platform from GitHub through the
 planner, the lockfile and the installer, and launches it (runtimes.md).
 
@@ -268,10 +268,10 @@ bytes may differ between zlib builds.
 
 | What | Task |
 |---|---|
-| The other install methods (`ReleaseIndex` with vendor-index trust, sandboxed `Script`, `Package`, read-only `System`, `Custom`); placement `host-push` and `prebaked`, mirrors, `fx runtime bundle\|import` | T211, T503 |
+| The other install methods (`ReleaseIndex` with vendor-index trust, sandboxed `Script`, `Package`, read-only `System`, `Custom`); placement `host-push` and `prebaked`, mirrors, `lem runtime bundle\|import` | T211, T503 |
 | Forwarding the approval request of an installer on another machine to the host's grants log (the host's own installer uses `Approvals.viaGrants`: [host.md](host.md)) | T501 |
 | Persisting the installer's stream in `SqliteEventStore` (an `EventSchema` for `InstallerEvent`; easiest with T101b's `Codec.union { }`), serving `IComponents` to the host over the environment protocol, envd's composition | T111, T211 |
-| Writing the lockfile next to the project (`.fx/`), the frozen-lockfile check (the host plans at startup and records the hash in profiles) | T211 |
+| Writing the lockfile next to the project (`.lem/`), the frozen-lockfile check (the host plans at startup and records the hash in profiles) | T211 |
 | Symbolic links on Windows (Developer Mode, or copies) | when a component needs them |
 | `tar.xz` / `tar.zst` | when a component needs them |
 | Resumable downloads; showing download progress | when large components arrive |

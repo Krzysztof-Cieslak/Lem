@@ -1,4 +1,4 @@
-// The TypeScript codecs against the F# ones: the same domain as tests/Fx.Sdk.Process.Tests/Fixtures.fs,
+// The TypeScript codecs against the F# ones: the same domain as tests/Lem.Sdk.Process.Tests/Fixtures.fs,
 // written with this SDK's combinators, must have the same schema (the wire form) and JSON Schema, and
 // decode every input of test/fixtures/codecs.json to the same output or the same issues.
 

@@ -1,0 +1,27 @@
+────────────────────────────────────────────────────────────────────────────────
+
+┃ deploy it
+
+  Sure, which environment should I deploy to?
+  I can deploy now. Deploy to staging or production?
+
+  ? Needs input
+  ▣ lem · anthropic/claude-sonnet-5-5 · 3.0s
+
+
+
+
+
+
+
+
+
+
+
+┃ Question
+┃ Type the answer below; Enter sends it.
+┃ ›
+┃ anthropic/claude-sonnet-5-5 · env: default (local) · sandbox: off
+lem · …/src/billing:main · session …00000001         Enter answer  ● needs input
+────────────────────────────────────────────────────────────────────────────────
+cursor 21,4

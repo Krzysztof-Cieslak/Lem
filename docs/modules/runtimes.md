@@ -1,22 +1,22 @@
-# Module spec: runtimes (`Fx.Sdk` `Runtime.fs`, `InjectionVectors.fs`; `fx.runtime.bun`)
+# Module spec: runtimes (`Lem.Sdk` `Runtime.fs`, `InjectionVectors.fs`; `lem.runtime.bun`)
 
 Spec: §6.2–6.3 (with §6.1, §16.2, §16.4–16.5, §18). Task: T114.
-Code: the model and the launch in [`src/Fx.Sdk`](../../src/Fx.Sdk) (`InjectionVectors.fs`,
+Code: the model and the launch in [`src/Lem.Sdk`](../../src/Lem.Sdk) (`InjectionVectors.fs`,
 `LaunchSpec` in `Manifest.fs`, `Runtime.fs`); the Bun runtime in
-[`extensions/Fx.Ext.RuntimeBun`](../../extensions/Fx.Ext.RuntimeBun) (its
-[README](../../extensions/Fx.Ext.RuntimeBun/README.md) has the pins, the baseline decision, the
+[`extensions/Lem.Ext.RuntimeBun`](../../extensions/Lem.Ext.RuntimeBun) (its
+[README](../../extensions/Lem.Ext.RuntimeBun/README.md) has the pins, the baseline decision, the
 environment's justification and the positive controls).
-Tests: `tests/Fx.Sdk.Tests/RuntimeTests.fs`, `tests/Fx.Ext.RuntimeBun.Tests` (the runtime
+Tests: `tests/Lem.Sdk.Tests/RuntimeTests.fs`, `tests/Lem.Ext.RuntimeBun.Tests` (the runtime
 conformance suite, the Bun data, plan → install → launch offline, and the real Bun with
-`NETWORK_TESTS=1`), the bootstrap test in `tests/Fx.Extensions.Tests`, and the `runtimes-*`
+`NETWORK_TESTS=1`), the bootstrap test in `tests/Lem.Extensions.Tests`, and the `runtimes-*`
 scenarios of the JIT-vs-native diff.
 
-A **runtime** is a program that runs other programs: Bun, later .NET or Python. fx installs it as a
+A **runtime** is a program that runs other programs: Bun, later .NET or Python. lem installs it as a
 component (components.md) and starts it only through its **launch spec**: data that says which
 flags, which working directory and exactly which environment, with every runtime injection vector
 denied. Nothing in a project can configure a runtime before the project is trusted (spec §18).
 
-## The model (in `Fx.Sdk`)
+## The model (in `Lem.Sdk`)
 
 ```fsharp
 type RuntimeSpec =
@@ -129,7 +129,7 @@ directories belong to one launch, or to one kernel or session. Never put them in
 
 ### Using a runtime (T117: `Interpreter.prepare`, interpreters.md)
 
-A process extension on a runtime (`fx.exthost.bun`: `ExthostBun.manifestOn` composes `fx.runtime.bun`'s
+A process extension on a runtime (`lem.exthost.bun`: `ExthostBun.manifestOn` composes `lem.runtime.bun`'s
 launch) requires the runtime's component; the host installs it in the bootstrap's components phase and
 fills the launch's `${bin.bun}` with the installed path ([extensions.md](extensions.md#bootstrap-spec-161)).
 
@@ -164,7 +164,7 @@ manifest's hash.
 
 ## Conformance suite v1
 
-`RuntimeConformance.tests name spec` (`tests/Fx.Ext.RuntimeBun.Tests`) is what every runtime spec
+`RuntimeConformance.tests name spec` (`tests/Lem.Ext.RuntimeBun.Tests`) is what every runtime spec
 must hold to, whoever contributes it:
 
 - it is valid, and travels unchanged as the `runtime` contribution's JSON;
@@ -180,7 +180,7 @@ must hold to, whoever contributes it:
 - removing any one vector from its deny list makes it invalid, and its launch refused.
 
 A runtime's live behaviour is its package's to test: `LiveTests` installs the real Bun and checks its
-flags exist (`bun --help`) and the positive controls (extensions/Fx.Ext.RuntimeBun/README.md).
+flags exist (`bun --help`) and the positive controls (extensions/Lem.Ext.RuntimeBun/README.md).
 
 ## Native AOT
 

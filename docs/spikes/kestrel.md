@@ -11,7 +11,7 @@ and as a native binary. The AOT publish has no trim or AOT warnings. Evidence:
 
 - six `kestrel-*` scenarios in the JIT-vs-native diff pass on `linux-x64`, `linux-arm64`, `linux-musl-x64`,
   `linux-musl-arm64`, `osx-arm64`, `osx-x64`, `win-x64` and `win-arm64` (CI's Native AOT steps);
-- the same scenarios run twice and in parallel on the JIT in `Fx.Aot.Tests` on Linux, macOS and Windows;
+- the same scenarios run twice and in parallel on the JIT in `Lem.Aot.Tests` on Linux, macOS and Windows;
 - the probe (`docs/spikes/kestrel-probe`) publishes each feature on its own, and any IL2xxx/IL3xxx
   warning fails it.
 
@@ -19,7 +19,7 @@ Changes to the spec:
 
 - §20: build the host with **`WebApplication.CreateEmptyBuilder`**, not `CreateSlimBuilder`.
   `CreateSlimBuilder` works under AOT, but it reads `appsettings.json` from the working directory, which
-  is a project directory for fx, and binds the `Kestrel:Endpoints` listeners it finds there (see
+  is a project directory for lem, and binds the `Kestrel:Endpoints` listeners it finds there (see
   [below](#the-slim-builder-reads-the-working-directory)).
 - §18: localhost listeners also check the `Host` header (DNS rebinding) and send no CORS headers.
 
@@ -27,12 +27,12 @@ Changes to the spec:
 
 | Path | What |
 |---|---|
-| `src/Fx.Transport.Http/LocalAccess.fs` | Pure access policy: `Host` allowlist, `Origin` allowlist, bearer token (spec §18) |
-| `src/Fx.Transport.Http/Sse.fs` | Pure `text/event-stream` framing |
-| `src/Fx.Transport.Http/WebSocketMessages.fs` | Whole messages over WebSocket frames, with a size limit |
-| `src/Fx.Transport.Http/LocalServer.fs` | The Kestrel shell: listeners, one `RequestDelegate`, exact-path routing, SSE writer |
-| `tests/Fx.Transport.Http.Tests` | Unit tests: policy decisions, framing round-trips through the BCL `SseParser`, in-memory WebSockets |
-| `tests/aot/Fx.Aot.Scenarios/Scenarios/Kestrel/` | The `kestrel-*` scenarios below |
+| `src/Lem.Transport.Http/LocalAccess.fs` | Pure access policy: `Host` allowlist, `Origin` allowlist, bearer token (spec §18) |
+| `src/Lem.Transport.Http/Sse.fs` | Pure `text/event-stream` framing |
+| `src/Lem.Transport.Http/WebSocketMessages.fs` | Whole messages over WebSocket frames, with a size limit |
+| `src/Lem.Transport.Http/LocalServer.fs` | The Kestrel shell: listeners, one `RequestDelegate`, exact-path routing, SSE writer |
+| `tests/Lem.Transport.Http.Tests` | Unit tests: policy decisions, framing round-trips through the BCL `SseParser`, in-memory WebSockets |
+| `tests/aot/Lem.Aot.Scenarios/Scenarios/Kestrel/` | The `kestrel-*` scenarios below |
 | `docs/spikes/kestrel-probe/` | Size and startup probe; `kestrel-probe.yml` runs it on every target |
 
 | Scenario | Proves |
@@ -155,7 +155,7 @@ Not covered here: remote access (Dialback with Noise, §3), principals behind to
 
 The probe (`docs/spikes/kestrel-probe`) publishes one variant per feature; each adds to the previous one.
 Size of the native executable in MiB, from CI run
-[45493322062](https://github.com/Krzysztof-Cieslak/fx/actions/runs/45493322062) (exact bytes in its job
+[45493322062](https://github.com/Krzysztof-Cieslak/Lem/actions/runs/45493322062) (exact bytes in its job
 summaries):
 
 | Variant (MiB) | linux-x64 | linux-arm64 | linux-musl-x64 | linux-musl-arm64 | osx-arm64 | osx-x64 | win-x64 | win-arm64 |
@@ -167,17 +167,17 @@ summaries):
 | `server-ws-routing` | 10.40 | 10.70 | 10.40 | 10.70 | 9.46 | 9.81 | 9.85 | 10.08 |
 | `slim-ws-routing` | 10.88 | 11.20 | 10.88 | 11.20 | 9.91 | 10.27 | 10.37 | 10.61 |
 
-**Kestrel + WebSocket costs about 4 MiB** on top of `HttpClient`, which fx needs anyway for the model
+**Kestrel + WebSocket costs about 4 MiB** on top of `HttpClient`, which lem needs anyway for the model
 APIs (`server-ws` − `client`: 3.65–4.51 MiB, most on Windows). Endpoint routing adds 0.82–1.03 MiB more
-and the slim builder another 0.44–0.53 MiB; neither is needed. So a host-capable fx binary will be about
+and the slim builder another 0.44–0.53 MiB; neither is needed. So a host-capable lem binary will be about
 9–10 MiB (`server-ws`: 8.6–9.9 MiB).
 
 CI's Native AOT steps report the real binaries (run
-[45493321826](https://github.com/Krzysztof-Cieslak/fx/actions/runs/45493321826)). `fx` has no ASP.NET Core
-yet. `Fx.Aot.Scenarios` (all scenarios, ASP.NET Core with routing and the slim builder, `HttpClient`,
+[45493321826](https://github.com/Krzysztof-Cieslak/Lem/actions/runs/45493321826)). `lem` has no ASP.NET Core
+yet. `Lem.Aot.Scenarios` (all scenarios, ASP.NET Core with routing and the slim builder, `HttpClient`,
 `ClientWebSocket`, named pipes) grew from 4.75 MiB to 13.34 MiB on `linux-x64` with this spike:
 
-| Target | `fx` (MiB) | `Fx.Aot.Scenarios` (MiB) |
+| Target | `lem` (MiB) | `Lem.Aot.Scenarios` (MiB) |
 |---|---:|---:|
 | linux-x64 | 2.11 | 13.34 |
 | linux-arm64 | 2.20 | 13.68 |
@@ -188,7 +188,7 @@ yet. `Fx.Aot.Scenarios` (all scenarios, ASP.NET Core with routing and the slim b
 | win-x64 | 1.95 | 13.12 |
 | win-arm64 | 2.02 | 13.43 |
 
-The fx CLI does not reference ASP.NET Core yet; T129 adds it.
+The lem CLI does not reference ASP.NET Core yet; T129 adds it.
 
 ### Startup
 
@@ -218,7 +218,7 @@ purpose; on Windows a refused connection is retried for about 2 s, so its run ta
 the content root, which defaults to the working directory, plus `ASPNETCORE_*`/`DOTNET_*` environment
 variables. Kestrel binds every `Kestrel:Endpoints` entry it finds **in addition to** the listeners set in
 code. With `{"Kestrel":{"Endpoints":{"x":{"Url":"http://0.0.0.0:5099"}}}}` in a cloned repository, a
-slim-builder fx host started there would listen on all interfaces. Verified locally with the probe, and
+slim-builder lem host started there would listen on all interfaces. Verified locally with the probe, and
 in CI by `kestrel-slim-builder` (2 listeners vs 1). `ASPNETCORE_URLS` is ignored once code calls `Listen`.
 Configuration must come through `IVariants` anyway, so the empty builder loses nothing.
 
@@ -230,7 +230,7 @@ stdio, T107), any console logger corrupts the stream: never add one there.
 The generic host registers `ConsoleLifetime` even with `CreateEmptyBuilder`. It handles Ctrl+C and
 SIGTERM: it cancels the signal and stops the server, and the process keeps running. Verified on Linux:
 with `ConsoleLifetime`, SIGTERM stopped the server and `main` carried on; with the no-op lifetime that
-`LocalServer` registers, SIGTERM ends the process (exit 143) as in any .NET program. How fx reacts to
+`LocalServer` registers, SIGTERM ends the process (exit 143) as in any .NET program. How lem reacts to
 signals is the entry point's decision (T129, e.g. `PosixSignalRegistration`), never a library's.
 
 ### Shutdown
@@ -284,7 +284,7 @@ run took 30 s to exit.
   second server cannot take over a path that is still served. On Linux the socket file gets the umask's
   mode (`srwxr-xr-x` with `022`) and connecting needs write permission, so other users cannot connect;
   rely on the `0700` directory everywhere. `sun_path` is 108 bytes on Linux and Windows and 104 on macOS,
-  whose temp directory alone is about 50 characters: keep socket paths short (e.g. `~/.fx/run/<id>.sock`).
+  whose temp directory alone is about 50 characters: keep socket paths short (e.g. `~/.lem/run/<id>.sock`).
 - **Named pipes** (Windows only): `UseNamedPipes()` + `ListenNamedPipe`; clients use
   `NamedPipeClientStream` through `ConnectCallback`. The address reads `http://pipe:/<name>`.
 - **Firewall prompts**: the Windows Defender Firewall and the macOS application firewall prompt when a
@@ -307,7 +307,7 @@ in `EFF007` when the network capability exists (T103/T107), and allow them only 
   single writer task fed by a `Channel` so that responses and notifications never send concurrently.
 - Map JSON-RPC to WebSocket text frames and binary channels to binary frames with a channel header;
   credits for backpressure live in the protocol, not in WebSocket.
-- Use `Fx.Transport.Http` for the WebSocket and HTTP/SSE transports; keep stdio free of any logging.
+- Use `Lem.Transport.Http` for the WebSocket and HTTP/SSE transports; keep stdio free of any logging.
 - The HTTP/SSE fallback (§17 "offset-read mirror") maps naturally: event id = log offset, resume with
   `Last-Event-ID` (`Events.lastEventId`), POST for requests.
 

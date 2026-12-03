@@ -2,19 +2,19 @@
 // Packs the public SDKs and proves that an extension can be built from the packages alone
 // (docs/modules/sdk.md). Run it after a Release build:
 //
-//   dotnet build Fx.slnx -c Release && bun scripts/packages.ts
+//   dotnet build Lem.slnx -c Release && bun scripts/packages.ts
 //
 // 1. `dotnet pack` every packable project (IsPackable) into artifacts/packages. Each package must be
-//    named from the naming constant (<FxPascalName>.<project name without "Fx.">) and depend only on
+//    named from the naming constant (<LemPascalName>.<project name without "Lem.">) and depend only on
 //    other SDK packages and FSharp.Core.
 // 2. `bun pm pack` the TypeScript SDK (packages/sdk) into artifacts/packages; its name comes from the
 //    constant too (a test checks package.json).
 // 3. Build consumers outside the solution (artifacts/package-consumer), restored from artifacts/packages
 //    and nuget.org with nothing inherited from the repository's build:
-//    - every package under extensions/ from its sources, referencing only <FxPascalName>.Sdk: built-ins
+//    - every package under extensions/ from its sources, referencing only <LemPascalName>.Sdk: built-ins
 //      need nothing but the public SDK;
 //    - an F# extension process made of the sample extension's source and a main that serves it with
-//      ExtensionProcess.run, referencing only <FxPascalName>.Sdk.Process. tests/Fx.Extensions.Tests runs
+//      ExtensionProcess.run, referencing only <LemPascalName>.Sdk.Process. tests/Lem.Extensions.Tests runs
 //      it through the parity and server conformance suites (required with PACKAGE_TESTS=1, as in CI).
 
 import { inflateRawSync } from "node:zlib";
@@ -44,7 +44,7 @@ function property(file: string, name: string): string {
   return match[1]!;
 }
 
-const productName = property("Directory.Build.props", "FxProductName");
+const productName = property("Directory.Build.props", "LemProductName");
 const version = property("Directory.Build.props", "Version");
 const pascal = productName.charAt(0).toUpperCase() + productName.slice(1);
 const fsharpCore = /<PackageVersion Include="FSharp.Core" Version="([^"]+)"/.exec(readFileSync(join(ROOT, "Directory.Packages.props"), "utf8"))?.[1];
@@ -85,11 +85,11 @@ function unzip(archive: Buffer, predicate: (name: string) => boolean): Buffer {
   fail("no such entry");
 }
 
-const expected = projects.map((name) => pascal + name.slice(2));
+const expected = projects.map((name) => pascal + name.slice(pascal.length));
 const ids = new Set(expected);
 for (const id of expected) {
   const file = join(OUT, `${id}.${version}.nupkg`);
-  if (!existsSync(file)) fail(`missing package ${relative(ROOT, file)}: is PackageId derived from FxPascalName?`);
+  if (!existsSync(file)) fail(`missing package ${relative(ROOT, file)}: is PackageId derived from LemPascalName?`);
   const nuspec = unzip(readFileSync(file), (name) => name.endsWith(".nuspec")).toString("utf8");
   const dependencies = [...nuspec.matchAll(/<dependency id="([^"]+)" version="([^"]+)"/g)].map((m) => [m[1]!, m[2]!] as const);
   for (const [dependency, dependencyVersion] of dependencies) {
@@ -150,7 +150,7 @@ write(
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="${join(ROOT, "extensions", "Fx.Ext.Sample", "Sample.fs")}" Link="Sample.fs" />
+    <Compile Include="${join(ROOT, "extensions", "Lem.Ext.Sample", "Sample.fs")}" Link="Sample.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
   <ItemGroup>
@@ -165,7 +165,7 @@ write(
 
 [<EntryPoint>]
 let main _ =
-    Fx.Sdk.Process.ExtensionProcess.run "packaged-sample" "1.0.0" [ Fx.Ext.Sample.Sample.extension ]
+    Lem.Sdk.Process.ExtensionProcess.run "packaged-sample" "1.0.0" [ Lem.Ext.Sample.Sample.extension ]
 `,
 );
 

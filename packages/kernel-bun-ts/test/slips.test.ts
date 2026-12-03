@@ -34,8 +34,8 @@ describe("cells of the Harbor runs", () => {
 
 describe("slips", () => {
   const cases: [string, string, (number | string)[][]][] = [
-    ["an array after a call", 'const r = await fx.shell.run("make test")\n[r.exitCode, r.stdout]', [[2, 1, "["]]],
-    ["a parenthesis after a call", "const t = await fx.shell.run(\"ls\")\n(t.stdout + t.stderr).split(\"\\n\")", [[2, 1, "("]]],
+    ["an array after a call", 'const r = await lem.shell.run("make test")\n[r.exitCode, r.stdout]', [[2, 1, "["]]],
+    ["a parenthesis after a call", "const t = await lem.shell.run(\"ls\")\n(t.stdout + t.stderr).split(\"\\n\")", [[2, 1, "("]]],
     ["a template after a string", 'const name = "x"\n`hello ${name}`', [[2, 1, "`"]]],
     ["a comment in between", "const r = f()\n// the result\n/* both */\n[r.a]", [[4, 1, "["]]],
     ["in a function's body", "async function g() {\n  const r = await f()\n  [r.a]\n}", [[3, 2, "["]]],
@@ -64,7 +64,7 @@ describe("code that runs as written", () => {
     ["a statement that ends with a semicolon", "const r = f();\n[r.a]"],
     ["a line that starts with a semicolon", "const r = f()\n;[r.a]"],
     ["an array over lines", "const xs = [\n  [1, 2],\n  [3, 4],\n]"],
-    ["a call over lines", 'const r = await fx.shell.run(\n  "ls",\n  { timeoutMs: 1 },\n)\nr.stdout'],
+    ["a call over lines", 'const r = await lem.shell.run(\n  "ls",\n  { timeoutMs: 1 },\n)\nr.stdout'],
     ["a method chain", 'const lines = r.stdout\n  .split("\\n")\n  .filter((l) => l)'],
     ["a template's text", "const s = `a\n[b]\n(c)\n`\nconsole.log(s)"],
     ["a template's text after a substitution with braces and a regular expression", 'const s = `x ${a.replace(/}/g, "")} ${{ a: 1 }.a}\n[b]\n`'],
@@ -81,7 +81,7 @@ describe("code that runs as written", () => {
     ["after a do-while", "do x()\nwhile (y)\n[1].forEach(g)"],
     ["after an arrow's block body", "const f = () => {}\n[1, 2].forEach(f)"],
     ["after a type annotation", "let n: number\n[1].forEach(g)"],
-    ["after a cast to an object type", 'const r = await fx.recall("t1-s1-1") as { rows: number }\n[r.rows]'],
+    ["after a cast to an object type", 'const r = await lem.recall("t1-s1-1") as { rows: number }\n[r.rows]'],
     ["after a type alias", "type X = { a: string }\n[1].forEach(g)"],
     ["after as const", "const xs = [1] as const\n[2].forEach(g)"],
     ["after a postfix increment", "let i = 0\ni++\n[i].forEach(g)"],

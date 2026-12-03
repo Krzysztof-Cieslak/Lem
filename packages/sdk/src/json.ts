@@ -1,4 +1,4 @@
-// JSON as the F# side writes and describes it (Fx.Contracts, docs/modules/contracts.md): values,
+// JSON as the F# side writes and describes it (Lem.Contracts, docs/modules/contracts.md): values,
 // quoting, the descriptions in issue messages, paths, and the canonical form content hashes are
 // taken over. Numbers are JavaScript numbers here: exact up to 2^53, and described with JavaScript's
 // shortest text (`1e3` reads as `1000`).

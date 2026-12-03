@@ -1,23 +1,23 @@
-# Module spec: identity (`Fx.Identity`, `Fx.Identity.Host`, `Fx.Sdk/Identity.fs`, `fx.identity.local-os-user`)
+# Module spec: identity (`Lem.Identity`, `Lem.Identity.Host`, `Lem.Sdk/Identity.fs`, `lem.identity.local-os-user`)
 
 Spec: §11.1–11.2 (principal identity, `Principal`, `IdentityProvider`), §3 (principal auth via
 identity-provider extensions, then a host-issued session token; embedded mode uses
-`fx.identity.local-os-user`; principals and session tokens are core), §11.5 (privileged identity
+`lem.identity.local-os-user`; principals and session tokens are core), §11.5 (privileged identity
 extensions only from host config or policy), §12–13 (ledger and grant events carry the principal;
 only people grant), §17 (`initialize` carries identity and capability negotiation, then a session
 token; multi-client attribution), §18 (local listeners require a token and an `Origin` check;
 credentials stay on the host). Task: T122.
-Code: [`src/Fx.Identity`](../../src/Fx.Identity) (principals and the `initialize` members: pure, shared
-with clients), [`src/Fx.Sdk/Identity.fs`](../../src/Fx.Sdk/Identity.fs) (the `IdentityProvider` contract
-and its contribution type, public), [`src/Fx.Identity.Host`](../../src/Fx.Identity.Host) (session tokens,
-the authenticator, `initialize`), [`src/Fx.Transport.Http`](../../src/Fx.Transport.Http) (`PeerCredentials`,
+Code: [`src/Lem.Identity`](../../src/Lem.Identity) (principals and the `initialize` members: pure, shared
+with clients), [`src/Lem.Sdk/Identity.fs`](../../src/Lem.Sdk/Identity.fs) (the `IdentityProvider` contract
+and its contribution type, public), [`src/Lem.Identity.Host`](../../src/Lem.Identity.Host) (session tokens,
+the authenticator, `initialize`), [`src/Lem.Transport.Http`](../../src/Lem.Transport.Http) (`PeerCredentials`,
 `TokenFile`, session tokens as the listener's bearer), and
-[`extensions/Fx.Ext.IdentityLocalOsUser`](../../extensions/Fx.Ext.IdentityLocalOsUser) (the built-in provider).
-Tests: `tests/Fx.Identity.Tests` (ids, principals, codecs, the generated TypeScript, the Fable
-architecture test), `tests/Fx.Identity.Host.Tests` (tokens, sign-in, `initialize` over JSON-RPC, and the
-identity-provider conformance suite in `Conformance/`), `tests/Fx.Ext.IdentityLocalOsUser.Tests` (the
+[`extensions/Lem.Ext.IdentityLocalOsUser`](../../extensions/Lem.Ext.IdentityLocalOsUser) (the built-in provider).
+Tests: `tests/Lem.Identity.Tests` (ids, principals, codecs, the generated TypeScript, the Fable
+architecture test), `tests/Lem.Identity.Host.Tests` (tokens, sign-in, `initialize` over JSON-RPC, and the
+identity-provider conformance suite in `Conformance/`), `tests/Lem.Ext.IdentityLocalOsUser.Tests` (the
 suite on the built-in, loading it, and sign-in end to end over every local transport),
-`tests/Fx.Transport.Http.Tests/PeerCredentialsTests.fs`, and the `identity-*` scenarios of the
+`tests/Lem.Transport.Http.Tests/PeerCredentialsTests.fs`, and the `identity-*` scenarios of the
 JIT-vs-native diff.
 
 Two kinds of identity (spec §11.1): **principal identity** (who is connecting: this module) and
@@ -28,13 +28,13 @@ token that resumes the session on reconnects. Every input is attributed to a pri
 
 | Piece | Where |
 |---|---|
-| Principal ids, principals, roles, accounts, connections, credentials, errors, sign-ins, sessions | `Fx.Identity/Model.fs` |
-| Their JSON and the `initialize` member names | `Fx.Identity/Codecs.fs` (`Codecs`, `Members`) |
-| The provider contract and its contribution type | `Fx.Sdk/Identity.fs` (`IdentityProvider`, `IdentityProviders`, `AuthFlow`) |
-| Session tokens and the identity's slot | `Fx.Identity.Host/SessionTokens.fs` (`ClientSession`, `TokenTable`, `SessionTokens`, `IdentitySlots`) |
-| Signing in | `Fx.Identity.Host/Authenticator.fs` (`ConnectionFacts`, `Authenticator`) |
-| `initialize` | `Fx.Identity.Host/IdentityServer.fs` (`ClientConnection`, `IdentityServer`, `IdentityClient`) |
-| Peer accounts, the token file, bearers | `Fx.Transport.Http` (`PeerCredentials`, `TokenFile`, `LocalAccess.Bearer`) |
+| Principal ids, principals, roles, accounts, connections, credentials, errors, sign-ins, sessions | `Lem.Identity/Model.fs` |
+| Their JSON and the `initialize` member names | `Lem.Identity/Codecs.fs` (`Codecs`, `Members`) |
+| The provider contract and its contribution type | `Lem.Sdk/Identity.fs` (`IdentityProvider`, `IdentityProviders`, `AuthFlow`) |
+| Session tokens and the identity's slot | `Lem.Identity.Host/SessionTokens.fs` (`ClientSession`, `TokenTable`, `SessionTokens`, `IdentitySlots`) |
+| Signing in | `Lem.Identity.Host/Authenticator.fs` (`ConnectionFacts`, `Authenticator`) |
+| `initialize` | `Lem.Identity.Host/IdentityServer.fs` (`ClientConnection`, `IdentityServer`, `IdentityClient`) |
+| Peer accounts, the token file, bearers | `Lem.Transport.Http` (`PeerCredentials`, `TokenFile`, `LocalAccess.Bearer`) |
 
 ## Principals
 
@@ -116,7 +116,7 @@ type HostIdentity = { Machine: string; Account: OsAccount }
   contributes one (`trust.privileged`). The contribution id is the provider's id. The host adds
   `IdentityProviders.contributionTypes` to its catalog.
 - **Conformance:** `IdentityProviderConformance.tests name provider cases`
-  (`tests/Fx.Identity.Host.Tests/Conformance`; link the file into a provider's tests). Given credentials
+  (`tests/Lem.Identity.Host.Tests/Conformance`; link the file into a provider's tests). Given credentials
   it must accept (with the expected principal id) and refuse, it checks: a valid declaration; valid
   principals of its own, the same each time; refusals as errors; no exception whatever a client
   presents; roles for its principals and none for another provider's; and sign-in and resumption through
@@ -210,19 +210,19 @@ let facts (kind: ConnectionKind) (request: LocalServer.Request) : ConnectionFact
   `NotAPerson`, T129).
 - **Client:** `IdentityClient.members signIn` for `Rpc.connect`, `IdentityClient.session peer`, and
   `IdentityClient.failure error` for a refused connection.
-- The TypeScript types are generated from the codecs (`tests/Fx.Identity.Tests/golden/identity.d.ts`,
+- The TypeScript types are generated from the codecs (`tests/Lem.Identity.Tests/golden/identity.d.ts`,
   type-checked by `bun scripts/declarations.ts`).
 
 ## Grants and attribution
 
 - The grants machine refuses answers, grants and revocations from anything but a `user:` principal
   (`GrantLog.isPerson` is `PrincipalId.isPerson`): devices, services, `system` and ids without a kind
-  get `grants.not-a-person` ([grants.md](grants.md)). Since `Fx.Grants` reads the kind from the id, it
-  references `Fx.Identity` (also Fable-compatible).
+  get `grants.not-a-person` ([grants.md](grants.md)). Since `Lem.Grants` reads the kind from the id, it
+  references `Lem.Identity` (also Fable-compatible).
 - Sessions attribute every input to `ClientSession.attribution` (principal id, client id); the ledger
   (T301) records the same principal ids.
 
-## `fx.identity.local-os-user`
+## `lem.identity.local-os-user`
 
 The built-in provider of embedded mode and local clients: a client is the person the host runs for when
 the connection shows it runs as the host's OS account. In process and over stdio by construction; over
@@ -230,12 +230,12 @@ Unix sockets and named pipes by the peer's account; otherwise by the listener's 
 that name another account refuse the client whatever else it presented. Its principal is
 `user:local-os-user:<machine>/<account>` (the same uid on two machines is two principals), with claims
 `machine`, `account`, `name` and `proof`, and it owns the host. Details:
-[its README](../../extensions/Fx.Ext.IdentityLocalOsUser/README.md).
+[its README](../../extensions/Lem.Ext.IdentityLocalOsUser/README.md).
 
 ## Native AOT
 
 - No reflection; P/Invoke with blittable signatures only (`DisableRuntimeMarshalling` on
-  `Fx.Transport.Http`): `geteuid`, and on Windows `OpenProcess`, `OpenProcessToken`,
+  `Lem.Transport.Http`): `geteuid`, and on Windows `OpenProcess`, `OpenProcessToken`,
   `GetTokenInformation`, `GetNamedPipeClientProcessId`, `CloseHandle`. Unix peer credentials are socket
   options, not P/Invoke. `PeerCredentials.fs` and `TokenFile.fs` have their own entries in
   analyzers.json.

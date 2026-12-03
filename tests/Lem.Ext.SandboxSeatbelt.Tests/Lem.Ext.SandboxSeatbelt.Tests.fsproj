@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    lem.sandbox.seatbelt's own behaviour: the Seatbelt profile a policy becomes (regions, parameters,
+    the network, what stays in place) and the probe over a scripted shell. The live conformance
+    suite runs in tests/Lem.Environments.Tests on macOS.
+  -->
+  <ItemGroup>
+    <Compile Include="SeatbeltTests.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\extensions\Lem.Ext.SandboxSeatbelt\Lem.Ext.SandboxSeatbelt.fsproj" />
+    <ProjectReference Include="..\..\src\Lem.Effects.Live\Lem.Effects.Live.fsproj" />
+  </ItemGroup>
+</Project>

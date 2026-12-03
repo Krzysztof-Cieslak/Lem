@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The bundled lem.model.anthropic package (spec §10.1, §16.4): the anthropic.messages chat wire
+    (Anthropic's Messages API, streamed) and the Claude API as a provider definition. A native
+    extension: like every package under extensions/, it references the public SDK (src/Lem.Sdk) and
+    nothing else. See README.md and docs/modules/models.md.
+  -->
+  <ItemGroup>
+    <Compile Include="Provider.fs" />
+    <Compile Include="Errors.fs" />
+    <Compile Include="Request.fs" />
+    <Compile Include="Decoder.fs" />
+    <Compile Include="Anthropic.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="README.md" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Lem.Sdk\Lem.Sdk.fsproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,23 @@
+────────────────────────────────────────
+  ◇ Run      dotnet test tests/Bi… ✗ 48s
+      exit 1
+  ◇ Cell     rerun the tests       ✓ 46s
+  ▸ 1 cell (3 lines)     [Ctrl+O expand]
+
+  ✓ Done  Migrated 37 call sites to
+          RetryPolicy.
+    Evidence  dotnet test tests/Billing
+              → 214 passed
+    Verify    dotnet test tests/Billing
+  ▣ lem · anthropic/claude-sonnet-5-5 ·…
+
+   /new         Start a new session
+   /context     How full the context is…
+   /goal        Work toward an objectiv…
+   /workflow    Run a workflow  name ke…
+   /runs        Watch and control runs …
+┃ › /
+┃ anthropic/claude-sonnet-5-5 · env: de…
+lem · …/src/billing:main · sessi… ● idle
+────────────────────────────────────────
+cursor 17,5

@@ -1,5 +1,5 @@
 // The extension protocol's messages (spec §17, docs/modules/extensions.md), as runtime codecs that
-// mirror Fx.Sdk.Process's `ExtensionProtocol.Codecs` (their schemas are compared with the F# ones in
+// mirror Lem.Sdk.Process's `ExtensionProtocol.Codecs` (their schemas are compared with the F# ones in
 // test/fixtures/protocol.json), and the contracts extension code exchanges with the host: issues,
 // decisions, transform settings and variant slot declarations.
 

@@ -1,0 +1,27 @@
+────────────────────────────────────────────────────────────────────────────────
+
+
+
+
+
+
+                                █    ████ █   █
+                                █    █    ██ ██
+                                █    ███  █ █ █
+                                █    █    █   █
+                                ████ ████ █   █
+
+  ┃ ›
+  ┃ anthropic/claude-sonnet-5-5 · env: default (local) · sandbox: off
+
+  …/src/billing:main                                           Ctrl+P commands
+
+
+
+
+
+
+
+lem · …/src/billing:main · session …00000009  Enter send · Ctrl+O detail  ● idle
+────────────────────────────────────────────────────────────────────────────────
+cursor 12,6

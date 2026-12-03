@@ -10,7 +10,7 @@
 # daemon's control socket (or systemd's socket unit) is found.
 # shellcheck disable=SC2016 # the session scripts expand their variables in their own shell
 set -eu
-bin="artifacts/publish/Fx.Aot.Scenarios/release_$1/Fx.Aot.Scenarios"
+bin="artifacts/publish/Lem.Aot.Scenarios/release_$1/Lem.Aot.Scenarios"
 env -u DBUS_SESSION_BUS_ADDRESS -u XDG_RUNTIME_DIR KEYRING_EXPECT="unavailable: no-session-bus" "$bin" run keyring-detect
 XDG_RUNTIME_DIR="$(mktemp -d)"; export XDG_RUNTIME_DIR
 dbus-run-session -- env KEYRING_EXPECT="unavailable: no-secret-service" "$bin" run keyring-detect

@@ -8,10 +8,10 @@
 #
 # Each batch is a Harbor job of its own (<bench>-<subset>-<start>-batch-NNN), run by run.sh, which
 # archives it when it ends. After a batch, the suite's Docker images are removed (tb2: alexgshaw/*,
-# swe: swebench/* and the hb__ images Harbor builds from them; FX_EVAL_IMAGES overrides the pattern)
+# swe: swebench/* and the hb__ images Harbor builds from them; LEM_EVAL_IMAGES overrides the pattern)
 # and the build cache is cut to 4 GB. Other images are left alone, so two suites can run at once.
 #
-# Resumable: FX_EVAL_RUN=<bench>-<subset>-<start> (printed at the start) runs the batches not yet
+# Resumable: LEM_EVAL_RUN=<bench>-<subset>-<start> (printed at the start) runs the batches not yet
 # done again from the same split.
 set -eu
 
@@ -25,15 +25,15 @@ size=$3
 shift 3
 
 case $bench in
-  tb2) images=${FX_EVAL_IMAGES:-'^alexgshaw/'} ;;
-  swe) images=${FX_EVAL_IMAGES:-'^(swebench/|hb__)'} ;;
+  tb2) images=${LEM_EVAL_IMAGES:-'^alexgshaw/'} ;;
+  swe) images=${LEM_EVAL_IMAGES:-'^(swebench/|hb__)'} ;;
   *) echo "unknown benchmark $bench: tb2 or swe" >&2; exit 2 ;;
 esac
 
 list="$here/subsets/$subset-$bench.txt"
 [ -f "$list" ] || { echo "no subset $list" >&2; exit 2; }
-jobs=${FX_EVAL_JOBS:-$repo/evals/harbor/jobs}
-run=${FX_EVAL_RUN:-$bench-$subset-$(date -u +%Y%m%dT%H%M%SZ)}
+jobs=${LEM_EVAL_JOBS:-$repo/evals/harbor/jobs}
+run=${LEM_EVAL_RUN:-$bench-$subset-$(date -u +%Y%m%dT%H%M%SZ)}
 batches="$jobs/$run.batches"
 echo "run $run: batches in $batches" >&2
 
@@ -47,10 +47,10 @@ for batch in "$batches"/batch-[0-9][0-9][0-9]; do
   [ -f "$batch.done" ] && continue
   name="$run-$(basename "$batch")"
   echo "$(date -u +%H:%M:%S) $name: $(wc -l < "$batch") tasks" >&2
-  if FX_EVAL_JOB="$name" FX_EVAL_JOBS="$jobs" "$here/run.sh" "$bench" "$batch" "$@"; then
+  if LEM_EVAL_JOB="$name" LEM_EVAL_JOBS="$jobs" "$here/run.sh" "$bench" "$batch" "$@"; then
     touch "$batch.done"
   else
-    echo "$name failed (exit $?); its trials so far are archived; rerun with FX_EVAL_RUN=$run" >&2
+    echo "$name failed (exit $?); its trials so far are archived; rerun with LEM_EVAL_RUN=$run" >&2
     failed=1
   fi
   # Only images no container uses: the other suite's running trials keep theirs.

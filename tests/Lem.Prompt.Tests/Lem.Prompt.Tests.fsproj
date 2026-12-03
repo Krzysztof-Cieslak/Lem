@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <Compile Include="Golden.fs" />
+    <Compile Include="Support.fs" />
+    <Compile Include="ContentTests.fs" />
+    <Compile Include="TranscriptTests.fs" />
+    <Compile Include="RenderTests.fs" />
+    <Compile Include="CompactionTests.fs" />
+    <Compile Include="SettingsTests.fs" />
+    <Compile Include="PropertyTests.fs" />
+    <Compile Include="GoldenTests.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="golden\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Expecto.FsCheck" />
+    <PackageReference Include="FsCheck" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Lem.Prompt\Lem.Prompt.fsproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,23 @@
+────────────────────────────────────────
+  ~/.lem/config.json:
+
+    { "variants": { "model.role.main": "
+    anthropic/claude-opus-5-5" } }
+
+  • --model overrides it for one run
+  • a trusted project's config for one
+    project
+  ◇ Cell     check the config     ✓ 1.0s
+  ▸ 1 cell (2 lines)     [Ctrl+O expand]
+
+  ✓ Done  Created ~/.lem/config.json:
+          lem uses Opus 5.5 by default
+    Verify    lem variants explain
+              model.role.main
+  ▣ lem · anthropic/claude-sonnet-5-5 ·…
+
+┃ ›
+┃ anthropic/claude-sonnet-5-5 · env: de…
+lem · …/src/billing:main · sessi… ● idle
+────────────────────────────────────────
+cursor 17,4

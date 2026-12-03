@@ -1,12 +1,12 @@
-# fx — design specification
+# lem — design specification
 
-> Status: exploration. `fx` is a working name; it will change if the project gets traction (see §20 "Naming").
+> Status: exploration. `lem` is a working name; it will change if the project gets traction (see §20 "Naming").
 
 ---
 
 ## 0. Summary
 
-**fx** is an AI coding harness (in the space of OpenCode / Pi) written in **F#** and compiled to a single native binary (.NET Native AOT). The agent acts through **CodeAct**: it writes **TypeScript cells** executed in a persistent kernel on a **pinned, isolated, fx-managed Bun runtime** — provided by **built-in extensions** installed via a general **component installer** and implemented with the same public API as third-party extensions.
+**lem** is an AI coding harness (in the space of OpenCode / Pi) written in **F#** and compiled to a single native binary (.NET Native AOT). The agent acts through **CodeAct**: it writes **TypeScript cells** executed in a persistent kernel on a **pinned, isolated, lem-managed Bun runtime** — provided by **built-in extensions** installed via a general **component installer** and implemented with the same public API as third-party extensions.
 
 It adopts **NOOA's concepts** (not its OO design) — typed contracts, pass-by-reference with bounded previews, code as action, explicit state, cache-valid prompt layout, validated termination — plus **Chopin's** idea of human choices as a long-lived, **git-native decision ledger** (per repository). **Permissions are kept separately as grants.** Calls to a Jev-like decision model (**judgments**) are an **optional** research capability.
 
@@ -18,7 +18,7 @@ Topology: **host** (brain: agent loop, sessions, model keys), **environments** (
 - Open source (**MIT**) from day one, **no telemetry**.
 - Goal is a good package of features, not competing.
 - **v1 audience: TUI + evals.**
-- **Built 100% by coding agents**, and **fx builds fx from phase 1** (Anthropic + OpenAI APIs). No timelines.
+- **Built 100% by coding agents**, and **lem builds lem from phase 1** (Anthropic + OpenAI APIs). No timelines.
 - **Windows is a full native target in v1.**
 
 **Goals**
@@ -57,14 +57,14 @@ Topology: **host** (brain: agent loop, sessions, model keys), **environments** (
 10. **Reference, don't copy.** Values stay where they were produced; the model sees bounded previews and passes values by name.
 11. **Verification ends work.** Turns, goals and workflows end through typed, harness-checked results.
 12. **Reproducible toolchains.** Pinned components + lockfile.
-13. **Agent-buildable.** Every module has a spec, an agent style guide, analyzers and tests; fx builds fx.
+13. **Agent-buildable.** Every module has a spec, an agent style guide, analyzers and tests; lem builds lem.
 14. **UX first.** The internals exist to make the agent legible, steerable and trustworthy.
 
 ---
 
-## 2. NOOA concepts → fx
+## 2. NOOA concepts → lem
 
-| Concept | NOOA (Python, OO) | fx |
+| Concept | NOOA (Python, OO) | lem |
 |---|---|---|
 | Typed contracts | Method signature + Pydantic | `Codec<'T>`: schema, encode, validated decode, bounded preview |
 | LLM-implemented functions | `...`-bodied methods | `Fn<'R,'I,'O>` with code or strategy implementation; **agents** are `Fn`s + profile |
@@ -75,7 +75,7 @@ Topology: **host** (brain: agent loop, sessions, model keys), **environments** (
 | Programmable loop | Python + `@strategy` | Goals and workflows on one run kernel; Markdown / TypeScript / F# authoring |
 | Model-callable context APIs | `self.context`, `self.events` | Model actions become events (`Pinned`, `Collapsed`) |
 | Cache-friendly transcript | Context blocks, stable receipts | Pure `render`: stable prefix + append-only history + dynamic suffix |
-| Validated termination | `return_result` + postconditions | `fx.finish(TurnResult)` + `Ensure`; goals verified by harness-run checks |
+| Validated termination | `return_result` + postconditions | `lem.finish(TurnResult)` + `Ensure`; goals verified by harness-run checks |
 
 ---
 
@@ -86,7 +86,7 @@ Topology: **host** (brain: agent loop, sessions, model keys), **environments** (
     │  Client protocol: JSON-RPC 2.0 over WebSocket (+binary channels); HTTP/SSE fallback
     │  Principal auth via identity-provider extensions → host-issued session token
     ▼
- HOST — "brain"  (fx binary)
+ HOST — "brain"  (lem binary)
     • one actor per session/run = single writer of its event log (inputs serialized + attributed)
     • agent runtime: strategies, render (seen-range tracking, content exclusions), agents registry
     • run kernel: goals + workflows; deterministic workflow worker (Bun); triggers; safe outputs
@@ -99,7 +99,7 @@ Topology: **host** (brain: agent loop, sessions, model keys), **environments** (
     │  Environment protocol: JSON-RPC control + multiplexed streams (PTY, blobs, ports)
     │  Transport: Piped | Direct | Dialback (via relay)
     ▼
- ENVIRONMENT — "hands"  (fx envd, same binary; Linux, macOS, Windows)
+ ENVIRONMENT — "hands"  (lem envd, same binary; Linux, macOS, Windows)
     • exec/PTY (ConPTY on Windows) with sequence-numbered, resumable output
     • fs: batch stat, search, apply-patch, watch   • repo search (grep, files)
     • content-addressed blob store   • workspace snapshots   • git, port forwarding
@@ -109,7 +109,7 @@ Topology: **host** (brain: agent loop, sessions, model keys), **environments** (
 ```
 
 - **Core contains only:** event store and machine host, run kernel, protocols/transports, extension loader/registry (+ `declarative`, `native`, `process` runtimes), component planner/installer, `envd` bootstrapper, principals/session tokens, variant registry.
-- **Embedded mode:** host + `envd` + TUI in one process with `fx.env.local`, `fx.identity.local-os-user` and in-process transports.
+- **Embedded mode:** host + `envd` + TUI in one process with `lem.env.local`, `lem.identity.local-os-user` and in-process transports.
 - **Connectivity:** `Dialback` makes hosts/environments dial out to a relay; Noise end-to-end encryption inside.
 
 ---
@@ -127,7 +127,7 @@ type Codec<'T> =
 ```
 
 - **Combinators first:** codecs are hand-written with combinators (`Codec.record`, `Codec.union`, `Codec.list`, refinements); a build-time generator is optional later.
-- The same codecs produce the wire schema, interpreter bindings, client types and SDK types. TypeScript authors use `@fx/sdk` codecs producing the same `Schema`.
+- The same codecs produce the wire schema, interpreter bindings, client types and SDK types. TypeScript authors use `@lem/sdk` codecs producing the same `Schema`.
 - **Own JSON:** exact numbers (no float rounding of int64/decimal), strict reader (duplicate keys rejected, depth-limited); content hashes (events, ledger files, profiles) are taken over one **canonical form**: RFC 8785 key order and escaping, with numbers normalized exactly instead of through doubles. Module spec: `docs/modules/contracts.md`.
 - Core result types: `FileText`, `Match`, `RunResult`, `Evidence`, `BlobRef`, `EditResult`, `TaskResult`.
 
@@ -207,9 +207,9 @@ type TurnResult =
   - The control path cancels work in flight at once and goes before queued commands.
 - **Durable pending requests:** decision cards, grant requests, workflow gates, forms, auth flows, installs — re-offered to capable clients, expiry policy.
 - **Reconnect:** `subscribe(id, afterSeq)` replays then goes live; large gaps get snapshot + tail.
-- **Background jobs:** a cell starts a command that runs on while cells and turns go on (`fx.jobs`, §6.5). When a job ends on its own the session gets a `JobFinished` input (the job, how it ended, its last lines): a running turn sees it between steps, as a steer; a turn that ended `Waiting` on jobs resumes once they all ended (a notice that came while the turn ended counts). The notice is always recorded and people always see it, but the model is not told an end twice: when a cell's `fx.jobs` call already said the job had ended (its receipt names the job), the prompt leaves the notice out between steps, and at a turn's start shows only its first line, how the job ended. Decided from the log before the notice's delivery, so prompts stay append-only and replay agrees. Jobs live in the host: a host that starts tells sessions waiting for jobs that they were lost, and the next turn of every session is told of its lost ones. Details: `docs/modules/codeact.md`, `docs/modules/sessions.md`.
-- **Time budget:** a turn can have one (`codeact.budget.seconds`; `fx run --time-limit <duration>`; clients through the session's overrides). It counts from the turn's start as the log recorded it (a turn that only job notices started after a turn that ended `Waiting` goes on with that turn's time), every step's suffix says how much is left (at the first, how to plan for it; when little is left, to finish), a cell and the commands it runs run for at most what is left (§6.5), and once it is up the turn stops on a question, as the other budgets do. All from the log and the turn's journaled clock, so replay agrees. Harbor's Terminal-Bench runs needed it: the model was never told the task's limit and let cells run until the harness killed it (T155). Details: `docs/modules/codeact.md`.
-- **Crash recovery:** step results journaled; **in-flight tool calls become `OutcomeUnknown` → the run pauses and opens a session-scoped decision with evidence**; nothing auto-resumes. `fx.recall(callId)` / `Out[n]` restore values. A call's start is journaled before it acts and its receipt is its end; the decision's answer (completed, failed, run again, inspect) becomes the call's receipt. Details: `docs/modules/codeact.md`.
+- **Background jobs:** a cell starts a command that runs on while cells and turns go on (`lem.jobs`, §6.5). When a job ends on its own the session gets a `JobFinished` input (the job, how it ended, its last lines): a running turn sees it between steps, as a steer; a turn that ended `Waiting` on jobs resumes once they all ended (a notice that came while the turn ended counts). The notice is always recorded and people always see it, but the model is not told an end twice: when a cell's `lem.jobs` call already said the job had ended (its receipt names the job), the prompt leaves the notice out between steps, and at a turn's start shows only its first line, how the job ended. Decided from the log before the notice's delivery, so prompts stay append-only and replay agrees. Jobs live in the host: a host that starts tells sessions waiting for jobs that they were lost, and the next turn of every session is told of its lost ones. Details: `docs/modules/codeact.md`, `docs/modules/sessions.md`.
+- **Time budget:** a turn can have one (`codeact.budget.seconds`; `lem run --time-limit <duration>`; clients through the session's overrides). It counts from the turn's start as the log recorded it (a turn that only job notices started after a turn that ended `Waiting` goes on with that turn's time), every step's suffix says how much is left (at the first, how to plan for it; when little is left, to finish), a cell and the commands it runs run for at most what is left (§6.5), and once it is up the turn stops on a question, as the other budgets do. All from the log and the turn's journaled clock, so replay agrees. Harbor's Terminal-Bench runs needed it: the model was never told the task's limit and let cells run until the harness killed it (T155). Details: `docs/modules/codeact.md`.
+- **Crash recovery:** step results journaled; **in-flight tool calls become `OutcomeUnknown` → the run pauses and opens a session-scoped decision with evidence**; nothing auto-resumes. `lem.recall(callId)` / `Out[n]` restore values. A call's start is journaled before it acts and its receipt is its end; the decision's answer (completed, failed, run again, inspect) becomes the call's receipt. Details: `docs/modules/codeact.md`.
 - **Prompt = pure render:**
 
 ```fsharp
@@ -224,7 +224,7 @@ let render cfg (s: SessionState) =
   - **Cache lifetimes:** breakpoints use the longest lifetime the model offers (Anthropic's hour; `prompt.cache.prefixTtl`, `prompt.cache.historyTtl`), the history's too: sessions pause for longer than a short cache lives (a person between turns, a build waited on), and each pause would otherwise write the whole history to the cache again (a third or more of a dogfooding session's cost, T144). A long write costs more per token, but a step writes only what it added. Usage counts long writes apart (`CacheWriteLong`) so costs stay right.
   - **Append-only:** providers check that what came before a reasoning block is unchanged, and caches hit only on an unchanged prefix. So the prefix is recorded once per conversation (`Framed`) and later changes are stated as updates at the end of the history; the suffix a call showed is recorded with the model's reply and stays before it, so every request is a prefix of the next. Views show only what changed since they last showed it.
   - Collapses, a new frame and content excluded after it was recorded are the documented rewrite boundaries: replies after one lose their reasoning. Details: `docs/modules/prompt.md`.
-- **Compaction:** `Collapsed(range, summary)` with originals addressable; cache-sharing summary request; background preparation; model-driven via `fx.context.*` / `fx.history.*`. The CodeAct strategy compacts (when the prompt nears the model's window, on overflow, when the model asks), with the render's pure cuts and summary requests; it moves to the bundled `fx.compaction` (§16.4) once strategies are extension contributions. Details: `docs/modules/codeact.md`, `docs/modules/prompt.md`.
+- **Compaction:** `Collapsed(range, summary)` with originals addressable; cache-sharing summary request; background preparation; model-driven via `lem.context.*` / `lem.history.*`. The CodeAct strategy compacts (when the prompt nears the model's window, on overflow, when the model asks), with the render's pure cuts and summary requests; it moves to the bundled `lem.compaction` (§16.4) once strategies are extension contributions. Details: `docs/modules/codeact.md`, `docs/modules/prompt.md`.
 - **Snapshots:** `SnapshotRef` per step; two-phase undo reverting only agent-attributed changes.
 
 ---
@@ -252,9 +252,9 @@ type InstallMethod =
   | Custom       of ExtensionRef
 ```
 
-- **Planner (host):** resolves components (highest version in every range, dependencies included; a method per target) and writes `fx.components.lock`, canonical and reproducible; its hash is part of the profile.
-- **Installer (`envd`):** resolve → fetch → verify → stage → probe → activate (one atomic rename of the probed staging directory, so an install is never half active); repair/upgrade/prune; locks + refcounts (holders, published per installer in the install root); installs into `~/.fx/runtimes/…` (`%LOCALAPPDATA%\fx\…` on Windows). Never touches `PATH` or user-global installs. Details: `docs/modules/components.md`.
-- **Placement:** `env-fetch`, `host-push`, `prebaked`. Mirrors; `fx runtime bundle|import` for offline.
+- **Planner (host):** resolves components (highest version in every range, dependencies included; a method per target) and writes `lem.components.lock`, canonical and reproducible; its hash is part of the profile.
+- **Installer (`envd`):** resolve → fetch → verify → stage → probe → activate (one atomic rename of the probed staging directory, so an install is never half active); repair/upgrade/prune; locks + refcounts (holders, published per installer in the install root); installs into `~/.lem/runtimes/…` (`%LOCALAPPDATA%\lem\…` on Windows). Never touches `PATH` or user-global installs. Details: `docs/modules/components.md`.
+- **Placement:** `env-fetch`, `host-push`, `prebaked`. Mirrors; `lem runtime bundle|import` for offline.
 - **Trust:** **vendor-index digests accepted by default** (policy can require pinned digests); `Script` sandboxed and disable-able; `System` read-only; first install is a **grant**.
 - Installer conformance suite.
 
@@ -292,12 +292,12 @@ and InterpreterCaps =
 
 | Package | Extension runtime | Contributes |
 |---|---|---|
-| `fx.runtime.bun` | declarative | `Component` + `RuntimeSpec` (pinned digests, all targets incl. Windows x64/arm64; x64 takes the `-baseline` builds, the same executable as the default ones in 1.4.5) + `bun` package method (with T211's `Package`) |
-| `fx.exthost.bun` | process | `ExtensionRuntime "bun"` + **deterministic workflow worker** |
-| `fx.interpreter.bun-ts` | native | TypeScript `InterpreterProvider` (kernel sources embedded, `fx.d.ts`, prompt pack, `bun check`); the kernel itself is TypeScript on `fx.runtime.bun` |
+| `lem.runtime.bun` | declarative | `Component` + `RuntimeSpec` (pinned digests, all targets incl. Windows x64/arm64; x64 takes the `-baseline` builds, the same executable as the default ones in 1.4.5) + `bun` package method (with T211's `Package`) |
+| `lem.exthost.bun` | process | `ExtensionRuntime "bun"` + **deterministic workflow worker** |
+| `lem.interpreter.bun-ts` | native | TypeScript `InterpreterProvider` (kernel sources embedded, `lem.d.ts`, prompt pack, `bun check`); the kernel itself is TypeScript on `lem.runtime.bun` |
 
-- **Hardened launch (data):** `--config=<fx bunfig> --no-env-file --no-install --no-orphans --no-macros` (+ `--tsconfig-override` until trusted); owned cwd; env allowlist (fx-owned cache/temp/npm config, `DO_NOT_TRACK=1`, crash reports off), injection vectors denied (`BUN_OPTIONS`, `NODE_OPTIONS`, `BUN_INSPECT*`, `BUN_CONFIG_*`, `NPM_CONFIG_*`, …).
-- **Two Buns:** fx's Bun runs kernels, extensions and the workflow worker; shell commands use the **user's toolchain** from `PATH`.
+- **Hardened launch (data):** `--config=<lem bunfig> --no-env-file --no-install --no-orphans --no-macros` (+ `--tsconfig-override` until trusted); owned cwd; env allowlist (lem-owned cache/temp/npm config, `DO_NOT_TRACK=1`, crash reports off), injection vectors denied (`BUN_OPTIONS`, `NODE_OPTIONS`, `BUN_INSPECT*`, `BUN_CONFIG_*`, `NPM_CONFIG_*`, …).
+- **Two Buns:** lem's Bun runs kernels, extensions and the workflow worker; shell commands use the **user's toolchain** from `PATH`.
 - **bun-ts kernel:** `Bun.Transpiler({ loader: "tsx", replMode: true })` + persistent `node:vm` context; optional `bun check`; per-session packages via egress proxy (recorded); the project's `.env` only via a **grant**.
 
 ### 6.4 Kernel protocol and conformance
@@ -307,23 +307,23 @@ and InterpreterCaps =
 
 ### 6.5 Kernel behaviour (all interpreters)
 
-- **Host bridge:** generated `fx` module. Env-side: `fx.shell`, `fx.fs`, `fx.jobs`, `fx.repo`, `fx.blobs`. Host-side (brokered): `fx.ledger`, `fx.grants` (request only), `fx.llm`, `fx.judge`, `fx.agents`, `fx.runs`, `fx.workflow`, `fx.goal`, `fx.ask`, `fx.context`, `fx.history`, `fx.envs`, `fx.recall`.
+- **Host bridge:** generated `lem` module. Env-side: `lem.shell`, `lem.fs`, `lem.jobs`, `lem.repo`, `lem.blobs`. Host-side (brokered): `lem.ledger`, `lem.grants` (request only), `lem.llm`, `lem.judge`, `lem.agents`, `lem.runs`, `lem.workflow`, `lem.goal`, `lem.ask`, `lem.context`, `lem.history`, `lem.envs`, `lem.recall`.
 - **Every model-bound payload passes the model-egress hooks.**
 - **Finishing:** validated by codecs + `Ensure`; evidence from values, never retyped.
 - **Activity:** semantic events (Read, Refs, Edit, Run, Test, Review, Agent, Applies D-n), best-effort wrappers, per-cell diff, content exclusions.
 - **Durability:** snapshot if supported; otherwise Jupyter semantics + journal.
 - **Lifetime:** one kernel per session, kept across cells and turns; it ends only when it is killed (an interrupt's escalation), dies, or the host stops. Every restart is journaled with how the kernel before it ended, and the model and people are told that names from earlier cells are gone, and why.
-- **Background jobs:** `fx.jobs.start(command, {name, cwd, stdin})` runs a command line in the environment's shell, sandboxed and granted as `fx.shell.run` is, and returns at once with the job (`j1`, `j2`, … in the session); `list`, `status`, `output(id, {from, maxChars})` (stdout and stderr as they arrived, from a byte offset, bounded), `wait(id, {timeoutMs})` and `kill`. Jobs outlive cells and turns, not the host. Jobs are for work that runs while the agent does something else, or longer than a cell (CI watches, servers, long test suites); a build or test run it waits for right away is a `fx.shell.run` with a timeout. A turn that needs a job to end ends `Waiting` on it (§5).
-- **Working directory** (T147): `fx.cd(path?)` sets a directory inside the workspace that later host calls of the kernel resolve relative paths against (commands run in it, searches walk it), until the kernel restarts; `fx.cwd()` reads it. The host rewrites each call's paths into the workspace's before the grants guard and the sandbox guard, so both check the real path, and shows the paths of results relative to it, so a path or range a binding gave goes back as it is; receipts key files on the workspace's path (exclusions, seen ranges) and start with `[cwd: …]`. A search walks a nested repository (a lane's worktree) by its own ignore rules. Details: `docs/modules/codeact.md`.
+- **Background jobs:** `lem.jobs.start(command, {name, cwd, stdin})` runs a command line in the environment's shell, sandboxed and granted as `lem.shell.run` is, and returns at once with the job (`j1`, `j2`, … in the session); `list`, `status`, `output(id, {from, maxChars})` (stdout and stderr as they arrived, from a byte offset, bounded), `wait(id, {timeoutMs})` and `kill`. Jobs outlive cells and turns, not the host. Jobs are for work that runs while the agent does something else, or longer than a cell (CI watches, servers, long test suites); a build or test run it waits for right away is a `lem.shell.run` with a timeout. A turn that needs a job to end ends `Waiting` on it (§5).
+- **Working directory** (T147): `lem.cd(path?)` sets a directory inside the workspace that later host calls of the kernel resolve relative paths against (commands run in it, searches walk it), until the kernel restarts; `lem.cwd()` reads it. The host rewrites each call's paths into the workspace's before the grants guard and the sandbox guard, so both check the real path, and shows the paths of results relative to it, so a path or range a binding gave goes back as it is; receipts key files on the workspace's path (exclusions, seen ranges) and start with `[cwd: …]`. A search walks a nested repository (a lane's worktree) by its own ignore rules. Details: `docs/modules/codeact.md`.
 - **Cell timeout:** counts only the cell's own time: kernels stop its clock while its host calls are in flight, so a person's wait for a grant never times a cell out; the host bounds what those calls do (a cell's commands and its waits for jobs share its timeout, measured after the grants guard). With a turn's time budget (§5) the timeout is at most what is left of it, but a few seconds at least, so a finishing cell still runs. An interrupt still stops a cell at once. A cell that stopped early reports the names it declared but never assigned, and the calls it stopped while they waited for approval.
-- **Slips caught before a cell runs** (T153): a kernel may refuse, as a syntax error that says why and how to fix it, code its language would read against the writer's evident intent. The bun-ts kernel refuses a line starting with `[`, `(` or a template literal that JavaScript joins to the line before (no semicolon is inserted there): `const r = await fx.shell.run(…)` then `[r.exitCode, …]` ran the command and failed with a `TypeError`, its result lost (35 cells of the Harbor runs). Only Bun's own parse decides, never text in strings, templates, comments or regular expressions. Details: `docs/modules/interpreters.md`.
-- **Windows shell:** `fx.shell.run` defaults to **PowerShell 7** (`pwsh`), falling back to Windows PowerShell; configurable (variant).
+- **Slips caught before a cell runs** (T153): a kernel may refuse, as a syntax error that says why and how to fix it, code its language would read against the writer's evident intent. The bun-ts kernel refuses a line starting with `[`, `(` or a template literal that JavaScript joins to the line before (no semicolon is inserted there): `const r = await lem.shell.run(…)` then `[r.exitCode, …]` ran the command and failed with a `TypeError`, its result lost (35 cells of the Harbor runs). Only Bun's own parse decides, never text in strings, templates, comments or regular expressions. Details: `docs/modules/interpreters.md`.
+- **Windows shell:** `lem.shell.run` defaults to **PowerShell 7** (`pwsh`), falling back to Windows PowerShell; configurable (variant).
 
 ### 6.6 Values and references
 
 - Values live in kernel variables; the model sees bounded, type-aware previews and passes variables by name. Bounded output everywhere; overflow → blob with a grep-able path; prefill cell binds task inputs.
 - **What is kept and what is shown** (T148): a binding's result is what cells process, so it keeps far more than the model is shown: a file read whole (up to 2 MiB, T149: what a host call's 16 MiB answer carries at 6 bytes of JSON a character at worst), each stream of a command up to `codeact.output.keepChars` (a million characters); receipts show `codeact.output.maxChars` (16,000) and say where all of it is. Bounding the result by what is shown made cells that filtered a long log see only its head and tail.
-- **Overflow** (T201a): what a binding or a receipt cuts (a command's stream, a cell's printed output, a string or command result in a receipt) is stored whole in the environment's blob store, and the cut text's marker names where: the blob's file (envd's store keeps blobs as files, `<state>/blobs/sha256/ab/cd…`), which the model greps or reads by lines without a grant (writes there stay writes outside the workspace), or the blob's hash, which `fx.blobs.read(hash, {from, maxChars})` reads. Results carry it as `Overflow {hash, bytes, path?}` (`stdoutOverflow`, `stderrOverflow`). It is stored from the text the hands already redacted.
+- **Overflow** (T201a): what a binding or a receipt cuts (a command's stream, a cell's printed output, a string or command result in a receipt) is stored whole in the environment's blob store, and the cut text's marker names where: the blob's file (envd's store keeps blobs as files, `<state>/blobs/sha256/ab/cd…`), which the model greps or reads by lines without a grant (writes there stay writes outside the workspace), or the blob's hash, which `lem.blobs.read(hash, {from, maxChars})` reads. Results carry it as `Overflow {hash, bytes, path?}` (`stdoutOverflow`, `stderrOverflow`). It is stored from the text the hands already redacted.
 - Wire type:
 
 ```fsharp
@@ -335,75 +335,75 @@ type Value =
 
   Handles are unforgeable and session-scoped; values decode only into declared types; thresholds are variants.
 - **Handles in practice** (T201b): bindings hand out host-resident objects by handle and take them back (a declared type each, e.g. `HistoryRange`); handle ids are random bytes the recording journals. Receipts show a handle by reference (its type and preview, never its id); the journal keeps it by reference, and a new kernel gets it back while the host keeps it (not after a restart). Handles nested inside data (T213): an inline value carries the paths of the references it holds (`refs`), `null` in their place, so data that only looks like a reference never becomes one.
-- **Collapsed history read back** (T201b): `fx.history.list()`, `fx.history.read(range, {from, maxChars})` (an id or a `HistoryRange` from `fx.history.open(id)`): the originals of what compaction replaced, as text, bounded, content exclusions withheld.
+- **Collapsed history read back** (T201b): `lem.history.list()`, `lem.history.read(range, {from, maxChars})` (an id or a `HistoryRange` from `lem.history.open(id)`): the originals of what compaction replaced, as text, bounded, content exclusions withheld.
 - **What the model sees of a cell's value** (the last expression): a string as its text, a binding's result the way that binding's direct tool shows it (a command's output and exit code, a file's numbered lines, which count as seen), anything else as a preview (`values.previewLimits`). The model ends a cell with what it wants to see instead of printing it again.
 - **Retyped-text hint** (T146b): a cell whose code and `texts` retype at least `codeact.hints.retypedChars` characters (200; 0 turns it off) of what earlier receipts in the visible history showed gets one line at the end of its receipt, naming the value that holds them (`Out["t1-s2-1"]`, while the kernel holds it) or saying that an earlier result showed them, and asking to use values by name instead. It never quotes the text and never blocks the cell; it is computed from the transcript the step rendered (content exclusions applied, after a compaction only what stays visible) and the cell's input, so it is pure, recorded with the receipt and never re-rendered. The `old` texts of the cell's `fs.edit` changes do not count (T154: an edit by text must retype the text it replaces; found lexically, as TypeScript writes literals and keys). Matching is language-neutral (the rest of the code probed, common escapes decoded; runs of at least 100 characters) and bounded (linear in the cell's first 256k characters and the newest 4M characters of receipts). Details: `docs/modules/codeact.md`.
 - **Host-call arguments** (a file's text, a command's input) are copied inline up to their own limit, `values.argumentMaxBytes` (8 MiB; at most 12 MiB, under the JSON-RPC message limit), beyond `values.inlineMaxBytes`, which bounds the values a kernel keeps and `finish`. Journals keep only bounded previews and digests of arguments. Values that live as blobs in kernels and arguments as blobs (content that need not travel to the host) pay off only for remote environments: T501's.
-- Deliberate prompt inclusion (T201c): `fx.context.pin(name, value)` (a value as it is now), `fx.context.pinFile(name, path, {lines})` (a live view of a workspace file: shown as it is at each call), `fx.context.unpin(name)`, `fx.context.pins()` (each pin with its cost); pins are context events the strategy records after the cell's receipt, and `/context` shows how full the context is and each pin with its cost.
+- Deliberate prompt inclusion (T201c): `lem.context.pin(name, value)` (a value as it is now), `lem.context.pinFile(name, path, {lines})` (a live view of a workspace file: shown as it is at each call), `lem.context.unpin(name)`, `lem.context.pins()` (each pin with its cost); pins are context events the strategy records after the cell's receipt, and `/context` shows how full the context is and each pin with its cost.
 
 ### 6.7 Reading and navigation
 
 - **Smart previews:** small files shown in full; larger files as their head and tail (within `codeact.read.maxLines` and `codeact.read.maxChars`) with the path, line count and digest, the lines left out and the ranged read that gets them; a Markdown file adds its headings with their line numbers (T203b). Logs/runs keep head+tail and data its preview until sessions show they need more (summaries, shape+samples). Structural outlines (tree-sitter) were spiked and deferred: no evidence yet that agents need them, and the grammars are large (`docs/spikes/tree-sitter.md`).
-- **Navigation mirrors familiar habits:** `fx.repo.grep` (ripgrep semantics, matches as ranges) and `fx.repo.files`, `fx.fs.read(path, { lines: [a, b] })`, plain shell `rg`/`sed`. As with ripgrep, `fx.repo.grep` searches a file its `path` names, even one a walk would skip (ignored, hidden, outside the globs), read as `fx.fs.read` reads it (content exclusions, the sandbox's policy and its size bound refuse it the same way); context goes up to 50 lines, and matches stop at `max` or once their lines and context fill the bound of a file read whole (T149: models named a file in 9% of SWE-bench cells, all refused until then). Definitions, references and symbols through language servers (T607) only if measurements show agents need them.
-- **Shell results with structure** (T142): a command that runs out of time (`timeoutMs`) is killed with its children and keeps what it printed until then (`timedOut`, no exit code). A plain search, `grep -n`, `rg -n` or `git grep -n` as one simple command that exited 0 with nothing cut, also returns `matches`: its lines as one-line `FileRange`s that `fx.fs.editRange` takes, attached only when every line equals its file's line now (files in the workspace, read as `fx.fs.read` reads them: content exclusions and a confining sandbox's policy apply), so an anchor is never wrong; otherwise none. The receipt of a search with matches ends with how to edit one. Module spec: `docs/modules/interpreters.md`.
+- **Navigation mirrors familiar habits:** `lem.repo.grep` (ripgrep semantics, matches as ranges) and `lem.repo.files`, `lem.fs.read(path, { lines: [a, b] })`, plain shell `rg`/`sed`. As with ripgrep, `lem.repo.grep` searches a file its `path` names, even one a walk would skip (ignored, hidden, outside the globs), read as `lem.fs.read` reads it (content exclusions, the sandbox's policy and its size bound refuse it the same way); context goes up to 50 lines, and matches stop at `max` or once their lines and context fill the bound of a file read whole (T149: models named a file in 9% of SWE-bench cells, all refused until then). Definitions, references and symbols through language servers (T607) only if measurements show agents need them.
+- **Shell results with structure** (T142): a command that runs out of time (`timeoutMs`) is killed with its children and keeps what it printed until then (`timedOut`, no exit code). A plain search, `grep -n`, `rg -n` or `git grep -n` as one simple command that exited 0 with nothing cut, also returns `matches`: its lines as one-line `FileRange`s that `lem.fs.editRange` takes, attached only when every line equals its file's line now (files in the workspace, read as `lem.fs.read` reads them: content exclusions and a confining sandbox's policy apply), so an anchor is never wrong; otherwise none. The receipt of a search with matches ends with how to edit one. Module spec: `docs/modules/interpreters.md`.
 - Optional repo map in the cached prefix; ledger anchors as hints.
 
 ### 6.8 Anchored edits and the edit guard
 
-- **Ranged reads:** `fx.fs.read(path, { lines: [first, last] })` gives those lines as a `FileText` whose `start` and `end` say where they are (lines past the end are left out); `lines`, `size` and `digest` stay the whole file's. So every `FileText` is also a `FileRange {path, start, end, text, digest, lines}`, the anchor that edits take.
-- **Edits by text:** `fx.fs.edit(path, change | change[])`, `change = {old, new, all?}`. Changes apply in order, each to the text the ones before it left; each `old` must occur exactly once unless `all` is set (else `missing` or `ambiguous`; `unchanged` when nothing would change). The lines that differ become one patch, checked against the digest read (**stale** if the file changed meanwhile). Text matches with `\n` line endings; new lines get the file's own, so CRLF files stay CRLF.
-- **Edits by range:** `fx.fs.editRange(range, text)` replaces exactly the range's lines if they still hold its text, whatever else changed in the file; otherwise it fails **stale**, with the lines there now as a range. An empty range (`end = start - 1`) inserts; empty text removes the lines.
+- **Ranged reads:** `lem.fs.read(path, { lines: [first, last] })` gives those lines as a `FileText` whose `start` and `end` say where they are (lines past the end are left out); `lines`, `size` and `digest` stay the whole file's. So every `FileText` is also a `FileRange {path, start, end, text, digest, lines}`, the anchor that edits take.
+- **Edits by text:** `lem.fs.edit(path, change | change[])`, `change = {old, new, all?}`. Changes apply in order, each to the text the ones before it left; each `old` must occur exactly once unless `all` is set (else `missing` or `ambiguous`; `unchanged` when nothing would change). The lines that differ become one patch, checked against the digest read (**stale** if the file changed meanwhile). Text matches with `\n` line endings; new lines get the file's own, so CRLF files stay CRLF.
+- **Edits by range:** `lem.fs.editRange(range, text)` replaces exactly the range's lines if they still hold its text, whatever else changed in the file; otherwise it fails **stale**, with the lines there now as a range. An empty range (`end = start - 1`) inserts; empty text removes the lines.
 - **Fresh anchors:** both return `Edited {path, digest, lines, replacements, ranges}`, a fresh range for the lines each change left, so the same lines can be edited again.
-- **Two bindings, not one `fx.fs.edit(string | FileRange, …)`:** with one, the second argument would be `change | change[] | string`, and the declaration could not say which goes with which; with two, each signature says exactly what it takes, and the type check catches a mismatch before the cell runs. Search matches (T142) are ranges for `fx.fs.editRange`.
-- **One implementation:** hybrid's `edit` tool is a host call of `fx.fs.edit` (§6.9), and a cell ending with an `Edited` shows as `edit`'s receipt does: the changed lines, as seen file lines. Grants and the sandbox see an edit as a write of the file, and outside the workspace also as a read (its result shows the file's lines); content exclusions refuse it as they refuse a read. Module spec: `docs/modules/interpreters.md`.
+- **Two bindings, not one `lem.fs.edit(string | FileRange, …)`:** with one, the second argument would be `change | change[] | string`, and the declaration could not say which goes with which; with two, each signature says exactly what it takes, and the type check catches a mismatch before the cell runs. Search matches (T142) are ranges for `lem.fs.editRange`.
+- **One implementation:** hybrid's `edit` tool is a host call of `lem.fs.edit` (§6.9), and a cell ending with an `Edited` shows as `edit`'s receipt does: the changed lines, as seen file lines. Grants and the sandbox see an edit as a write of the file, and outside the workspace also as a read (its result shows the file's lines); content exclusions refuse it as they refuse a read. Module spec: `docs/modules/interpreters.md`.
 - **Edit guard** (T204b): `fs.edit` (so hybrid's `edit`) checks that the lines its changes matched or wrote, in the version it read, were shown to the model (`SeenRanges` of the prompt the step sent); an anchor's lines count as seen, so `fs.editRange` is never refused. So do the lines a change's `old` text covers whole (every character, and an empty line's line ending) when the change has no `all` and matched text no change before it wrote: the exact match proves the model had them (a design change, T152: in the Harbor runs of November 29, the guard warned in about two thirds of the SWE-bench Verified sessions, mostly about lines the model had typed exactly as `old`, after seeing them as a string such as `t.text` or in search results, so the warning said nothing new and taught the model to ignore it; replayed on the archive's 504 warnings in 231 of 357 sessions, 145 warnings in 100 sessions remain, 199 warned lines instead of 1,465). Lines an `old` text matches only in part (a line without its indentation, a first line matched from its middle), and `all` replacements, are checked as before. Modes (`edit.guard`, a variant): `off`; `warn` (the default: the edit is made and the receipt says which lines had not been shown, and the read that shows them); `require` (refused, `unseen`, naming the lines and the read). Every edit the session makes is recorded with its action's receipt as a `Piece.Edit` (the versions and the lines it replaced), which carries what was seen of a version to the lines of the next one it did not touch, and counts the lines it wrote as seen: after an edit the model need not read again what it already saw. Reads in the same cell do not count; what a collapse hides does not either.
 
 ### 6.9 Action surface (variants)
 
-- **`cells-only`**: one cell tool + `finish` (NOOA-style). `finish` is the bridge's `fx.finish`, called from a cell, so evidence is built from the values cells hold (§6.5) rather than retyped into a tool call.
+- **`cells-only`**: one cell tool + `finish` (NOOA-style). `finish` is the bridge's `lem.finish`, called from a cell, so evidence is built from the values cells hold (§6.5) rather than retyped into a tool call.
 - **The cell tool** is `cell {code, texts?}`. `texts` maps names (identifiers) to text: each is bound in the kernel as a string constant of that name before the code runs (`value/decode`), so file bodies, commit messages, patches and a command's input travel without escaping (backticks end TypeScript template literals). A name the kernel cannot bind fails the cell before anything runs, saying which; a cell run again after a crash binds its texts again; receipts never repeat them. `texts` sent as a string that holds the object of strings (as a model did in the Harbor runs, with the arguments' closing brace inside it) is read as that object (T153); decoding is lenient, the schema stays as its version declared it.
-- **`hybrid`**: cells + direct `read` / `edit` / `bash` tools mapped onto the same `fx.*` capabilities (identical activity, grants, exclusions, edit guard): they are host calls of the bridge's own bindings.
+- **`hybrid`**: cells + direct `read` / `edit` / `bash` tools mapped onto the same `lem.*` capabilities (identical activity, grants, exclusions, edit guard): they are host calls of the bridge's own bindings.
 - **Both ship from phase 1 with no baseline preference**; evals decide. A conversation keeps the surface and the tools its first frame recorded: tools precede the prompt prefix that providers cache and check, so a new surface, or a new version of the tools' schemas, applies to new sessions.
 - Module spec: `docs/modules/codeact.md` (the CodeAct strategy: steps, receipts, kernels per session, policies, loop guard, budgets).
 
 ### 6.10 Example cells
 
-- **Prompt style** (`codeact.prompt.style`, a variant; T146a): `kernel-first` (the default) or `concise`. Models given cells tend to use them as a slower tool call (run one command, print it, retype what they need into the next cell) and to read and search through the shell (`sed -n`, `cat`, `grep | head`), whose output gives no ranges, no `matches`, and does not count as seen for the edit guard (§6.8). `kernel-first` adds a language-neutral "Working in the kernel" section to the instructions, with its reasons: keep results in variables and pass them on by name; pass values on by name, not as text (a variable given straight to the next call never goes through the model's context; what the model is shown is cut at a limit, and a cut command output names where all of it is; T146c); end a cell with what decides the next step, take known steps in one cell, read with `fx.fs.read` and ranges, search with `fx.repo.grep`, one command per `fx.shell.run`, edit what was read or found with `fx.fs.editRange`. The interpreter's prompt pack for the style shows it in its language, with examples that carry values across cells (a search kept in a variable, the next cell reading and editing one of its matches). `concise` is the prompt as it was before (how to write cells, examples of single steps), kept byte for byte so the two can be compared on the same sessions (`scripts/cells.ts`; later T217's matrix). The style is part of the frame: the same profile frames every step the same way, and a changed style reaches a conversation once, as an `Updated` frame. Research: `docs/research/kernel-first-prompting.md`.
+- **Prompt style** (`codeact.prompt.style`, a variant; T146a): `kernel-first` (the default) or `concise`. Models given cells tend to use them as a slower tool call (run one command, print it, retype what they need into the next cell) and to read and search through the shell (`sed -n`, `cat`, `grep | head`), whose output gives no ranges, no `matches`, and does not count as seen for the edit guard (§6.8). `kernel-first` adds a language-neutral "Working in the kernel" section to the instructions, with its reasons: keep results in variables and pass them on by name; pass values on by name, not as text (a variable given straight to the next call never goes through the model's context; what the model is shown is cut at a limit, and a cut command output names where all of it is; T146c); end a cell with what decides the next step, take known steps in one cell, read with `lem.fs.read` and ranges, search with `lem.repo.grep`, one command per `lem.shell.run`, edit what was read or found with `lem.fs.editRange`. The interpreter's prompt pack for the style shows it in its language, with examples that carry values across cells (a search kept in a variable, the next cell reading and editing one of its matches). `concise` is the prompt as it was before (how to write cells, examples of single steps), kept byte for byte so the two can be compared on the same sessions (`scripts/cells.ts`; later T217's matrix). The style is part of the frame: the same profile frames every step the same way, and a changed style reaches a conversation once, as an `Updated` frame. Research: `docs/research/kernel-first-prompting.md`.
 
 ```ts
 // intent: find all call sites of the deprecated helper
-const found = await fx.repo.grep("Http\\.retry ", { glob: ["*.fs"] })  // GrepResult(37 matches in 14 files)
+const found = await lem.repo.grep("Http\\.retry ", { glob: ["*.fs"] })  // GrepResult(37 matches in 14 files)
 const calls = found.matches                              // one-line ranges with their column
 ```
 
 ```ts
 // intent: rewrite every call site via anchors, test, and get an independent review
 for (const m of calls)                                    // one-line ranges: positions stay
-  await fx.fs.editRange(m, m.text.replace(/Http\.retry (\S+) /, "RetryPolicy.exponential($1).execute "))
-const run = await fx.shell.run("dotnet test tests/Billing")
-const review = await fx.agents.reviewer({ diff: await fx.fs.diff(), intent: task.text })
+  await lem.fs.editRange(m, m.text.replace(/Http\.retry (\S+) /, "RetryPolicy.exponential($1).execute "))
+const run = await lem.shell.run("dotnet test tests/Billing")
+const review = await lem.agents.reviewer({ diff: await lem.fs.diff(), intent: task.text })
 ```
 
 ```ts
-fx.finish({ kind: "done", summary: "Migrated 37 call sites to RetryPolicy; preserved attempt semantics.",
+lem.finish({ kind: "done", summary: "Migrated 37 call sites to RetryPolicy; preserved attempt semantics.",
             evidence: [run2, review], verify: "dotnet test tests/Billing" })
 ```
 
 A new file and its commit message travel in the cell tool's `texts`, outside the code, so nothing in them needs escaping:
 
 ```json
-{"code": "// intent: add the native layer and commit it\nawait fx.fs.write(\"src/Native.fs\", posix)\nawait fx.shell.run(\"git add src/Native.fs && git commit -F -\", { stdin: message })",
+{"code": "// intent: add the native layer and commit it\nawait lem.fs.write(\"src/Native.fs\", posix)\nawait lem.shell.run(\"git add src/Native.fs && git commit -F -\", { stdin: message })",
  "texts": {"posix": "module Native.Posix\n/// See ``Native.fs``…", "message": "Add the `Native` layer…"}}
 ```
 
 ### 6.11 Example: F# interpreter plugin (condensed)
 
 ```toml
-# fx.runtime.dotnet
+# lem.runtime.dotnet
 [[component]]
 id = "dotnet-runtime"; version = ">=10.0 <12.0"; probe = ["${exe}", "--list-runtimes"]
 exports.env = { DOTNET_ROOT = "${root}", DOTNET_MULTILEVEL_LOOKUP = "0", DOTNET_CLI_TELEMETRY_OPTOUT = "1",
-                DOTNET_NOLOGO = "1", DOTNET_CLI_HOME = "${fxHome}/dotnet-home", NUGET_PACKAGES = "${fxHome}/nuget" }
+                DOTNET_NOLOGO = "1", DOTNET_CLI_HOME = "${lemHome}/dotnet-home", NUGET_PACKAGES = "${lemHome}/nuget" }
 methods = [
   { kind = "release-index", trust = "vendor-index",
     index = "https://builds.dotnet.microsoft.com/dotnet/release-metadata/${channel}/releases.json",
@@ -412,14 +412,14 @@ methods = [
     args = ["--runtime","dotnet","--channel","${channel}","--install-dir","${staging}","--no-path"] },
   { kind = "system", probe = ["dotnet","--list-runtimes"], constraint = ">=10.0" } ]
 
-# fx.interpreter.fsi
+# lem.interpreter.fsi
 [[component]]
 id = "fsi-kernel"; version = "0.3.1"; dependsOn = ["dotnet-runtime >=10.0"]
-methods = [ { kind = "package", manager = "nuget", spec = "Fx.Kernel.Fsi@0.3.1" },
-            { kind = "archive", url = "https://<fx-downloads>/kernels/fsi/0.3.1/fx-kernel-fsi.zip", digest = "sha256:…" } ]
+methods = [ { kind = "package", manager = "nuget", spec = "Lem.Kernel.Fsi@0.3.1" },
+            { kind = "archive", url = "https://<lem-downloads>/kernels/fsi/0.3.1/lem-kernel-fsi.zip", digest = "sha256:…" } ]
 [interpreter]
 id = "fsi"; language = "fsharp"; requires = ["fsi-kernel"]
-launch = { exe = "${dotnet-runtime.exe}", args = ["${fsi-kernel.root}/FxKernel.Fsi.dll","--stdio"], cwd = "owned",
+launch = { exe = "${dotnet-runtime.exe}", args = ["${fsi-kernel.root}/LemKernel.Fsi.dll","--stdio"], cwd = "owned",
            envDeny = ["DOTNET_STARTUP_HOOKS","DOTNET_ADDITIONAL_DEPS","CORECLR_PROFILER*"] }
 bindings = "fsi"; check = "kernel"; caps = { snapshot = false, asyncHostCalls = "await", packages = "nuget-session" }
 ```
@@ -448,9 +448,9 @@ type Agent<'R,'I,'O> =
 
 | Form | Good for | Location |
 |---|---|---|
-| **Markdown + frontmatter** | Simple, reviewable, shareable; imports from Claude Code / OpenCode | `.fx/agents/*.md`, extensions |
-| **TypeScript** (`@fx/sdk`) | Dynamic instructions, composition, shared types, tests | `.fx/agents/*.ts`, extensions |
-| **F#** (`Fx.Sdk`) | Built-ins, F# teams | Extension packages |
+| **Markdown + frontmatter** | Simple, reviewable, shareable; imports from Claude Code / OpenCode | `.lem/agents/*.md`, extensions |
+| **TypeScript** (`@lem/sdk`) | Dynamic instructions, composition, shared types, tests | `.lem/agents/*.ts`, extensions |
+| **F#** (`Lem.Sdk`) | Built-ins, F# teams | Extension packages |
 
 ```markdown
 ---
@@ -481,7 +481,7 @@ export default agent({
 
 ### 7.3 Where agents are used
 
-- From cells: `fx.agents.<name>(…)` with typed results; agent list in the cached prefix.
+- From cells: `lem.agents.<name>(…)` with typed results; agent list in the cached prefix.
 - Workflow `agent:` nodes with typed handoffs (schemas checked at load).
 - Goal evaluators (`Check.Evaluator`).
 - Primary agent of a session; `@agent` mentions.
@@ -529,10 +529,10 @@ type GoalStatus =
 
 - **Authority:** the model only *proposes* completion; the harness runs `Verify`. `NeedInput` → **Blocked** (decision). Impossible requires evidence. Budgets/pause/resume are system/human; **raising a budget is a grant**.
 - **Default context policy: `FreshHandoff`** (Ralph/Amp style); evals may override per task class.
-- **Progress:** structured plan (`fx.goal.mark` sticks only if checks pass), progress log, checkpoint commit per iteration.
+- **Progress:** structured plan (`lem.goal.mark` sticks only if checks pass), progress log, checkpoint commit per iteration.
 - **Stop rules in code:** no tool calls, empty diff, same failing checks, repeated fingerprints, atomic budgets, min/max iterations → `Stuck` → decision.
 - **Anti-reward-hacking:** protected paths (sandbox-enforced where a sandbox is on; type-level otherwise, e.g. on Windows v1), pinned verifier, hidden checks, separate evaluator, tamper metrics.
-- **As built (T214):** a goal is a run of kind `goal` whose iterations are child runs of an agent (`implementer`); after each, the harness checkpoints the workspace (a snapshot; changes to protected paths put back from the goal's start and named to the worker) and runs the checks as steps; `Goal.decide` applies the stop rules. Started with `goal/start`, `fx goal` or `/goal`. Extensions contribute checks (`goal-check`). Until the ledger, `Blocked` holds the worker's questions and a resumed goal goes on with another iteration; `fx.goal.mark` and checkpoint commits in the user's git are T214b; protected paths in the sandbox T214c. Module spec: `docs/modules/goals.md`.
+- **As built (T214):** a goal is a run of kind `goal` whose iterations are child runs of an agent (`implementer`); after each, the harness checkpoints the workspace (a snapshot; changes to protected paths put back from the goal's start and named to the worker) and runs the checks as steps; `Goal.decide` applies the stop rules. Started with `goal/start`, `lem goal` or `/goal`. Extensions contribute checks (`goal-check`). Until the ledger, `Blocked` holds the worker's questions and a resumed goal goes on with another iteration; `lem.goal.mark` and checkpoint commits in the user's git are T214b; protected paths in the sandbox T214c. Module spec: `docs/modules/goals.md`.
 
 ### 8.3 Workflows (graph style)
 
@@ -561,12 +561,12 @@ and NodeSpec = { Node: Node; Context: Fresh | Shared of NodeId | Resume of NodeI
 ```
 
 - Agent and goal nodes run as child sessions; resume by replay; **`Wait` is durable** (`Approval` → grant, `Choice` → decision); branching only on typed outputs; per-node environments.
-- **As built (T304a):** the IR is JSON (`src/Fx.Workflows`: inputs, budget, instructions, nodes keyed by id, `result`); expressions are `${{ }}` templates and `when` conditions over `inputs` and nodes' values; edges are `needs` plus what expressions read, checked at load against the values' types (typed edges); runs of kind `workflow` run nodes in waves, each a durable step or a child run. `run`, `agent`, `goal`, `fanOut` (a body per item of a list computed at run time, bounded concurrency, joins), `loop` and `sub` nodes (T304b); `types` and agent nodes' `output` (T304e: typed agent outputs, checked at load and when the agent answers); `isolation` (T304d: a copy of the workspace per node or fan-out item from a `workspace-copy` provider (the built-in `worktree` and `lane`, or an extension's: a sandbox, a remote machine), with an environment on it; the provider brings the changes back its own way, in an order the host fixes; conflicts fail the node or go to a resolver agent; `merge: none` keeps the copy); extension node kinds and workflow formats (`workflow-node`, `workflow-format`: T304c, F# and TypeScript), environments (T304d), custom types (T304e), waits (T306a), scripts (T403), safe outputs (T405) are refused at load until they land. A catalog of workflows by name (the host's `workflows` directory and a trusted project's `.fx/workflows`, any format; T305a) runs them from the TUI (`/workflow`, `/<name>`), the CLI and `sub`. Module spec: `docs/modules/workflows.md`.
+- **As built (T304a):** the IR is JSON (`src/Lem.Workflows`: inputs, budget, instructions, nodes keyed by id, `result`); expressions are `${{ }}` templates and `when` conditions over `inputs` and nodes' values; edges are `needs` plus what expressions read, checked at load against the values' types (typed edges); runs of kind `workflow` run nodes in waves, each a durable step or a child run. `run`, `agent`, `goal`, `fanOut` (a body per item of a list computed at run time, bounded concurrency, joins), `loop` and `sub` nodes (T304b); `types` and agent nodes' `output` (T304e: typed agent outputs, checked at load and when the agent answers); `isolation` (T304d: a copy of the workspace per node or fan-out item from a `workspace-copy` provider (the built-in `worktree` and `lane`, or an extension's: a sandbox, a remote machine), with an environment on it; the provider brings the changes back its own way, in an order the host fixes; conflicts fail the node or go to a resolver agent; `merge: none` keeps the copy); extension node kinds and workflow formats (`workflow-node`, `workflow-format`: T304c, F# and TypeScript), environments (T304d), custom types (T304e), waits (T306a), scripts (T403), safe outputs (T405) are refused at load until they land. A catalog of workflows by name (the host's `workflows` directory and a trusted project's `.lem/workflows`, any format; T305a) runs them from the TUI (`/workflow`, `/<name>`), the CLI and `sub`. Module spec: `docs/modules/workflows.md`.
 
 ### 8.4 Authoring workflows: three forms, one IR
 
-1. **Markdown** — `.fx/workflows/<name>.md`, exposed as `/commands`.
-2. **TypeScript** — run by the **host-side deterministic workflow worker** (`Date`/`Math.random` throw, no direct fs/network, every step journaled). Model-authored workflows from cells (`fx.workflow.run`) are submitted here.
+1. **Markdown** — `.lem/workflows/<name>.md`, exposed as `/commands`.
+2. **TypeScript** — run by the **host-side deterministic workflow worker** (`Date`/`Math.random` throw, no direct fs/network, every step journaled). Model-authored workflows from cells (`lem.workflow.run`) are submitted here.
 3. **F#** — `eff { }` workflows from extensions.
 
 ```markdown
@@ -615,7 +615,7 @@ export default workflow({ name: "implement-review-qa", input: c.object({ task: c
 
 `ralph`, `implement-review-qa`, `spec` (requirements → design → tasks → implement with gates), `fix-ci` (manual/webhook trigger).
 
-### 8.7 How fx's own work enters fx
+### 8.7 How lem's own work enters lem
 
 Interactive sessions; **specs in the repo → goals** (Ralph-style plan files).
 
@@ -625,12 +625,12 @@ Interactive sessions; **specs in the repo → goals** (Ralph-style plan files).
 
 ### 9.1 Contribution types
 
-- **Environment providers** — built-in `fx.env.local`, `fx.env.ssh`, `fx.env.docker`; plugins: E2B, Daytona, Modal, Sprites, Morph, Apple containers, Kubernetes, devcontainers, Codespaces, OpenShell, benchmark task containers.
+- **Environment providers** — built-in `lem.env.local`, `lem.env.ssh`, `lem.env.docker`; plugins: E2B, Daytona, Modal, Sprites, Morph, Apple containers, Kubernetes, devcontainers, Codespaces, OpenShell, benchmark task containers.
 - **Sandbox drivers** — built-in none, bubblewrap+seccomp, Seatbelt; **opt-in**: the host's privileged `sandbox.driver` is `none` by default; **Windows has only `none` in v1** (AppContainer later); plugins: nsjail, gVisor.
   - **Why opt-in** (a design change, T137): dogfooding (T132) showed that a sandbox with a read-only home and unreadable credential files keeps ordinary tools from working: those that keep state under `~` (NuGet's packages, Cargo's registry, the MSBuild server) and those that fail on an unreadable config rather than ignoring it (NuGet on `~/.nuget/NuGet/NuGet.Config`, Yarn Berry). Moving each tool's home with variables was a list of special cases that kept growing; mainstream agents run without an OS sandbox, with permission prompts as the control, and Windows v1 ran unsandboxed anyway. The general fix, a copy-on-write home per environment (the real home as a read-only lower layer, credential paths absent), comes later (T512).
-  - The host wraps every process it starts for an agent (commands, terminals, kernels, setup); envd itself is not sandboxed (it may run in the host's process, keeps its own state, and serves agents with different policies). A policy gives paths by access (the workspace, owned and temporary directories writable; credentials and the product's data directory denied; git hooks/config and `.fx/` protected) and the network (`open` or `none`; allowlists come with the egress proxy).
+  - The host wraps every process it starts for an agent (commands, terminals, kernels, setup); envd itself is not sandboxed (it may run in the host's process, keeps its own state, and serves agents with different policies). A policy gives paths by access (the workspace, owned and temporary directories writable; credentials and the product's data directory denied; git hooks/config and `.lem/` protected) and the network (`open` or `none`; allowlists come with the egress proxy).
   - The privileged `sandbox.driver` chooses: `none` (the default: off, with no warning; clients show `sandbox: off`), `auto` (the OS's driver, falling back to `none` with a persistent warning where it cannot run), or a driver's id (required: the environment fails where it cannot run). Only host config, the command line and policy select it, never a project; specs and agents (`SandboxOverrides`) only tighten. The file bindings, which run in envd, are checked against the same policy and resolve paths beneath the policy's writable roots without following symbolic links (T113b), so a link a sandboxed process makes there cannot lead them elsewhere, however late it appears. With a sandbox on, what changes git's config or hooks fails (they are protected), as do commits in a linked worktree and tools that write under `~` or read a credential-listed file (`sandbox.writable` helps the former). Details: `docs/modules/sandbox.md`.
-  - **The bindings without a sandbox** (a design change, T151): the check used to hold the bindings to the whole policy whether a driver confined or not, so with the sandbox off (the default) `fx.fs.write` to `/tmp` or `/etc` was refused as "the sandbox does not let this session change …" while a command wrote the same file freely; in the Harbor runs (November 29: SWE-bench Verified and Terminal-Bench 2.0) 56 of 526 sessions hit it and went around it through the shell, losing what the bindings give (edits, ranges, the edit guard). Where no driver confines, a write outside every root of the policy is the grants guard's to decide, as a command's is (§13: a person is asked; auto approvals still ask outside the workspace; yolo runs it); the policy's own roots still hold: its denied paths (credentials, the product's data directory) are neither read nor written, its read-only roots (protected paths, the components' install root, a reviewer's workspace) are not written, and a refusal names the session's policy, never a sandbox that does not confine. With a driver, the bindings keep to the whole policy, as its processes do.
+  - **The bindings without a sandbox** (a design change, T151): the check used to hold the bindings to the whole policy whether a driver confined or not, so with the sandbox off (the default) `lem.fs.write` to `/tmp` or `/etc` was refused as "the sandbox does not let this session change …" while a command wrote the same file freely; in the Harbor runs (November 29: SWE-bench Verified and Terminal-Bench 2.0) 56 of 526 sessions hit it and went around it through the shell, losing what the bindings give (edits, ranges, the edit guard). Where no driver confines, a write outside every root of the policy is the grants guard's to decide, as a command's is (§13: a person is asked; auto approvals still ask outside the workspace; yolo runs it); the policy's own roots still hold: its denied paths (credentials, the product's data directory) are neither read nor written, its read-only roots (protected paths, the components' install root, a reviewer's workspace) are not written, and a refusal names the session's policy, never a sandbox that does not confine. With a driver, the bindings keep to the whole policy, as its processes do.
 
 ### 9.2 Provider contract
 
@@ -682,7 +682,7 @@ workspace = { source = "existing", path = "~/src/app" }
 
 [environments.cloud]
 provider   = "e2b"
-config     = { template = "fx-node22", apiKey = "secret:e2b" }
+config     = { template = "lem-node22", apiKey = "secret:e2b" }
 workspace  = { source = "git", ref = "HEAD", export = "branch" }
 components = { placement = "prebaked", fallback = "host-push" }
 setup      = { run = ["bun install"], network = "open", secrets = ["npm"] }
@@ -690,7 +690,7 @@ policy     = { network = "allowlist:dev", idle = "suspend:15m", ttl = "8h", budg
 variables  = { GH_TOKEN = "host:GH_TOKEN", NPM_TOKEN = "secret:npm", RUST_LOG = "debug" }
 ```
 
-**Variables** (T138) are what an environment's commands get beyond the host's scrubbed variables: `host:<NAME>` (the host's own variable), `secret:<name>` (an fx secret, §11) or a literal, which config refuses for names that look like credentials and for runtime injection vectors. A person chooses them for every environment with the privileged variant `env.variables` (same syntax; it wins over a spec's for the same name), and removes names from any origin with `env.deny` (patterns). A spec from host config needs no consent; a project's credentials (credential-like names, `secret:` references) apply only with a person's grant (`env.credential`, `secret.read`, §13) for that start or that project, never the host. They reach commands (shell, terminals, setup), never kernels; values are resolved by the host each time envd starts and never persisted; the lifecycle records names, sources and outcomes. Credential values are redacted (`[redacted NAME]`) from everything the environment hands a turn and from model requests (§18). Details: `docs/modules/environments.md`, "Variables".
+**Variables** (T138) are what an environment's commands get beyond the host's scrubbed variables: `host:<NAME>` (the host's own variable), `secret:<name>` (an lem secret, §11) or a literal, which config refuses for names that look like credentials and for runtime injection vectors. A person chooses them for every environment with the privileged variant `env.variables` (same syntax; it wins over a spec's for the same name), and removes names from any origin with `env.deny` (patterns). A spec from host config needs no consent; a project's credentials (credential-like names, `secret:` references) apply only with a person's grant (`env.credential`, `secret.read`, §13) for that start or that project, never the host. They reach commands (shell, terminals, setup), never kernels; values are resolved by the host each time envd starts and never persisted; the lifecycle records names, sources and outcomes. Credential values are redacted (`[redacted NAME]`) from everything the environment hands a turn and from model requests (§18). Details: `docs/modules/environments.md`, "Variables".
 
 ### 9.5 Lifecycle
 
@@ -738,7 +738,7 @@ Typed parts + opaque `ProviderState` replayed byte-exact; recorded model-switch 
 
 ### 10.4 Catalog, probes, roles, routing
 
-- Bundled catalog snapshot + live discovery; `fx connect` probes and records evidence.
+- Bundled catalog snapshot + live discovery; `lem connect` probes and records evidence.
 - Roles: `main`, `fast`, `summarizer`, `review`, `judge`, `embed` + agent/extension roles (variant slots).
 - Fallback chains; moving to a paid fallback is a **grant**.
 - **Eval profiles are restricted to API-key routes.**
@@ -752,7 +752,7 @@ Typed parts + opaque `ProviderState` replayed byte-exact; recorded model-switch 
 | **Coding plans** (Z.ai, Kimi, MiniMax, Alibaba) | Not supported — use these vendors' regular APIs (e.g. `openai-compatible`) |
 | **Claude / Gemini subscriptions** | Not supported — use API / Bedrock / Agent Platform / Foundry |
 
-### 10.6 GitHub Copilot provider (`fx.model.copilot`)
+### 10.6 GitHub Copilot provider (`lem.model.copilot`)
 
 ```fsharp
 type CopilotIdentity =
@@ -761,7 +761,7 @@ type CopilotIdentity =
     Headers: (string * string) list }
 ```
 
-- Profiles: `vscode-chat` (Pi-style: editor-plugin OAuth app, `v2/token` exchange, VS Code Copilot Chat headers) and `copilot-cli` (omp-style: GitHub token directly, CLI headers). Profiles are contributions; we don't borrow OpenCode's app; no registered `fx` identity planned.
+- Profiles: `vscode-chat` (Pi-style: editor-plugin OAuth app, `v2/token` exchange, VS Code Copilot Chat headers) and `copilot-cli` (omp-style: GitHub token directly, CLI headers). Profiles are contributions; we don't borrow OpenCode's app; no registered `lem` identity planned.
 - Profile switching on 403 / `model_not_supported` (cached per account); device flow (GitHub or GHE); host is the single refresher; endpoint discovery via `copilot_internal/user`; routing by `supported_endpoints`; `X-Initiator` mirrors the official client.
 - Good citizen: never silently enables models (enabling is a **grant**), hides policy-disabled models, enforces **content exclusions**.
 - UX: labelled "GitHub Copilot (unofficial client identity)"; premium-request usage shown; typed errors.
@@ -888,19 +888,19 @@ type LedgerStore =
 ```
 
 - **Working store** (host-local, built-in): open decisions, suggestions, drafts, in-flight findings, Session-scope decisions.
-- **Git store** (`fx.ledger.git`, built-in, same API): **only settled history** of Repo-scope decisions (settle/reopen/supersede/discard/conflict-resolution + question definition + findings at settle time).
-- **Layout:** `.fx/ledger/<decision-id>/<event-hash>.json` — **one file per event**, content-addressed names, causal `parents`, no textual merge conflicts.
+- **Git store** (`lem.ledger.git`, built-in, same API): **only settled history** of Repo-scope decisions (settle/reopen/supersede/discard/conflict-resolution + question definition + findings at settle time).
+- **Layout:** `.lem/ledger/<decision-id>/<event-hash>.json` — **one file per event**, content-addressed names, causal `parents`, no textual merge conflicts.
 - **Branches:** decisions **follow the branch** (written to the working tree, committed with normal commits/PRs); others see them **only via git pull/merge**.
 - **Merge conflicts:** causally unrelated `Settled` events → **Conflicted** until a human records `ConflictResolved`.
-- **Opt-in:** git store used only if `.fx/ledger/` exists (`fx ledger init`); otherwise host-local.
+- **Opt-in:** git store used only if `.lem/ledger/` exists (`lem ledger init`); otherwise host-local.
 - **Schema versioning:** every stored event carries `schemaVersion`; readers **upcast** old events; committed files are **never rewritten**; upcasters are conformance-tested.
-- **History rewrites:** after rebase/squash/force-pull, fx compares git with the working store and **flags missing settled events with a warning** in the Decisions panel; no automatic restore.
+- **History rewrites:** after rebase/squash/force-pull, lem compares git with the working store and **flags missing settled events with a warning** in the Decisions panel; no automatic restore.
 - Other backends (e.g. team server) are extensions on the same API.
 
 ### 12.6 Use
 
 - Projections: anchor/path-prefix/topic/full-text indexes; UI model; optional ADR rendering.
-- `fx.ledger`: `relevant`, `open`, `ask`, `suggest`, `addFinding`, `check` — no settle.
+- `lem.ledger`: `relevant`, `open`, `ask`, `suggest`, `addFinding`, `check` — no settle.
 - Baseline without judgments: anchors/paths/lexical retrieval, exact digest reuse, explicit capture, anchor-based staleness.
 - Settled decisions can trigger runs.
 
@@ -928,10 +928,10 @@ type GrantEvent = Requested of GrantRequest | Granted of Grant   // a grant from
 ```
 
 - **Actions** are an open vocabulary (`shell.exec`, `fs.write`, `net.connect`, `component.install`, `budget.raise`, `model.enable`, `model.paidFallback`, `secret.read`, `env.credential`, `env.dotenv`, `safeOutput.apply`, `workflow.approval`, …; extensions add theirs). Each names its resource kind (path, command, name) and the scopes an answer may choose. **Patterns** are globs over canonical resources (`*` within a segment, `?`, `**` across segments, `\` escapes); allows match exactly, denies and policy ignoring case (fail closed).
-- **Answers** choose a scope (*once / session / repo (+path) / host*, §19.4), filled in from the request's context, and may broaden the resource to a pattern that matches it. A request offers `repo` only when it names a repository: an environment's credential asked for by a project names the project (its directory), so a `repo` answer (or `fx grants allow … --scope repo` there) covers that project alone.
+- **Answers** choose a scope (*once / session / repo (+path) / host*, §19.4), filled in from the request's context, and may broaden the resource to a pattern that matches it. A request offers `repo` only when it names a repository: an environment's credential asked for by a project names the project (its directory), so a `repo` answer (or `lem grants allow … --scope repo` there) covers that project alone.
 - Effective rules are a projection: deny wins, then most-specific grant, else ask. Policy only tightens: policy rules and gates can only ask or deny.
 - **`GrantStore` is an extension point**; default host-local (a stream of the host's event store); a repo-policy store can use the same API.
-- Agents can only **request** grants (`IGrants`: check, request, await, withdraw); people answer, grant and revoke through the client protocol (`grants/*`), or beforehand on the host's machine with `fx grants` as the OS user who owns the host. A request nobody can answer (a headless run without a terminal) is withdrawn by the host, never answered on a person's behalf, and requests are keyed by what asks (a call, an install attempt), so it is asked again next time. Module spec: `docs/modules/grants.md`.
+- Agents can only **request** grants (`IGrants`: check, request, await, withdraw); people answer, grant and revoke through the client protocol (`grants/*`), or beforehand on the host's machine with `lem grants` as the OS user who owns the host. A request nobody can answer (a headless run without a terminal) is withdrawn by the host, never answered on a person's behalf, and requests are keyed by what asks (a call, an install attempt), so it is asked again next time. Module spec: `docs/modules/grants.md`.
 
 ### 13.3 Approval modes
 
@@ -941,10 +941,10 @@ Asking a person about every command is tiring (T132's dogfooding: "an experience
 - **What it then trusts** (a design change, T134 after T137 made the sandbox opt-in, §9.1): without a sandbox, the agent's workspace commands run with the user's rights, as in opencode and other mainstream agents. Their arguments stay in the workspace, but the programs do not: a build, a test runner or a script the agent wrote can read the user's files (credentials included) and write anywhere the user can. Auto approvals trust the agent with that for commands that look local; the person sees each one on its activity line, and turns the mode on only on purpose.
 - **A sandbox makes the same mode stronger, it no longer gates it.** With a driver that confines (`sandbox.driver = auto|bubblewrap|seatbelt`), what auto-approved commands do is held to the environment's policy: writes to the workspace and the environment's own directories, credentials hidden.
 - **The network is the line either way:** the sandbox leaves it open unless the environment's spec closes it (§9.4 `network`), and without a sandbox nothing closes it, so an auto-approved command can send what it reads elsewhere. The ask list is a guardrail of known spellings, not a boundary (a script or a cell's own `fetch` reaches the network in any mode). Auto-approved commands with the network closed, and asking to reopen it, need the egress proxy (§18).
-- **Who turns them on:** the host (`codeact.grants.mode = auto`, a privileged variant: host config or the command line, never a project or a session override), or a person for a scope with a grant of `approvals.auto` (the session from the TUI's switch, the host with `fx grants allow`, a repository once requests name one); a deny grant turns them off for its scope. The grant's resource is the environment's sandbox driver, `none` when nothing confines.
+- **Who turns them on:** the host (`codeact.grants.mode = auto`, a privileged variant: host config or the command line, never a project or a session override), or a person for a scope with a grant of `approvals.auto` (the session from the TUI's switch, the host with `lem grants allow`, a repository once requests name one); a deny grant turns them off for its scope. The grant's resource is the environment's sandbox driver, `none` when nothing confines.
 - **Policy forbids them:** a policy file that forbids `auto` for the mode (or pins it to another value) forbids them everywhere (the host makes it a deny rule on `approvals.auto *`), and a grants policy rule on resource `none` forbids them only where nothing confines the commands.
-- **Yolo approvals** (a design change, T134b: the mode `off`, which checked nothing, becomes `yolo`, which a person can also switch on for a session): nobody is asked about anything, sandbox or not. What would ask (or, in `deny` mode, be refused for want of a grant) runs: commands of any kind, downloads and installs, writes and reads outside the workspace and to protected paths, network bindings, calls nothing can name in a grant, and first installs of components. Deny grants and policy still refuse: yolo approves what nobody decided, never what someone forbade. Turned on by the host (`codeact.grants.mode = yolo`) or by a person with a grant of `approvals.yolo` (the TUI's `/yolo` for the session, `fx grants allow` for the host; resource: the sandbox driver, `none` when nothing confines); a deny grant turns them off for its scope (`auto` and `ask` switch it off for a session). A policy file that forbids `yolo` or `auto` for the mode, or pins it to another value, forbids them (a deny rule on `approvals.yolo *`). The installer approves a first install on them when the host's mode or a host grant holds, or a session in the environment that asks has them.
-- **Shown and recorded:** clients show the mode and, without a sandbox, that it is unsandboxed (`approvals: auto · unsandboxed`, `approvals: yolo · unsandboxed`); `fx run` says it once. What ran on auto approvals is never silent: the guard says how each call ran (auto approvals, or a person's answer by request key), the step journal keeps it on each host call, receipts carry it for clients (the TUI's activity lines say `auto` or `asked`), and the replay journal has it with the guard's decision.
+- **Yolo approvals** (a design change, T134b: the mode `off`, which checked nothing, becomes `yolo`, which a person can also switch on for a session): nobody is asked about anything, sandbox or not. What would ask (or, in `deny` mode, be refused for want of a grant) runs: commands of any kind, downloads and installs, writes and reads outside the workspace and to protected paths, network bindings, calls nothing can name in a grant, and first installs of components. Deny grants and policy still refuse: yolo approves what nobody decided, never what someone forbade. Turned on by the host (`codeact.grants.mode = yolo`) or by a person with a grant of `approvals.yolo` (the TUI's `/yolo` for the session, `lem grants allow` for the host; resource: the sandbox driver, `none` when nothing confines); a deny grant turns them off for its scope (`auto` and `ask` switch it off for a session). A policy file that forbids `yolo` or `auto` for the mode, or pins it to another value, forbids them (a deny rule on `approvals.yolo *`). The installer approves a first install on them when the host's mode or a host grant holds, or a session in the environment that asks has them.
+- **Shown and recorded:** clients show the mode and, without a sandbox, that it is unsandboxed (`approvals: auto · unsandboxed`, `approvals: yolo · unsandboxed`); `lem run` says it once. What ran on auto approvals is never silent: the guard says how each call ran (auto approvals, or a person's answer by request key), the step journal keeps it on each host call, receipts carry it for clients (the TUI's activity lines say `auto` or `asked`), and the replay journal has it with the guard's decision.
 
 ---
 
@@ -981,7 +981,7 @@ type JudgmentPoint<'Input,'Outcome> =
 - **First suites:** **Terminal-Bench 4** and **4.1**, **capability tests** (NOOA-style) via a benchmark-task environment provider.
 - **Metrics (folds over logs):** success, tokens, cost, latency, turns, failed cells; interruptions, decision cards/hour, grant requests/hour; read ratio, unseen edits, retyped values; goal success, false completions, tampering, stuck rate; per-agent and per-node metrics; judgment calibration; install failures.
 - **Continuous public dashboard:** scores, profiles and cost for every run.
-- Tools: simulated user; `fx eval`, `fx replay`, `fx judgments report`; `fx test` (agent/workflow unit tests on replay/fake environments).
+- Tools: simulated user; `lem eval`, `lem replay`, `lem judgments report`; `lem test` (agent/workflow unit tests on replay/fake environments).
 
 ---
 
@@ -991,8 +991,8 @@ type JudgmentPoint<'Input,'Outcome> =
 
 - **Manifest:** id/version, SDK and protocol versions, placement (`host | environment | client`), extension runtime, required components, capabilities, contributions, RPC contract, hash.
 - **Capabilities:** extension code runs in `IExtensionEnv`, attenuated to the manifest's `capabilities`: the clock always; `variants` (its own slots), `packages` (`IPackages`: the extensions in effect, data contributions) and `grants` (`IGrants`, asking as the extension) only if listed. Admission refuses names the host does not offer. Extension processes reach them with `host/*` requests on their connection, which the host answers with that extension's environment.
-- **Extension runtimes:** core `declarative`, `native`, `process`; `bun` from `fx.exthost.bun`.
-- **SDKs at launch:** `Fx.Sdk` (F#) and `@fx/sdk` (TypeScript); other languages via raw JSON-RPC. F# extensions that run as their own process add `Fx.Sdk.Process` (the protocol's server); built-ins see only `Fx.Sdk`. Schemas have one JSON wire form, so `@fx/sdk`'s codecs are compared with the F# ones exactly. Module spec: `docs/modules/sdk.md`.
+- **Extension runtimes:** core `declarative`, `native`, `process`; `bun` from `lem.exthost.bun`.
+- **SDKs at launch:** `Lem.Sdk` (F#) and `@lem/sdk` (TypeScript); other languages via raw JSON-RPC. F# extensions that run as their own process add `Lem.Sdk.Process` (the protocol's server); built-ins see only `Lem.Sdk`. Schemas have one JSON wire form, so `@lem/sdk`'s codecs are compared with the F# ones exactly. Module spec: `docs/modules/sdk.md`.
 - **Bootstrap order:** native and declarative (in the binary; native first, so contribution types they define are known to the rest) → components (installed only for admitted extensions: trust comes before installation) → process extensions → extensions on contributed runtimes (bun). Every extension is admitted (trust, pins, versions, conflicts) before any of its code runs, and its activation must provide exactly what its manifest declares.
 - **Registry:** a machine whose state is a fold of its events (admitted, activated, failed, disabled); contributions are keyed by typed contribution types, which the core, host hook points and native extensions define. Module spec: `docs/modules/extensions.md`.
 
@@ -1006,7 +1006,7 @@ type JudgmentPoint<'Input,'Outcome> =
 - **Identity and secrets:** identity providers, auth methods, credential stores, secret sources.
 - **Plumbing and UI:** intent interpreters, middleware, commands, renderers, UI parts.
 
-Project-local `.fx/agents` and `.fx/workflows` require project trust.
+Project-local `.lem/agents` and `.lem/workflows` require project trust.
 
 ### 16.3 Hook algebra
 
@@ -1024,8 +1024,8 @@ Project-local `.fx/agents` and `.fx/workflows` require project trust.
 
 - Embedded in the binary, extracted with hash checks, loaded through the same path; can be disabled, replaced, overridden or forked.
 - Enforcement: architecture tests (public SDKs only), transport parity, conformance suites, same versioning.
-- **Packages:** `fx.runtime.bun`, `fx.exthost.bun`, `fx.interpreter.bun-ts`; `fx.env.local|ssh|docker`; `fx.sandbox.none|bubblewrap|seatbelt`; `fx.copy.worktree|lane` (workspace copies for isolated workflow nodes); `fx.workflow.markdown` (Markdown workflows); `fx.model.openai|anthropic|google|openrouter|copilot|openai-compatible` + adapters; `fx.identity.*`; `fx.auth.standard`; `fx.store.keyring|file|ephemeral`; `fx.ledger` (working store + `fx.ledger.git`); `fx.grants`; `fx.agents.core`; `fx.runs.templates`; `fx.triggers.core` (manual, cron, webhook, file, ledger, run); `fx.outputs.github` (PRs, comments, issues); `fx.egress.exclusions`; `fx.judgments`, `fx.policy`, `fx.memory`, `fx.compaction`, `fx.todo`, `fx.snapshots`, `fx.repo`, `fx.lsp`, `fx.mcp`, `fx.acp`.
-- **Candidate plugins:** `fx.sandbox.appcontainer`, `fx.egress.redaction`, `fx.runtime.dotnet` + `fx.interpreter.fsi`, `python`, `monty`, cloud environments, secret sources, team ledger stores.
+- **Packages:** `lem.runtime.bun`, `lem.exthost.bun`, `lem.interpreter.bun-ts`; `lem.env.local|ssh|docker`; `lem.sandbox.none|bubblewrap|seatbelt`; `lem.copy.worktree|lane` (workspace copies for isolated workflow nodes); `lem.workflow.markdown` (Markdown workflows); `lem.model.openai|anthropic|google|openrouter|copilot|openai-compatible` + adapters; `lem.identity.*`; `lem.auth.standard`; `lem.store.keyring|file|ephemeral`; `lem.ledger` (working store + `lem.ledger.git`); `lem.grants`; `lem.agents.core`; `lem.runs.templates`; `lem.triggers.core` (manual, cron, webhook, file, ledger, run); `lem.outputs.github` (PRs, comments, issues); `lem.egress.exclusions`; `lem.judgments`, `lem.policy`, `lem.memory`, `lem.compaction`, `lem.todo`, `lem.snapshots`, `lem.repo`, `lem.lsp`, `lem.mcp`, `lem.acp`.
+- **Candidate plugins:** `lem.sandbox.appcontainer`, `lem.egress.redaction`, `lem.runtime.dotnet` + `lem.interpreter.fsi`, `python`, `monty`, cloud environments, secret sources, team ledger stores.
 
 ### 16.5 Trust
 
@@ -1041,7 +1041,7 @@ Pinned hashes; nothing project-local before trust; policy extensions unremovable
 - **Fallbacks:** HTTP/SSE offset-read mirror; ACP adapter.
 - **Environment protocol:** multiplexed streams with credit backpressure, sequenced output, blobs, installer operations, lease survival, transports `Piped | Direct | Dialback`. Output is numbered by byte offset per stream and resumable from any offset (processes outlive connections; overflow spills to a greppable file); apply-patch takes a structured edit list (line ranges plus the file's digest), the base of anchored edits (§6.8). Module spec: `docs/modules/envd.md`.
 - **Kernel protocol:** §6.4.
-- **Extension protocol:** the host starts an extension process and speaks JSON-RPC over its stdio: `extension/activate|invoke|call|deactivate`, every request naming the extension, so one process (e.g. `fx.exthost.bun`) serves many (§16.1).
+- **Extension protocol:** the host starts an extension process and speaks JSON-RPC over its stdio: `extension/activate|invoke|call|deactivate`, every request naming the extension, so one process (e.g. `lem.exthost.bun`) serves many (§16.1).
 - **Wire (all of the above):** own JSON-RPC 2.0; on byte streams (stdio) newline-delimited JSON plus zero-prefixed binary channel frames, so plain NDJSON peers interoperate; on WebSocket text messages for JSON and binary messages for channels; in-process for embedded mode, with the same serialization. `$/cancelRequest`; `initialize` announces message size, requests in flight, channel windows and the methods each side handles. Module spec: `docs/modules/rpc.md`.
 - **Multi-client:** serialized + attributed inputs; epoch-fenced takeover lease.
 - **Generated types:** TypeScript for clients, extensions, kernels, workflow worker; F# TUI and Fable web share `Evolve` projections.
@@ -1050,14 +1050,14 @@ Pinned hashes; nothing project-local before trust; policy extensions unremovable
 
 ## 18. Security
 
-- **Trust boundary:** model providers are **outside**. Every model-bound payload (main loop, `fx.llm`, agents, summarizer, judgments) passes **model-egress hooks**: **content exclusions** built in (paths/globs + Copilot org exclusions); **secret redaction** is a policy extension point.
+- **Trust boundary:** model providers are **outside**. Every model-bound payload (main loop, `lem.llm`, agents, summarizer, judgments) passes **model-egress hooks**: **content exclusions** built in (paths/globs + Copilot org exclusions); **secret redaction** is a policy extension point.
   - Request parts carry their **provenance** (the files their content quotes); exclusions match it, so whoever puts a file's content into a request names the file. Provenance never leaves; content without it (a command's output) is caught upstream (bindings, render), not at egress. Patterns only add up (no negations; lists from different origins combine by union), so policy and host lists cannot be undone by a project; render, bindings and egress share one matcher. Details: `docs/modules/egress.md`.
-- **Credentials:** host-only; environments get scoped per-session tokens; secrets always referenced. Host-only means the model never receives them through fx (configuration refers to secrets; egress hooks see every request), not that an agent's processes cannot read files: without a sandbox they run with the user's rights and can read the user's credential files, fx's own credentials file in its data directory included.
+- **Credentials:** host-only; environments get scoped per-session tokens; secrets always referenced. Host-only means the model never receives them through lem (configuration refers to secrets; egress hooks see every request), not that an agent's processes cannot read files: without a sandbox they run with the user's rights and can read the user's credential files, lem's own credentials file in its data directory included.
 - **Person-chosen credentials** (T138, §9.4): an environment's commands get a credential only when a person chose it (`env.variables`, host config) or granted a project's request for it. Values are resolved on the host when envd starts, never persisted, recorded by name only, and redacted by exact match (`[redacted NAME]`) from process and terminal output, kernels' output, files and search results the hands read (below the replay journal), and from model requests. Encoded copies (base64, URL or JSON escapes) are not caught (T601); values under 8 characters are not passed.
 - **Sandbox drivers** are the process boundary **when a host turns one on** (opt-in, §9.1, T137). By default an agent's commands, kernels and setup run with the user's rights: they can read the user's credentials, write anywhere the user can and use the network. **Grants** (permission prompts for commands, writes outside the workspace, the network and installs; with auto approvals, §13.3, commands written plainly in the workspace run unasked) are then the primary control, with type-level attenuation, the bindings' policy checks and content exclusions as guardrails; Windows v1 has no confining driver at all. A sandbox a host asks for never falls back silently: `auto` warns where none can run, a named driver fails the environment.
 - **Egress proxy:** deny-by-default, resolved-address allowlists, method/path rules, credential injection, git push checks, per-tool-call attribution, install source allowlists.
 - **Supply chain:** vendor-index digests by default (pinned-digest policy available), package signatures, sandboxed `Script` installs, read-only `System` installs, lockfiles.
-- **Trust before execution:** project config, extensions, agent/workflow definitions, `.fx/ledger` loading, runtime configs and hooks wait for project trust; `LaunchSpec` must deny runtime injection vectors; localhost listeners require token + `Origin` check (and a `Host` check against DNS rebinding; no CORS).
+- **Trust before execution:** project config, extensions, agent/workflow definitions, `.lem/ledger` loading, runtime configs and hooks wait for project trust; `LaunchSpec` must deny runtime injection vectors; localhost listeners require token + `Origin` check (and a `Host` check against DNS rebinding; no CORS).
 - **Runs:** safe outputs as object capabilities, protected paths, hidden checks, separate evaluators, untrusted trigger payloads, atomic budgets.
 - **Grants** gate sensitive permissions; the **ledger** records choices and committed decision files are PR-reviewed.
 - **Compliance in code:** SIWC constraints; Copilot content exclusions and model policy; no credential pooling or proxying; evals use API keys only.
@@ -1141,14 +1141,14 @@ and RunStatus =
 - Agents: `/agents`, `@agent`, primary-agent picker, badges.
 - Plan → decide → implement: decision anchors move from plan to code; settled decision files are committed with the code.
 - Context transparency: `/context`.
-- Sessions: persist across disconnects (`fx attach`), pairing, attention inbox (sessions + runs), subagents as child sessions, jobs/ports, notifications, serialized multi-client inputs.
+- Sessions: persist across disconnects (`lem attach`), pairing, attention inbox (sessions + runs), subagents as child sessions, jobs/ports, notifications, serialized multi-client inputs.
 - Environments: picker, `/env`, setup logs, cost/TTL, export, the sandbox in the info line (`off` by default), an "unsandboxed" banner when a requested sandbox cannot run.
-- Models and auth: `fx connect`, `fx auth …`, `/model`, Copilot device-code login, plan usage, fallback chains.
-- Extensions and components: `fx ext …`, `fx runtime …`, install prompts (grants), `fx grants allow|deny|revoke|list` to decide beforehand (unattended runs).
-- Authoring: `fx agents …`, `fx workflow …`, `fx runs …`, `fx trigger …`, `fx test`, `fx ledger init|status`.
-- Evals: `fx eval`, `fx replay`, dashboard publishing.
+- Models and auth: `lem connect`, `lem auth …`, `/model`, Copilot device-code login, plan usage, fallback chains.
+- Extensions and components: `lem ext …`, `lem runtime …`, install prompts (grants), `lem grants allow|deny|revoke|list` to decide beforehand (unattended runs).
+- Authoring: `lem agents …`, `lem workflow …`, `lem runs …`, `lem trigger …`, `lem test`, `lem ledger init|status`.
+- Evals: `lem eval`, `lem replay`, dashboard publishing.
 - Onboarding: single binary for Linux/macOS/Windows, trust prompt, imports of AGENTS.md / CLAUDE.md, skills, MCP config, Claude Code / OpenCode agents.
-- Other surfaces: ACP, VS Code, `fx run -p … --json`, GitHub Action (manual/webhook), SDK, `fx trace`.
+- Other surfaces: ACP, VS Code, `lem run -p … --json`, GitHub Action (manual/webhook), SDK, `lem trace`.
 
 ### 19.6 Experience choices that are variants
 
@@ -1161,26 +1161,26 @@ Action surface (`cells-only` / `hybrid`), TUI style (`tui.theme`: `auto` / `dark
 | Layer | Choice |
 |---|---|
 | Toolchain | .NET 11 SDK / F# 11, Native AOT, pinned `global.json` |
-| Binary | One `fx` binary (CLI, host, envd, TUI) + bundled packages; Kestrel `CreateEmptyBuilder` + `UseKestrelCore` + `RequestDelegate` (not `CreateSlimBuilder`: it reads `appsettings.json` from the working directory; see `docs/spikes/kestrel.md`) |
+| Binary | One `lem` binary (CLI, host, envd, TUI) + bundled packages; Kestrel `CreateEmptyBuilder` + `UseKestrelCore` + `RequestDelegate` (not `CreateSlimBuilder`: it reads `appsettings.json` from the working directory; see `docs/spikes/kestrel.md`) |
 | Platforms | Linux (glibc + musl), macOS, **Windows** (x64/arm64); ConPTY, CredMan/DPAPI, PowerShell 7 default shell |
 | Protocols | Own JSON-RPC 2.0; WebSocket + SSE; kernel protocol over stdio |
-| Contracts / SDKs | F# contracts (Fable-compatible); **codec combinators first**; `Fx.Sdk` (F#), `@fx/sdk` (TypeScript) |
+| Contracts / SDKs | F# contracts (Fable-compatible); **codec combinators first**; `Lem.Sdk` (F#), `@lem/sdk` (TypeScript) |
 | Models | Built-in F# wire adapters |
-| OS integration | `Process`, PTY (`/dev/ptmx` + `posix_spawn`) and ConPTY in our own `Fx.Pty` (no third-party PTY library: see `docs/spikes/pty.md`), `FileSystemWatcher`, git CLI (tree-sitter was spiked and deferred: `docs/spikes/tree-sitter.md`), static SQLite (pinned amalgamation built from source, FTS5 and JSON; see `docs/spikes/sqlite.md`), OS keychains in our own `Fx.Keyring` (Security.framework, Credential Manager + DPAPI, Secret Service over our own minimal D-Bus client rather than libsecret; see `docs/spikes/keychains.md`), archive extraction |
-| CodeAct / workflows | `fx.runtime.bun` + `fx.interpreter.bun-ts`; host-side workflow worker |
+| OS integration | `Process`, PTY (`/dev/ptmx` + `posix_spawn`) and ConPTY in our own `Lem.Pty` (no third-party PTY library: see `docs/spikes/pty.md`), `FileSystemWatcher`, git CLI (tree-sitter was spiked and deferred: `docs/spikes/tree-sitter.md`), static SQLite (pinned amalgamation built from source, FTS5 and JSON; see `docs/spikes/sqlite.md`), OS keychains in our own `Lem.Keyring` (Security.framework, Credential Manager + DPAPI, Secret Service over our own minimal D-Bus client rather than libsecret; see `docs/spikes/keychains.md`), archive extraction |
+| CodeAct / workflows | `lem.runtime.bun` + `lem.interpreter.bun-ts`; host-side workflow worker |
 | Clients | Own Elm-style F# TUI (v1); Fable web; Tauri desktop; ACP |
 
 **Agent-built engineering**
 - **Agent style guide** (`AGENTS.md`): F# idioms and functional-core rules, module layout, banned APIs (`%A`, printf format specifiers, runtime reflection, I/O outside `Eff`), Native AOT rules, Windows path/shell rules.
 - **Custom F# analyzers** enforce the guide in CI.
 - **Spec per module and per contribution type**; conformance suites are the definition of done.
-- **fx builds fx from phase 1** (interactive sessions + spec-driven goals).
+- **lem builds lem from phase 1** (interactive sessions + spec-driven goals).
 
 **Naming**
-- `fx` is a working name (it collides with the antonmedv/fx JSON viewer; accepted for now).
-- The name lives in **one build-time constant**: product name, binary name, `.fx/` and `~/.fx` directories, kernel global `fx`, SDK package names, `FX_*` environment variable prefix and protocol namespaces are all derived from it. Generated files (`fx.d.ts`, SDKs) pick it up. A rename = change the constant + a directory migration with a read-old-name grace period; ledger upcasters handle path changes.
+- `lem` is a working name (it collides with the antonmedv/lem JSON viewer; accepted for now).
+- The name lives in **one build-time constant**: product name, binary name, `.lem/` and `~/.lem` directories, kernel global `lem`, SDK package names, `LEM_*` environment variable prefix and protocol namespaces are all derived from it. Generated files (`lem.d.ts`, SDKs) pick it up. A rename = change the constant + a directory migration with a read-old-name grace period; ledger upcasters handle path changes.
 
-**CI gates:** analyzers; AOT publish on Linux/macOS/Windows; JIT-vs-native diff; `Eff` determinism lint; replay tests; architecture tests; transport parity; conformance suites (incl. ledger upcasters); wire-adapter conformance; lockfile reproducibility; workflow IR validation; `fx test` suites; ledger merge and history-rewrite tests.
+**CI gates:** analyzers; AOT publish on Linux/macOS/Windows; JIT-vs-native diff; `Eff` determinism lint; replay tests; architecture tests; transport parity; conformance suites (incl. ledger upcasters); wire-adapter conformance; lockfile reproducibility; workflow IR validation; `lem test` suites; ledger merge and history-rewrite tests.
 
 **Project:** MIT, public repo, no telemetry, continuous public eval dashboard.
 
@@ -1189,18 +1189,18 @@ Action surface (`cells-only` / `hybrid`), TUI style (`tui.theme`: `auto` / `dark
 ## 21. Roadmap
 
 0. **Feasibility spike** — native builds on all three OSes; extension loader + bootstrap; component installer (`Archive`); kernel protocol + `bun-ts` prototype; provider bootstrap against Docker; ConPTY + PowerShell on Windows.
-1. **Core, usable for building fx with fx** — event store, machine host, run kernel skeleton, session actor (serialized/attributed inputs), JSON-RPC, minimal TUI; CodeAct loop with typed results and **both action surfaces (`cells-only`, `hybrid`) as variants**; variants, recording, replay, blob journal; **all built-ins as bundled packages**: local environment (bubblewrap / Seatbelt / none on Windows), local identity, standard auth, stores, Bun runtime + exthost, `bun-ts`, `anthropic.messages` + `openai.responses`, content-exclusion egress hook, grants store with permission prompts; `OutcomeUnknown` recovery; codec combinators; conformance suites, parity tests, lockfile; agent style guide + analyzers.
-2. **Agent quality, core UX, models, agents, goals, evals** — values/references, previews, navigation, edit guard; cache-stable render, activity, diffs, undo, steering, compaction; `openai.chat`, catalog/probes, SIWC, **Copilot (on by default)**; install methods (vendor-index default), mirrors, bundles; **agents**, **goals (FreshHandoff default)**, **Runs panel**; **eval harness**: SWE-bench Verified, Terminal-Bench 2.0, capability tests, `fx eval`, `fx test`, **public dashboard**.
-3. **Decision ledger and workflows** — working store + `fx.ledger.git` (one file per event, follows branches, Conflicted, opt-in, schema upcasters, history-rewrite warnings), Decisions panel, path-prefix scopes; workflow IR, Markdown workflows, durable `Approval`/`Choice` gates, graph layout.
+1. **Core, usable for building lem with lem** — event store, machine host, run kernel skeleton, session actor (serialized/attributed inputs), JSON-RPC, minimal TUI; CodeAct loop with typed results and **both action surfaces (`cells-only`, `hybrid`) as variants**; variants, recording, replay, blob journal; **all built-ins as bundled packages**: local environment (bubblewrap / Seatbelt / none on Windows), local identity, standard auth, stores, Bun runtime + exthost, `bun-ts`, `anthropic.messages` + `openai.responses`, content-exclusion egress hook, grants store with permission prompts; `OutcomeUnknown` recovery; codec combinators; conformance suites, parity tests, lockfile; agent style guide + analyzers.
+2. **Agent quality, core UX, models, agents, goals, evals** — values/references, previews, navigation, edit guard; cache-stable render, activity, diffs, undo, steering, compaction; `openai.chat`, catalog/probes, SIWC, **Copilot (on by default)**; install methods (vendor-index default), mirrors, bundles; **agents**, **goals (FreshHandoff default)**, **Runs panel**; **eval harness**: SWE-bench Verified, Terminal-Bench 2.0, capability tests, `lem eval`, `lem test`, **public dashboard**.
+3. **Decision ledger and workflows** — working store + `lem.ledger.git` (one file per event, follows branches, Conflicted, opt-in, schema upcasters, history-rewrite warnings), Decisions panel, path-prefix scopes; workflow IR, Markdown workflows, durable `Approval`/`Choice` gates, graph layout.
 4. **Judgments and automation** — judgment points, modes, records, labels; TypeScript workflow worker and model-authored workflows; triggers (manual, cron, webhook, file, ledger, run); safe outputs; templates.
 5. **Distribution and teams** — SSH and Docker providers, materialize/export, `host-push`/`prebaked`; relay + Dialback; pairing, GitHub OAuth, OIDC; multiple clients and roles, web client, attention inbox; cloud model routes, auth forwarding, mTLS; first cloud environment plugin; **AppContainer sandbox for Windows**.
-6. **Ecosystem** — `fx.egress.redaction`; `fsi`, `python`, `monty` interpreters; memory, MCP, ACP; secret sources, team ledger stores; more environments, LSP components, agent teams; desktop.
+6. **Ecosystem** — `lem.egress.redaction`; `fsi`, `python`, `monty` interpreters; memory, MCP, ACP; secret sources, team ledger stores; more environments, LSP components, agent teams; desktop.
 
 ---
 
 ## 22. Open questions
 
-1. **Ownership model for Repo-scope decisions** (deferred): who may settle, reopen or resolve conflicts once teams use fx.
+1. **Ownership model for Repo-scope decisions** (deferred): who may settle, reopen or resolve conflicts once teams use lem.
 
 **Decided by evals rather than upfront:** action surface, goal context policy per task class, interpreter choice, edit-guard mode, reviewer model diversity.
 
@@ -1220,7 +1220,7 @@ Action surface (`cells-only` / `hybrid`), TUI style (`tui.theme`: `auto` / `dark
 - **Borrowed Copilot identity on by default** (account flagging, header drift) → profile switching, header overlay, clear labelling.
 - **Secret leakage to providers** (exclusions only built in) → egress extension point, `.env` grant.
 - **Vendor-index digest trust** → pinned-digest policy available, lockfiles.
-- **Node-specific model code** → clear errors, `fx.*` alternatives.
+- **Node-specific model code** → clear errors, `lem.*` alternatives.
 - **Subscription terms changing** → routes are isolated extensions.
 - **Judgments may never pay off** → optional, continuously measured.
 - **Install complexity** → data-driven methods, lockfiles, bundles, conformance.

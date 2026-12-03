@@ -1,0 +1,17 @@
+────────────────────────
+
+┃ Permission  (1 of 2)
+┃ Run make deploy
+┃ shell.exec  make depl…
+┃ asked by: turn 1, cal…
+┃ command: make deploy
+┃ [y] once
+┃ [s] this session
+┃ [a] always on this ho…
+┃ [n] deny
+  ● turn 1 · waiting fo…
+┃ ›
+┃ anthropic/claude-sonn…
+lem · …/src/bi… ● turn 1
+────────────────────────
+cursor hidden

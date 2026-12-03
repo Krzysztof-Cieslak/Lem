@@ -92,7 +92,7 @@ jobs:
       # The golden declarations are the generator's output (the os jobs' tests keep them current).
       - name: Generated TypeScript declarations type-check
         run: bun scripts/declarations.ts
-      # Its conformance suite runs in the os jobs (tests/Fx.Kernel.Tests), on the pinned Bun.
+      # Its conformance suite runs in the os jobs (tests/Lem.Kernel.Tests), on the pinned Bun.
       - name: bun-ts kernel type-checks and its unit tests pass
         working-directory: packages/kernel-bun-ts
         run: |
@@ -100,7 +100,7 @@ jobs:
           bun check --no-script
           bun test
       # The TypeScript SDK and its sample: types, codecs against the F# fixtures, the server. The
-      # sample's parity suites run in the os jobs (tests/Fx.Extensions.Tests), on the pinned Bun.
+      # sample's parity suites run in the os jobs (tests/Lem.Extensions.Tests), on the pinned Bun.
       - name: TypeScript SDK type-checks and its unit tests pass
         working-directory: packages/sdk
         run: |
@@ -114,7 +114,7 @@ jobs:
           bun check --no-script
           bun test
       # Its files in the binary and the sample on the bun runtime are checked in the os jobs
-      # (tests/Fx.Extensions.Tests), on the pinned Bun.
+      # (tests/Lem.Extensions.Tests), on the pinned Bun.
       - name: Bun extension host type-checks and its unit tests pass
         working-directory: packages/exthost-bun
         run: |
@@ -129,7 +129,7 @@ jobs:
         run: dotnet fantomas --check src tests tools extensions
       - name: Restore (locked)
         if: env.CODE == 'true'
-        run: dotnet restore Fx.slnx --locked-mode
+        run: dotnet restore Lem.slnx --locked-mode
       - name: Analyzers
         if: env.CODE == 'true'
         run: bun scripts/analyzers.ts
@@ -141,15 +141,15 @@ jobs:
       # solution must build in Debug too (here, in parallel with the OS jobs).
       - name: Build (Debug)
         if: env.CODE == 'true'
-        run: dotnet build Fx.slnx --no-restore --configuration Debug
+        run: dotnet build Lem.slnx --no-restore --configuration Debug
       # Debug must also behave as Release. Without optimization the compiler calls `inline` helpers
       # instead of inlining them and leaves out tail calls, which once broke the builders' loops in
       # Debug only (docs/modules/eff.md). The builders' tests and the language scenarios, in Debug.
       - name: Test the builders and the scenarios (Debug)
         if: env.CODE == 'true'
         run: |
-          dotnet test --project tests/Fx.Effects.Tests --no-build --configuration Debug
-          dotnet test --project tests/Fx.Aot.Tests --no-build --configuration Debug
+          dotnet test --project tests/Lem.Effects.Tests --no-build --configuration Debug
+          dotnet test --project tests/Lem.Aot.Tests --no-build --configuration Debug
       # The spike is superseded by packages/kernel-bun-ts: only when it changes, and in the full tier.
       # It runs the tests only; the kernel itself runs on the pinned Bun the tests download and verify.
       - name: Bun kernel spike
@@ -205,12 +205,12 @@ jobs:
           path: artifacts/native
           key: native-${{ matrix.rid }}-${{ hashFiles('native/**') }}
       # The pinned Bun the reference kernel runs on in the kernel conformance suite; the tests
-      # download it and check its digest (tests/Fx.Kernel.Tests/PinnedBun.fs holds the pin).
+      # download it and check its digest (tests/Lem.Kernel.Tests/PinnedBun.fs holds the pin).
       - name: Cache the pinned Bun
         uses: actions/cache@v6
         with:
           path: artifacts/kernel-bun-ts/runtimes
-          key: pinned-bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/Fx.Kernel.Tests/PinnedBun.fs') }}
+          key: pinned-bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/Lem.Kernel.Tests/PinnedBun.fs') }}
       # Runs scripts/packages.ts; the extensions themselves run on the pinned Bun the tests download.
       - uses: oven-sh/setup-bun@v2
         with:
@@ -226,10 +226,10 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           bwrap --ro-bind / / --unshare-all --die-with-parent -- /bin/true
       - name: Restore (locked)
-        run: dotnet restore Fx.slnx --locked-mode
+        run: dotnet restore Lem.slnx --locked-mode
       - name: Build
         id: build
-        run: dotnet build Fx.slnx --no-restore --configuration Release
+        run: dotnet build Lem.slnx --no-restore --configuration Release
 
       # Build and test.
       # Packs the SDKs and builds the sample extension from the packages alone; the tests run it.
@@ -241,7 +241,7 @@ jobs:
         env:
           PACKAGE_TESTS: "1"
           SANDBOX_TESTS: "1"
-        run: dotnet test --solution Fx.slnx --no-build --configuration Release
+        run: dotnet test --solution Lem.slnx --no-build --configuration Release
       - name: Upload the SDK packages
         if: ${{ !cancelled() && steps.packages.outcome == 'success' && runner.os == 'Linux' }}
         uses: actions/upload-artifact@v7
@@ -249,7 +249,7 @@ jobs:
           name: sdk-packages
           path: artifacts/packages/
           if-no-files-found: error
-      # Installs the pinned Bun (fx.runtime.bun) from GitHub through the planner and the component
+      # Installs the pinned Bun (lem.runtime.bun) from GitHub through the planner and the component
       # installer, launches it hardened, and runs the positive controls. Its own step, so a network
       # failure is told apart from a failing test. Off Linux (two minutes on Windows) only when the
       # runtime, the installer or the kernel changed, and in the full tier.
@@ -257,19 +257,19 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' && (runner.os == 'Linux' || needs.plan.outputs.bun == 'true') }}
         env:
           NETWORK_TESTS: "1"
-        run: dotnet test --project tests/Fx.Ext.RuntimeBun.Tests --no-build --configuration Release
+        run: dotnet test --project tests/Lem.Ext.RuntimeBun.Tests --no-build --configuration Release
 
       # Native AOT for this runner's target (.github/scripts/aot-smoke.sh holds the smoke tests).
       - name: Publish the CLI
         id: cli
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: bash
-        run: dotnet publish src/Fx.Cli --configuration Release --runtime "$RID"
+        run: dotnet publish src/Lem.Cli --configuration Release --runtime "$RID"
       - name: Publish the AOT scenarios
         id: scenarios
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: bash
-        run: dotnet publish tests/aot/Fx.Aot.Scenarios --configuration Release --runtime "$RID"
+        run: dotnet publish tests/aot/Lem.Aot.Scenarios --configuration Release --runtime "$RID"
       - name: Smoke test the native binary
         id: smoke
         if: ${{ !cancelled() && steps.cli.outcome == 'success' }}
@@ -294,20 +294,20 @@ jobs:
       - name: JIT-vs-native diff
         if: ${{ !cancelled() && steps.cli.outcome == 'success' && steps.scenarios.outcome == 'success' }}
         shell: bash
-        run: dotnet run --project tests/aot/Fx.Aot.Diff --configuration Release -- --rid "$RID" --no-publish
+        run: dotnet run --project tests/aot/Lem.Aot.Diff --configuration Release -- --rid "$RID" --no-publish
       - name: JIT-vs-native diff self-test
         if: ${{ !cancelled() && steps.cli.outcome == 'success' && steps.scenarios.outcome == 'success' }}
         shell: bash
-        run: dotnet run --project tests/aot/Fx.Aot.Diff --configuration Release --no-build -- --rid "$RID" --no-publish --self-test
+        run: dotnet run --project tests/aot/Lem.Aot.Diff --configuration Release --no-build -- --rid "$RID" --no-publish --self-test
       - name: Upload the native binary
         if: ${{ !cancelled() && steps.smoke.outcome == 'success' }}
         uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.smoke.outputs.name }}-${{ matrix.rid }}
-          path: artifacts/publish/Fx.Cli/release_${{ matrix.rid }}/
+          path: artifacts/publish/Lem.Cli/release_${{ matrix.rid }}/
           if-no-files-found: error
 
-      # The keyring (src/Fx.Keyring, docs/spikes/keychains.md) where the runner has to provide one: a
+      # The keyring (src/Lem.Keyring, docs/spikes/keychains.md) where the runner has to provide one: a
       # gnome-keyring under dbus-run-session on Linux and a temporary keychain on macOS. Proves,
       # natively, that the probe tells every headless state apart, runs the live tests (the keyring's,
       # and the credential-store conformance suite on the keyring store, docs/modules/auth.md), and
@@ -356,14 +356,14 @@ jobs:
         shell: bash
         env:
           SANDBOX_TESTS: "1"
-        run: dotnet run --project tests/aot/Fx.Aot.Diff --configuration Release -- --rid "$RID" --no-publish --only sandbox-
+        run: dotnet run --project tests/aot/Lem.Aot.Diff --configuration Release -- --rid "$RID" --no-publish --only sandbox-
 
   targets:
     # The full tier's other targets (scripts/ci-plan.ts, TARGETS), natively: Native AOT publish, smoke
     # tests, binary sizes, the JIT-vs-native diff and its self-test. Each also runs what only it can
     # show (its matrix flags): the sandbox with bubblewrap on arm64 (the seccomp program is per
     # architecture) and Seatbelt on Intel macOS; the keyring in Alpine (gnome-keyring on musl) and on
-    # Intel macOS; and fx.runtime.bun on musl (the pinned Bun's musl build) with fx.interpreter.bun-ts
+    # Intel macOS; and lem.runtime.bun on musl (the pinned Bun's musl build) with lem.interpreter.bun-ts
     # on it. Targets without `suites` run only the areas' native scenarios and probes.
     name: Target (${{ matrix.rid }})
     needs: plan
@@ -405,7 +405,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: artifacts/kernel-bun-ts/runtimes
-          key: pinned-bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/Fx.Kernel.Tests/PinnedBun.fs') }}
+          key: pinned-bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/Lem.Kernel.Tests/PinnedBun.fs') }}
       - name: Start the Alpine container
         if: ${{ matrix.alpine }}
         run: >-
@@ -426,7 +426,7 @@ jobs:
           bwrap --ro-bind / / --unshare-all --die-with-parent -- /bin/true
       - name: Restore (locked)
         id: restore
-        run: $IN dotnet restore Fx.slnx --locked-mode
+        run: $IN dotnet restore Lem.slnx --locked-mode
       # The test suites of this target's areas, built before the publishes below restore for the
       # target.
       - name: Build the area tests
@@ -438,9 +438,9 @@ jobs:
           BUN: ${{ matrix.bun }}
         run: |
           projects=()
-          [[ "$KEYRING" == true ]] && projects+=(Fx.Keyring.Tests Fx.Auth.Tests)
-          [[ "$SANDBOX" == true ]] && projects+=(Fx.Environments.Tests Fx.Ext.SandboxBubblewrap.Tests Fx.Ext.SandboxSeatbelt.Tests Fx.CodeAct.Tests)
-          [[ "$BUN" == true ]] && projects+=(Fx.Ext.RuntimeBun.Tests Fx.Kernel.Tests Fx.Ext.InterpreterBunTs.Tests)
+          [[ "$KEYRING" == true ]] && projects+=(Lem.Keyring.Tests Lem.Auth.Tests)
+          [[ "$SANDBOX" == true ]] && projects+=(Lem.Environments.Tests Lem.Ext.SandboxBubblewrap.Tests Lem.Ext.SandboxSeatbelt.Tests Lem.CodeAct.Tests)
+          [[ "$BUN" == true ]] && projects+=(Lem.Ext.RuntimeBun.Tests Lem.Kernel.Tests Lem.Ext.InterpreterBunTs.Tests)
           for project in "${projects[@]}"; do
             $IN dotnet build "tests/$project" --no-restore --configuration Release
           done
@@ -449,11 +449,11 @@ jobs:
       - name: Publish the CLI
         id: cli
         if: ${{ !cancelled() && steps.restore.outcome == 'success' }}
-        run: $IN dotnet publish src/Fx.Cli --configuration Release --runtime "$RID"
+        run: $IN dotnet publish src/Lem.Cli --configuration Release --runtime "$RID"
       - name: Publish the AOT scenarios
         id: scenarios
         if: ${{ !cancelled() && steps.restore.outcome == 'success' }}
-        run: $IN dotnet publish tests/aot/Fx.Aot.Scenarios --configuration Release --runtime "$RID"
+        run: $IN dotnet publish tests/aot/Lem.Aot.Scenarios --configuration Release --runtime "$RID"
       - name: Smoke test the native binary
         id: smoke
         if: ${{ !cancelled() && steps.cli.outcome == 'success' }}
@@ -472,16 +472,16 @@ jobs:
         run: bash .github/scripts/aot-smoke.sh sizes "$RID"
       - name: JIT-vs-native diff
         if: ${{ !cancelled() && steps.cli.outcome == 'success' && steps.scenarios.outcome == 'success' }}
-        run: $IN dotnet run --project tests/aot/Fx.Aot.Diff --configuration Release -- --rid "$RID" --no-publish
+        run: $IN dotnet run --project tests/aot/Lem.Aot.Diff --configuration Release -- --rid "$RID" --no-publish
       - name: JIT-vs-native diff self-test
         if: ${{ !cancelled() && steps.cli.outcome == 'success' && steps.scenarios.outcome == 'success' }}
-        run: $IN dotnet run --project tests/aot/Fx.Aot.Diff --configuration Release --no-build -- --rid "$RID" --no-publish --self-test
+        run: $IN dotnet run --project tests/aot/Lem.Aot.Diff --configuration Release --no-build -- --rid "$RID" --no-publish --self-test
       - name: Upload the native binary
         if: ${{ !cancelled() && steps.smoke.outcome == 'success' }}
         uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.smoke.outputs.name }}-${{ matrix.rid }}
-          path: artifacts/publish/Fx.Cli/release_${{ matrix.rid }}/
+          path: artifacts/publish/Lem.Cli/release_${{ matrix.rid }}/
           if-no-files-found: error
 
       # The keyring, as in the os jobs: gnome-keyring in Alpine, a temporary keychain on macOS.
@@ -525,26 +525,26 @@ jobs:
         env:
           SANDBOX_TESTS: "1"
         run: |
-          for project in Fx.Environments.Tests Fx.Ext.SandboxBubblewrap.Tests Fx.Ext.SandboxSeatbelt.Tests Fx.CodeAct.Tests; do
+          for project in Lem.Environments.Tests Lem.Ext.SandboxBubblewrap.Tests Lem.Ext.SandboxSeatbelt.Tests Lem.CodeAct.Tests; do
             dotnet test --project "tests/$project" --no-build --configuration Release
           done
       - name: The sandbox scenarios of the JIT-vs-native diff, with a live sandbox
         if: ${{ !cancelled() && steps.scenarios.outcome == 'success' && matrix.sandbox }}
         env:
           SANDBOX_TESTS: "1"
-        run: dotnet run --project tests/aot/Fx.Aot.Diff --configuration Release -- --rid "$RID" --no-publish --only sandbox-
+        run: dotnet run --project tests/aot/Lem.Aot.Diff --configuration Release -- --rid "$RID" --no-publish --only sandbox-
 
-      # fx.runtime.bun on musl (the os jobs cover glibc, macOS and Windows): installs the pinned Bun's
+      # lem.runtime.bun on musl (the os jobs cover glibc, macOS and Windows): installs the pinned Bun's
       # musl build from GitHub through the component installer, launches it hardened and runs the
-      # positive controls. Then fx.interpreter.bun-ts on it: the kernel conformance suite and the
+      # positive controls. Then lem.interpreter.bun-ts on it: the kernel conformance suite and the
       # interpreter's end-to-end tests. The tests download the pinned Bun themselves and check its
       # digest.
       - name: Install and launch the pinned Bun (network)
         if: ${{ !cancelled() && steps.area-tests.outcome == 'success' && matrix.bun }}
-        run: $IN env NETWORK_TESTS=1 dotnet test --project tests/Fx.Ext.RuntimeBun.Tests --no-build --configuration Release
+        run: $IN env NETWORK_TESTS=1 dotnet test --project tests/Lem.Ext.RuntimeBun.Tests --no-build --configuration Release
       - name: bun-ts kernel conformance
         if: ${{ !cancelled() && steps.area-tests.outcome == 'success' && matrix.bun }}
-        run: $IN dotnet test --project tests/Fx.Kernel.Tests --no-build --configuration Release
+        run: $IN dotnet test --project tests/Lem.Kernel.Tests --no-build --configuration Release
       - name: bun-ts interpreter
         if: ${{ !cancelled() && steps.area-tests.outcome == 'success' && matrix.bun }}
-        run: $IN dotnet test --project tests/Fx.Ext.InterpreterBunTs.Tests --no-build --configuration Release
+        run: $IN dotnet test --project tests/Lem.Ext.InterpreterBunTs.Tests --no-build --configuration Release

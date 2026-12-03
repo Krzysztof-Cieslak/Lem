@@ -11,4 +11,4 @@ lines: 1-240
 supersedes: 01M89NHQPKHN86WRW4VJTN79VN
 ---
 
-The sandbox drivers and src/Fx.Sdk/Sandbox.fs, src/Fx.Environments/Sandbox.fs are in PLATFORM_PATHS: what confines a process differs per kernel, OS and architecture (the seccomp program is per architecture).
+The sandbox drivers and src/Lem.Sdk/Sandbox.fs, src/Lem.Environments/Sandbox.fs are in PLATFORM_PATHS: what confines a process differs per kernel, OS and architecture (the seccomp program is per architecture).

@@ -1,0 +1,17 @@
+────────────────────────
+ ! runs unsandboxed: th…
+          RetryPolicy.
+    Evidence  dotnet
+              test tests
+              /Billing →
+              214 passed
+    Verify    dotnet
+              test tests
+              /Billing
+  ▣ lem · anthropic/cla…
+
+┃ ›
+┃ anthropic/claude-sonn…
+lem · …/src/bill… ● idle
+────────────────────────
+cursor 11,4

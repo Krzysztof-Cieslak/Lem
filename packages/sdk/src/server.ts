@@ -1,5 +1,5 @@
 // The extension process's side of the extension protocol (docs/modules/extensions.md), for TypeScript
-// extensions: serves `Extension` values to the host, as Fx.Sdk.Process's `ExtensionServer` does for F#
+// extensions: serves `Extension` values to the host, as Lem.Sdk.Process's `ExtensionServer` does for F#
 // ones, with the same methods, typed errors and rules: every request names the extension; activating
 // twice answers the same; code runs in its extension's environment with the request's cancellation;
 // a failure in extension code is a defect (JSON-RPC InternalError), which the host turns into a

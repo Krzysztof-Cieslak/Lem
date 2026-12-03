@@ -11,7 +11,7 @@
   </ItemGroup>
 
   <!--
-    Custom F# analyzers (tools/Fx.Analyzers). They run inside the `fsharp-analyzers` host from
+    Custom F# analyzers (tools/Lem.Analyzers). They run inside the `fsharp-analyzers` host from
     dotnet-tools.json, which only loads analyzers built against its own SDK major.minor version, and
     share its FSharp.Core. Upgrade FSharp.Analyzers.SDK, the tool and AnalyzersFSharpCoreVersion
     (the SDK's exact FSharp.Core dependency) together.

@@ -1,15 +1,15 @@
-# Module spec: kernel protocol (`src/Fx.Kernel`), version 1
+# Module spec: kernel protocol (`src/Lem.Kernel`), version 1
 
 How the host drives a CodeAct kernel (spec §6.4–6.6): a process, in any language, that runs the
 model's cells and keeps their state. Task: T116. The protocol is language-neutral; the first kernel is
 TypeScript on the pinned Bun ([`packages/kernel-bun-ts`](../../packages/kernel-bun-ts), the reference
-kernel, which is `fx.interpreter.bun-ts`'s kernel: [interpreters.md](interpreters.md)).
+kernel, which is `lem.interpreter.bun-ts`'s kernel: [interpreters.md](interpreters.md)).
 
-- **Code:** `src/Fx.Kernel` (pure: no I/O of its own; kernel processes start through the shell
-  capability). Dependencies: `Fx.Contracts` (codecs), `Fx.Contracts.TypeScript` (declarations),
-  `Fx.Effects`, `Fx.Rpc` (the wire), `Fx.Store` (`BlobRef`), `Fx.Sdk` (the host's deny list, and
+- **Code:** `src/Lem.Kernel` (pure: no I/O of its own; kernel processes start through the shell
+  capability). Dependencies: `Lem.Contracts` (codecs), `Lem.Contracts.TypeScript` (declarations),
+  `Lem.Effects`, `Lem.Rpc` (the wire), `Lem.Store` (`BlobRef`), `Lem.Sdk` (the host's deny list, and
   `InterpreterCaps`, which interpreters declare).
-- **Tests:** `tests/Fx.Kernel.Tests`: the conformance suite v1 against three kernels, unit tests, and a
+- **Tests:** `tests/Lem.Kernel.Tests`: the conformance suite v1 against three kernels, unit tests, and a
   golden test of the TypeScript declarations; the `kernel-*` scenarios of the JIT-vs-native diff.
 - **Versions:** this document is protocol version **1** (`KernelProtocol.versions`). A change that an
   old kernel or host would misread is a new version: add it to `versions`, keep version 1 working
@@ -30,7 +30,7 @@ kernel, which is `fx.interpreter.bun-ts`'s kernel: [interpreters.md](interpreter
 
 ## Wire
 
-JSON-RPC 2.0 as `src/Fx.Rpc` speaks it ([rpc.md](rpc.md)), on the kernel process's standard input and
+JSON-RPC 2.0 as `src/Lem.Rpc` speaks it ([rpc.md](rpc.md)), on the kernel process's standard input and
 output: one message per line, `$/cancelRequest`, the error codes, the `initialize` handshake. Kernels
 differ from other peers in three ways:
 
@@ -56,14 +56,14 @@ The host is the client. Its `initialize` params carry the member `kernel` (`Kern
 
 ```json
 {"protocolVersions":["1"],"peer":{…},"capabilities":{…},
- "kernel":{"versions":["1"],"global":"fx","bindings":["shell.run","fs.read"],"moduleBase":"/work",
+ "kernel":{"versions":["1"],"global":"lem","bindings":["shell.run","fs.read"],"moduleBase":"/work",
            "limits":{"outputChars":16000,"preview":{"maxChars":1000,"maxItems":10,"maxDepth":3,"maxStringChars":120},
                      "inlineBytes":65536,"argumentBytes":8388608}}}
 ```
 
 - `versions`: the kernel protocol versions the host speaks, preferred first. The kernel picks one or
   refuses `initialize` with `UnsupportedVersion` (-32004, `data.supported`).
-- `global`: the name of the host bridge in the kernel's language (`Fx.Product.kernelGlobal`); kernels
+- `global`: the name of the host bridge in the kernel's language (`Lem.Product.kernelGlobal`); kernels
   never hardcode it.
 - `bindings`: the host calls cells can make, as dotted paths. `shell.run` becomes
   `<global>.shell.run(…)` in TypeScript; every call is a `host/call`.
@@ -98,7 +98,7 @@ The result carries `kernel` (`KernelInfo`): the chosen `version`, the cells' `la
 | `packages` | `{manager}`: the kernel installs packages for a session (spec §6.3); absent if not |
 | `deterministic` | The same cells with the same host answers give the same results |
 
-The kernel announces the methods it handles in `capabilities.methods` (Fx.Rpc). The host refuses a
+The kernel announces the methods it handles in `capabilities.methods` (Lem.Rpc). The host refuses a
 kernel without the `kernel` member, with a version it did not offer, or without a required method
 (`StartError.Incompatible`).
 
@@ -160,7 +160,7 @@ time out sooner; nothing is misread). The result:
   (replMode hoists declarations as `var`s, which do not reset), so it is not listed.
 - `finished`: the cell called `finish` and the host accepted it.
 - `notified`: how many `cell/output` and `cell/activity` notifications (not late) the kernel sent about
-  this cell before the result. Fx.Rpc completes a call in its reader while notifications wait for the
+  this cell before the result. Lem.Rpc completes a call in its reader while notifications wait for the
   dispatcher, so `Kernel.run` returns only after the host handled that many: the transcript never shows
   a result before its output.
 - `durationMs`: wall time (0 in deterministic kernels).
@@ -277,7 +277,7 @@ A cell stops in three stages (`Kernel.interrupt`), as the Bun kernel spike found
 `Kernel.start` takes a `KernelLaunch`: the resolved process (`ProcSpec`) and the runtime's deny list.
 Before it starts anything, `KernelLaunch.check` refuses a launch whose environment is inherited
 (`EnvVars.Inherit`; it must be `Exactly`, built from an allowlist) or sets a variable matching the
-host's deny list (`Fx.Sdk.Manifest.deniedEnvironment`: `BUN_OPTIONS`, `NODE_OPTIONS`,
+host's deny list (`Lem.Sdk.Manifest.deniedEnvironment`: `BUN_OPTIONS`, `NODE_OPTIONS`,
 `DOTNET_STARTUP_HOOKS`, `LD_PRELOAD`, …) or the runtime's (`EnvDeny`, e.g. `BUN_JSC_*`), case-insensitively
 on Windows. The launch itself (flags, owned directories, allowlist) is the runtime's `LaunchSpec`
 (T114); nothing project-local runs before trust.
@@ -308,7 +308,7 @@ let! exitCode = Kernel.close kernel
 
 ## Conformance (spec §6.4)
 
-`KernelConformance.tests subject` (`tests/Fx.Kernel.Tests/Conformance`) is the definition of done for a
+`KernelConformance.tests subject` (`tests/Lem.Kernel.Tests/Conformance`) is the definition of done for a
 kernel: required before an interpreter can be selected, on Linux, macOS and Windows. A subject is a
 way to start the kernel and the code of each kind of cell in its language (`Snippets`), so the suite
 stays language-neutral and checks everything through the protocol. Version 1 covers:
@@ -330,17 +330,17 @@ stays language-neutral and checks everything through the protocol. Version 1 cov
 
 Subjects launched through a runtime's launch spec also start with every kind of injection vector in
 the launcher's own environment (`StartFromLauncher`), and none may reach the kernel; the positive
-controls that show the vectors work are `fx.runtime.bun`'s (tests/Fx.Ext.RuntimeBun.Tests).
+controls that show the vectors work are `lem.runtime.bun`'s (tests/Lem.Ext.RuntimeBun.Tests).
 
 **Content exclusions** are enforced by the host ([egress.md](egress.md)): bindings refuse excluded
 files, and the egress hooks redact by provenance. The suite checks the kernel's part: a read the host
 refuses as excluded (`test.read` of a `*.env` file, failing like `fs.read` with code `excluded`) fails
 in the cell with the reason and no content, and other reads still work.
 
-The suite runs against three kernels: the **script kernel** (F#, `tests/aot/Fx.Aot.Scenarios/Scenarios/Kernel`)
-in process and as a child process (`Fx.Aot.Scenarios kernel-peer`), and the **bun-ts kernel**
-(`fx.interpreter.bun-ts`) as the product launches it: its assets extracted and checked, on the pinned
-Bun 1.4.5 through `fx.runtime.bun`'s hardened launch (`Interpreter.prepare`, [interpreters.md](interpreters.md)).
+The suite runs against three kernels: the **script kernel** (F#, `tests/aot/Lem.Aot.Scenarios/Scenarios/Kernel`)
+in process and as a child process (`Lem.Aot.Scenarios kernel-peer`), and the **bun-ts kernel**
+(`lem.interpreter.bun-ts`) as the product launches it: its assets extracted and checked, on the pinned
+Bun 1.4.5 through `lem.runtime.bun`'s hardened launch (`Interpreter.prepare`, [interpreters.md](interpreters.md)).
 The tests download that Bun and check it against the pinned SHA-256 (`artifacts/kernel-bun-ts/`;
 skipped offline, required in CI, whose full tier also runs it in an Alpine container for musl). The script
 kernel is a second implementation, so the protocol is proven language-neutral.
@@ -360,7 +360,7 @@ a refused launch, a snapshot and a killed kernel).
   ([agents.md](agents.md#handles-inside-data-spec-66-from-t201b)). **T501:** values as blobs in kernels.
 - **Done in T201b:** bindings hand out and take back handles (interpreters.md); kept handles in the
   journal, back in a new kernel through `recall` while the host's table has them (codeact.md).
-- **Done in T201a:** output overflow (`overflowChars`, `whole`); `fx.recall(callId)` was done in T128.
+- **Done in T201a:** output overflow (`overflowChars`, `whole`); `lem.recall(callId)` was done in T128.
 - **Done in T128** ([codeact.md](codeact.md#kept-values-and-recall-spec-65-durability)): cells' values
   journaled (`value/encode`) and restored into new kernels with `recall`; their streamed output journaled
   as evidence for calls in doubt.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
-// Type-checks the TypeScript declarations that Fx.Contracts.TypeScript generates, with Bun's built-in
+// Type-checks the TypeScript declarations that Lem.Contracts.TypeScript generates, with Bun's built-in
 // checker (`bun check`, TypeScript 7; CI pins Bun 1.4.5 as for the kernel). The golden files in
-// tests/Fx.Contracts.TypeScript.Tests/golden are the generator's output (the F# tests keep them
+// tests/Lem.Contracts.TypeScript.Tests/golden are the generator's output (the F# tests keep them
 // current), so checking them checks the generator.
 //
 //   bun scripts/declarations.ts
@@ -15,7 +15,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 
 const ROOT = join(import.meta.dir, "..");
-const TESTS = join(ROOT, "tests", "Fx.Contracts.TypeScript.Tests");
+const TESTS = join(ROOT, "tests", "Lem.Contracts.TypeScript.Tests");
 const GOLDEN = join(TESTS, "golden");
 const PROJECT = join(TESTS, "typescript");
 const MUST_FAIL = join(PROJECT, "must-fail");

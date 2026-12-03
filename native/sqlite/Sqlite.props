@@ -9,14 +9,14 @@
     SQLITE_SOURCE_ID from its sqlite3.h. The tests fail when the loaded library differs from the pin.
   -->
   <PropertyGroup Label="SQLite pin">
-    <FxSqliteVersion>3.54.1</FxSqliteVersion>
-    <FxSqliteVersionNumber>3054001</FxSqliteVersionNumber>
-    <FxSqliteSourceId>2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76</FxSqliteSourceId>
-    <FxSqliteArchiveName>sqlite-amalgamation-3540100</FxSqliteArchiveName>
-    <FxSqliteUrl>https://www.sqlite.org/2026/$(FxSqliteArchiveName).zip</FxSqliteUrl>
-    <FxSqliteSha256>0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9</FxSqliteSha256>
+    <LemSqliteVersion>3.54.1</LemSqliteVersion>
+    <LemSqliteVersionNumber>3054001</LemSqliteVersionNumber>
+    <LemSqliteSourceId>2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76</LemSqliteSourceId>
+    <LemSqliteArchiveName>sqlite-amalgamation-3540100</LemSqliteArchiveName>
+    <LemSqliteUrl>https://www.sqlite.org/2026/$(LemSqliteArchiveName).zip</LemSqliteUrl>
+    <LemSqliteSha256>0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9</LemSqliteSha256>
     <!-- What sqlite.org publishes for the zip; kept to cross-check a bump. -->
-    <FxSqliteSha3>92281c86e2957f9b9305890f9ac04204caa7b677cc868dc326d942689df28e30</FxSqliteSha3>
+    <LemSqliteSha3>92281c86e2957f9b9305890f9ac04204caa7b677cc868dc326d942689df28e30</LemSqliteSha3>
   </PropertyGroup>
 
   <PropertyGroup Label="SQLite library">
@@ -25,8 +25,8 @@
       probes the system paths after the application directory). Native AOT links the static library
       and binds this name at link time (DirectPInvoke).
     -->
-    <FxSqliteLibraryName>Fx.Sqlite.Native</FxSqliteLibraryName>
+    <LemSqliteLibraryName>Lem.Sqlite.Native</LemSqliteLibraryName>
     <!-- Keep in step with AppleMinOSVersion for osx in the ILCompiler targets of the pinned SDK. -->
-    <FxSqliteMacOSMinVersion>14.0</FxSqliteMacOSMinVersion>
+    <LemSqliteMacOSMinVersion>14.0</LemSqliteMacOSMinVersion>
   </PropertyGroup>
 </Project>

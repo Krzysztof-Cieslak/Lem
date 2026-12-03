@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
-// Runs the custom F# analyzers (tools/Fx.Analyzers) with the fsharp-analyzers tool pinned in
-// dotnet-tools.json. Run `dotnet tool restore` and `dotnet restore Fx.slnx` first.
+// Runs the custom F# analyzers (tools/Lem.Analyzers) with the fsharp-analyzers tool pinned in
+// dotnet-tools.json. Run `dotnet tool restore` and `dotnet restore Lem.slnx` first.
 //
-//   bun scripts/analyzers.ts             analyze every F# project in Fx.slnx; fail on any finding
+//   bun scripts/analyzers.ts             analyze every F# project in Lem.slnx; fail on any finding
 //   bun scripts/analyzers.ts samples     analyze the failing samples and fail unless the findings are
 //                                        exactly their `// expect: <codes>` markers (proves the gate fails)
 //
@@ -16,9 +16,9 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 
 const ROOT = join(import.meta.dir, "..");
-const ANALYZERS_PROJECT = join("tools", "Fx.Analyzers", "Fx.Analyzers.fsproj");
-const ANALYZERS_PATH = join("artifacts", "bin", "Fx.Analyzers", "release");
-const SAMPLES = join("tests", "Fx.Analyzers.Tests", "Samples");
+const ANALYZERS_PROJECT = join("tools", "Lem.Analyzers", "Lem.Analyzers.fsproj");
+const ANALYZERS_PATH = join("artifacts", "bin", "Lem.Analyzers", "release");
+const SAMPLES = join("tests", "Lem.Analyzers.Tests", "Samples");
 const SUPPRESSION = /fsharpanalyzer:/i;
 const EXPECT = /\/\/\s*expect:\s*([A-Z0-9, ]+)$/;
 
@@ -61,8 +61,8 @@ function checkNoSuppressions() {
 }
 
 function analyzeSolution(): number {
-  const projects = [...readFileSync(join(ROOT, "Fx.slnx"), "utf8").matchAll(/Path="([^"]+\.fsproj)"/g)].map((m) => m[1]);
-  if (projects.length === 0) fail("No F# projects found in Fx.slnx");
+  const projects = [...readFileSync(join(ROOT, "Lem.slnx"), "utf8").matchAll(/Path="([^"]+\.fsproj)"/g)].map((m) => m[1]);
+  if (projects.length === 0) fail("No F# projects found in Lem.slnx");
   const command = [...analyzerArgs, "--configuration", "Release", ...projects.flatMap((p) => ["--project", p])];
   let exitCode: number;
   if (process.env.GITHUB_ACTIONS === "true") {

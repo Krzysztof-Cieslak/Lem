@@ -17,7 +17,7 @@ Spec: §6.2–6.6, §18. Code: [`spikes/bun-kernel/`](../../spikes/bun-kernel/).
 | Stand-in for the generated `<global>.d.ts` | `src/typings.ts` | T102 |
 | 60 tests, each hardening measure with a positive control; benchmark | `test/`, `bench/` | T116 conformance suite |
 
-The product name is never hardcoded: the harness reads `FxProductName` from `Directory.Build.props`, and the kernel learns the global's name only from `--global=<name>` (a test launches it with a different name).
+The product name is never hardcoded: the harness reads `LemProductName` from `Directory.Build.props`, and the kernel learns the global's name only from `--global=<name>` (a test launches it with a different name).
 
 ## Pinned runtime
 
@@ -171,7 +171,7 @@ Every row was verified against the pinned binary on Linux, macOS and Windows. Ro
 
 ## Recommendations
 
-**T114 `fx.runtime.bun`**
+**T114 `lem.runtime.bun`**
 
 - Carry the pin table as data: version, revision, `{target → asset, sha256}`. Use `Archive` with strip 1, and probe `bun --revision` exactly.
 - Select `-baseline` with `System.Runtime.Intrinsics.X86.Avx2.IsSupported` and musl by probing the loader. Optionally use `SHASUMS256.txt` + `.asc` for the vendor-index method.
@@ -202,7 +202,7 @@ Every row was verified against the pinned binary on Linux, macOS and Windows. Ro
   3. a host-side kill after a grace period.
 - Conformance must cover a busy loop after `await` (kill + restart + journal replay) and launch hygiene with positive controls like `test/hardening.test.ts`.
 
-**T117 `fx.interpreter.bun-ts`**
+**T117 `lem.interpreter.bun-ts`**
 
 - Start from `src/kernel/`.
   - Bundle it with the pinned Bun into one file at build time and embed it with a hash.

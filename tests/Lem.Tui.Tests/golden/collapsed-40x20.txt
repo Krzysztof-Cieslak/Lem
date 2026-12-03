@@ -1,0 +1,23 @@
+────────────────────────────────────────
+
+┃ how do I use opus by default?
+
+  Set model.role.main in …
+  ◇ Cell     check the config     ✓ 1.0s
+  ▸ 1 cell (2 lines)     [Ctrl+O expand]
+
+  ✓ Done  Created ~/.lem/config.json: …
+  ▣ lem · anthropic/claude-sonnet-5-5 ·…
+
+
+
+
+
+
+
+
+┃ ›
+┃ anthropic/claude-sonnet-5-5 · env: de…
+lem · …/src/billing:main · sessi… ● idle
+────────────────────────────────────────
+cursor 17,4

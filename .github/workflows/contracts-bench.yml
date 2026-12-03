@@ -1,6 +1,6 @@
 name: Contracts benchmark
 
-# Encode, decode and preview throughput of codecs (tools/Fx.Contracts.Bench, docs/modules/contracts.md
+# Encode, decode and preview throughput of codecs (tools/Lem.Contracts.Bench, docs/modules/contracts.md
 # "Performance") on an idle runner. Results go to the job summary; nothing fails on numbers. Pure
 # managed code, so one OS is enough. Never on pull requests: weekly, or by hand
 # (`gh workflow run "Contracts benchmark" --ref <branch>` after changing the contracts).
@@ -34,10 +34,10 @@ jobs:
           cache: true
           cache-dependency-path: "**/packages.lock.json"
       - name: Restore (locked)
-        run: dotnet restore tools/Fx.Contracts.Bench --locked-mode
+        run: dotnet restore tools/Lem.Contracts.Bench --locked-mode
       - name: Build
-        run: dotnet build tools/Fx.Contracts.Bench --no-restore --configuration Release
+        run: dotnet build tools/Lem.Contracts.Bench --no-restore --configuration Release
       - name: Measure
         run: |
           echo "### Contracts benchmark" >> "$GITHUB_STEP_SUMMARY"
-          dotnet run --project tools/Fx.Contracts.Bench --no-build --configuration Release | tee -a "$GITHUB_STEP_SUMMARY"
+          dotnet run --project tools/Lem.Contracts.Bench --no-build --configuration Release | tee -a "$GITHUB_STEP_SUMMARY"

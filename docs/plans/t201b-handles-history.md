@@ -12,13 +12,13 @@ Compaction keeps the originals of a collapsed range in the context log (`Context
 
 ## Steps
 
-1. `Originals` (Fx.Prompt, pure): the collapsed ranges of a transcript (`r1`, `r2`, … in the order
+1. `Originals` (Lem.Prompt, pure): the collapsed ranges of a transcript (`r1`, `r2`, … in the order
    applied) and their originals rendered as text, content exclusions withheld as the render does.
-2. `fx.history.list()` and `fx.history.read(range, {from, maxChars})`: bounded, pageable by character
+2. `lem.history.list()` and `lem.history.read(range, {from, maxChars})`: bounded, pageable by character
    offset (as `blobs.read`), from the session's log as the turn loads it.
 3. Handles as binding results: the hands get `IIds` (journaled and replayed like the clock: a handle's
    id reaches the kernel in the host's reply, which replay checks byte for byte); `HostBinding` gains
-   handle arguments and results over a session's `HandleTable`; `fx.history.open(id)` gives a
+   handle arguments and results over a session's `HandleTable`; `lem.history.open(id)` gives a
    `HistoryRange` handle that `history.read` takes too.
 4. Handles in receipts (`[handle: HistoryRange] preview`, never the id) and in the journal: kept by
    reference and restored into a new kernel while the host's table still has them; after a host

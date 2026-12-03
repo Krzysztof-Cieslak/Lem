@@ -1,4 +1,4 @@
-# Module spec: the CodeAct strategy (`src/Fx.CodeAct`)
+# Module spec: the CodeAct strategy (`src/Lem.CodeAct`)
 
 Spec: §4.3–4.5 (functions, machines, strategies, turn results), §5 (sessions, steering at step
 boundaries, prompt = pure render), §6.5 (kernel behaviour: host bridge, finishing, activity), §6.9
@@ -8,9 +8,9 @@ Tasks: T127, T127b (grants), T128 (crash recovery), T206 (steering, compaction),
 [prompt.md](prompt.md) (the render and context events), [models.md](models.md) (`ILlm`),
 [interpreters.md](interpreters.md) (the bridge and kernels), [kernel-protocol.md](kernel-protocol.md),
 [egress.md](egress.md), [environments.md](environments.md) and [grants.md](grants.md).
-Code: [`src/Fx.CodeAct`](../../src/Fx.CodeAct) (pure apart from the capabilities it is handed; the EFF
+Code: [`src/Lem.CodeAct`](../../src/Lem.CodeAct) (pure apart from the capabilities it is handed; the EFF
 analyzers apply to every file).
-Tests: `tests/Fx.CodeAct.Tests` and the `codeact-*` scenarios of the JIT-vs-native diff.
+Tests: `tests/Lem.CodeAct.Tests` and the `codeact-*` scenarios of the JIT-vs-native diff.
 
 The CodeAct strategy runs a session's turns: it is the `TurnRunner` behind `SessionHost`. The model acts
 by writing cells (code for a kernel that keeps its state across cells and turns) and, on the hybrid
@@ -71,10 +71,10 @@ let! host = SessionHost.create sessions snapshots codeact.Runner
   describes it, and approval modes (T134) can read whether commands are confined.
 - The session host must know the kinds `agent.question` and `decision.outcomeUnknown` (`Questions.kinds`),
   and the host's registry the slots a turn reads (`CodeActSlots.read`: the core's, the render's, content
-  exclusions', the strategy's and its grants guard's). Both are the composition root's (`src/Fx.Host`).
-- The composition root (`src/Fx.Host`) attaches the grants guard to each turn's hands
+  exclusions', the strategy's and its grants guard's). Both are the composition root's (`src/Lem.Host`).
+- The composition root (`src/Lem.Host`) attaches the grants guard to each turn's hands
   (`GrantGuard.attach` with `GrantSetup.create grants sessions turn (GrantSettings.ofVariants
-  variants)`, the variants of the turn's profile): without it, nothing asks the grants log. `fx run`
+  variants)`, the variants of the turn's profile): without it, nothing asks the grants log. `lem run`
   puts the run's grant requests to the person at the terminal ([host.md](host.md)); without one it
   withdraws them, and the call fails "not answered". Requests are keyed by the turn and the call, so a
   later turn (a later run) asks again: no answer, or a person's "once", is final only for its call.
@@ -155,7 +155,7 @@ Keys derive from the turn's start event and the step: `<session>#<seq>/step/<n>/
 | `hybrid` | `cell`, and `read {path, offset?, limit?}`, `edit {path, old, new, all?}`, `bash {command, timeoutMs?}` |
 
 - **Texts** (T140): `cell`'s optional `texts` is an object from names to strings, e.g.
-  `{"code": "// intent: add the native layer\nawait fx.fs.write(\"src/X.fs\", posix)", "texts": {"posix": "module …"}}`.
+  `{"code": "// intent: add the native layer\nawait lem.fs.write(\"src/X.fs\", posix)", "texts": {"posix": "module …"}}`.
   File bodies, commit messages, patches and a command's input go there instead of into the code, so
   backticks and `${` need no escaping (in the dogfooding sessions they ended TypeScript template literals,
   and the model's workarounds changed the text).
@@ -187,7 +187,7 @@ Keys derive from the turn's start event and the step: `<session>#<seq>/step/<n>/
   (interpreters.md, "The kernel"). The receipt is a syntax error's (`SyntaxError (line 5, column 1): …`,
   then the line, then "Nothing ran."). It runs whether `codeact.cell.typeCheck` is on or not.
 
-- **Finishing is the bridge's `finish`, called from a cell** (`await fx.finish(result)`), on both
+- **Finishing is the bridge's `finish`, called from a cell** (`await lem.finish(result)`), on both
   surfaces. A separate finish tool would make the model retype its evidence; from a cell the result is
   built from the values the cell holds (spec §6.5: evidence from values, never retyped). Spec §6.9's
   "one cell tool + finish" is that.
@@ -216,9 +216,9 @@ Keys derive from the turn's start event and the step: `<session>#<seq>/step/<n>/
   - **A change to a tool's schema or description is a new version of the tools** (`Tools.Version`,
     `ToolSet`): the section's version is the surface's name for version 1 (`cells-only`, as frames
     recorded before T140) and `<surface>/<version>` after it (`cells-only/2`: `cell` with `texts`).
-    `Tools.specs` renders every version exactly as it was (`tests/Fx.CodeAct.Tests/golden/tools-v1.json`
+    `Tools.specs` renders every version exactly as it was (`tests/Lem.CodeAct.Tests/golden/tools-v1.json`
     is kept, never rewritten); a conversation framed with an older version keeps its tools, and one framed
-    with a version this host does not know (a newer fx's) gets the current tools, as an `Updated` frame.
+    with a version this host does not know (a newer lem's) gets the current tools, as an `Updated` frame.
   - Arguments decode with the newest codecs, whose older versions are subsets: `texts` works in a
     conversation framed with version 1 too, although its `cell` tool does not declare it.
 
@@ -228,7 +228,7 @@ Keys derive from the turn's start event and the step: `<session>#<seq>/step/<n>/
 once per turn like every slot) chooses how much the prompt teaches working in the kernel. The
 dogfooding sessions after T139–T143 still read files through the shell in most commands (`sed -n`,
 `cat`, `head`, `tail`; most of them piped or chained) and printed the output, which gives no ranges, no
-`matches` and nothing the edit guard counts as seen; `fx.repo.grep` was never mentioned.
+`matches` and nothing the edit guard counts as seen; `lem.repo.grep` was never mentioned.
 
 - **The instructions** (`Instructions.text style`): `concise` is the text as it was before T146a, byte
   for byte (`golden/instructions-concise.md`). `kernel-first` says "work in steps you can check … one
@@ -242,10 +242,10 @@ dogfooding sessions after T139–T143 still read files through the shell in most
   cut in its result too and the cut result names where all of it is). The wording follows NOOA's: no
   "by reference" (the kernel and the host copy values; only handles and blob hashes are references),
   concrete moves instead; end a cell with what decides the next step; take known
-  steps in one cell; read with `fx.fs.read` and a range of lines (numbered lines, a range `fs.editRange`
+  steps in one cell; read with `lem.fs.read` and a range of lines (numbered lines, a range `fs.editRange`
   takes, lines shown count as seen) rather than `sed -n`/`cat`/`head`/`tail`; search with
-  `fx.repo.grep` (matches as ranges, filtered in the kernel) rather than `grep | head`, one command per
-  `fx.shell.run`; change what was read or found with `fx.fs.editRange` rather than retyping old text.
+  `lem.repo.grep` (matches as ranges, filtered in the kernel) rather than `grep | head`, one command per
+  `lem.shell.run`; change what was read or found with `lem.fs.editRange` rather than retyping old text.
   Plain wording with reasons, no "MUST": recent models over-apply loud rules.
 - **The interpreter's prompt** is `provider.PromptPack style` (`Interpreter.Prompt style surface`): the
   pack says how in its language and shows it in examples (bun-ts: [interpreters.md](interpreters.md)).
@@ -270,7 +270,7 @@ host stops (T135).
   20 seconds idle: in a dogfooding session (T132) the kernel was killed (SIGKILL, exit code 137) between
   turns and while a cell waited for a person's grant, so every turn started a new kernel. The shell and
   terminal interpreters start every process on one thread that lives as long as the host or envd
-  (`ProcessStarter` in `Fx.Effects.Live` and `Fx.Pty`; [envd.md](envd.md)).
+  (`ProcessStarter` in `Lem.Effects.Live` and `Lem.Pty`; [envd.md](envd.md)).
 - The bridge is `CoreBindings.all` with the turn's settings (`CoreSettings.Exclusions` from the session's
   variants, `codeact.output.maxChars` (what the model is shown) and `codeact.output.keepChars` (what a
   command's result keeps of each stream for cells, a million characters by default, T148); `Words`, how `shell.run` tells a plain search, from
@@ -298,7 +298,7 @@ host stops (T135).
   - the next cell's receipt starts with `[A new kernel started for this cell (the previous kernel …):
     names from earlier cells are gone …]`, and carries `Receipt.Restarted` (`{launch, reason}`) for
     people: the TUI shows `↻ new kernel: <reason>; names from earlier cells are gone` under the call, and
-    `fx run` an activity line (`  ↻ new kernel  …`). A receipt with `Restarted` always starts with that
+    `lem run` an activity line (`  ↻ new kernel  …`). A receipt with `Restarted` always starts with that
     note (a rerun's line comes after it), so clients drop its first piece from what they show.
 - Each cell is `t<turn>-s<step>-<k>` (`-<attempt>` when people chose to run it again after a crash), with
   its `// intent:` line, `codeact.cell.timeoutMs` (at most what is left of the turn's time budget, below,
@@ -327,10 +327,10 @@ host stops (T135).
 ### The working directory (spec §6.5; T147)
 
 A session's kernel has a working directory (`SessionKernel.WorkingDir`): a directory inside the
-workspace, relative to it (`.`: the workspace itself). Cells set it with `fx.cd(path?)` (the `cd`
+workspace, relative to it (`.`: the workspace itself). Cells set it with `lem.cd(path?)` (the `cd`
 binding: `path` relative to the current one; a directory inside the workspace, else
 `outsideWorkspace`, `notADirectory` or `notFound`; no path: the workspace again) and read it with
-`fx.cwd()`. It lasts across cells and turns while the kernel lives; each launch starts in the
+`lem.cwd()`. It lasts across cells and turns while the kernel lives; each launch starts in the
 workspace, and the first receipt of a new kernel says which directory it dropped
 (`ShownIn.afterRestart`).
 
@@ -361,7 +361,7 @@ workspace, and the first receipt of a new kernel says which directory it dropped
 
 ### `Ensure` (spec §4.3, §4.5)
 
-A result is decoded by `Fx.Sessions.Codecs.turnResult`, then checked (`Ensure.all`):
+A result is decoded by `Lem.Sessions.Codecs.turnResult`, then checked (`Ensure.all`):
 
 | Check | Refuses |
 |---|---|
@@ -407,7 +407,7 @@ the cell that started them).
   says a job ended (exited, killed, failed) is noted on the running action (`RunningAction.SawEnd`, from
   the answer alone, which a recording journals), and its receipt names the job (`Receipt.JobsEnded`:
   ids in the order the jobs started, the newest `Receipt.MaxJobs`, never in the order concurrent answers
-  came). The session still records the notice and people see it (the TUI, `fx run`), but the render
+  came). The session still records the notice and people see it (the TUI, `lem run`), but the render
   leaves it out of the prompt when a receipt before its delivery named the job (prompt.md, "The
   render"): between steps it is omitted; at a turn's start, where it may be the turn's only input (a cell
   waited for the job and finished the turn before the notice came, so the notice starts the next turn),
@@ -434,7 +434,7 @@ the cell that started them).
   `output` and `wait` only read: the step journal does not journal them as host calls (`kill` and `start`
   are).
 - **Receipts** name the jobs an action started (`Receipt.Jobs`, for people, never rendered: the TUI's
-  `▸ job j1 started  CI: gh pr checks --watch`, `fx run`'s `  ▸ job j1 started  …`), and the jobs whose
+  `▸ job j1 started  CI: gh pr checks --watch`, `lem run`'s `  ▸ job j1 started  …`), and the jobs whose
   end its calls saw (`Receipt.JobsEnded`, read by the render only to leave out their notices, above).
 
 ### Chosen variables in the prompt (T138)
@@ -470,18 +470,18 @@ Stable and bounded when made (`codeact.receipt.maxChars`), recorded through `Con
     timeout keeps up to where it was killed; cut at `codeact.output.maxChars` while the result keeps far
     more, all of it stored and named in the marker, T148), and for a plain search with `matches` (T142,
     interpreters.md) a last line on editing one: ``[2 matches, each a line checked against its file:
-    `fx.fs.editRange(Out["t1-s2-1"].matches[0], text)` replaces the first one's line.]``;
+    `lem.fs.editRange(Out["t1-s2-1"].matches[0], text)` replaces the first one's line.]``;
     `fs.read`'s `FileText` as `read` shows it (numbered lines in a `Piece.File` from the line it
     starts at, so a ranged read counts exactly its lines as seen, and exclusions withhold them;
     within `codeact.read.maxLines` and `codeact.read.maxChars`: a read that does not fit (a file read
-    whole may hold 2 MiB, T149) shows its head and its tail, half the bounds each, the lines left out and the `fx.fs.read(path, { lines })`
+    whole may hold 2 MiB, T149) shows its head and its tail, half the bounds each, the lines left out and the `lem.fs.read(path, { lines })`
     that reads them, and for a whole Markdown file its headings (T203b, below),
     `fs.edit`'s and `fs.editRange`'s `Edited` as `edit` shows it (what changed, then each fresh range's
     lines as a `Piece.File`, up to `codeact.read.maxLines` lines in all), `fs.write` and `fs.patch` as
     the files written; `repo.grep`'s `GrepResult` (T202) as ripgrep prints it: a line of what it found
     (``the first 100 of 250 matches in 12 files for "retry"``), the matches as `path:line: text`
     (context lines `path-line- text`, groups apart with `--`), cut as output is, and a last line on
-    editing one with `fx.fs.editRange(Out["…"].matches[0], text)`; `repo.files`'s `RepoFiles` as
+    editing one with `lem.fs.editRange(Out["…"].matches[0], text)`; `repo.files`'s `RepoFiles` as
     its count and the paths, one a line;
   - anything else as the kernel's preview, within `values.previewLimits` (4000 characters, 50 items, 4
     levels, 1000 characters per string).
@@ -503,8 +503,8 @@ Stable and bounded when made (`codeact.receipt.maxChars`), recorded through `Con
   read, each fresh range's lines).
 - **`bash`**: the command, its exit code (or timeout) and its bounded output (a command cut at its
   timeout keeps what it printed). A plain search with `matches` ends with one line on editing one
-  (`Receipts.ran`): with `edit` and its line as `old`, or from a cell, whose `fx.shell.run` gives the
-  matches as ranges for `fx.fs.editRange` (`bash`'s own result never reaches a cell).
+  (`Receipts.ran`): with `edit` and its line as `old`, or from a cell, whose `lem.shell.run` gives the
+  matches as ranges for `lem.fs.editRange` (`bash`'s own result never reaches a cell).
 - **Refused host calls** (grants, below): `Refused: <why>` for a direct tool; in a cell, the error the
   kernel throws with code `denied` and the same reason, which the cell's receipt shows unless the cell
   catches it.
@@ -585,7 +585,7 @@ gave 3 empty replies in a row" on refusals: of 65 repeats of a refused request, 
 and the 3 answered (in 3 trials) gave 2 passes. A repeat costs little (the same prompt, mostly cached
 input, and a refusal writes next to nothing), so a refused reply is asked for again a bounded number of
 times (`codeact.policy.refusalRetries`, 2), never as an empty reply and without recording the refused
-ones. Still refused, it ends the turn at once, with a reason that says so: what `fx run --json` gives as
+ones. Still refused, it ends the turn at once, with a reason that says so: what `lem run --json` gives as
 `ending.reason` and clients show on the result card; the next prompt (rephrased, or in a new session)
 starts over. A refusal can also cut a reply mid-call (Harbor: a cell's code cut inside a string), which
 is why its calls never run. A refused summary is asked for again the same way; still refused, it is no
@@ -601,14 +601,14 @@ answered: …`). The loop guard fingerprints the tool, its canonical arguments a
 
 Harbor's Terminal-Bench runs (November 29) ran out of the task's time in 12 of 180 trials: the model
 was never told the limit, asked for 30-minute command timeouts, and let cells run to the 600-second
-cell timeout (one killed a dataset download two thirds through) until Harbor killed fx.
-`codeact.budget.seconds` (none by default; `fx run --time-limit <duration>`, or the session layer through
+cell timeout (one killed a dataset download two thirds through) until Harbor killed lem.
+`codeact.budget.seconds` (none by default; `lem run --time-limit <duration>`, or the session layer through
 `session/overrides`) gives a turn a time budget:
 
 - **Where it counts from: the log.** The turn's `TurnStarted` time, as the session recorded it, plus the
   budget is its deadline (`TimeBudget.since`, pure, over the session's events; no clock reading, so a
   restarted host and replay find the same one). A turn that only job notices started, right after a
-  turn that ended `Waiting` on jobs, resumes that turn's work and goes on with its time (`fx run` goes on
+  turn that ended `Waiting` on jobs, resumes that turn's work and goes on with its time (`lem run` goes on
   through such turns: otherwise each would get the whole budget again); a turn a prompt, a steer or an
   answer started gets the whole budget.
 - **What is left** is the deadline minus the turn's clock (journaled): read at each boundary, before the
@@ -628,7 +628,7 @@ cell timeout (one killed a dataset download two thirds through) until Harbor kil
   cell stopped at a timeout the budget cut ends its receipt with `[The cell's timeout was 4 min 30 s,
   cut to fit the turn's time budget.]`.
 - **Time up**: the next boundary stops the turn as the other budgets do: a `budget` question, `The turn
-  used its time budget (20 min). Reply to let the agent go on, or say what to do instead.` (`fx run`:
+  used its time budget (20 min). Reply to let the agent go on, or say what to do instead.` (`lem run`:
   exit code 3, the question printed). The answer starts a turn with the whole budget again.
 - **Bounds.** Nothing interrupts a cell at the deadline (a race with the kernel that replay could not take
   again): the cut timeout stops it. A cell's own time counts apart from its commands' (T141), so a cell can
@@ -649,7 +649,7 @@ is never touched.
 | A reply's prompt reached `codeact.compaction.threshold` (80%) of the window: the provider's `Usage.Input` and output, else the estimate | prepared in the background | — | — |
 | The prompt about to be sent reached the threshold (estimated: `Tokens`) and nothing was prepared | compacted first | — | — |
 | The request overflowed (`contextOverflow`), or the window filled during the last reply | compacted, sent again | same | the turn fails |
-| A cell called `fx.history.compact(focus?)` | compacted before the next call | same | the binding refuses (`off`) |
+| A cell called `lem.history.compact(focus?)` | compacted before the next call | same | the binding refuses (`off`) |
 
 - **The window** is the catalog's (`ModelInfo.Limits.Context`); on overflow the provider's limit, when it
   says. Without one, only overflow and cells' asks compact (the threshold needs a window).
@@ -659,7 +659,7 @@ is never touched.
   earliest that fits.
 - **The summary request** is the conversation's own request up to the cut (the call that ended there, or
   this one), with its breakpoints, then the instruction (`Instructions.summarize`: what to keep, ids for
-  `fx.recall`, and the cell's focus): same model, tools, tool choice and reasoning, so the provider's cache
+  `lem.recall`, and the cell's focus): same model, tools, tool choice and reasoning, so the provider's cache
   hits; only the output limit is the summary's. It goes through the turn's `ILlm` (`ModelAccess`: the
   egress hooks, recorded and replayed like every call). Only the reply's text counts; the model's retry,
   empty-reply and refusal policies apply, and a summary still refused after its retries (which may be cut)
@@ -675,25 +675,25 @@ is never touched.
   where the range began; pins hidden by the range show again; the frame and the cache key are unchanged.
   Replies after the range's start lose their reasoning (prompt.md's boundary; CodeAct requests no reasoning,
   so providers' checks on it do not apply).
-- **Activity**: clients show a collapse as an activity line (the TUI's `◇ Compact`, `fx run`'s `◇ compacted`).
+- **Activity**: clients show a collapse as an activity line (the TUI's `◇ Compact`, `lem run`'s `◇ compacted`).
 
-`fx.history.compact(focus?)` (`HistoryBindings.compact`, group `history`): the model asks for a compaction
+`lem.history.compact(focus?)` (`HistoryBindings.compact`, group `history`): the model asks for a compaction
 before its next step, keeping `focus` in particular; it answers at once, and the next step compacts first
 (if nothing is old enough yet, a note says so). Asks of an earlier turn are forgotten when a turn starts.
 
 **Reading collapsed parts back** (T201b): the originals of a collapsed range stay in the context log, and
-cells read them back. `fx.history.list()` gives each range (`r1`, `r2`, … in the order the collapses
-were applied) with the entries it covers, its summary and its originals' length; `fx.history.read(range,
+cells read them back. `lem.history.list()` gives each range (`r1`, `r2`, … in the order the collapses
+were applied) with the entries it covers, its summary and its originals' length; `lem.history.read(range,
 {from, maxChars})` gives the originals as text (`Originals.text`: inputs, replies' text and calls,
 receipts, turn ends; files content exclusions keep from models withheld as the render does) from a
 character offset, bounded (`codeact.outputChars` by default), with `next` to read on;
-`fx.history.open(id)` gives a `HistoryRange` handle, which `history.read` takes as well as an id. They load
+`lem.history.open(id)` gives a `HistoryRange` handle, which `history.read` takes as well as an id. They load
 the session's log as the turn does.
 
-**Pins** (spec §6.6, T201c): `fx.context.pin(name, value)` keeps a value in view at every later step as it
+**Pins** (spec §6.6, T201c): `lem.context.pin(name, value)` keeps a value in view at every later step as it
 is now (a string as its text, data as JSON, a handle or blob by reference; at most `codeact.outputChars`
-characters); `fx.context.pinFile(name, path, {lines})` keeps a live view of a workspace file (outside the
-workspace or excluded is refused); `fx.context.unpin(name)`; `fx.context.pins()` gives each pin with its
+characters); `lem.context.pinFile(name, path, {lines})` keeps a live view of a workspace file (outside the
+workspace or excluded is refused); `lem.context.unpin(name)`; `lem.context.pins()` gives each pin with its
 characters and estimated tokens, file pins as their files are now. The bindings only ask (`ContextAsks`,
 per session; asks of an earlier turn are dropped when a turn starts); the turn records them as
 `Pinned`/`Unpinned` context events right after the cell's receipt, so the log's order is the order the
@@ -706,7 +706,7 @@ than `codeact.outputChars` characters, shows as unavailable.
 they resolve only in that session. A cell that ends with one shows it by reference (`Piece.Ref`:
 `[handle Out["cell"]: HistoryRange] preview`, never its id). The journal keeps it by reference
 (`KeptJson.Handle`); a new kernel gets it back as `Out[cell]` while the table has it (the host did not
-restart: then it is gone), and `fx.recall` of it says it has no JSON form. Handle ids are random bytes from
+restart: then it is gone), and `lem.recall` of it says it has no JSON form. Handle ids are random bytes from
 the hands' `IIds`, journaled in the hands' lane, since they reach the kernel in the host's replies.
 
 ## Crash recovery (spec §5, §6.5, §12.1, §19.1)
@@ -721,7 +721,7 @@ call, or before a call started), the turn is abandoned as before and the session
 ### The step journal
 
 Journal before side effects. The strategy writes the stream `steps/<session>` of the host's event store
-(version 1 of `StepCodecs.event`; `tests/Fx.CodeAct.Tests/golden/step-events-v1.jsonl` is what it wrote,
+(version 1 of `StepCodecs.event`; `tests/Lem.CodeAct.Tests/golden/step-events-v1.jsonl` is what it wrote,
 never regenerated), one entry at a time per session (`JournalWriter`), every entry keyed:
 
 | Event | Written | Key (after `<turn start>/step/<n>/call/<k>/attempt/<a>`) |
@@ -819,7 +819,7 @@ kept is journaled as lost with why (no JSON form, too large, a handle).
 
 - A **new kernel** (after a kill, or after the host restarted) gets the latest `codeact.recall.restore`
   kept values back as `Out[cell]` (`recall`), and its first receipt lists them.
-- **`fx.recall(id)`** (the `recall` binding, from cells): any kept value, by the cell's id or the id of the
+- **`lem.recall(id)`** (the `recall` binding, from cells): any kept value, by the cell's id or the id of the
   tool call that ran it; `notKept` with the reason otherwise.
 - What comes back is JSON: names cells declared, functions, class instances, promises, open resources
   and handles are gone with their kernel.
@@ -944,7 +944,7 @@ reaches outside the workspace asks.
 - **What it trusts without a sandbox** (the default since T137): the command's arguments stay in the
   workspace, but the program runs with the user's rights. A build, a test runner or a script the agent
   wrote can read the user's files, credentials included, and write anywhere the user can. Clients say
-  so (`approvals: auto · unsandboxed`, `fx run`'s line), and only the host's config, the command line
+  so (`approvals: auto · unsandboxed`, `lem run`'s line), and only the host's config, the command line
   or a person turn the mode on.
 - **A sandbox makes it stronger.** With a driver that confines (sandbox.md "Opt-in"), what an
   auto-approved command does is held to the environment's policy: writes to the workspace and the
@@ -957,7 +957,7 @@ reaches outside the workspace asks.
 - **Where they hold** (`AutoApprovals.decide`, pure): the grants log's check of `approvals.auto` on the hands' driver
   (`GrantSetup.Sandbox`: the composition root's, from the environment's sandbox; `none` when nothing
   confines), in the session's context: a grant allows them (a person's, for the session, the host or a
-  repository: the TUI's switch, `fx grants allow approvals.auto '*'`); a deny grant or policy forbids
+  repository: the TUI's switch, `lem grants allow approvals.auto '*'`); a deny grant or policy forbids
   them; with no grant they follow the mode (`auto` and `yolo` on, `ask` and `deny` off); a policy that asks leaves
   them off. Policy forbids them everywhere with a deny rule on `*` (the host makes one from a policy
   file that forbids `auto` or pins the mode to another value: `AutoApprovals.policyRules`), or only
@@ -976,7 +976,7 @@ activity lines `yolo`, `✓ yolo-approved`); auto approvals still say `auto` for
 - **What still refuses.** Deny grants and policy rules (and gates) for what the call needs: yolo
   approves what nobody decided, never what someone forbade.
 - **Sandbox or not.** Unsandboxed, everything the agent does runs with the user's rights, network
-  included; clients say so (`approvals: yolo · unsandboxed`, `fx run`'s line). With a confining
+  included; clients say so (`approvals: yolo · unsandboxed`, `lem run`'s line). With a confining
   driver its policy still holds.
 - **First installs.** The host's installer approves a component's first install on yolo approvals too
   (`YoloInstalls`, the composition root's): the host's mode, a host grant of `approvals.yolo`, or a
@@ -985,7 +985,7 @@ activity lines `yolo`, `✓ yolo-approved`); auto approvals still say `auto` for
   installs (an environment recreated); the host's mode or a host grant covers the first.
 - **Where they hold** (`YoloApprovals.decide`, pure): the grants log's check of `approvals.yolo` on the
   hands' driver in the session's context, as for auto approvals: a grant allows them (a person's: the
-  TUI's `/yolo`, `fx grants allow approvals.yolo '*'`), a deny grant or policy forbids them, with no
+  TUI's `/yolo`, `lem grants allow approvals.yolo '*'`), a deny grant or policy forbids them, with no
   grant they follow the mode (`yolo` on, others off). A policy file that forbids `yolo` or `auto`
   for the mode, or pins it to another value, forbids them (`YoloApprovals.policyRules`: a deny rule on
   `*`); a rule on `none` forbids them only unsandboxed.
@@ -1023,7 +1023,7 @@ recorded and replayable (spec §15): `agent.actionSurface`, `model.role.main`, t
 |---|---|
 | `codeact.policy.textOnly`, `.lengthCut`, `.lengthRetries`, `.emptyRetries`, `.refusalRetries`, `.modelRetries`, `.retryDelayMs` | `nudge`, `continue`, 2, 2, 2, 4, 1000 |
 | `codeact.loopGuard.repeats` | 3 |
-| `codeact.budget.steps`, `codeact.budget.tokens`, `codeact.budget.seconds` (T155; `fx run --time-limit`) | 100, none, none |
+| `codeact.budget.steps`, `codeact.budget.tokens`, `codeact.budget.seconds` (T155; `lem run --time-limit`) | 100, none, none |
 | `codeact.maxOutputTokens` | none (the model's) |
 | `codeact.cell.timeoutMs`, `codeact.cell.typeCheck` | 600000, false |
 | `codeact.output.maxChars`, `codeact.receipt.maxChars`, `codeact.read.maxLines`, `codeact.read.maxChars` | 16000, 20000, 2000, 16000 |
@@ -1040,7 +1040,7 @@ Defaults are provisional until evals decide (spec §1, principle 7).
 
 ## Testing
 
-`tests/Fx.CodeAct.Tests`:
+`tests/Lem.CodeAct.Tests`:
 
 - **Units**: tools from codecs and their decoding (texts' names checked; texts in a string read as
   their object, other strings refused), every version of the tools rendered as it was (golden:
@@ -1096,7 +1096,7 @@ Defaults are provisional until evals decide (spec §1, principle 7).
   call), while text retyped beside them, in `new` texts or without an `fs.edit` call still counts; turns
   where cells retype a value by code and by texts (the receipt's last line, the next request shows it,
   replayed), where an edit retypes its old text (no hint) and also a value beside it (hinted), and with the
-  slot at 0; a recorded session with both replays exactly (`Fx.Replay.Tests`).
+  slot at 0; a recorded session with both replays exactly (`Lem.Replay.Tests`).
 - **Background jobs** (`JobTests`): a job's output read from offsets without cutting a character, its
   tail by default and its last megabyte kept; a cell that starts a job, waits for it and reads its
   output (both ends journaled, the receipt naming the job, the notice delivered at a step boundary); a
@@ -1112,15 +1112,15 @@ Defaults are provisional until evals decide (spec §1, principle 7).
   command that hangs the first time): the decision and its evidence (output, host calls, workspace
   changes), nothing run before the answer, one decision over two restarts, every answer path (rerun
   included; a rerun binds its cell's texts again in the new kernel), calls after the one in doubt, a crash during a model call (abandoned), values back after a
-  host restart and a kill, `fx.recall`, launch numbers; each replays into the requests sent.
+  host restart and a kill, `lem.recall`, launch numbers; each replays into the requests sent.
 - **Providers**: turns through `ModelAccess` with `anthropic.messages` and `openai.responses` and their
   catalogs, on streams in each provider's documented format (tool calls and results, tools from codecs,
   breakpoints, a stable cache key).
 - **Live** (the pinned Bun; skipped offline, required in CI): TypeScript cells on the bun-ts kernel for
   both surfaces, a rejected `finish`, a cell writing a file with backticks from its texts (type-checked;
-  a reserved word refused), a turn in an environment of `fx.env.local` opened through `IEnvs`, TypeScript
+  a reserved word refused), a turn in an environment of `lem.env.local` opened through `IEnvs`, TypeScript
   cells that start jobs, wait for one and end a turn waiting for another (and the prompt's jobs examples,
-  of every style, type-check in the session's kernel), and a host stopped during a TypeScript cell (the decision shows what it printed; `Out` and `fx.recall` give a
+  of every style, type-check in the session's kernel), and a host stopped during a TypeScript cell (the decision shows what it printed; `Out` and `lem.recall` give a
   kept value back to the new kernel).
 
 Native AOT: `codeact-hybrid`, `codeact-text-only` (a session on the session host with the script
@@ -1142,12 +1142,12 @@ fake clock, auto approvals and their decision), on all eight targets.
 | Background jobs that survive a host restart: reattach to envd's processes and resume their output by byte offset (today a restart loses them, reported `lost`) | later |
 | Kernels with snapshots (`snapshot`/`restore`) restored instead of kept values | interpreters that have them |
 | Values in envd's blob store (remote environments); `recall` of data that holds references (T213's `Value.Data`) | T501 |
-| Network bindings (`fx.http`, …) and their `net.connect` rules; the egress proxy for commands' own connections | T113 and the bindings' tasks |
+| Network bindings (`lem.http`, …) and their `net.connect` rules; the egress proxy for commands' own connections | T113 and the bindings' tasks |
 | Following symbolic links for workspace checks; commands in `sh -c`/`pwsh -c` strings split too | the sandbox is off by default (T137), so nothing catches them there |
 | Withdrawing grant requests a crash left pending (the call in doubt never ran; recovery knows its keys) | when recovery holds `IGrants` |
 | Exact replay of model streams and variant reads from a journal | done: T131, [replay.md](replay.md) (`Recording.codeact`) |
-| Activity events; `Read` activity as provenance; `fx.diff` and undo of an action's changes | T205b |
-| A person's compaction (a session command, the TUI's `/compact`) beside the model's `fx.history.compact` | when clients ask (T130's successors) |
-| Compaction as the bundled extension `fx.compaction` (spec §16.4), a summarizer contributed by extensions | with a strategy contribution type (below) |
-| Brokered bindings (`fx.ask` for the model's own questions, `fx.llm`, agents) | T213 and their tasks |
+| Activity events; `Read` activity as provenance; `lem.diff` and undo of an action's changes | T205b |
+| A person's compaction (a session command, the TUI's `/compact`) beside the model's `lem.history.compact` | when clients ask (T130's successors) |
+| Compaction as the bundled extension `lem.compaction` (spec §16.4), a summarizer contributed by extensions | with a strategy contribution type (below) |
+| Brokered bindings (`lem.ask` for the model's own questions, `lem.llm`, agents) | T213 and their tasks |
 | A strategy contribution type for extensions (the SDK would need sessions, the render and interpreters) | when a second strategy exists |
