@@ -3,10 +3,10 @@ id: 01M89VAMVFZNXW56SZRQB1417Q
 anchor: '@file'
 created: 2026-11-25T17:16:20Z
 norm: '1'
-sig: 4edb65de7bd06175
-body_hash: 8704081c0a76117c
-raw_hash: 61690c99ca0cc39b
-vouched: 2026-11-30T16:13:33Z
+sig: 652f623c99bf49d7
+body_hash: 4f3a05998d7a7b7e
+raw_hash: 0a9af8c2f04057a7
+vouched: 2026-12-03T23:19:04Z
 lines: 1-946
 ---
 
