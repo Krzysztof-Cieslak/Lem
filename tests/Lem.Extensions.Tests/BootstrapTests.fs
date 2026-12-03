@@ -635,7 +635,8 @@ let tests =
                     "refused with a clear issue"
             }
 
-            test "lem.interpreter.bun-ts loads natively next to lem.runtime.bun; a project cannot contribute interpreters" {
+            test
+                "lem.interpreter.bun-ts loads natively next to lem.runtime.bun; a project cannot contribute interpreters" {
                 let interpreter = Lem.Ext.InterpreterBunTs.BunTs.extension
                 let runtime = Lem.Ext.RuntimeBun.RuntimeBun.manifest
 

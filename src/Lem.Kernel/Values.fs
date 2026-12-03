@@ -300,7 +300,10 @@ module ValueCodecs =
     let valueInfo: Codec<ValueInfo> =
         Codec.record {
             let! typeName = Codec.field "type" (fun (v: ValueInfo) -> v.Type) Codec.string
-            and! preview = Codec.field "preview" (fun v -> v.Preview) Lem.Contracts.Codecs.preview
+
+            and! preview =
+                Codec.field "preview" (fun v -> v.Preview) Lem.Contracts.Codecs.preview
+
             return { Type = typeName; Preview = preview }
         }
         |> Codec.describe "What the model sees of a kernel value: its type and a bounded preview."

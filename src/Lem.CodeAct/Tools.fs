@@ -449,7 +449,9 @@ module CellTexts =
                             Some
                                 $"The text {Json.quote name} has {bytes} bytes of JSON, more than the {maxBytes} a text may have (values.argumentMaxBytes): split it into several texts."
                     else
-                        match! Lem.Kernel.Kernel.decode kernel name (Lem.Kernel.Value.Inline(Json.String text)) None with
+                        match!
+                            Lem.Kernel.Kernel.decode kernel name (Lem.Kernel.Value.Inline(Json.String text)) None
+                        with
                         | Ok _ -> ()
                         | Error(Lem.Kernel.KernelFailure.Refused(Lem.Kernel.KernelError.InvalidName _)) ->
                             failed <-
