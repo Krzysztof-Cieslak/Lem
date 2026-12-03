@@ -1127,7 +1127,7 @@ and RunStatus =
 ```
 
 - Timeline and Graph layouts (`Tab`); controls on any run/step: pause, resume, cancel, extend budget (grant), attach, answer, fork, relaunch.
-- `/goal` (assisted spec card; FreshHandoff by default), `/workflow`, `/runs`, status-line run summary.
+- `/goal` (assisted spec card; FreshHandoff by default), `/workflow` (a picked workflow's inputs as a form: a field per input, typed, defaults filled in, checked as typed; the run it starts opens in the runs panel), `/runs`, status-line run summary.
 
 ### 19.4 Decisions panel vs grants view
 

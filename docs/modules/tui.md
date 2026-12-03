@@ -289,6 +289,8 @@ that names no command says so.
 | `/new` | leaves the session shown for a new one in the workspace (`session/create`) |
 | `/sessions` | picks another session of the host (`session/list`, newest first) and shows it |
 | `/runs` | the runs panel (below) |
+| `/workflow [name [key=value…]]` | starts a workflow of the catalog (`workflow/list`): without a name, a picker; a name alone opens the form for its inputs (below); `key=value…` starts it at once (a value is JSON, else text; the missing required inputs are named with their types) |
+| `/<name>` | a workflow with `command: true`, as `/workflow <name>` |
 | `/model provider/model` | sets `model.role.main` for the session from its next turn on (`session/overrides`) |
 | `/detail` | cycles the detail (as `Ctrl+O`) |
 | `/theme [auto\|dark\|light\|ansi16]` | changes the colours for this run (without a name: a picker) |
@@ -299,6 +301,26 @@ that names no command says so.
 Switching sessions ends the subscriptions of the one shown before the next starts (`TuiClient.run`),
 and notices of any session but the one shown are dropped (`Following`): the model is the next
 session's alone. Grants stay (they are the host's).
+
+## Workflow inputs (T305c)
+
+A workflow picked without inputs written (`/workflow` and the picker, `/workflow <name>`, `/<name>`)
+opens a form for its inputs in the place of what is asked (`WorkflowForm`, `View.workflowForm`); a
+workflow with no inputs starts at once. It has the keyboard until `Esc` closes it.
+
+- **One field per input** of the catalog (`workflow/list`): its name, its type in a word and what is
+  written; the selected field's description under the fields. Types: `string` is text, `number`,
+  `integer`, `boolean`, `object` and `array` are checked as such, `any` (and a type the TUI does not
+  know) is JSON, else text.
+- **Defaults filled in**: a string's as it is, anything else as JSON. A field left at its default, or
+  an optional one emptied, is not sent: the host fills the default in.
+- **Checked as typed**: a value that is not of its type shows what is wrong beside the field (under it
+  where both do not fit), `required` on an empty required one.
+- **Keys**: `Tab`/`↓` and `Shift+Tab`/`↑` move between fields; a field is edited as the prompt is, on
+  one line (a paste's lines are joined); a boolean switches with `Space`, `←` `→` (`t`/`y` true,
+  `f`/`n` false, `Backspace` empties it); `Enter` starts the workflow (`workflow/start`) when every
+  field holds a value of its type, else goes to the first wrong one and says why.
+- The run it starts opens in the runs panel (below).
 
 ## The runs panel (spec §19.3, T215)
 
@@ -315,8 +337,9 @@ session's alone. Grants stay (they are the host's).
 - **Controls**: `p` pauses, `r` resumes, `c` cancels the run (`run/pause`, `run/resume`, `run/cancel`);
   on a step waiting for approval, `y` approves and `n` refuses (`run/answer`). `Esc` goes back to the
   list.
-- Runs opened here are followed quietly (`FollowedRun.Quiet`): their steps make no notices, as those of
-  workflows started here do.
+- A workflow started here (the form, `/workflow <name> key=value…`, `/<name>`) opens in the panel on its
+  timeline once `workflow/start` answers, instead of notices for its steps and end (T305c): the runs
+  followed (`FollowedRun`: started here, opened here, the workspace's active ones) make no notices.
 - **In the sidebar** (wide terminals, T215c): the workspace's workflows and goals (`run/list`'s entries
   whose workspace is the session's): the active ones, this session's first, with a mark, the title, what
   they spent and for how long, and what one waits on under it (`◻ approval: Open PR?`); then the last
