@@ -310,7 +310,11 @@ type ReleaseIndexSpec =
     override this.ToString() =
         $"release index {this.Index} ({this.Select}, {this.Trust})"
 
-/// Download a script, check its digest and run it, sandboxed (spec §6.1 `Script`; T211b).
+/// Download a script, check its digest and run it, confined, to install the component into a new
+/// directory (spec §6.1 `Script`). The runner (`sh`, `bash`, `pwsh`, …) is a program of the system,
+/// looked for on its `PATH`; `Args` may use `${script}` (the downloaded script's path), `${dir}` (the
+/// directory to install into) and `${version}`. Scripts run only where the installer can confine
+/// them (a sandbox that may write only that directory), unless policy turns them off altogether.
 type ScriptSpec =
     {
         Url: string
@@ -321,11 +325,17 @@ type ScriptSpec =
 
     override this.ToString() = $"script {this.Url} ({this.Runner})"
 
-/// Install with a package manager that is itself a component (spec §6.1 `Package`; T211b).
+/// Install with a package manager that is itself a component (spec §6.1 `Package`): the manager is
+/// installed first (it must be among the component's dependencies), then its program `Bin` (an
+/// export of the manager) runs with `Args`, which may use `${spec}`, `${dir}` (the directory to
+/// install into) and `${version}`, e.g. `["install", "--prefix", "${dir}", "${spec}"]`.
 type PackageSpec =
     {
         Manager: ComponentRef
         Spec: string
+        /// The manager's exported program to run; the manager's id when omitted.
+        Bin: string option
+        Args: string list
     }
 
     override this.ToString() =
@@ -798,7 +808,13 @@ module Component =
             and! runner =
                 Codec.field "runner" (fun s -> s.Runner) (Codec.string |> Codec.nonEmpty)
 
-            and! args = Codec.defaultField "args" (fun s -> s.Args) [] (Codec.list Codec.string)
+            and! args =
+                Codec.defaultField
+                    "args"
+                    (fun s -> s.Args)
+                    [ "${script}" ]
+                    (Codec.list Codec.string
+                     |> Codec.describe "The runner's arguments; ${script}, ${dir} and ${version} are filled in.")
 
             return
                 {
@@ -817,7 +833,30 @@ module Component =
                 Codec.field "manager" (fun (p: PackageSpec) -> p.Manager) Manifest.componentRef
 
             and! spec = Codec.field "spec" (fun p -> p.Spec) (Codec.string |> Codec.nonEmpty)
-            return { Manager = manager; Spec = spec }
+
+            and! bin =
+                Codec.optionalField
+                    "bin"
+                    (fun p -> p.Bin)
+                    (Codec.string
+                     |> Codec.nonEmpty
+                     |> Codec.describe "The manager's exported program; the manager's id by default.")
+
+            and! args =
+                Codec.field
+                    "args"
+                    (fun p -> p.Args)
+                    (Codec.list Codec.string
+                     |> Codec.minItems 1
+                     |> Codec.describe "The program's arguments; ${spec}, ${dir} and ${version} are filled in.")
+
+            return
+                {
+                    Manager = manager
+                    Spec = spec
+                    Bin = bin
+                    Args = args
+                }
         }
         |> Codec.strict
         |> Codec.named "PackageMethod"

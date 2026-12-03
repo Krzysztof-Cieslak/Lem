@@ -177,14 +177,7 @@ let tests =
                               archive "bun-musl" [ musl ]
                               {
                                   Platforms = []
-                                  Method =
-                                      Script
-                                          {
-                                              Url = "https://example.test/install.sh"
-                                              Digest = Digest.Sha256(String('0', 64))
-                                              Runner = "sh"
-                                              Args = []
-                                          }
+                                  Method = Custom { Extension = "acme.installer" }
                               }
                           ] with
                         Platforms = [ linux; musl; windows ]
@@ -207,8 +200,8 @@ let tests =
                 match errors (plan [ bun ] [ req "bun" "1" "x" ] [ linux; windows ]) with
                 | [ NoMethod("bun", "1.4.5", t, reason) ] ->
                     Expect.equal t windows "Windows"
-                    Expect.stringContains reason "\"script\"" "the method it has"
-                    Expect.stringContains reason "T211b" "who implements it"
+                    Expect.stringContains reason "\"custom\"" "the method it has"
+                    Expect.stringContains reason "not implemented by this installer" "why"
                 | other -> failtest $"{other}"
 
                 match errors (plan [ bun ] [ req "bun" "1" "x" ] [ TargetTriple.create Os.MacOs Arch.Arm64 None ]) with

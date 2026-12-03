@@ -254,16 +254,44 @@ module ComponentInstaller =
                         let results = ResizeArray<InstalledComponent>()
                         let mutable failure = None
 
+                        // A package install runs its manager's program: the manager is a dependency, so it
+                        // was made available before it (spec §6.1 `Package`).
+                        let withTool (spec: InstallSpec) : Result<InstallSpec, ComponentError> =
+                            match spec.Method with
+                            | Package package ->
+                                let bin = package.Bin |> Option.defaultValue package.Manager.Id
+
+                                match
+                                    results
+                                    |> Seq.tryFind (fun c -> c.Id = package.Manager.Id)
+                                    |> Option.bind (fun c -> c.Bin |> List.tryFind (fun (name, _) -> name = bin))
+                                with
+                                | Some(_, path) -> Ok { spec with Tool = Some path }
+                                | None ->
+                                    Error(
+                                        NotLocked
+                                            $"{spec.Id} is installed by {package.Manager.Id}'s {bin}, which is not among its dependencies' exports"
+                                    )
+                            | _ -> Ok spec
+
+                        let ensureOne (spec: InstallSpec) =
+                            match withTool spec with
+                            | Error e -> Task.FromResult(Error e)
+                            | Ok spec ->
+                                task {
+                                    match! ensureTask installer (newKey ()) request.Holder spec cancellation with
+                                    | Ok info -> return Ok(installed spec info)
+                                    | Error e -> return Error e
+                                }
+
                         for spec in specs do
                             if failure.IsNone then
-                                match! ensureTask installer (newKey ()) request.Holder spec cancellation with
-                                | Ok info -> results.Add(installed spec info)
+                                match! ensureOne spec with
+                                | Ok made -> results.Add made
                                 // The system lacks it: install what the definition lists next (spec §6.1).
                                 | Error(InstallFailed(_, NotOnSystem _)) when spec.Fallback.IsSome ->
-                                    let fallback = spec.Fallback.Value
-
-                                    match! ensureTask installer (newKey ()) request.Holder fallback cancellation with
-                                    | Ok info -> results.Add(installed fallback info)
+                                    match! ensureOne spec.Fallback.Value with
+                                    | Ok made -> results.Add made
                                     | Error e -> failure <- Some e
                                 | Error e -> failure <- Some e
 

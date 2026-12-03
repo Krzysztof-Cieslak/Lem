@@ -16,7 +16,7 @@ let private archive: FetchedArchive =
         Size = 10L
         Resolved =
             match spec.Method with
-            | Archive archive -> archive
+            | Archive archive -> Some archive
             | other -> failwith (string other)
     }
 
@@ -209,19 +209,13 @@ let tests =
                 Expect.equal events.Length 10 "every command appended"
             }
 
-            test "methods other than archive, release-index and system are refused at once" {
+            test "the custom method is refused at once" {
                 let scripted =
                     InstallSpec.create
                         "scripted"
                         (semver "2.0.0")
                         target
-                        (InstallMethod.Script
-                            {
-                                Url = "https://example.test/install.sh"
-                                Digest = digestOf [| 1uy |]
-                                Runner = "sh"
-                                Args = []
-                            })
+                        (InstallMethod.Custom { Extension = "acme.installer" })
                         { Executables = [] }
 
                 Expect.equal

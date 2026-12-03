@@ -35,7 +35,9 @@ let create (fetch: FakeFetch) (shell: Shell option) : InstallerEnv =
         Trace = Trace.none
         FsRead = LocalFs.read
         Fs = LocalFs.write
-        Shell = shell |> Option.defaultWith (fun () -> (probeShell LocalFs.read).Shell)
+        Shell =
+            shell
+            |> Option.defaultWith (fun () -> (installShell LocalFs.read LocalFs.write).Shell)
         Fetch = fetch.Fetch
         InstallFiles = LocalInstallFiles.files
         Scope = Scope.root

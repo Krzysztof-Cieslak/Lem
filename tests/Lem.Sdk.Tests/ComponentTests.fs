@@ -263,6 +263,8 @@ let tests =
                                             {
                                                 Manager = { Id = "bun"; Version = "1" }
                                                 Spec = "typescript@5"
+                                                Bin = None
+                                                Args = [ "add"; "--cwd"; "${dir}"; "${spec}" ]
                                             }
                                 }
                                 {
