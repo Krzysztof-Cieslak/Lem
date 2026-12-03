@@ -86,6 +86,35 @@ module Validate =
         | SchemaKind.Null -> "null"
         | _ -> "a value"
 
+    /// The JSON Schema type (`string`, `integer`, ...) of the values a schema allows, where it is one.
+    let rec private jsonTypeOf (s: Schema) : string option =
+        match s.Kind with
+        | SchemaKind.Named named -> jsonTypeOf named.Body
+        | SchemaKind.String _
+        | SchemaKind.Enum _ -> Some "string"
+        | SchemaKind.Integer _ -> Some "integer"
+        | SchemaKind.Number _ -> Some "number"
+        | SchemaKind.Boolean -> Some "boolean"
+        | SchemaKind.Array _
+        | SchemaKind.Tuple _ -> Some "array"
+        | SchemaKind.Object _
+        | SchemaKind.Map _
+        | SchemaKind.Union _ -> Some "object"
+        | SchemaKind.Null -> Some "null"
+        | _ -> None
+
+    /// The types a JSON Schema's `type` names (none: any).
+    let private declaredTypes (json: Json) : string list =
+        match Json.tryField "type" json with
+        | Some(Json.String t) -> [ t ]
+        | Some(Json.Array items) ->
+            items
+            |> List.choose (fun item ->
+                match item with
+                | Json.String t -> Some t
+                | _ -> None)
+        | _ -> []
+
     let private anySchema: Schema =
         {
             Kind = SchemaKind.Any
@@ -472,15 +501,50 @@ module Validate =
                     | _ -> ()
                 | None -> ()
 
+                // The schema a path read from here leads to, where it is known: a node's value, an enclosing
+                // body's name, or an input.
+                let schemaOfPath (root: string) (segments: Segment list) : Schema option =
+                    match byId.TryFind root, outer.TryFind root with
+                    | Some target, _ when target.Id <> node.Id -> Some(schemaAt (valueOf catalogs target) segments)
+                    | None, Some(s, _) -> Some(schemaAt s segments)
+                    | _ when root = "inputs" ->
+                        match segments with
+                        | Segment.Field name :: rest ->
+                            inputs
+                            |> List.tryFind (fun i -> i.Name = name)
+                            |> Option.map (fun i -> schemaAt (inputSchema i.Type) rest)
+                        | _ -> None
+                    | _ -> None
+
                 let more =
                     match node.Kind with
                     | NodeKind.Wait _ -> []
                     | NodeKind.Script s ->
-                        // Its input against its declared type (templates are checked when it runs).
+                        // Its input against its declared type: a literal one's value, a whole template's type
+                        // (what it reads, where known); other templates are checked when it runs.
                         match s.InputType with
                         | Some inputType ->
                             for p in JsonSchemaLite.check $"{nat}.input" inputType s.Input do
                                 problems.Add p
+
+                            match s.Input with
+                            | Json.String text ->
+                                match lonePath text, declaredTypes inputType with
+                                | Some(root, segments), (_ :: _ as declared) ->
+                                    match schemaOfPath root segments |> Option.bind jsonTypeOf with
+                                    | Some actual when
+                                        not (
+                                            List.contains actual declared
+                                            || (actual = "integer" && List.contains "number" declared)
+                                        )
+                                        ->
+                                        let path = root + (segments |> List.map string |> String.concat "")
+
+                                        problems.Add
+                                            $"""{nat}.input: {path} is {actual}, not {String.concat " or " declared}"""
+                                    | _ -> ()
+                                | _ -> ()
+                            | _ -> ()
                         | None -> ()
 
                         []
@@ -524,19 +588,7 @@ module Validate =
                         let item =
                             match lonePath f.Items with
                             | Some(root, segments) ->
-                                let listSchema =
-                                    match byId.TryFind root, outer.TryFind root with
-                                    | Some target, _ when target.Id <> node.Id ->
-                                        Some(schemaAt (valueOf catalogs target) segments)
-                                    | None, Some(s, _) -> Some(schemaAt s segments)
-                                    | _ when root = "inputs" ->
-                                        match segments with
-                                        | Segment.Field name :: rest ->
-                                            inputs
-                                            |> List.tryFind (fun i -> i.Name = name)
-                                            |> Option.map (fun i -> schemaAt (inputSchema i.Type) rest)
-                                        | _ -> None
-                                    | _ -> None
+                                let listSchema = schemaOfPath root segments
 
                                 let rec itemOf (s: Schema) =
                                     match s.Kind with

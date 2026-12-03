@@ -626,7 +626,7 @@ let tests =
                 match (plan.Node "count").Kind with
                 | NodeKind.Script s ->
                     Expect.equal s.Language "typescript" "the language"
-                    Expect.equal s.Code (Some "return input.split('\\n').length") "the code"
+                    Expect.equal s.Code "return input.split('\\n').length" "the code"
                     Expect.equal s.Input (Json.String "${{ logs.stdout }}") "the input"
                     Expect.isSome s.InputType "the input's type"
                 | other -> failtest $"{other}"
@@ -667,19 +667,40 @@ let tests =
                     (fun p -> p.Contains "nodes.a.context")
                     "no context"
 
-                let fsharp =
+                Expect.exists
+                    (problems """{"name":"x","nodes":{"a":{"script":{"language":"fsharp","code":"1"}}}}""")
+                    (fun p -> p.Contains "nodes.a.script.language: fsharp script nodes are not built yet (T407d)")
+                    "other languages are later"
+
+                Expect.exists
+                    (problems
+                        """{"name":"x","nodes":{"a":{"script":{"language":"typescript","code":"1","path":"a.ts"}}}}""")
+                    (fun p -> p.Contains "nodes.a.script: unknown member path")
+                    "no file-backed shape yet"
+
+                // A whole template's type is checked against the input's at load.
+                let mistyped =
                     problems
-                        """{"name":"x","nodes":{"a":{"script":{"language":"fsharp","code":"1","digest":"md5:x"}}}}"""
+                        """{"name":"x","inputs":{"n":"integer"},"nodes":{
+                          "logs":{"run":"true"},
+                          "a":{"script":{"language":"typescript","code":"return 1","input":{"type":"string"}},"input":"${{ logs.exitCode }}"},
+                          "b":{"script":{"language":"typescript","code":"return 1","input":{"type":"string"}},"input":"${{ inputs.n }}"}}}"""
 
-                for part in [ "script.code"; "script.path"; "script.function"; "script.digest" ] do
-                    Expect.exists fsharp (fun p -> p.Contains part) part
+                Expect.exists
+                    mistyped
+                    (fun p -> p.Contains "nodes.a.input: logs.exitCode is integer, not string")
+                    "a node's value"
 
-                let digest = "sha256:" + String.replicate 64 "a"
+                Expect.exists mistyped (fun p -> p.Contains "nodes.b.input: inputs.n is integer, not string") "an input"
 
                 Expect.isOk
                     (validate
-                        $"""{{"name":"x","nodes":{{"a":{{"script":{{"language":"fsharp","path":"steps.fsx","function":"count","digest":"{digest}"}}}}}}}}""")
-                    "another language names a file, a function and a digest"
+                        """{"name":"x","nodes":{
+                          "logs":{"run":"true"},
+                          "a":{"script":{"language":"typescript","code":"return input","input":{"type":"number"}},"input":"${{ logs.exitCode }}"},
+                          "b":{"script":{"language":"typescript","code":"return input","input":{"type":"string"}},"input":"${{ a }}"},
+                          "c":{"script":{"language":"typescript","code":"return input","input":{"type":"string"}},"input":"code ${{ logs.exitCode }}"}}}""")
+                    "an integer is a number; untyped values and text with a template are checked when they run"
 
                 Expect.exists
                     (problems """{"name":"x","nodes":{"a":{"run":"x","input":1}}}""")
