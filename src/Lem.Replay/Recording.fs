@@ -924,6 +924,22 @@ type RecordedCodeAct<'R, 'K
         | true, recorded -> recorded.Instance.Kernel session
         | _ -> None
 
+    /// Closes a session's kernel (an agent's session whose run ended, T213c), marked in its journal as
+    /// a host stop marks it; a later turn starts a new kernel.
+    member _.Release(session: string) : Task =
+        Lem.Effects.Flow.root (fun () ->
+            task {
+                match sessions.TryGetValue session with
+                | true, recorded ->
+                    match recorded.Journal with
+                    | Some journal ->
+                        journal.Mark(Markers.Host, Markers.Closing, Inputs.none, "", Json.Null)
+                        do! recorded.Instance.Release session
+                        journal.Mark(Markers.Host, Markers.Closed, Inputs.none, "", Json.Null)
+                    | None -> do! recorded.Instance.Release session
+                | _ -> ()
+            })
+
     /// Closes every session's kernel (the host stops) and ends the journals' segments.
     member _.Close() : Task =
         Lem.Effects.Flow.root (fun () ->

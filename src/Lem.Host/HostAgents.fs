@@ -103,6 +103,9 @@ type AgentServices =
         Concurrency: int
         /// A safe-output kind by name (T405), as extensions contribute it.
         OutputKind: string -> SafeOutputKind option
+        /// An invocation's session finished its work (T213c): its kernels stop, so an agent's kernels
+        /// do not outlive its run (a resumed session starts new ones).
+        Ended: string -> Eff<HostEnv, unit>
     }
 
     override _.ToString() = "agent services"
@@ -350,6 +353,7 @@ type HostAgents(services: AgentServices) =
                     if spent <> Spend.zero then
                         do! handle.Charge spent
 
+                    do! services.Ended invocation.Session
                     return result.Value
         }
 
@@ -387,6 +391,21 @@ type HostAgents(services: AgentServices) =
     member _.AttenuationOf(session: string) : Attenuation option =
         match invocations.TryGetValue session with
         | true, invocation -> Some invocation.Attenuation
+        | _ -> None
+
+    /// For an agent's session: the session it acts for (the first caller up its chain that is no
+    /// agent's, T213c) and its agent's name.
+    member _.ActingFor(session: string) : (string * string) option =
+        match invocations.TryGetValue session with
+        | true, invocation ->
+            let mutable root = invocation.Caller
+            let mutable hops = 0
+
+            while hops < 64 && invocations.ContainsKey root do
+                root <- invocations[root].Caller
+                hops <- hops + 1
+
+            Some(root, invocation.Agent)
         | _ -> None
 
     /// The run of an agent's session, if it is one (its runs carve its invocations' budgets).

@@ -1925,6 +1925,18 @@ type CodeAct<'R, 'K
         | true, kernel -> kernel.Kernel
         | _ -> None
 
+    /// Closes a session's kernel and forgets it (an agent's session whose run ended, T213c): a later
+    /// turn of the session starts a new one.
+    member _.Release(session: string) : Task =
+        task {
+            match kernels.TryRemove session with
+            | true, kernel ->
+                match envs.TryGetValue session with
+                | true, env -> do! Eff.run env (kernel.Close())
+                | _ -> ()
+            | _ -> ()
+        }
+
     /// Closes every session's kernel (the host stops).
     member _.Close() : Task =
         task {

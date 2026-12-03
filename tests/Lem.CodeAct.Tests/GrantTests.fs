@@ -169,16 +169,20 @@ type private Bench =
         Service: GrantsService<GrantsEnv>
     }
 
-    member this.Guard(settings: GrantSettings, ?rules: BindingRule list, ?sandbox: string) =
+    member this.Guard(settings: GrantSettings, ?rules: BindingRule list, ?sandbox: string, ?actsFor: string) =
         let setup =
             { GrantSetup.create (GrantsService.grants this.Service) (SessionLog.typed this.Store.Log) turn settings with
                 Rules = defaultArg rules Permissions.core
                 Sandbox = defaultArg sandbox AutoApprovals.Unsandboxed
+                ActsFor = actsFor
+                Agent = if actsFor.IsSome then "implementer" else "main"
             }
 
         GrantGuard.create<GrantsEnv> setup place
 
-    member this.Call(settings: GrantSettings, call: HostCall, ?cancellation: CancellationToken, ?sandbox: string) =
+    member this.Call
+        (settings: GrantSettings, call: HostCall, ?cancellation: CancellationToken, ?sandbox: string, ?actsFor: string)
+        =
         let env =
             { this.Env with
                 Scope =
@@ -188,9 +192,7 @@ type private Bench =
             }
 
         let guard =
-            match sandbox with
-            | Some driver -> this.Guard(settings, sandbox = driver)
-            | None -> this.Guard settings
+            this.Guard(settings, sandbox = defaultArg sandbox AutoApprovals.Unsandboxed, ?actsFor = actsFor)
 
         Eff.run env (guard call)
 
@@ -543,6 +545,40 @@ let private yoloTests =
                 answer b.Env b.Service requests.Head deny
                 let! _ = waiting
                 ()
+            }
+
+            testTask
+                "an agent's session asks as the session it acts for: that session's person sees it, its approvals apply (T213c)" {
+                let b = bench []
+
+                let waiting =
+                    b.Call(GrantSettings.defaults, shellCall "t1-s1-1" "mkdir made", actsFor = "parent")
+
+                let! (requests: GrantRequest list) = pendingAt b.Service 1
+                let request = requests.Head
+                Expect.isFalse waiting.IsCompleted "the call waits"
+                Expect.equal request.Context.Session (Some "parent") "named for the session it acts for"
+                Expect.equal request.Requester.Agent (Some "implementer") "by its agent"
+                Expect.stringStarts request.Key "session/s1#3/t1-s1-1/" "keyed by its own turn"
+
+                Expect.exists
+                    request.Evidence
+                    (fun e -> e.Text.Contains "session s1")
+                    "the evidence names the agent's own session"
+
+                let denyMode =
+                    { GrantSettings.defaults with
+                        Mode = GrantMode.Deny
+                    }
+
+                // Yolo approvals the person turned on for the parent session apply to its agents.
+                b.Grant(yoloGrant GrantEffect.Allow (GrantScope.Session "parent")) |> ignore
+                let! agent = b.Call(denyMode, shellCall "t1-s1-2" "curl x", actsFor = "parent")
+                Expect.equal agent (Ok [ yolo "shell.exec" "curl x" ]) "on for the agent of the session"
+
+                // And only those of the session it acts for.
+                let! other = b.Call(denyMode, shellCall "t1-s1-3" "curl x", actsFor = "elsewhere")
+                deniedWith other "nobody is asked here"
             }
 
             testTask "policy forbids them everywhere, or only unsandboxed" {
