@@ -62,6 +62,10 @@ type private Installer
     member _.SystemPath
         with set (dirs: string list) = settings <- { settings with SystemPath = dirs }
 
+    /// Whether install scripts run (set before `Start`).
+    member _.Scripts
+        with set (policy: ScriptPolicy<InstallerEnv>) = settings <- { settings with Scripts = policy }
+
     member _.Approvals = lock approvals (fun () -> List.ofSeq approvals)
 
     member _.Start(env: InstallerEnv) : ComponentInstaller.Installer =
@@ -285,6 +289,98 @@ let private systemProgram (fixture: Fixture) (name: string) (prints: string) : s
     )
 
     bin
+
+/// Confines nothing, but records what it was asked to confine.
+let private recordingConfinement () : ResizeArray<ConfineRequest> * ScriptPolicy<InstallerEnv> =
+    let requests = ResizeArray<ConfineRequest>()
+
+    requests,
+    ScriptsConfined(fun request _ ->
+        lock requests (fun () -> requests.Add request)
+        Task.FromResult(Ok request.Command))
+
+let private scriptUrl = "https://example.test/tool/install.sh"
+
+/// The tool, installed by a script with these lines (served at `scriptUrl`), run by `sh`.
+let private serveScript (fixture: Fixture) (lines: string list) : InstallSpec =
+    let script = Text.Encoding.UTF8.GetBytes(String.Join("\n", lines))
+    fixture.Fetch.Serve(scriptUrl, script)
+    let tool = toolComponent "1.2.3" [||]
+
+    specOf
+        target
+        { tool with
+            Methods =
+                [
+                    {
+                        Platforms = []
+                        Method =
+                            Script
+                                {
+                                    Url = scriptUrl
+                                    Digest = digestOf script
+                                    Runner = "sh"
+                                    Args = [ "${script}" ]
+                                }
+                    }
+                ]
+        }
+
+/// What a script that installs the tool writes.
+let private toolScript = [ "write bin/tool tool 1.2.3"; "write README read me" ]
+
+/// A package manager component, `pm`, whose program writes what it is told (`Support.installShell`).
+let private serveManager (fixture: Fixture) : Component =
+    let archive = tarGz [ Dir "pm"; Dir "pm/bin"; File("pm/bin/pm", "manager", true) ]
+
+    let url = "https://example.test/pm/pm.tar.gz"
+    fixture.Fetch.Serve(url, archive)
+
+    { Component.create
+          "pm"
+          (semver "1.0.0")
+          [
+              {
+                  Platforms = []
+                  Method =
+                      Archive
+                          {
+                              Url = url
+                              Digest = digestOf archive
+                              Format = ArchiveFormat.TarGz
+                              Strip = 1
+                          }
+              }
+          ] with
+        Layout = { Executables = [ "bin/pm" ] }
+        Exports = { Bin = [ "pm", "bin/pm" ]; Env = [] }
+    }
+
+/// The tool, installed by `pm`.
+let private packaged (dependsOnManager: bool) : Component =
+    let tool = toolComponent "1.2.3" [||]
+
+    { tool with
+        Methods =
+            [
+                {
+                    Platforms = []
+                    Method =
+                        Package
+                            {
+                                Manager = { Id = "pm"; Version = "1" }
+                                Spec = "tool 1.2.3"
+                                Bin = None
+                                Args = [ "${dir}"; "bin/tool"; "${spec}" ]
+                            }
+                }
+            ]
+        DependsOn =
+            if dependsOnManager then
+                [ { Id = "pm"; Version = "1" } ]
+            else
+                []
+    }
 
 /// Tests that the environments made by `create` (one per test) conform.
 let tests (name: string) (create: unit -> Fixture) : Test =
@@ -706,7 +802,7 @@ let tests (name: string) (create: unit -> Fixture) : Test =
 
                 Expect.equal fixture.Fetch.Requests.Length 4 "not retried"
 
-            test "methods other than archive, release-index and system are refused with a clear error"
+            test "the custom method is refused with a clear error"
             <| fun fixture ->
                 let installer = Installer(fixture, "a")
                 let actor = installer.Start fixture.Env
@@ -716,17 +812,12 @@ let tests (name: string) (create: unit -> Fixture) : Test =
                         "scripted"
                         (semver "2.0.0")
                         target
-                        (InstallMethod.Script
-                            {
-                                Url = "https://example.test/install.sh"
-                                Digest = digestOf [| 1uy |]
-                                Runner = "sh"
-                                Args = []
-                            })
+                        (InstallMethod.Custom { Extension = "acme.installer" })
                         { Executables = [] }
 
                 match ensure fixture installer actor "h" spec with
-                | Error(Refused reason) -> Expect.stringContains reason "T211b" "names the task that adds it"
+                | Error(Refused reason) ->
+                    Expect.stringContains reason "an extension installs it" "says who installs it"
                 | other -> failtest $"expected a refusal, got {other}"
 
             test "a release index gives the archive: picked by the selector, checked against the index's digest"
@@ -921,4 +1012,118 @@ let tests (name: string) (create: unit -> Fixture) : Test =
                     Expect.equal installed.Dir bin "the system's"
                     Expect.equal installer.Approvals.Length 1 "no grant asked again"
                 | other -> failtest $"expected the system's, got {other}"
+
+            test "an install script runs confined into staging, and what it leaves is checked, probed and activated"
+            <| fun fixture ->
+                let spec = serveScript fixture toolScript
+                let installer = Installer(fixture, "a")
+                let requests, confined = recordingConfinement ()
+                installer.Scripts <- confined
+                installer.SystemPath <- [ systemProgram fixture "sh" "runner" ]
+                let actor = installer.Start fixture.Env
+                let info = ok (ensure fixture installer actor "h" spec)
+
+                Expect.isTrue (exists fixture (Path.Combine(info.Dir, "bin", "tool"))) "the script's file"
+                Expect.equal installer.Approvals [ spec.Key.Name ] "a first install is a grant"
+
+                match List.ofSeq requests with
+                | [ request ] ->
+                    Expect.equal request.Writable (InstallRoot.staging fixture.Root spec.Key) "writes only staging"
+                | other -> failtest $"expected one confined command, got {other.Length}"
+
+                Expect.equal (leftovers fixture) [] "the script is not kept"
+
+            test "with scripts off, a script install fails saying why, and nothing runs"
+            <| fun fixture ->
+                let spec = serveScript fixture toolScript
+                let installer = Installer(fixture, "a")
+                installer.SystemPath <- [ systemProgram fixture "sh" "runner" ]
+                let actor = installer.Start fixture.Env
+
+                match failure (ensure fixture installer actor "h" spec) with
+                | InstallFailure.Unsupported reason -> Expect.stringContains reason "sandbox" "how to allow them"
+                | other -> failtest $"expected a refusal, got {other}"
+
+                Expect.isFalse (exists fixture (Path.Combine(fixture.Root, "tool"))) "nothing installed"
+                Expect.equal (leftovers fixture) [] "nothing left behind"
+
+            test "a failing script, or one that leaves out what the component declares, installs nothing"
+            <| fun fixture ->
+                let installer = Installer(fixture, "a")
+                let _, confined = recordingConfinement ()
+                installer.Scripts <- confined
+                installer.SystemPath <- [ systemProgram fixture "sh" "runner" ]
+                let actor = installer.Start fixture.Env
+                let failing = serveScript fixture [ "write README read me"; "exit 3" ]
+
+                match failure (ensure fixture installer actor "h" failing) with
+                | RunFailed reason -> Expect.stringContains reason "exited with 3" "the exit code"
+                | other -> failtest $"expected the script to fail, got {other}"
+
+                let partial = serveScript fixture [ "write README read me" ]
+
+                match failure (ensure fixture installer actor "h2" partial) with
+                | BadArchive reason -> Expect.stringContains reason "bin/tool" "what is missing"
+                | other -> failtest $"expected a missing file, got {other}"
+
+                Expect.isFalse (exists fixture (Path.Combine(fixture.Root, "tool"))) "nothing installed"
+                Expect.equal (leftovers fixture) [] "nothing left behind"
+
+            test "a package is installed by its manager, a dependency installed first"
+            <| fun fixture ->
+                let manager = serveManager fixture
+
+                let lockfile =
+                    match
+                        Planner.plan
+                            PlanSettings.defaults
+                            [ manager; packaged true ]
+                            [
+                                {
+                                    Ref = { Id = "tool"; Version = "1" }
+                                    By = "test"
+                                }
+                            ]
+                            [ target ]
+                    with
+                    | Ok lockfile -> lockfile
+                    | Error e -> failtest $"{e}"
+
+                let installer = Installer(fixture, "a")
+                let requests, confined = recordingConfinement ()
+                installer.Scripts <- confined
+                let actor = installer.Start fixture.Env
+                let components = ComponentInstaller.components actor lockfile target installer.Key
+
+                let request =
+                    {
+                        Holder = "h"
+                        Requires = [ { Id = "tool"; Version = "1" } ]
+                    }
+
+                match await fixture (components.Ensure request CancellationToken.None) with
+                | Ok [ pm; tool ] ->
+                    Expect.equal (pm.Id, tool.Id) ("pm", "tool") "the manager first"
+                    Expect.isTrue (exists fixture (Path.Combine(tool.Dir, "bin", "tool"))) "what the manager wrote"
+                | other -> failtest $"expected both installed, got {other}"
+
+                match List.ofSeq requests with
+                | [ request ] -> Expect.isTrue request.Network "a manager downloads what it installs"
+                | other -> failtest $"expected one confined command, got {other.Length}"
+
+                match
+                    Planner.plan
+                        PlanSettings.defaults
+                        [ manager; packaged false ]
+                        [
+                            {
+                                Ref = { Id = "tool"; Version = "1" }
+                                By = "test"
+                            }
+                        ]
+                        [ target ]
+                with
+                | Error [ NoMethod(_, _, _, reason) ] ->
+                    Expect.stringContains reason "must be among its dependencies" "the manager is a dependency"
+                | other -> failtest $"expected the plan to fail, got {other}"
         ]

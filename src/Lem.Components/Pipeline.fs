@@ -103,6 +103,29 @@ module Receipt =
 
 /// How an installer runs.
 [<NoEquality; NoComparison>]
+/// A command an install runs (a script, a package manager), for the installer's confinement.
+type ConfineRequest =
+    {
+        Command: Command
+        /// The one directory it may write: the install's staging directory.
+        Writable: string
+        /// Whether it may reach the network (installers download what they install).
+        Network: bool
+    }
+
+    override this.ToString() =
+        $"confine {this.Command.Spec.Program} (writes {this.Writable})"
+
+/// Whether install scripts run (spec §6.1: `Script` sandboxed and disable-able).
+[<NoEquality; NoComparison>]
+type ScriptPolicy<'R> =
+    /// They do not: installing a component by its script fails with the reason, which says how to
+    /// allow them.
+    | ScriptsOff of reason: string
+    /// They run as `confine` makes their command: the same program, confined so that it writes only
+    /// the staging directory (the composition root wraps it with a sandbox driver).
+    | ScriptsConfined of confine: (ConfineRequest -> Eff<'R, Result<Command, string>>)
+
 type InstallerSettings<'R> =
     {
         /// The install root (absolute); `InstallRoot.defaultFor` gives the usual one.
@@ -127,6 +150,11 @@ type InstallerSettings<'R> =
         /// The directories a `system` method looks for its program in, in order (the `PATH` of the
         /// machine, which the composition root reads); empty: only absolute programs are found.
         SystemPath: string list
+        /// Whether install scripts run, and how they are confined (spec §6.1: sandboxed, and can be
+        /// turned off). Package managers are confined the same way where scripts are.
+        Scripts: ScriptPolicy<'R>
+        /// How long an install script or a package manager may run.
+        InstallTimeout: TimeSpan
         /// The probe's environment. By default the installer's own, without runtime injection
         /// vectors (`Manifest.deniedEnvironment`).
         ProbeEnv: EnvVars
@@ -154,6 +182,10 @@ module InstallerSettings =
             ProbeTimeout = TimeSpan.FromMinutes 1.0
             MaxIndexBytes = 64L * 1024L * 1024L
             SystemPath = []
+            Scripts =
+                ScriptsOff
+                    "install scripts run only in a sandbox, and this installer has none (choose a sandbox driver: sandbox.driver)"
+            InstallTimeout = TimeSpan.FromMinutes 30.0
             ProbeEnv =
                 Inherit(
                     Manifest.deniedEnvironment
@@ -290,7 +322,7 @@ module Pipeline =
         when 'R :> IInstallFiles and 'R :> IFs and 'R :> IFetch and 'R :> IClock and 'R :> IScopeWith<'R>>
         (settings: InstallerSettings<'R>)
         (spec: InstallSpec)
-        (archive: ArchiveSpec)
+        (url: string, digest: Digest, resolved: ArchiveSpec option)
         (path: string)
         : Eff<'R, Result<FetchedArchive, InstallFailure>> =
         eff {
@@ -305,14 +337,14 @@ module Pipeline =
                 let! downloaded =
                     Fetch.download
                         {
-                            Url = archive.Url
+                            Url = url
                             Destination = partial
                             MaxBytes = settings.MaxDownloadBytes
-                            Algorithm = Digest.algorithm archive.Digest
+                            Algorithm = Digest.algorithm digest
                         }
 
                 match downloaded with
-                | Ok hash when hash.Digest = archive.Digest ->
+                | Ok hash when hash.Digest = digest ->
                     match! Fs.move partial path with
                     | Ok() ->
                         outcome <-
@@ -321,13 +353,13 @@ module Pipeline =
                                     {
                                         Path = path
                                         Size = hash.Size
-                                        Resolved = archive
+                                        Resolved = resolved
                                     }
                             )
                     | Error e -> outcome <- Some(Error(InstallFailure.IoFailed(string e)))
                 | Ok hash ->
                     let! _ = InstallFiles.deleteTree partial
-                    outcome <- Some(Error(DigestMismatch(string archive.Digest, string hash.Digest)))
+                    outcome <- Some(Error(DigestMismatch(string digest, string hash.Digest)))
                 | Error e when e.Transient && attempt < settings.DownloadAttempts ->
                     do! Clock.sleep (settings.RetryDelay * Math.Pow(2.0, float (attempt - 1)))
                 | Error e -> outcome <- Some(Error(DownloadFailed(string e)))
@@ -384,16 +416,20 @@ module Pipeline =
             return Option.get outcome
         }
 
-    let private fetch<'R
+    let private fetchDownload<'R
         when 'R :> IInstallFiles and 'R :> IFs and 'R :> IFetch and 'R :> IClock and 'R :> IScopeWith<'R>>
         (settings: InstallerSettings<'R>)
         (spec: InstallSpec)
         : Eff<'R, InstallerCommand list> =
         eff {
-            let archiveOf: Eff<'R, Result<ArchiveSpec, InstallFailure>> =
+            // What to download: its URL and digest, and the archive it is (none for a script).
+            let downloadOf: Eff<'R, Result<string * Digest * ArchiveSpec option, InstallFailure>> =
                 match spec.Method with
-                | Archive archive -> EffResult.ok archive
-                | ReleaseIndex index -> resolveIndex settings spec index
+                | Archive archive -> EffResult.ok (archive.Url, archive.Digest, Some archive)
+                | ReleaseIndex index ->
+                    resolveIndex settings spec index
+                    |> EffResult.map (fun archive -> archive.Url, archive.Digest, Some archive)
+                | Script script -> EffResult.ok (script.Url, script.Digest, None)
                 | other ->
                     EffResult.error (InstallFailure.Unsupported $"the {other.Kind} install method downloads nothing")
 
@@ -412,25 +448,25 @@ module Pipeline =
                             match! directory (Path.Combine(settings.Root, ".downloads")) with
                             | Error e -> return Error e
                             | Ok() ->
-                                match! archiveOf with
+                                match! downloadOf with
                                 | Error e -> return Error e
-                                | Ok archive ->
-                                    // An archive verified by an earlier attempt (or a crashed run) is reused.
-                                    match! InstallFiles.hash (Digest.algorithm archive.Digest) path with
-                                    | Ok hash when hash.Digest = archive.Digest ->
+                                | Ok(url, digest, resolved) ->
+                                    // A download verified by an earlier attempt (or a crashed run) is reused.
+                                    match! InstallFiles.hash (Digest.algorithm digest) path with
+                                    | Ok hash when hash.Digest = digest ->
                                         return
                                             Ok(
                                                 Choice1Of2
                                                     {
                                                         Path = path
                                                         Size = hash.Size
-                                                        Resolved = archive
+                                                        Resolved = resolved
                                                     }
                                             )
                                     | Ok _
                                     | Error(NotFound _) ->
                                         let! _ = InstallFiles.deleteTree path
-                                        let! downloaded = download settings spec archive path
+                                        let! downloaded = download settings spec (url, digest, resolved) path
                                         return downloaded |> Result.map Choice1Of2
                                     | Error e -> return Error(InstallFailure.IoFailed(string e))
                     })
@@ -440,6 +476,29 @@ module Pipeline =
             | Ok(Choice1Of2 archive) -> return [ InstallerCommand.Fetched(spec.Key, Ok archive) ]
             | Error failure -> return [ InstallerCommand.Fetched(spec.Key, Error failure) ]
         }
+
+    /// Fetches what the install needs: the archive or the script (a package manager downloads what
+    /// it installs itself, so a package install has nothing to fetch).
+    let private fetch<'R
+        when 'R :> IInstallFiles and 'R :> IFs and 'R :> IFetch and 'R :> IClock and 'R :> IScopeWith<'R>>
+        (settings: InstallerSettings<'R>)
+        (spec: InstallSpec)
+        : Eff<'R, InstallerCommand list> =
+        match spec.Method with
+        | Package _ ->
+            Eff.ret
+                [
+                    InstallerCommand.Fetched(
+                        spec.Key,
+                        Ok
+                            {
+                                Path = ""
+                                Size = 0L
+                                Resolved = None
+                            }
+                    )
+                ]
+        | _ -> fetchDownload settings spec
 
     let private expandPath (spec: InstallSpec) (path: string) : Result<string, InstallFailure> =
         Component.expand [ "exeSuffix", TargetTriple.exeSuffix spec.Target ] path
@@ -622,6 +681,44 @@ module Pipeline =
                             ]
         }
 
+    /// Checks that everything the component declares is in staging, writes the receipt, and probes.
+    let private complete<'R when 'R :> IFs and 'R :> IShell and 'R :> IClock and 'R :> IScopeWith<'R>>
+        (settings: InstallerSettings<'R>)
+        (spec: InstallSpec)
+        (staging: string)
+        (report: ExtractReport)
+        : Eff<'R, Result<ExtractReport, InstallFailure>> =
+        effResult {
+            // Everything the component declares must be there.
+            let declared =
+                (spec.Exports.Bin |> List.map (fun (name, path) -> path, $"exports as {name}"))
+                @ (spec.Layout.Executables |> List.map (fun path -> path, "lists as executable"))
+
+            for path, what in declared do
+                let! relative = expandPath spec path
+
+                let! exists = io (Fs.exists (InstallRoot.file staging relative))
+
+                if not exists then
+                    do! Error(BadArchive $"it has no {relative}, which the component {what}")
+
+            let receipt =
+                Codec.encodeText
+                    Receipt.codec
+                    {
+                        Id = spec.Key.Id
+                        Version = spec.Key.Version
+                        Hash = spec.Key.Hash
+                        Target = string spec.Target
+                        Files = report.Files
+                        Bytes = report.Bytes
+                    }
+
+            do! io (Fs.writeFile (Path.Combine(staging, InstallRoot.receiptName)) (utf8.GetBytes receipt))
+            do! probe settings spec staging
+            return report
+        }
+
     /// Unpacks, checks and probes an install in its staging directory, and writes its receipt.
     let private stage<'R
         when 'R :> IInstallFiles and 'R :> IFs and 'R :> IShell and 'R :> IClock and 'R :> IScopeWith<'R>>
@@ -659,35 +756,205 @@ module Pipeline =
                     }
                 |> EffResult.mapError (fun e -> BadArchive(string e))
 
-            // Everything the component declares must be there.
-            let declared =
-                (spec.Exports.Bin |> List.map (fun (name, path) -> path, $"exports as {name}"))
-                @ (spec.Layout.Executables |> List.map (fun path -> path, "lists as executable"))
-
-            for path, what in declared do
-                let! relative = expandPath spec path
-
-                let! exists = io (Fs.exists (InstallRoot.file staging relative))
-
-                if not exists then
-                    do! Error(BadArchive $"it has no {relative}, which the component {what}")
-
-            let receipt =
-                Codec.encodeText
-                    Receipt.codec
-                    {
-                        Id = spec.Key.Id
-                        Version = spec.Key.Version
-                        Hash = spec.Key.Hash
-                        Target = string spec.Target
-                        Files = report.Files
-                        Bytes = report.Bytes
-                    }
-
-            do! io (Fs.writeFile (Path.Combine(staging, InstallRoot.receiptName)) (utf8.GetBytes receipt))
-            do! probe settings spec staging
-            return report
+            return! complete settings spec staging report
         }
+
+    /// What a directory holds: its files, directories and links, and the files' bytes.
+    let private measure<'R when 'R :> IFs and 'R :> IScope>
+        (dir: string)
+        : Eff<'R, Result<ExtractReport, InstallFailure>> =
+        eff {
+            let pending = Collections.Generic.Stack<string>()
+            pending.Push dir
+
+            let mutable report: ExtractReport =
+                {
+                    Files = 0
+                    Directories = 0
+                    Links = 0
+                    Bytes = 0L
+                }
+
+            let mutable failure = None
+
+            while failure.IsNone && pending.Count > 0 do
+                match! Fs.list (pending.Pop()) with
+                | Error e -> failure <- Some(InstallFailure.IoFailed(string e))
+                | Ok entries ->
+                    for entry in entries do
+                        match entry.Kind with
+                        | EntryKind.Directory ->
+                            pending.Push entry.Path
+
+                            report <-
+                                { report with
+                                    Directories = report.Directories + 1
+                                }
+                        | EntryKind.Symlink -> report <- { report with Links = report.Links + 1 }
+                        | _ ->
+                            report <-
+                                { report with
+                                    Files = report.Files + 1
+                                    Bytes = report.Bytes + entry.Size
+                                }
+
+            match failure with
+            | Some e -> return Error e
+            | None -> return Ok report
+        }
+
+    /// A program of the system: absolute, or looked for in `SystemPath` (with `.exe` on Windows).
+    let private findProgram<'R when 'R :> IFs and 'R :> IScope>
+        (settings: InstallerSettings<'R>)
+        (target: TargetTriple)
+        (program: string)
+        : Eff<'R, Result<string, string>> =
+        eff {
+            let suffix = TargetTriple.exeSuffix target
+
+            let name =
+                if
+                    suffix <> ""
+                    && not (program.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                then
+                    program + suffix
+                else
+                    program
+
+            let candidates =
+                if Path.IsPathRooted name then
+                    [ name ]
+                else
+                    settings.SystemPath
+                    |> List.filter (fun dir -> dir.Length > 0 && Path.IsPathRooted dir)
+                    |> List.map (fun dir -> Path.Combine(dir, name))
+
+            let mutable found = None
+
+            for candidate in candidates do
+                if found.IsNone then
+                    match! Fs.exists candidate with
+                    | Ok true -> found <- Some candidate
+                    | _ -> ()
+
+            match found with
+            | Some path -> return Ok path
+            | None when Path.IsPathRooted name -> return Error $"there is no {name}"
+            | None -> return Error $"no {name} in the {candidates.Length} directories of the system's PATH"
+        }
+
+    /// Installs by running a command into the staging directory (spec §6.1): a script, by its runner
+    /// from the system, only confined (`InstallerSettings.Scripts`); a package, by its manager's
+    /// program, confined where the installer can confine it. The command may write only staging; what
+    /// it leaves there is then checked, receipted and probed as an unpacked archive is.
+    let private runStaged<'R
+        when 'R :> IInstallFiles and 'R :> IFs and 'R :> IShell and 'R :> IClock and 'R :> IScopeWith<'R>>
+        (settings: InstallerSettings<'R>)
+        (spec: InstallSpec)
+        (fetched: FetchedArchive)
+        (staging: string)
+        : Eff<'R, Result<ExtractReport, InstallFailure>> =
+        effResult {
+            let version = string spec.Version
+
+            let! program, args, values, scripted =
+                match spec.Method with
+                | Script script ->
+                    Ok(script.Runner, script.Args, [ "script", fetched.Path; "dir", staging; "version", version ], true)
+                | Package package ->
+                    match spec.Tool with
+                    | Some tool ->
+                        Ok(tool, package.Args, [ "spec", package.Spec; "dir", staging; "version", version ], false)
+                    | None ->
+                        Error(
+                            InstallFailure.Unsupported
+                                $"the package manager {package.Manager.Id} was not installed first"
+                        )
+                | other -> Error(InstallFailure.Unsupported $"the {other.Kind} install method runs nothing")
+
+            // A script runs only confined: check that before anything runs.
+            match settings.Scripts with
+            | ScriptsOff reason when scripted -> do! Error(InstallFailure.Unsupported reason)
+            | _ -> ()
+
+            if scripted then
+                match spec.Method with
+                | Script script ->
+                    // Verify again: the script sat on disk since it was fetched.
+                    let! hash = io (InstallFiles.hash (Digest.algorithm script.Digest) fetched.Path)
+
+                    if hash.Digest <> script.Digest then
+                        do! Error(DigestMismatch(string script.Digest, string hash.Digest))
+                | _ -> ()
+
+            let! program =
+                if scripted then
+                    findProgram settings spec.Target program
+                    |> EffResult.mapError (fun e -> InstallFailure.Unsupported $"the script's runner: {e}")
+                else
+                    EffResult.ok program
+
+            let! args =
+                args
+                |> List.map (fun arg -> Component.expand values arg)
+                |> List.fold
+                    (fun acc arg ->
+                        match acc, arg with
+                        | Ok args, Ok arg -> Ok(arg :: args)
+                        | Error e, _
+                        | _, Error e -> Error e)
+                    (Ok [])
+                |> Result.map List.rev
+                |> Result.mapError InstallFailure.BadArchive
+
+            do! directory staging
+
+            let command =
+                {
+                    Spec =
+                        {
+                            Program = Exec(program, args)
+                            Cwd = Some staging
+                            Env = settings.ProbeEnv
+                        }
+                    Stdin = [||]
+                }
+
+            let! command =
+                match settings.Scripts with
+                | ScriptsConfined confine ->
+                    confine (
+                        {
+                            Command = command
+                            Writable = staging
+                            Network = true
+                        }
+                        : ConfineRequest
+                    )
+                    |> EffResult.mapError (fun e -> InstallFailure.Unsupported $"could not confine {program}: {e}")
+                | ScriptsOff _ -> EffResult.ok command
+
+            let! outcome = runFresh 0 settings.InstallTimeout command
+
+            match outcome with
+            | None -> do! Error(RunFailed $"{program} did not finish within {settings.InstallTimeout}")
+            | Some(Error e) -> do! Error(RunFailed(string e))
+            | Some(Ok output) when output.ExitCode <> 0 ->
+                let errors = (Output.stderrText output).Trim()
+
+                let errors =
+                    if errors.Length > 400 then
+                        "…" + errors.Substring(errors.Length - 400)
+                    else
+                        errors
+
+                do! Error(RunFailed $"{program} exited with {output.ExitCode}: {errors}")
+            | Some(Ok _) -> ()
+
+            let! report = measure staging
+            return! complete settings spec staging report
+        }
+
 
     /// Renames a directory, trying again a few times when it fails: on Windows a virus scanner or the
     /// search indexer may hold a file it has just seen being written (often a new executable), and
@@ -766,6 +1033,15 @@ module Pipeline =
                         }
             })
 
+    /// Deletes what was downloaded for an install (a package install downloads nothing).
+    let private discardDownload<'R when 'R :> IInstallFiles and 'R :> IScope>
+        (fetched: FetchedArchive)
+        : Eff<'R, Result<unit, FsError>> =
+        if fetched.Path = "" then
+            EffResult.ok ()
+        else
+            InstallFiles.deleteTree fetched.Path
+
     let private build<'R
         when 'R :> IInstallFiles and 'R :> IFs and 'R :> IShell and 'R :> IClock and 'R :> IScopeWith<'R>>
         (settings: InstallerSettings<'R>)
@@ -774,10 +1050,14 @@ module Pipeline =
         : Eff<'R, InstallerCommand list> =
         eff {
             let result =
-                match spec.Method with
-                | Archive _
-                | ReleaseIndex _ ->
-                    let archive = fetched.Resolved
+                let stageWith: (string -> Eff<'R, Result<ExtractReport, InstallFailure>>) option =
+                    match spec.Method, fetched.Resolved with
+                    | (Archive _ | ReleaseIndex _), Some archive -> Some(stage settings spec archive fetched)
+                    | (Script _ | Package _), _ -> Some(runStaged settings spec fetched)
+                    | _ -> None
+
+                match stageWith with
+                | Some stageWith ->
                     let staging = InstallRoot.staging settings.Root spec.Key
                     let final = InstallRoot.installDir settings.Root spec.Key
 
@@ -798,7 +1078,7 @@ module Pipeline =
                                 match cleared with
                                 | Error e -> return Error e
                                 | Ok() ->
-                                    let! staged = stage settings spec archive fetched staging
+                                    let! staged = stageWith staging
 
                                     let! activated =
                                         match staged with
@@ -807,17 +1087,17 @@ module Pipeline =
 
                                     match activated with
                                     | Ok info ->
-                                        let! _ = InstallFiles.deleteTree fetched.Path
+                                        let! _ = discardDownload fetched
                                         return Ok info
                                     | Error e ->
                                         // A failed install leaves nothing behind (its archive included: it
                                         // would fail the same way); the active installs are untouched.
                                         let! _ = InstallFiles.deleteTree staging
-                                        let! _ = InstallFiles.deleteTree fetched.Path
+                                        let! _ = discardDownload fetched
                                         return Error e
                         })
-                | other ->
-                    EffResult.error (InstallFailure.Unsupported $"the {other.Kind} install method builds nothing")
+                | None ->
+                    EffResult.error (InstallFailure.Unsupported $"the {spec.Method.Kind} install method builds nothing")
 
             let! result = result
             return [ InstallerCommand.Built(spec.Key, result) ]

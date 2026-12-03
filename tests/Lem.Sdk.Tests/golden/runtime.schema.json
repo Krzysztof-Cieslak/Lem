@@ -285,7 +285,10 @@
               "items": {
                 "type": "string"
               },
-              "default": []
+              "description": "The runner's arguments; ${script}, ${dir} and ${version} are filled in.",
+              "default": [
+                "${script}"
+              ]
             }
           },
           "required": [
@@ -310,12 +313,26 @@
             "spec": {
               "type": "string",
               "minLength": 1
+            },
+            "bin": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The manager's exported program; the manager's id by default."
+            },
+            "args": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "description": "The program's arguments; ${spec}, ${dir} and ${version} are filled in."
             }
           },
           "required": [
             "kind",
             "manager",
-            "spec"
+            "spec",
+            "args"
           ],
           "additionalProperties": false,
           "description": "Install with a package manager that is itself a component."

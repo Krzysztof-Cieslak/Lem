@@ -230,19 +230,78 @@ type InstallerEnv =
 
 /// A shell that "runs" a program by printing its file's content (read with `read`): the probe of a
 /// tool archive prints `tool <version>`. A file whose content starts with `exit <n>` exits with n.
+let probeRun (read: FsRead) (command: Command) : Result<Output, ShellError> option =
+    match command.Spec.Program with
+    | Program.Exec(file, _) ->
+        match (read.ReadFile file Threading.CancellationToken.None).GetAwaiter().GetResult() with
+        | Ok bytes ->
+            let content = utf8.GetString bytes
+
+            if content.StartsWith("exit ", StringComparison.Ordinal) then
+                Some(Ok(Lem.Effects.Fakes.ScriptedShell.output (int (content.Substring 5)) "" "failed"))
+            else
+                Some(Lem.Effects.Fakes.ScriptedShell.ok (content + "\n"))
+        | Error _ -> Some(Error(NotStarted(file, "no such file")))
+    | Program.Script _ -> None
+
+/// The shell of `probeRun`.
 let probeShell (read: FsRead) : Lem.Effects.Fakes.ScriptedShell =
+    Lem.Effects.Fakes.ScriptedShell(probeRun read)
+
+/// `probeShell`, plus the two programs install tests run, told apart by their file's content:
+/// - `runner` (an install script's runner): its first argument is a script whose lines are
+///   `write <relative path> <text>` (a file under the working directory, the staging directory) or
+///   `exit <n>`;
+/// - `manager` (a package manager): its arguments are a directory, a relative path and a text, and
+///   it writes the text to the path in the directory.
+/// Files are written through `fs`, so the in-memory and the real filesystem behave alike.
+let installShell (read: FsRead) (fs: Fs) : Lem.Effects.Fakes.ScriptedShell =
+    let readText (path: string) =
+        match (read.ReadFile path Threading.CancellationToken.None).GetAwaiter().GetResult() with
+        | Ok bytes -> Some(utf8.GetString bytes)
+        | Error _ -> None
+
+    let write (path: string) (text: string) =
+        let dir =
+            match IO.Path.GetDirectoryName path with
+            | null -> path
+            | dir -> dir
+
+        fs.CreateDirectory dir Threading.CancellationToken.None
+        |> _.GetAwaiter().GetResult()
+        |> ignore
+
+        fs.WriteFile path (utf8.GetBytes text) Threading.CancellationToken.None
+        |> _.GetAwaiter().GetResult()
+        |> ignore
+
+    let ok = Lem.Effects.Fakes.ScriptedShell.ok
+
     Lem.Effects.Fakes.ScriptedShell(fun command ->
         match command.Spec.Program with
-        | Program.Exec(file, _) ->
-            match (read.ReadFile file Threading.CancellationToken.None).GetAwaiter().GetResult() with
-            | Ok bytes ->
-                let content = utf8.GetString bytes
+        | Program.Exec(file, args) ->
+            match readText file, args with
+            | Some "runner", script :: _ ->
+                match readText script, command.Spec.Cwd with
+                | Some text, Some cwd ->
+                    let mutable exit = 0
 
-                if content.StartsWith("exit ", StringComparison.Ordinal) then
-                    Some(Ok(Lem.Effects.Fakes.ScriptedShell.output (int (content.Substring 5)) "" "failed"))
-                else
-                    Some(Lem.Effects.Fakes.ScriptedShell.ok (content + "\n"))
-            | Error _ -> Some(Error(NotStarted(file, "no such file")))
+                    for line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries) do
+                        if exit = 0 then
+                            match line.Split(' ', 3) |> List.ofArray with
+                            | [ "write"; relative; content ] -> write (IO.Path.Combine(cwd, relative)) content
+                            | [ "exit"; code ] -> exit <- int code
+                            | _ -> ()
+
+                    if exit = 0 then
+                        Some(ok "")
+                    else
+                        Some(Ok(Lem.Effects.Fakes.ScriptedShell.output exit "" "the script failed"))
+                | _ -> Some(Error(NotStarted(script, "no such script, or no working directory")))
+            | Some "manager", [ dir; relative; content ] ->
+                write (IO.Path.Combine(dir, relative)) content
+                Some(ok "")
+            | _ -> probeRun read command
         | Program.Script _ -> None)
 
 /// Runs an effect and waits for it, failing after a minute.

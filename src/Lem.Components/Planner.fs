@@ -68,11 +68,10 @@ type PlanSettings =
         $"""plan settings (methods: {String.Join(", ", this.Methods)})"""
 
 module PlanSettings =
-    /// The methods the installer implements: `archive`, `release-index` and `system` (T211b adds
-    /// `script` and `package`).
+    /// The methods the installer implements: all but `custom`.
     let defaults: PlanSettings =
         {
-            Methods = [ "archive"; "release-index"; "system" ]
+            Methods = [ "archive"; "release-index"; "system"; "script"; "package" ]
         }
 
 /// The component planner (spec §6.1, host side; pure): resolves requirements against component
@@ -145,6 +144,8 @@ module Planner =
             match method with
             | Archive spec -> expand spec.Url |> Result.map (fun url -> Archive { spec with Url = url })
             | Script spec -> expand spec.Url |> Result.map (fun url -> Script { spec with Url = url })
+            | Package spec when not (definition.DependsOn |> List.exists (fun d -> d.Id = spec.Manager.Id)) ->
+                fail $"its package manager {spec.Manager.Id} must be among its dependencies"
             | ReleaseIndex spec ->
                 let values = ReleaseIndex.values definition.Version target
 
@@ -183,7 +184,7 @@ module Planner =
                     |> List.distinct
                     |> Issue.quoteAll
 
-                fail $"its methods for that target ({kinds}) are not implemented by this installer yet (T211b)"
+                fail $"its methods for that target ({kinds}) are not implemented by this installer"
             | first :: rest ->
                 match expandMethod first.Method with
                 | Error e -> Error e

@@ -39,6 +39,8 @@ type InstallFailure =
     | IoFailed of reason: string
     /// A `system` method found no program, or one of a version outside its range.
     | NotOnSystem of reason: string
+    /// An install script or a package manager failed, or ran out of time.
+    | RunFailed of reason: string
 
     override this.ToString() =
         match this with
@@ -50,6 +52,7 @@ type InstallFailure =
         | Unsupported reason -> $"unsupported: {reason}"
         | IoFailed reason -> $"I/O failed: {reason}"
         | NotOnSystem reason -> $"not on the system: {reason}"
+        | RunFailed reason -> $"the install command failed: {reason}"
 
 /// The answer to an install approval.
 type ApprovalAnswer =
@@ -81,8 +84,9 @@ type FetchedArchive =
     {
         Path: string
         Size: int64
-        /// The archive it is: the method's own, or the one a release index gave.
-        Resolved: ArchiveSpec
+        /// The archive it is: the method's own, or the one a release index gave. None for a script,
+        /// and for a package install, which downloads nothing (`Path` is then empty).
+        Resolved: ArchiveSpec option
     }
 
     override this.ToString() = $"{this.Path} ({this.Size} bytes)"
@@ -418,6 +422,8 @@ module Installer =
             match spec.Method with
             | Archive _
             | ReleaseIndex _
+            | Script _
+            | Package _
             | System _ ->
                 let keys = state.Holders.TryFind holder |> Option.defaultValue Set.empty
 
@@ -435,7 +441,7 @@ module Installer =
             | other ->
                 reject
                     "installer.unsupported-method"
-                    $"{spec.Key}: the {other.Kind} install method is not implemented yet (T211b); archive, release-index and system are"
+                    $"{spec.Key}: the {other.Kind} install method is not implemented by this installer; an extension installs it"
         | InstallerCommand.Hold(holder, keys) ->
             let keys = keys |> List.distinct |> List.sort
 

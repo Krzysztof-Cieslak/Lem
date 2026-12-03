@@ -43,6 +43,10 @@ type InstallSpec =
         DependsOn: string list
         /// For a `system` method: what to install when the system lacks the component (spec §6.1).
         Fallback: InstallSpec option
+        /// For a `package` method: the manager's program (absolute), found when the manager was
+        /// installed (`Components.Ensure`). Not part of the key: it says where the manager is, not what
+        /// is installed.
+        Tool: string option
     }
 
     override this.ToString() = $"{this.Key} for {this.Target}"
@@ -92,6 +96,7 @@ module InstallSpec =
             Size = { Download = None; Installed = None }
             DependsOn = []
             Fallback = None
+            Tool = None
         }
 
 /// One component in the lockfile: the version the planner chose, the method for each target (with
