@@ -300,6 +300,7 @@ module Pipeline =
                             Url = archive.Url
                             Destination = partial
                             MaxBytes = settings.MaxDownloadBytes
+                            Algorithm = Digest.algorithm archive.Digest
                         }
 
                 match downloaded with
@@ -342,7 +343,7 @@ module Pipeline =
                                 | Error e -> return Error e
                                 | Ok() ->
                                     // An archive verified by an earlier attempt (or a crashed run) is reused.
-                                    match! InstallFiles.hash path with
+                                    match! InstallFiles.hash (Digest.algorithm archive.Digest) path with
                                     | Ok hash when hash.Digest = archive.Digest ->
                                         return Ok(Choice1Of2 { Path = path; Size = hash.Size })
                                     | Ok _
@@ -462,7 +463,7 @@ module Pipeline =
         : Eff<'R, Result<ExtractReport, InstallFailure>> =
         effResult {
             // Verify again: the archive sat on disk since it was fetched.
-            let! hash = io (InstallFiles.hash fetched.Path)
+            let! hash = io (InstallFiles.hash (Digest.algorithm archive.Digest) fetched.Path)
 
             if hash.Digest <> archive.Digest then
                 do! Error(DigestMismatch(string archive.Digest, string hash.Digest))

@@ -87,7 +87,7 @@ module HttpFetch =
                     | Error e -> return Error e
                     | Ok file ->
                         use file = file
-                        use hash = IncrementalHash.CreateHash HashAlgorithmName.SHA256
+                        use hash = IncrementalHash.CreateHash(DigestHash.name request.Algorithm)
                         let buffer = ArrayPool<byte>.Shared.Rent 81920
                         let mutable total = 0L
                         let mutable outcome = None
@@ -113,8 +113,8 @@ module HttpFetch =
                                 | Error e -> outcome <- Some(Error e)
                                 | Ok 0 ->
                                     do! file.FlushAsync cancellation
-                                    let digest = Convert.ToHexStringLower(hash.GetHashAndReset())
-                                    outcome <- Some(Ok { Size = total; Digest = Sha256 digest })
+                                    let digest = Digest.ofHash request.Algorithm (hash.GetHashAndReset())
+                                    outcome <- Some(Ok { Size = total; Digest = digest })
                                 | Ok n ->
                                     total <- total + int64 n
 

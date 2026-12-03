@@ -445,7 +445,9 @@ let local =
 
                         lines.Add $"  {relative}{mode}: {File.ReadAllText file}"
 
-                let! hash = files.Hash (Path.Combine(dir, "out-tar.gz", "README")) none
+                let! hash =
+                    files.Hash DigestAlgorithm.Sha256 (Path.Combine(dir, "out-tar.gz", "README")) none
+
                 lines.Add $"hash: {show hash}"
                 let lockPath = Path.Combine(dir, "locks", "x.lock")
                 let! first = files.TryLock lockPath none
@@ -552,6 +554,7 @@ let http =
                             Url = $"http://127.0.0.1:{port}{path}"
                             Destination = Path.Combine(dir, "download")
                             MaxBytes = max
+                            Algorithm = DigestAlgorithm.Sha256
                         }
 
                     let! result =

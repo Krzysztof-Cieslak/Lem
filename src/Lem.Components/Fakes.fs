@@ -3,7 +3,6 @@ namespace Lem.Components.Fakes
 open System
 open System.Collections.Generic
 open System.IO
-open System.Security.Cryptography
 open System.Threading
 open System.Threading.Tasks
 open Lem.Components
@@ -61,7 +60,7 @@ type FakeFetch(write: string -> byte array -> CancellationToken -> Task<Result<u
                         Ok
                             {
                                 Size = int64 bytes.Length
-                                Digest = Sha256(Convert.ToHexStringLower(SHA256.HashData bytes))
+                                Digest = DigestHash.ofBytes request.Algorithm bytes
                             }
         }
 
@@ -118,7 +117,7 @@ type InMemoryInstallFiles(fs: Fs, read: FsRead) =
     let under (root: string) (segments: string list) =
         Path.Combine(Array.ofList (root :: segments))
 
-    let hash (path: string) (cancellation: CancellationToken) =
+    let hash (algorithm: DigestAlgorithm) (path: string) (cancellation: CancellationToken) =
         task {
             match! read.ReadFile path cancellation with
             | Error e -> return Error e
@@ -127,7 +126,7 @@ type InMemoryInstallFiles(fs: Fs, read: FsRead) =
                     Ok
                         {
                             Size = int64 bytes.Length
-                            Digest = Sha256(Convert.ToHexStringLower(SHA256.HashData bytes))
+                            Digest = DigestHash.ofBytes algorithm bytes
                         }
         }
 

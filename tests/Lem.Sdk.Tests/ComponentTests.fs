@@ -193,19 +193,36 @@ let tests =
                 Expect.equal (TargetTriple.exeSuffix (TargetTriple.create Os.MacOs Arch.Arm64 None)) "" "macOS"
             }
 
-            test "digests are sha256 with 64 lowercase hex digits" {
-                Expect.equal (Digest.parse (string digest)) (Ok digest) "round trip"
+            test "digests are sha256 or sha512 with lowercase hex digits" {
+                let sha512 = Sha512(String.replicate 128 "b")
+
+                for d in [ digest; sha512 ] do
+                    Expect.equal (Digest.parse (string d)) (Ok d) $"{d}: round trip"
+                    Expect.equal (Digest.codec.Decode(Digest.codec.Encode d)) (Ok d) $"{d}: codec"
+
+                Expect.equal
+                    (Digest.codec.Encode digest)
+                    (Json.String("sha256:" + String.replicate 64 "a"))
+                    "sha256 JSON"
+
+                Expect.equal (Digest.algorithm digest) DigestAlgorithm.Sha256 "sha256"
+                Expect.equal (Digest.algorithm sha512) DigestAlgorithm.Sha512 "sha512"
 
                 for text in
                     [
                         "sha256:" + String.replicate 64 "A"
                         "sha256:abc"
+                        "sha256:" + String.replicate 128 "a"
+                        "sha512:" + String.replicate 64 "a"
+                        "sha512:" + String.replicate 128 "B"
+                        "SHA512:" + String.replicate 128 "b"
                         "md5:" + String.replicate 32 "a"
+                        "sha512"
                         ""
                     ] do
                     Expect.isError (Digest.parse text) text
+                    Expect.isError (Digest.codec.Decode(Json.String text)) $"{text}: codec"
             }
-
             test "a component round-trips through its codec, every method included" {
                 let all =
                     { bun with

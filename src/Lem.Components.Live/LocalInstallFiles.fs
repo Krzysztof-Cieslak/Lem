@@ -47,19 +47,22 @@ module LocalInstallFiles =
                         return Unchecked.defaultof<_>
             }
 
-    let private hash (path: string) (cancellation: CancellationToken) =
+    let private hash (algorithm: DigestAlgorithm) (path: string) (cancellation: CancellationToken) =
         attempt path (fun () ->
             task {
                 use stream =
                     new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true)
 
-                let! digest = SHA256.HashDataAsync(stream, cancellation)
+                let! digest =
+                    match algorithm with
+                    | DigestAlgorithm.Sha256 -> SHA256.HashDataAsync(stream, cancellation)
+                    | DigestAlgorithm.Sha512 -> SHA512.HashDataAsync(stream, cancellation)
 
                 return
                     Ok
                         {
                             Size = stream.Length
-                            Digest = Sha256(Convert.ToHexStringLower digest)
+                            Digest = Digest.ofHash algorithm digest
                         }
             })
 

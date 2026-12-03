@@ -119,39 +119,107 @@ module TargetTriple =
         |> Codec.tryMap parse string
         |> Codec.describe "A target: <os>-<arch>[-<libc>], e.g. \"linux-x64-glibc\", \"macos-arm64\", \"windows-x64\"."
 
-/// A content digest, written `sha256:<64 lowercase hex digits>`.
+/// A hash algorithm a digest is made with.
+[<RequireQualifiedAccess>]
+type DigestAlgorithm =
+    | Sha256
+    | Sha512
+
+    override this.ToString() =
+        match this with
+        | Sha256 -> "sha256"
+        | Sha512 -> "sha512"
+
+/// A content digest, written `sha256:<64 lowercase hex digits>` or `sha512:<128 lowercase hex
+/// digits>`.
 type Digest =
     | Sha256 of hex: string
+    | Sha512 of hex: string
 
     override this.ToString() =
         match this with
         | Sha256 hex -> "sha256:" + hex
+        | Sha512 hex -> "sha512:" + hex
+
+[<RequireQualifiedAccess>]
+module DigestAlgorithm =
+    /// How many hex digits a digest of the algorithm has.
+    let hexLength (algorithm: DigestAlgorithm) : int =
+        match algorithm with
+        | DigestAlgorithm.Sha256 -> 64
+        | DigestAlgorithm.Sha512 -> 128
+
+    let all: DigestAlgorithm list = [ DigestAlgorithm.Sha256; DigestAlgorithm.Sha512 ]
+
+    let parse (text: string) : Result<DigestAlgorithm, string> =
+        match all |> List.tryFind (fun a -> string a = text) with
+        | Some algorithm -> Ok algorithm
+        | None -> Error $"expected \"sha256\" or \"sha512\", got {Json.quote text}"
+
+    let codec: Codec<DigestAlgorithm> =
+        Codec.enum [ DigestAlgorithm.Sha256, "sha256"; DigestAlgorithm.Sha512, "sha512" ]
 
 [<RequireQualifiedAccess>]
 module Digest =
     [<Literal>]
-    let Pattern = "^sha256:[0-9a-f]{64}$"
+    let Pattern = "^(sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$"
 
-    let parse (text: string) : Result<Digest, string> =
-        let hex =
-            if text.StartsWith("sha256:", StringComparison.Ordinal) then
-                text.Substring 7
-            else
-                ""
+    /// The algorithm the digest was made with.
+    let algorithm (digest: Digest) : DigestAlgorithm =
+        match digest with
+        | Sha256 _ -> DigestAlgorithm.Sha256
+        | Sha512 _ -> DigestAlgorithm.Sha512
+
+    /// The digest's hex digits.
+    let hex (digest: Digest) : string =
+        match digest with
+        | Sha256 hex
+        | Sha512 hex -> hex
+
+    /// A digest of the algorithm from its hex digits, which must be lowercase and as many as the
+    /// algorithm makes.
+    let ofHex (algorithm: DigestAlgorithm) (hex: string) : Result<Digest, string> =
+        let length = DigestAlgorithm.hexLength algorithm
 
         if
-            hex.Length = 64
+            hex.Length = length
             && hex |> Seq.forall (fun c -> Char.IsAsciiDigit c || (c >= 'a' && c <= 'f'))
         then
-            Ok(Sha256 hex)
+            match algorithm with
+            | DigestAlgorithm.Sha256 -> Ok(Sha256 hex)
+            | DigestAlgorithm.Sha512 -> Ok(Sha512 hex)
         else
-            Error $"expected sha256:<64 lowercase hex digits>, got {Json.quote text}"
+            Error $"expected {length} lowercase hex digits for {algorithm}, got {Json.quote hex}"
+
+    /// A digest of the algorithm from the hash's bytes.
+    let ofHash (algorithm: DigestAlgorithm) (hash: byte array) : Digest =
+        let hex = Convert.ToHexStringLower hash
+
+        match algorithm with
+        | DigestAlgorithm.Sha256 -> Sha256 hex
+        | DigestAlgorithm.Sha512 -> Sha512 hex
+
+    let parse (text: string) : Result<Digest, string> =
+        let parsed =
+            match text.IndexOf ':' with
+            | -1 -> None
+            | colon ->
+                match DigestAlgorithm.parse (text.Substring(0, colon)) with
+                | Ok algorithm -> ofHex algorithm (text.Substring(colon + 1)) |> Result.toOption
+                | Error _ -> None
+
+        match parsed with
+        | Some digest -> Ok digest
+        | None ->
+            Error
+                $"expected sha256:<64 lowercase hex digits> or sha512:<128 lowercase hex digits>, got {Json.quote text}"
 
     let codec: Codec<Digest> =
         Codec.string
         |> Codec.pattern Pattern
         |> Codec.tryMap parse string
-        |> Codec.describe "A SHA-256 digest: \"sha256:\" and 64 lowercase hex digits."
+        |> Codec.describe
+            "A digest: \"sha256:\" and 64 lowercase hex digits, or \"sha512:\" and 128 lowercase hex digits."
 
 /// How an archive is packed.
 [<RequireQualifiedAccess>]

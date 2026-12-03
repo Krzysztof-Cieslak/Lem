@@ -150,7 +150,7 @@ let tests =
                         [| "roots.json" |]
                         "no temporary file left"
 
-                    match wait (files.Hash path none) with
+                    match wait (files.Hash DigestAlgorithm.Sha256 path none) with
                     | Ok hash ->
                         Expect.equal hash.Size 3L "size"
 
@@ -158,6 +158,16 @@ let tests =
                             hash.Digest
                             (Sha256(Convert.ToHexStringLower(SHA256.HashData(utf8.GetBytes "two"))))
                             "digest"
+                    | Error e -> failtest (string e)
+
+                    match wait (files.Hash DigestAlgorithm.Sha512 path none) with
+                    | Ok hash ->
+                        Expect.equal hash.Size 3L "size with SHA-512"
+
+                        Expect.equal
+                            hash.Digest
+                            (Sha512(Convert.ToHexStringLower(SHA512.HashData(utf8.GetBytes "two"))))
+                            "SHA-512 digest"
                     | Error e -> failtest (string e))
             }
 
