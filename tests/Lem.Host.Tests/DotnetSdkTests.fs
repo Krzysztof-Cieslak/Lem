@@ -16,8 +16,9 @@ open Lem.Sdk
 open Lem.Ext.WorkflowFSharp
 
 /// .NET's release index for 11.0 (release-metadata/11.0/releases.json), only the pinned SDK's files.
-let private index =
-    File.ReadAllText(Path.Combine(__SOURCE_DIRECTORY__, "fixtures", "dotnet-11.0-releases.json"))
+/// Found from the repository's root: CI's deterministic builds map source paths (`/_/`).
+let private index () =
+    File.ReadAllText(Lem.Kernel.Tests.Repo.path [ "tests"; "Lem.Host.Tests"; "fixtures"; "dotnet-11.0-releases.json" ])
 
 [<Tests>]
 let tests =
@@ -60,7 +61,7 @@ let tests =
                             "https://builds.dotnet.microsoft.com/dotnet/release-metadata/11.0/releases.json"
                             "the channel's index"
 
-                        match ReleaseIndex.select spec index with
+                        match ReleaseIndex.select spec (index ()) with
                         | Ok archive ->
                             let rid = TargetTriple.toRid target
 
