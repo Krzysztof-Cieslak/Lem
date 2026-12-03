@@ -241,7 +241,11 @@ module ComponentInstaller =
                         Envelope.create
                             (IdempotencyKey(newKey ()))
                             (Attribution.system "components")
-                            (InstallerCommand.Hold(request.Holder, specs |> List.map (fun s -> s.Key)))
+                            (InstallerCommand.Hold(
+                                request.Holder,
+                                specs
+                                |> List.collect (fun s -> s.Key :: (s.Fallback |> Option.map _.Key |> Option.toList))
+                            ))
 
                     match! installer.Send hold cancellation with
                     | Outcome.Stopped -> return Error InstallerStopped
@@ -254,6 +258,13 @@ module ComponentInstaller =
                             if failure.IsNone then
                                 match! ensureTask installer (newKey ()) request.Holder spec cancellation with
                                 | Ok info -> results.Add(installed spec info)
+                                // The system lacks it: install what the definition lists next (spec §6.1).
+                                | Error(InstallFailed(_, NotOnSystem _)) when spec.Fallback.IsSome ->
+                                    let fallback = spec.Fallback.Value
+
+                                    match! ensureTask installer (newKey ()) request.Holder fallback cancellation with
+                                    | Ok info -> results.Add(installed fallback info)
+                                    | Error e -> failure <- Some e
                                 | Error e -> failure <- Some e
 
                         match failure with

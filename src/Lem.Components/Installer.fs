@@ -34,9 +34,11 @@ type InstallFailure =
     | BadArchive of reason: string
     /// The probe failed: the program did not start, exited with an error, or printed something else.
     | ProbeFailed of reason: string
-    /// The method is not implemented here (T211).
+    /// The method is not implemented here (T211b).
     | Unsupported of reason: string
     | IoFailed of reason: string
+    /// A `system` method found no program, or one of a version outside its range.
+    | NotOnSystem of reason: string
 
     override this.ToString() =
         match this with
@@ -47,6 +49,7 @@ type InstallFailure =
         | ProbeFailed reason -> $"probe failed: {reason}"
         | Unsupported reason -> $"unsupported: {reason}"
         | IoFailed reason -> $"I/O failed: {reason}"
+        | NotOnSystem reason -> $"not on the system: {reason}"
 
 /// The answer to an install approval.
 type ApprovalAnswer =
@@ -78,6 +81,8 @@ type FetchedArchive =
     {
         Path: string
         Size: int64
+        /// The archive it is: the method's own, or the one a release index gave.
+        Resolved: ArchiveSpec
     }
 
     override this.ToString() = $"{this.Path} ({this.Size} bytes)"
@@ -160,6 +165,8 @@ type InstallerCommand =
     /// Whether it is on disk. Also the result of a fetch or build that found it installed by
     /// another installer meanwhile.
     | Inspected of key: InstallKey * found: InstalledInfo option
+    /// A `system` install's probe found nothing usable.
+    | SystemMissing of key: InstallKey * reason: string
     | Answered of key: InstallKey * answer: ApprovalAnswer
     | Fetched of key: InstallKey * result: Result<FetchedArchive, InstallFailure>
     | Built of key: InstallKey * result: Result<InstalledInfo, InstallFailure>
@@ -176,6 +183,7 @@ type InstallerCommand =
             match found with
             | Some info -> $"inspected {key}: {info}"
             | None -> $"inspected {key}: missing"
+        | SystemMissing(key, reason) -> $"{key} is not on the system: {reason}"
         | Answered(key, answer) -> $"answered {key}: {answer}"
         | Fetched(key, Ok archive) -> $"fetched {key}: {archive}"
         | Fetched(key, Error failure) -> $"fetching {key} failed: {failure}"
@@ -408,7 +416,9 @@ module Installer =
         match command with
         | InstallerCommand.Ensure(holder, spec) ->
             match spec.Method with
-            | Archive _ ->
+            | Archive _
+            | ReleaseIndex _
+            | System _ ->
                 let keys = state.Holders.TryFind holder |> Option.defaultValue Set.empty
 
                 let hold =
@@ -425,7 +435,7 @@ module Installer =
             | other ->
                 reject
                     "installer.unsupported-method"
-                    $"{spec.Key}: the {other.Kind} install method is not implemented yet (T211); only archive is"
+                    $"{spec.Key}: the {other.Kind} install method is not implemented yet (T211b); archive, release-index and system are"
         | InstallerCommand.Hold(holder, keys) ->
             let keys = keys |> List.distinct |> List.sort
 
@@ -447,6 +457,10 @@ module Installer =
             | _ when (stepIs state key InstallStep.Inspecting).IsNone -> stale key "being inspected"
             | Some p, None when state.Approved.Contains p.Spec.Id -> Ok [ InstallerEvent.Missing key ]
             | _ -> Ok [ InstallerEvent.Missing key; InstallerEvent.ApprovalRequested key ]
+        | InstallerCommand.SystemMissing(key, reason) ->
+            match stepIs state key InstallStep.Inspecting with
+            | None -> stale key "being inspected"
+            | Some _ -> Ok [ InstallerEvent.Failed(key, InstallStep.Inspecting, NotOnSystem reason) ]
         | InstallerCommand.Answered(key, answer) ->
             match stepIs state key InstallStep.AwaitingApproval, answer with
             | None, _ -> stale key "awaiting approval"

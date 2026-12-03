@@ -14,6 +14,10 @@ let private archive: FetchedArchive =
     {
         Path = "/root/.downloads/x"
         Size = 10L
+        Resolved =
+            match spec.Method with
+            | Archive archive -> archive
+            | other -> failwith (string other)
     }
 
 let private info: InstalledInfo =
@@ -205,7 +209,28 @@ let tests =
                 Expect.equal events.Length 10 "every command appended"
             }
 
-            test "methods other than archive are refused at once" {
+            test "methods other than archive, release-index and system are refused at once" {
+                let scripted =
+                    InstallSpec.create
+                        "scripted"
+                        (semver "2.0.0")
+                        target
+                        (InstallMethod.Script
+                            {
+                                Url = "https://example.test/install.sh"
+                                Digest = digestOf [| 1uy |]
+                                Runner = "sh"
+                                Args = []
+                            })
+                        { Executables = [] }
+
+                Expect.equal
+                    (rejected Installer.initial (InstallerCommand.Ensure("h", scripted)))
+                    "installer.unsupported-method"
+                    "refused"
+            }
+
+            test "a system install is inspected only: found, or failed as not on the system, never asked for" {
                 let system =
                     InstallSpec.create
                         "git"
@@ -214,9 +239,37 @@ let tests =
                         (InstallMethod.System { Probe = [ "git" ]; Constraint = "2" })
                         { Executables = [] }
 
+                let ensured = step Installer.initial (InstallerCommand.Ensure("h", system))
+                let state = ensured.State
+                Expect.equal ensured.Events.Length 2 "held, requested"
+
+                Expect.isTrue
+                    (ensured.Intents
+                     |> List.exists (function
+                         | InstallerIntent.Inspect _ -> true
+                         | _ -> false))
+                    "inspected"
+
+                let found =
+                    step state (InstallerCommand.Inspected(system.Key, Some { info with Reused = true }))
+
+                Expect.equal found.Events [ InstallerEvent.Found(system.Key, { info with Reused = true }) ] "found"
+                Expect.isTrue found.State.Approved.IsEmpty "no approval"
+
+                let missing = step state (InstallerCommand.SystemMissing(system.Key, "no git"))
+
                 Expect.equal
-                    (rejected Installer.initial (InstallerCommand.Ensure("h", system)))
-                    "installer.unsupported-method"
-                    "refused"
+                    missing.Events
+                    [
+                        InstallerEvent.Failed(system.Key, InstallStep.Inspecting, NotOnSystem "no git")
+                    ]
+                    "failed"
+
+                Expect.equal missing.Intents [] "nothing asked or fetched"
+
+                Expect.equal
+                    (rejected missing.State (InstallerCommand.SystemMissing(system.Key, "again")))
+                    "installer.stale"
+                    "a late result changes nothing"
             }
         ]

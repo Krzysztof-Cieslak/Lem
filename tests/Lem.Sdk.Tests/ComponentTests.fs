@@ -234,9 +234,15 @@ let tests =
                                     Method =
                                         ReleaseIndex
                                             {
-                                                Index = "https://example.test/index.json"
-                                                Select = "latest"
+                                                Index = "https://example.test/${version}/index.json"
+                                                Select = "releases[*].files[rid=${rid}]"
+                                                UrlField = "url"
+                                                DigestField = "hash"
+                                                Algorithm = DigestAlgorithm.Sha512
+                                                Format = ArchiveFormat.TarGz
+                                                Strip = 1
                                                 Trust = IndexTrust.VendorIndex
+                                                Digest = None
                                             }
                                 }
                                 {

@@ -114,6 +114,20 @@ module TargetTriple =
         | [ "win"; a ] -> arch a |> Option.map (fun a -> create Os.Windows a None)
         | _ -> None
 
+    /// The .NET runtime identifier of a target (`linux-x64`, `linux-musl-arm64`, `osx-arm64`,
+    /// `win-x64`, …): the inverse of `ofRid`.
+    let toRid (target: TargetTriple) : string =
+        let arch =
+            match target.Arch with
+            | Arch.X64 -> "x64"
+            | Arch.Arm64 -> "arm64"
+
+        match target.Os, target.Libc with
+        | Os.Linux, Some Libc.Musl -> "linux-musl-" + arch
+        | Os.Linux, _ -> "linux-" + arch
+        | Os.MacOs, _ -> "osx-" + arch
+        | Os.Windows, _ -> "win-" + arch
+
     let codec: Codec<TargetTriple> =
         Codec.string
         |> Codec.tryMap parse string
@@ -264,13 +278,33 @@ type IndexTrust =
         | VendorIndex -> "vendor-index"
         | Pinned -> "pinned"
 
-/// Find an archive in a vendor's release index (spec §6.1 `ReleaseIndex`; T211).
+/// Find an archive in a vendor's release index (spec §6.1 `ReleaseIndex`): the installer fetches the
+/// index (JSON), picks the one entry `Select` matches, and installs the archive at its `UrlField`
+/// as `Archive` would, checked against the digest at its `DigestField` (`vendor-index` trust) or
+/// against `Digest`, pinned in the definition (`pinned` trust).
+///
+/// `Index` and `Select` may use `${version}`, `${major}`, `${minor}`, `${patch}`, `${rid}` (the
+/// target's .NET runtime identifier) and `${target}`; the planner expands them.
 type ReleaseIndexSpec =
     {
+        /// The index's https:// URL.
         Index: string
-        /// Which release asset to take; its syntax belongs to T211.
+        /// The path to the entry, in the syntax of `ReleaseIndex.parseSelector` (Lem.Components):
+        /// members separated by `.`, each with filters, e.g.
+        /// `releases[*].sdks[version=${version}].files[rid=${rid}][name$=.tar.gz]`.
         Select: string
+        /// The entry's member that holds the archive's URL (`url` by default).
+        UrlField: string
+        /// The entry's member that holds the archive's digest as hex (`hash` by default).
+        DigestField: string
+        /// The algorithm of the index's digests.
+        Algorithm: DigestAlgorithm
+        Format: ArchiveFormat
+        Strip: int
         Trust: IndexTrust
+        /// The archive's digest, pinned: required with `pinned` trust; with `vendor-index` trust,
+        /// the index's digest must equal it if it is given.
+        Digest: Digest option
     }
 
     override this.ToString() =
@@ -686,23 +720,71 @@ module Component =
         Codec.enum [ IndexTrust.VendorIndex, "vendor-index"; IndexTrust.Pinned, "pinned" ]
 
     let releaseIndexSpec: Codec<ReleaseIndexSpec> =
+        let member' description =
+            Codec.string |> Codec.nonEmpty |> Codec.describe description
+
         Codec.record {
             let! index =
-                Codec.field "index" (fun (r: ReleaseIndexSpec) -> r.Index) (httpsUrl "The index's URL.")
+                Codec.field
+                    "index"
+                    (fun (r: ReleaseIndexSpec) -> r.Index)
+                    (httpsUrl "The index's https:// URL; it may use ${version}, ${major}, ${minor} and ${patch}.")
 
             and! select =
-                Codec.field "select" (fun r -> r.Select) (Codec.string |> Codec.nonEmpty)
+                Codec.field
+                    "select"
+                    (fun r -> r.Select)
+                    (member'
+                        "The path to the entry: members separated by '.', each with filters such as [*], [name=value], [name$=suffix]; it may use ${version}, ${rid} and ${target}.")
+
+            and! urlField =
+                Codec.defaultField "urlField" (fun r -> r.UrlField) "url" (member' "The entry's member with the URL.")
+
+            and! digestField =
+                Codec.defaultField
+                    "digestField"
+                    (fun r -> r.DigestField)
+                    "hash"
+                    (member' "The entry's member with the digest, as hex.")
+
+            and! algorithm =
+                Codec.defaultField "algorithm" (fun r -> r.Algorithm) DigestAlgorithm.Sha256 DigestAlgorithm.codec
+
+            and! format = Codec.field "format" (fun r -> r.Format) archiveFormat
+
+            and! strip =
+                Codec.defaultField
+                    "strip"
+                    (fun r -> r.Strip)
+                    0
+                    (Codec.int
+                     |> Codec.between 0 16
+                     |> Codec.describe "Leading path segments to drop from every entry.")
 
             and! trust =
                 Codec.defaultField "trust" (fun r -> r.Trust) IndexTrust.VendorIndex indexTrust
+
+            and! digest = Codec.optionalField "digest" (fun r -> r.Digest) Digest.codec
 
             return
                 {
                     Index = index
                     Select = select
+                    UrlField = urlField
+                    DigestField = digestField
+                    Algorithm = algorithm
+                    Format = format
+                    Strip = strip
                     Trust = trust
+                    Digest = digest
                 }
         }
+        |> Codec.refine (fun r ->
+            match r.Trust, r.Digest with
+            | IndexTrust.Pinned, None -> Error "pinned trust needs the archive's digest"
+            | _, Some digest when Digest.algorithm digest <> r.Algorithm ->
+                Error $"the pinned digest is {Digest.algorithm digest}, but the index's are {r.Algorithm}"
+            | _ -> Ok())
         |> Codec.strict
         |> Codec.named "ReleaseIndexMethod"
 

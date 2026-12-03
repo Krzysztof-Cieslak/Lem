@@ -12,6 +12,7 @@
     <Compile Include="Capabilities.fs" />
     <Compile Include="Fakes.fs" />
     <Compile Include="Lockfile.fs" />
+    <Compile Include="ReleaseIndex.fs" />
     <Compile Include="Planner.fs" />
     <Compile Include="Installer.fs" />
     <Compile Include="Approvals.fs" />
