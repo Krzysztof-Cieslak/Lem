@@ -1,5 +1,7 @@
 namespace Lem.Sdk
 
+open System.Threading
+open System.Threading.Tasks
 open Lem.Contracts
 open Lem.Effects
 
@@ -42,6 +44,20 @@ type WorkflowSource =
 
     override this.ToString() = this.Path
 
+/// A component made available to a format (`IFormatEnv.Require`): where it is, its programs by name, and
+/// its environment variables.
+type FormatComponent =
+    {
+        Id: string
+        Version: string
+        Dir: string
+        Bin: (string * string) list
+        Env: (string * string) list
+    }
+
+    override this.ToString() =
+        $"{this.Id} {this.Version} in {this.Dir}"
+
 /// The environment a workflow format compiles in: its extension's environment, and the host's files and
 /// processes (workflow files are on the host; a format may run a compiler, as the F# format runs
 /// `dotnet fsi`). Formats are privileged contributions.
@@ -49,6 +65,10 @@ type IFormatEnv =
     inherit IExtensionEnv
     inherit IFs
     inherit IShell
+    /// Makes components available on the host (spec §6.1: planned from the definitions in effect,
+    /// installed by the host's installer, a first install a grant nobody is asked for here) and says
+    /// where they are; an error says why not, and how to allow it.
+    abstract Require: ComponentRef list -> CancellationToken -> Task<Result<FormatComponent list, string>>
 
 /// The environment a format compiles in, built by the host for one call.
 type FormatEnv =
@@ -57,9 +77,11 @@ type FormatEnv =
         FsRead: FsRead
         Fs: Fs
         Shell: Shell
+        Require: ComponentRef list -> CancellationToken -> Task<Result<FormatComponent list, string>>
     }
 
-    interface IFormatEnv
+    interface IFormatEnv with
+        member env.Require requires cancellation = env.Require requires cancellation
 
     interface IExtensionEnv with
         member env.Extension = env.Extension.Extension
@@ -106,6 +128,10 @@ module FormatEnv =
                 { formatEnv with
                     Extension = formatEnv.Extension.WithScope caller.Scope
                 }
+
+    /// The components a format needs (e.g. a compiler), made available on the host.
+    let require (requires: ComponentRef list) : Eff<IFormatEnv, Result<FormatComponent list, string>> =
+        fun (env: IFormatEnv) -> env.Require requires env.Scope.Cancellation
 
 /// A format of workflow files an extension contributes (`workflow-format`, T304c): files whose name ends
 /// with one of `Extensions` (`.md`, `.yaml`) are compiled to the workflow IR (JSON) and join the catalog.

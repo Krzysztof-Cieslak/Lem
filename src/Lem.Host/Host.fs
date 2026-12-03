@@ -135,8 +135,8 @@ module ExtensionInstalls =
                         | Ok(GrantCheck.MustAsk _) ->
                             return
                                 Rejected(
-                                    $"the first install of {spec.Id} {spec.Version} for {extension} needs a person's approval, and nobody can be asked while the host starts: "
-                                    + $"approve it when a session's kernel installs it, or allow it beforehand with `{Product.binaryName} grants allow component.install {spec.Id}@*`; the next start uses it"
+                                    $"the first install of {spec.Id} {spec.Version} for {extension} needs a person's approval, and nobody can be asked here (while the host starts, or while a workflow format compiles): "
+                                    + $"allow it beforehand with `{Product.binaryName} grants allow component.install {spec.Id}@*`, or approve it when a session's kernel installs it; the next try uses it"
                                 )
                         | Error e -> return Rejected(string e)
                 }
@@ -174,10 +174,14 @@ type Host
         streams: Streams,
         profileOf: string -> Eff<HostEnv, Variants>,
         workflowWorker: WorkerCall -> Eff<HostEnv, Result<Json, string>>,
+        requireComponents: string -> ComponentRef list -> Eff<HostEnv, Result<FormatComponent list, string>>,
         stop: unit -> Task
     ) =
     /// The deterministic workflow worker (T403): runs plain-code workflows' code (replays use it too).
     member _.WorkflowWorker = workflowWorker
+
+    /// Components a workflow format needs, installed for its extension (T407b).
+    member _.RequireComponents = requireComponents
 
     member _.Options = options
     member _.Config = config
@@ -679,6 +683,45 @@ module Host =
                     Components.installWith
                         (ComponentInstaller.components installer lockfile options.Target newId)
                         manifest
+
+            // Components a workflow format needs (T407b: the F# format's .NET SDK), held by its extension:
+            // a first install is a grant nobody is asked for here (ExtensionInstalls says how to allow it).
+            let requireComponents
+                (extension: string)
+                (requires: ComponentRef list)
+                : Eff<HostEnv, Result<FormatComponent list, string>> =
+                match planFor options.Target inBinary ("extension " + extension) requires with
+                | Error reason -> EffResult.error $"components could not be planned: {reason}"
+                | Ok lockfile ->
+                    let components =
+                        ComponentInstaller.components installer lockfile options.Target newId
+
+                    fun (env: HostEnv) ->
+                        task {
+                            match!
+                                components.Ensure
+                                    {
+                                        Holder = Components.extensionHolder extension
+                                        Requires = requires
+                                    }
+                                    env.Scope.Cancellation
+                            with
+                            | Error e -> return Error(string e)
+                            | Ok installed ->
+                                return
+                                    Ok(
+                                        installed
+                                        |> List.map (fun c ->
+                                            {
+                                                Id = c.Id
+                                                Version = string c.Version
+                                                Dir = c.Dir
+                                                Bin = c.Bin
+                                                Env = c.Env
+                                            }
+                                            : FormatComponent)
+                                    )
+                        }
 
             let! extensions =
                 Eff.provide env2 (Setup.bootstrapRest options config services installFor inBinary)
@@ -1275,7 +1318,8 @@ module Host =
                                     Agents = agentCatalog
                                     Nodes =
                                         ((HostWorkflows.tools agentCatalog extensions
-                                          |> HostWorkflows.withWorker workflowWorker))
+                                          |> HostWorkflows.withWorker workflowWorker
+                                          |> HostWorkflows.withRequire requireComponents))
                                             .Nodes
                                     Open = openEnvironment
                                     Copies = copyProviders
@@ -1293,7 +1337,8 @@ module Host =
                                                 let! workflows =
                                                     HostWorkflows.load
                                                         ((HostWorkflows.tools agentCatalog extensions
-                                                          |> HostWorkflows.withWorker workflowWorker))
+                                                          |> HostWorkflows.withWorker workflowWorker
+                                                          |> HostWorkflows.withRequire requireComponents))
                                                         paths.Data
                                                         options.Workspace
                                                         config.ProjectTrusted
@@ -1404,6 +1449,7 @@ module Host =
                     streams,
                     profileOf,
                     workflowWorker,
+                    requireComponents,
                     release
                 )
         }

@@ -614,7 +614,8 @@ module ClientServer =
                     let! workflows =
                         HostWorkflows.load
                             ((HostWorkflows.tools host.Agents.Catalog host.Extensions
-                              |> HostWorkflows.withWorker host.WorkflowWorker))
+                              |> HostWorkflows.withWorker host.WorkflowWorker
+                              |> HostWorkflows.withRequire host.RequireComponents))
                             host.Options.Paths.Data
                             host.Options.Workspace
                             host.Config.ProjectTrusted
@@ -623,7 +624,8 @@ module ClientServer =
                     match!
                         HostWorkflows.start
                             ((HostWorkflows.tools host.Agents.Catalog host.Extensions
-                              |> HostWorkflows.withWorker host.WorkflowWorker))
+                              |> HostWorkflows.withWorker host.WorkflowWorker
+                              |> HostWorkflows.withRequire host.RequireComponents))
                             workflows
                             (HostRuns.create host key)
                             by
@@ -646,7 +648,8 @@ module ClientServer =
                     let! workflows =
                         HostWorkflows.load
                             ((HostWorkflows.tools host.Agents.Catalog host.Extensions
-                              |> HostWorkflows.withWorker host.WorkflowWorker))
+                              |> HostWorkflows.withWorker host.WorkflowWorker
+                              |> HostWorkflows.withRequire host.RequireComponents))
                             host.Options.Paths.Data
                             host.Options.Workspace
                             host.Config.ProjectTrusted
@@ -658,7 +661,8 @@ module ClientServer =
                             match
                                 HostWorkflows.check
                                     ((HostWorkflows.tools host.Agents.Catalog host.Extensions
-                                      |> HostWorkflows.withWorker host.WorkflowWorker))
+                                      |> HostWorkflows.withWorker host.WorkflowWorker
+                                      |> HostWorkflows.withRequire host.RequireComponents))
                                     workflows
                                     p.Workflow
                                     inputs
@@ -669,7 +673,8 @@ module ClientServer =
                             match
                                 HostWorkflows.validate
                                     ((HostWorkflows.tools host.Agents.Catalog host.Extensions
-                                      |> HostWorkflows.withWorker host.WorkflowWorker))
+                                      |> HostWorkflows.withWorker host.WorkflowWorker
+                                      |> HostWorkflows.withRequire host.RequireComponents))
                                     workflows
                                     p.Workflow
                             with
@@ -686,7 +691,8 @@ module ClientServer =
                     let! workflows =
                         HostWorkflows.load
                             ((HostWorkflows.tools host.Agents.Catalog host.Extensions
-                              |> HostWorkflows.withWorker host.WorkflowWorker))
+                              |> HostWorkflows.withWorker host.WorkflowWorker
+                              |> HostWorkflows.withRequire host.RequireComponents))
                             host.Options.Paths.Data
                             host.Options.Workspace
                             host.Config.ProjectTrusted

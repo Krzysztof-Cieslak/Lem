@@ -305,7 +305,10 @@ let private test (paths: string list) (json: bool) : int =
                     [ path ])
 
         if files.IsEmpty then
-            fail [ "no tests: put *.test.json files in .lem/tests, or name files or directories" ]
+            fail
+                [
+                    "no tests: put *.test.json files in .lem/tests, or name files or directories"
+                ]
         else
             let outcomes =
                 [
@@ -401,7 +404,8 @@ let private workflow (args: Cli.WorkflowArgs) : int =
                             (Host.within host CancellationToken.None)
                             (HostWorkflows.load
                                 ((HostWorkflows.tools host.Agents.Catalog host.Extensions
-                                  |> HostWorkflows.withWorker host.WorkflowWorker))
+                                  |> HostWorkflows.withWorker host.WorkflowWorker
+                                  |> HostWorkflows.withRequire host.RequireComponents))
                                 host.Options.Paths.Data
                                 host.Options.Workspace
                                 host.Config.ProjectTrusted))
@@ -415,7 +419,8 @@ let private workflow (args: Cli.WorkflowArgs) : int =
                                 (Host.within host CancellationToken.None)
                                 (HostWorkflows.readFile
                                     ((HostWorkflows.tools host.Agents.Catalog host.Extensions
-                                      |> HostWorkflows.withWorker host.WorkflowWorker))
+                                      |> HostWorkflows.withWorker host.WorkflowWorker
+                                      |> HostWorkflows.withRequire host.RequireComponents))
                                     path
                                     text))
                                 .GetAwaiter()
@@ -447,7 +452,8 @@ let private workflow (args: Cli.WorkflowArgs) : int =
                             match
                                 HostWorkflows.check
                                     ((HostWorkflows.tools host.Agents.Catalog host.Extensions
-                                      |> HostWorkflows.withWorker host.WorkflowWorker))
+                                      |> HostWorkflows.withWorker host.WorkflowWorker
+                                      |> HostWorkflows.withRequire host.RequireComponents))
                                     workflows
                                     json
                                     inputs

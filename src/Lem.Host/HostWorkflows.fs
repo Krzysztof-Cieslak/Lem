@@ -80,6 +80,9 @@ type WorkflowTools =
         OutputKinds: string -> SafeOutputKind option
         /// The deterministic worker, where the host has one: builds TypeScript builder workflows (T403b).
         Worker: (WorkerCall -> Eff<HostEnv, Result<Json, string>>) option
+        /// Components a format needs (T407b: the F# format's .NET SDK), for the extension that
+        /// contributes it: planned and installed by the host.
+        Require: string -> ComponentRef list -> Eff<HostEnv, Result<FormatComponent list, string>>
         /// Workflows extensions ship (T406), by extension id.
         Shipped: (string * WorkflowSource) list
     }
@@ -182,6 +185,10 @@ module HostWorkflows =
             |> List.tryFind (fun c -> c.Id = name || c.Extension + "/" + c.Id = name)
             |> Option.map _.Value
 
+    /// Where the host installs no components for formats.
+    let noComponents (_: string) (_: ComponentRef list) : Eff<HostEnv, Result<FormatComponent list, string>> =
+        EffResult.error "this host installs no components for workflow formats"
+
     let tools (agents: Catalog) (extensions: Lem.Extensions.Host) : WorkflowTools =
         let nodes =
             Lem.Extensions.ExtensionHost.contributions WorkflowNodes.contributionType extensions
@@ -192,10 +199,18 @@ module HostWorkflows =
             Formats = Lem.Extensions.ExtensionHost.contributions WorkflowFormats.contributionType extensions
             OutputKinds = outputKindsOf extensions
             Worker = None
+            Require = noComponents
             Shipped =
                 Lem.Extensions.ExtensionHost.contributions Workflows.contributionType extensions
                 |> List.map (fun c -> c.Extension, c.Value)
         }
+
+    /// The tools with the host's component installs for formats (T407b).
+    let withRequire
+        (require: string -> ComponentRef list -> Eff<HostEnv, Result<FormatComponent list, string>>)
+        (tools: WorkflowTools)
+        : WorkflowTools =
+        { tools with Require = require }
 
     /// The tools with the host's worker (T403b: TypeScript builder workflows are built in it).
     let withWorker (worker: WorkerCall -> Eff<HostEnv, Result<Json, string>>) (tools: WorkflowTools) : WorkflowTools =
@@ -1701,6 +1716,8 @@ module HostWorkflows =
                 Formats = []
                 OutputKinds = services.OutputKinds
                 Worker = Some services.Worker
+                Require = noComponents
+
                 Shipped = []
             }
 
@@ -2200,6 +2217,8 @@ module HostWorkflows =
                             Formats = []
                             OutputKinds = services.OutputKinds
                             Worker = Some services.Worker
+                            Require = noComponents
+
                             Shipped = []
                         }
 
@@ -2266,6 +2285,8 @@ module HostWorkflows =
                                     Formats = []
                                     OutputKinds = services.OutputKinds
                                     Worker = Some services.Worker
+                                    Require = noComponents
+
                                     Shipped = []
                                 }
                                 (services.Copies >> Option.isSome)
@@ -2407,6 +2428,7 @@ module HostWorkflows =
                                     FsRead = env.FsRead
                                     Fs = env.Fs
                                     Shell = env.Shell
+                                    Require = fun requires _ -> tools.Require c.Extension requires env
                                 }
                                 : FormatEnv
                             )
