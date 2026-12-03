@@ -144,6 +144,14 @@ const __builder = (nodes: Record<string, any>) => {
     timer: (id: string, seconds: number, o?: any) => add(id, { wait: { seconds } }, o),
     until: (id: string, instant: string, o?: any) => add(id, { wait: { until: instant } }, o),
     node: (id: string, kind: string, settings?: any, o?: any) => add(id, { node: kind, settings: settings ?? {} }, o),
+    /** A script node (T407c): `fn` called with the input (references become templates). Its text is copied
+     * into the workflow, so it must not close over outer variables: only its argument. */
+    script: (id: string, input: any, fn: Function, o?: any) => {
+      if (typeof fn !== "function") throw new Error(`script ${id}: a function of its input`);
+      const text = fn.toString();
+      if (text.includes("[native code]")) throw new Error(`script ${id}: a function written in the file, not a built-in`);
+      return add(id, { script: { language: "typescript", code: "return (" + text + ")(input);" }, input: __plain(input) ?? null }, o);
+    },
     fanOut: (id: string, items: any, make: (b: any, item: any, index: any) => any, o?: any) =>
       add(
         id,

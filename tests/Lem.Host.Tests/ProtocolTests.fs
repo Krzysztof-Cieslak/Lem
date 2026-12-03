@@ -5300,6 +5300,226 @@ export function graph(w: any) {
                     stop h
 
             testCase
+                "workflows: script nodes (inline TypeScript) are typed, journaled and replayed; w.script in builders (T407c)"
+            <| fun () ->
+                match waitFor 600.0 (Lem.Kernel.Tests.PinnedBun.executable ()) with
+                | Ok _ -> ()
+                | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
+                    failtest $"Bun is not available: {reason}"
+                | Error reason -> skiptest $"Bun is not available: {reason}"
+
+                let p = place "protocol-workflows-script-nodes"
+                let dir = IO.Path.Combine(p.Data, "workflows")
+                IO.Directory.CreateDirectory dir |> ignore
+
+                // A builder's script node: the function's text is the node's code.
+                IO.File.WriteAllText(
+                    IO.Path.Combine(dir, "lines.ts"),
+                    """export const workflow = { name: "lines", inputs: { text: "string" } }
+
+export function graph(w: any) {
+  const count = w.script("count", w.inputs.text, (s: string) => s.split(",").length, { output: { type: "integer" } })
+  return { count }
+}
+"""
+                )
+
+                let h = start (options p (Model()) [ "model.role.main", Json.String modelId ])
+
+                let started (c: Client) (key: string) (workflow: Json) =
+                    c.Call(
+                        ClientProtocol.workflowStart,
+                        {
+                            Key = key
+                            Workflow = workflow
+                            Inputs = Json.Object []
+                            Session = None
+                        }
+                    )
+
+                let parse (text: string) =
+                    match Json.parse text with
+                    | Ok json -> json
+                    | Error e -> failtest $"{e}"
+
+                try
+                    let c = embedded h
+
+                    // A person answers what is asked meanwhile (the worker's first start installs Bun).
+                    let answering = new CancellationTokenSource()
+
+                    let answerer =
+                        Tasks.Task.Run(fun () ->
+                            while not answering.IsCancellationRequested do
+                                for request in (c.Call(GrantsProtocol.pending, ())).Requests do
+                                    c.Try(
+                                        GrantsProtocol.answer,
+                                        {
+                                            Request = request.Id
+                                            Answer =
+                                                {
+                                                    Effect = GrantEffect.Allow
+                                                    Scope =
+                                                        if List.contains ScopeKind.Host request.Offer then
+                                                            ScopeChoice.Host
+                                                        else
+                                                            ScopeChoice.Once
+                                                    Resource = None
+                                                    Expires = None
+                                                    Reason = None
+                                                }
+                                        }
+                                    )
+                                    |> ignore
+
+                                Thread.Sleep 50)
+
+
+                    // (a) A command's output, counted by a script node, read by the next node.
+                    let counted =
+                        started
+                            c
+                            "s1"
+                            (parse (
+                                portable
+                                    """{"name":"count","nodes":{
+                                      "logs":{"run":LOGS},
+                                      "count":{"script":{"language":"typescript","code":"return input.split('\\n').length","input":{"type":"string"}},"input":"${{ logs.stdout }}","output":{"type":"integer"}},
+                                      "report":{"run":"echo ${{ count }}"}},
+                                    "result":"${{ report.stdout }}"}"""
+                                    [ "LOGS", "printf 'a\\nb'", "[Console]::Out.Write(\"a`nb\")" ]
+                            ))
+
+                    let state = settleIn 300.0 c counted.Run
+
+                    match state.Status with
+                    | Lem.Runs.RunStatus.Ended(Lem.Runs.RunEnd.Complete(Json.String output, _)) ->
+                        Expect.equal (output.Trim()) "2" "the next node read the script's value"
+                    | other ->
+                        let steps =
+                            state.Steps |> List.map (fun s -> $"{s.Id} {s.Status}") |> String.concat "; "
+
+                        failtest $"{other}; {steps}"
+
+                    Expect.equal (Lem.Runs.Run.output "count" state) (Some(Json.int 2)) "the value, journaled"
+
+                    // Replay answers the script node from the log: its services run no code.
+                    workflowReplays h counted.Run
+
+                    // (b) A value of the wrong type fails the node; with continueOnError its value is {error}.
+                    let wrong (continueOnError: bool) =
+                        Json.Object
+                            [
+                                "name", Json.String "wrong"
+                                "nodes",
+                                Json.Object
+                                    [
+                                        "n",
+                                        Json.Object
+                                            [
+                                                "script",
+                                                Json.Object
+                                                    [
+                                                        "language", Json.String "typescript"
+                                                        "code", Json.String "return 'two'"
+                                                    ]
+                                                "output", Json.Object [ "type", Json.String "integer" ]
+                                                "continueOnError", Json.Bool continueOnError
+                                            ]
+                                    ]
+                            ]
+
+                    let failed = settleIn 120.0 c (started c "s2" (wrong false)).Run
+
+                    match failed.Status with
+                    | Lem.Runs.RunStatus.Ended(Lem.Runs.RunEnd.Failed reason) ->
+                        Expect.stringContains reason "integer" "the output's type"
+                    | other -> failtest $"{other}"
+
+                    Expect.isNone (Lem.Runs.Run.output "n" failed) "a bad value is never journaled"
+
+                    match (settleIn 120.0 c (started c "s3" (wrong true)).Run).Status with
+                    | Lem.Runs.RunStatus.Ended(Lem.Runs.RunEnd.Complete(output, _)) ->
+                        match Json.tryField "n" output |> Option.bind (Json.tryField "error") with
+                        | Some(Json.String error) -> Expect.stringContains error "integer" "its value is {error}"
+                        | other -> failtest $"n: {other} in {output}"
+                    | other -> failtest $"{other}"
+
+                    // (c) A builder's w.script: in the catalog, with its script node, and it runs.
+                    let catalog = c.Call(ClientProtocol.workflowList, ())
+
+                    Expect.contains
+                        (catalog.Workflows |> List.map _.Name)
+                        "lines"
+                        $"the builder workflow is in the catalog: {catalog}"
+
+                    let built =
+                        c.Call(
+                            ClientProtocol.workflowStart,
+                            {
+                                Key = "s4"
+                                Workflow = Json.String "lines"
+                                Inputs = Json.Object [ "text", Json.String "a,b,c" ]
+                                Session = None
+                            }
+                        )
+
+                    let builtState = settleIn 180.0 c built.Run
+
+                    match builtState.Status with
+                    | Lem.Runs.RunStatus.Ended(Lem.Runs.RunEnd.Complete(output, _)) ->
+                        Expect.equal (Json.tryField "count" output) (Some(Json.int 3)) "the builder's script ran"
+                    | other -> failtest $"{other}"
+
+                    match
+                        Json.tryField "workflow" builtState.Input
+                        |> Option.bind (Json.tryField "nodes")
+                        |> Option.bind (Json.tryField "count")
+                    with
+                    | Some node ->
+                        Expect.equal
+                            (Json.tryField "script" node |> Option.bind (Json.tryField "language"))
+                            (Some(Json.String "typescript"))
+                            "a script node in the IR"
+
+                        Expect.equal (Json.tryField "input" node) (Some(Json.String "${{ inputs.text }}")) "its input"
+                    | None -> failtest "no count node"
+
+                    workflowReplays h built.Run
+
+                    // (d) What would differ on replay is refused in a script node too.
+                    let clock =
+                        Json.Object
+                            [
+                                "name", Json.String "clock"
+                                "nodes",
+                                Json.Object
+                                    [
+                                        "now",
+                                        Json.Object
+                                            [
+                                                "script",
+                                                Json.Object
+                                                    [
+                                                        "language", Json.String "typescript"
+                                                        "code", Json.String "return Date.now()"
+                                                    ]
+                                            ]
+                                    ]
+                            ]
+
+                    match (settleIn 120.0 c (started c "s5" clock).Run).Status with
+                    | Lem.Runs.RunStatus.Ended(Lem.Runs.RunEnd.Failed reason) ->
+                        Expect.stringContains reason "is not available in a workflow" "Date.now() refused"
+                    | other -> failtest $"{other}"
+
+                    answering.Cancel()
+                    answerer.Wait(TimeSpan.FromSeconds 10.0) |> ignore
+                    c.Close()
+                finally
+                    stop h
+
+            testCase
                 "workflows: the bundled templates are in the catalog and validate; a host's workflow of a name replaces one (T406)"
             <| fun () ->
                 let p = place "protocol-workflows-templates"
