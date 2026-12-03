@@ -193,6 +193,11 @@ type GrantSetup =
         Repo: string option
         /// The agent that asks, as requests name it.
         Agent: string
+        /// For an agent's session: the session it acts for (the first caller up its chain that is no
+        /// agent's). Its checks and requests name that session, so the person attached to it is asked
+        /// and its approvals and session grants apply; the requests' evidence still names the agent's
+        /// own session and cell.
+        ActsFor: string option
         /// How bindings map to grants: `Permissions.core`, and the rules of other bindings (network
         /// bindings: `Permissions.connects`).
         Rules: BindingRule list
@@ -216,6 +221,7 @@ module GrantSetup =
             Settings = settings
             Repo = None
             Agent = "main"
+            ActsFor = None
             Rules = Permissions.core
             Sandbox = AutoApprovals.Unsandboxed
         }
@@ -271,9 +277,13 @@ module GrantGuard =
         |> Option.filter (fun p -> not (String.IsNullOrWhiteSpace p))
         |> Option.defaultValue GrantLog.SystemPrincipal
 
+    /// The session checks and requests name: the one an agent's session acts for, else its own.
+    let private actingSession (setup: GrantSetup) : string =
+        setup.ActsFor |> Option.defaultValue setup.Turn.Session
+
     let private context (setup: GrantSetup) (need: GrantNeed) : GrantContext =
         {
-            Session = Some setup.Turn.Session
+            Session = Some(actingSession setup)
             Run = None
             Repo = setup.Repo |> Option.map (fun repo -> { Repo = repo; Path = need.Place })
         }
@@ -346,7 +356,7 @@ module GrantGuard =
 
     let private sessionContext (setup: GrantSetup) : GrantContext =
         {
-            Session = Some setup.Turn.Session
+            Session = Some(actingSession setup)
             Run = None
             Repo = setup.Repo |> Option.map (fun repo -> { Repo = repo; Path = "" })
         }

@@ -175,6 +175,7 @@ type Host
         profileOf: string -> Eff<HostEnv, Variants>,
         workflowWorker: WorkerCall -> Eff<HostEnv, Result<Json, string>>,
         requireComponents: string -> ComponentRef list -> Eff<HostEnv, Result<FormatComponent list, string>>,
+        hasKernel: string -> bool,
         stop: unit -> Task
     ) =
     /// The deterministic workflow worker (T403): runs plain-code workflows' code (replays use it too).
@@ -182,6 +183,9 @@ type Host
 
     /// Components a workflow format needs, installed for its extension (T407b).
     member _.RequireComponents = requireComponents
+
+    /// Whether a session has a kernel now (an agent's stops when its run ends, T213c).
+    member _.HasKernel(session: string) : bool = hasKernel session
 
     member _.Options = options
     member _.Config = config
@@ -975,8 +979,15 @@ module Host =
 
                     // Auto approvals are checked on the driver that confines the hands (`none` when
                     // nothing does), so policy can forbid them unsandboxed only.
+                    // An agent's session asks as the session it acts for (T213c): the person attached to
+                    // that session is asked, and its approvals apply.
+                    let actingFor =
+                        hostAgents.Value |> Option.bind (fun agents -> agents.ActingFor turn.Session)
+
                     let guarded =
                         { GrantSetup.create grantsCapability sessionLog turn grantSettings with
+                            ActsFor = actingFor |> Option.map fst
+                            Agent = actingFor |> Option.map snd |> Option.defaultValue "main"
                             Sandbox =
                                 if handle.Sandbox.Info.Confines then
                                     handle.Sandbox.Info.Driver
@@ -1184,6 +1195,12 @@ module Host =
                             }
                     Concurrency = 4
                     OutputKind = HostWorkflows.outputKindsOf extensions
+                    Ended =
+                        fun session _ ->
+                            task {
+                                do! codeact.Release session
+                                return ()
+                            }
                 }
 
             let agents = HostAgents(agentServices)
@@ -1450,6 +1467,7 @@ module Host =
                     profileOf,
                     workflowWorker,
                     requireComponents,
+                    (fun session -> (codeact.Kernel session).IsSome),
                     release
                 )
         }

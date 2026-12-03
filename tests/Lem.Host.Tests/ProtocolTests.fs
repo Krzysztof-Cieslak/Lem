@@ -1726,6 +1726,142 @@ let tests =
                     stop h
 
             testCase
+                "agents: an agent's requests reach the person of the calling session, and its kernel stops when its run ends (T213c)"
+            <| fun () ->
+                match waitFor 600.0 (Lem.Kernel.Tests.PinnedBun.executable ()) with
+                | Ok _ -> ()
+                | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
+                    failtest $"Bun is not available: {reason}"
+                | Error reason -> skiptest $"Bun is not available: {reason}"
+
+                let p = place "protocol-agent-requests"
+                let model = Model()
+
+                model.AddAll
+                    [
+                        $"// intent: ask the implementer\nconst r = await {g}.agents.implementer({{ task: \"Fetch it\" }})\nr.output.summary"
+                        $"// intent: download\nconst r = await {g}.shell.run(\"curl -sS https://example.invalid/x\")\nr.exitCode"
+                        $"// intent: report\nawait {g}.finish({{ kind: \"done\", summary: \"could not\", evidence: [{{ kind: \"output\", summary: \"TaskResult\", detail: {{ summary: \"the download was refused\", evidence: [], changes: [] }} }}] }})"
+                        $"// intent: finish\nawait {g}.finish({{ kind: \"done\", summary: \"The implementer was refused\" }})"
+                    ]
+
+                let h = start (options p model [ "model.role.main", Json.String modelId ])
+
+                try
+                    let c = embedded h
+
+                    let creating =
+                        Task.Run(fun () ->
+                            c.Try(
+                                ClientProtocol.create,
+                                {
+                                    Session = Some "s1"
+                                    Title = Some "agent requests"
+                                }
+                            ))
+
+                    // The environment's first install of Bun.
+                    let deadline = DateTime.UtcNow.AddSeconds 120.0
+                    let mutable answered = false
+
+                    while not answered && not creating.IsCompleted do
+                        match (c.Call(GrantsProtocol.pending, ())).Requests with
+                        | request :: _ ->
+                            c.Call(
+                                GrantsProtocol.answer,
+                                {
+                                    Request = request.Id
+                                    Answer =
+                                        {
+                                            Effect = GrantEffect.Allow
+                                            Scope = ScopeChoice.Host
+                                            Resource = None
+                                            Expires = None
+                                            Reason = None
+                                        }
+                                }
+                            )
+                            |> ignore
+
+                            answered <- true
+                        | [] when DateTime.UtcNow > deadline -> failtest "no grant request"
+                        | [] -> Thread.Sleep 20
+
+                    match waitFor 300.0 creating with
+                    | Ok entry -> Expect.equal entry.Session "s1" "created"
+                    | other -> failtest $"{other}"
+
+                    c.Subscribe("s1", 0L)
+
+                    c.Call(
+                        ClientProtocol.prompt,
+                        {
+                            Session = "s1"
+                            Key = "p1"
+                            Text = "Ask the implementer"
+                            Mode = PromptMode.Steer
+                        }
+                    )
+                    |> ignore
+
+                    // The agent's download asks: named for s1, so the person attached to s1 sees it.
+                    let deadline = DateTime.UtcNow.AddSeconds 120.0
+                    let mutable request = None
+
+                    while request.IsNone do
+                        match
+                            (c.Call(GrantsProtocol.pending, ())).Requests
+                            |> List.tryFind (fun r -> r.Resource.Contains "curl")
+                        with
+                        | Some r -> request <- Some r
+                        | None when DateTime.UtcNow > deadline -> failtest "the agent's request never came"
+                        | None -> Thread.Sleep 20
+
+                    let request = request.Value
+                    Expect.equal request.Context.Session (Some "s1") "named for the calling session"
+                    Expect.equal request.Requester.Agent (Some "implementer") "by the agent"
+
+                    c.Call(
+                        GrantsProtocol.answer,
+                        {
+                            Request = request.Id
+                            Answer =
+                                {
+                                    Effect = GrantEffect.Deny
+                                    Scope = ScopeChoice.Host
+                                    Resource = None
+                                    Expires = None
+                                    Reason = Some "not in this test"
+                                }
+                        }
+                    )
+                    |> ignore
+
+                    let ended = c.WaitFor isTurnEnded
+
+                    match ended.Item with
+                    | Feed.Next recorded ->
+                        match recorded.Event with
+                        | Event.TurnEnded(1, TurnEnd.Completed(TurnResult.Done("The implementer was refused", _, _)), _) ->
+                            ()
+                        | other -> failtest $"{other}"
+                    | other -> failtest $"{other}"
+
+                    match
+                        c.Call(ClientProtocol.runList, ())
+                        |> List.map _.Entry
+                        |> List.filter (fun r -> r.Kind = "agent")
+                    with
+                    | [ run ] ->
+                        Expect.isFalse (h.HasKernel run.Run) "the agent's kernel stopped with its run"
+                        Expect.isTrue (h.HasKernel "s1") "the calling session's kernel stays"
+                    | other -> failtest $"agent runs: {other}"
+
+                    c.Close()
+                finally
+                    stop h
+
+            testCase
                 "goals: the worker iterates until the harness's check passes; changes to protected paths are put back"
             <| fun () ->
                 match waitFor 600.0 (Lem.Kernel.Tests.PinnedBun.executable ()) with

@@ -937,6 +937,7 @@ type GrantEvent = Requested of GrantRequest | Granted of Grant   // a grant from
 - Effective rules are a projection: deny wins, then most-specific grant, else ask. Policy only tightens: policy rules and gates can only ask or deny.
 - **`GrantStore` is an extension point**; default host-local (a stream of the host's event store); a repo-policy store can use the same API.
 - Agents can only **request** grants (`IGrants`: check, request, await, withdraw); people answer, grant and revoke through the client protocol (`grants/*`), or beforehand on the host's machine with `lem grants` as the OS user who owns the host. A request nobody can answer (a headless run without a terminal) is withdrawn by the host, never answered on a person's behalf, and requests are keyed by what asks (a call, an install attempt), so it is asked again next time. Module spec: `docs/modules/grants.md`.
+- **An agent's child session asks for its caller (T213c):** its checks and requests name the session it acts for (the first caller up its chain that is no agent's), so the person attached to that session is asked and that session's approval modes and session grants apply; the agent's tighter attenuation and sandbox still bound what it can do, and requests name the agent and its own session in their evidence.
 
 ### 13.3 Approval modes
 

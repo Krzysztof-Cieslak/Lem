@@ -105,6 +105,17 @@ In the host (`HostAgents`): an invocation reads the input into its type, attenua
    twice (`Invocation.Retries`). What the session's replies cost is charged to the step.
 4. The run completes with `{ summary, output, session }`; the binding answers with it.
 
+**Who is asked (T213c).** An agent's session asks as the session it acts for: the first caller up its chain
+that is no agent's (`HostAgents.ActingFor`, `GrantSetup.ActsFor`). Its checks and grant requests name that
+session, so the person attached to it (the TUI, a headless run) is asked, and that session's approval modes
+(auto, yolo) and session grants apply to the agent; its attenuation and sandbox still bound it, and its
+requests name the agent as requester and its own session and cell in their evidence. Before this, a
+child session's requests named the child, which no client showed, and the run waited for an answer forever.
+
+**Kernels.** When an invocation's work ends, its session's kernel stops (`AgentServices.Ended` ->
+`CodeAct.Release`, marked in the session's journal as a host stop marks it); a resumed session starts a
+new kernel (values kept by `recall` stay).
+
 After a host restart the step runs again (it was in doubt) while the child session recovers the turn the host
 stopped during. The harness prompts only once that turn has ended (`idleTurn`): a prompt sent earlier would wait
 in the queue of a session held after the abandoned turn, and nothing auto-resumes (T213b).
