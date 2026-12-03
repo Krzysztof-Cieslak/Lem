@@ -3,10 +3,10 @@ id: 01M88R248V4PW0QF8NSQNRZ4XN
 anchor: '@file'
 created: 2026-11-25T07:00:00Z
 norm: '1'
-sig: 613e64a363e73956
-body_hash: 7a14ee72a06a5fa4
-raw_hash: 8f90fd7baa493465
-vouched: 2026-12-01T15:35:08Z
+sig: 7ddff18933a6d2db
+body_hash: a80619e13b230fe1
+raw_hash: 3188cfbd5f6b53ad
+vouched: 2026-12-03T17:09:12Z
 lines: 1-1174
 ---
 
