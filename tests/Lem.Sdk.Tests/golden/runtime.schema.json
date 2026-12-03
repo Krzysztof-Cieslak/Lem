@@ -156,8 +156,8 @@
             },
             "digest": {
               "type": "string",
-              "pattern": "^sha256:[0-9a-f]{64}$",
-              "description": "A SHA-256 digest: \"sha256:\" and 64 lowercase hex digits."
+              "pattern": "^(sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$",
+              "description": "A digest: \"sha256:\" and 64 lowercase hex digits, or \"sha512:\" and 128 lowercase hex digits."
             },
             "format": {
               "type": "string",
@@ -230,8 +230,8 @@
             },
             "digest": {
               "type": "string",
-              "pattern": "^sha256:[0-9a-f]{64}$",
-              "description": "A SHA-256 digest: \"sha256:\" and 64 lowercase hex digits."
+              "pattern": "^(sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$",
+              "description": "A digest: \"sha256:\" and 64 lowercase hex digits, or \"sha512:\" and 128 lowercase hex digits."
             },
             "runner": {
               "type": "string",

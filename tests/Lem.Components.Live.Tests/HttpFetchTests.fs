@@ -82,17 +82,26 @@ type private Server(routes: Map<string, Reply>) =
             stop.Cancel()
             listener.Stop()
 
-let private download (client: Http.HttpClient) (url: string) (destination: string) (max: int64) =
+let private downloadWith
+    (algorithm: DigestAlgorithm)
+    (client: Http.HttpClient)
+    (url: string)
+    (destination: string)
+    (max: int64)
+    =
     ((HttpFetch.create client).Download
         {
             Url = url
             Destination = destination
             MaxBytes = max
+            Algorithm = algorithm
         }
         CancellationToken.None)
         .WaitAsync(TimeSpan.FromMinutes 1.0)
         .GetAwaiter()
         .GetResult()
+
+let private download = downloadWith DigestAlgorithm.Sha256
 
 [<Tests>]
 let tests =
@@ -131,6 +140,22 @@ let tests =
 
                             Expect.equal (File.ReadAllBytes file) body $"{path}: content"
                         | Error e -> failtest $"{path}: {e}"
+                finally
+                    removeDirectory dir
+            }
+
+            test "hashes with the algorithm asked for" {
+                use server = new Server(routes)
+                use client = HttpFetch.client ()
+                let dir = tempDirectory ()
+
+                try
+                    let file = Path.Combine(dir, "a")
+
+                    match downloadWith DigestAlgorithm.Sha512 client (server.Url "/archive") file 1_000_000L with
+                    | Ok hash ->
+                        Expect.equal hash.Digest (Sha512(Convert.ToHexStringLower(SHA512.HashData body))) "SHA-512"
+                    | Error e -> failtest (string e)
                 finally
                     removeDirectory dir
             }

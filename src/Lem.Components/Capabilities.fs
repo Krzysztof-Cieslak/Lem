@@ -1,5 +1,6 @@
 namespace Lem.Components
 
+open System.Security.Cryptography
 open System.Threading
 open System.Threading.Tasks
 open Lem.Effects
@@ -38,11 +39,13 @@ type DownloadRequest =
         /// Where to write it (absolute). Replaced if it exists; its directory must exist.
         Destination: string
         MaxBytes: int64
+        /// What to hash the bytes with: the algorithm of the digest they must match.
+        Algorithm: DigestAlgorithm
     }
 
     override this.ToString() = $"{this.Url} -> {this.Destination}"
 
-/// What was downloaded: its size and the SHA-256 of the bytes written.
+/// What was downloaded or read: its size and the digest of its bytes, with the algorithm asked for.
 type FileHash =
     {
         Size: int64
@@ -50,6 +53,21 @@ type FileHash =
     }
 
     override this.ToString() = $"{this.Size} bytes, {this.Digest}"
+
+/// Hashing with a digest's algorithm, for interpreters.
+module DigestHash =
+    /// The algorithm's name for `IncrementalHash`.
+    let name (algorithm: DigestAlgorithm) : HashAlgorithmName =
+        match algorithm with
+        | DigestAlgorithm.Sha256 -> HashAlgorithmName.SHA256
+        | DigestAlgorithm.Sha512 -> HashAlgorithmName.SHA512
+
+    /// The digest of bytes in memory.
+    let ofBytes (algorithm: DigestAlgorithm) (bytes: byte array) : Digest =
+        match algorithm with
+        | DigestAlgorithm.Sha256 -> SHA256.HashData bytes
+        | DigestAlgorithm.Sha512 -> SHA512.HashData bytes
+        |> Digest.ofHash algorithm
 
 /// Downloading files (spec §6.1 "fetch"). A capability, so that tests serve archives from memory
 /// and a host can later push them into an environment (`host-push`, T503).
@@ -100,8 +118,8 @@ type ExtractRequest =
 /// (Lem.Components.Fakes, over any `Fs`).
 type InstallFiles =
     {
-        /// The size and SHA-256 of a file, read as a stream.
-        Hash: string -> CancellationToken -> Task<Result<FileHash, FsError>>
+        /// The size and digest of a file with the algorithm given, read as a stream.
+        Hash: DigestAlgorithm -> string -> CancellationToken -> Task<Result<FileHash, FsError>>
         Extract: ExtractRequest -> CancellationToken -> Task<Result<ExtractReport, ArchiveError>>
         /// Deletes a file, a link or a directory tree, never following links. Nothing there is fine.
         DeleteTree: string -> CancellationToken -> Task<Result<unit, FsError>>
@@ -117,8 +135,11 @@ type IInstallFiles =
     abstract InstallFiles: InstallFiles
 
 module InstallFiles =
-    let hash<'R when 'R :> IInstallFiles and 'R :> IScope> (path: string) : Eff<'R, Result<FileHash, FsError>> =
-        fun env -> env.InstallFiles.Hash path env.Scope.Cancellation
+    let hash<'R when 'R :> IInstallFiles and 'R :> IScope>
+        (algorithm: DigestAlgorithm)
+        (path: string)
+        : Eff<'R, Result<FileHash, FsError>> =
+        fun env -> env.InstallFiles.Hash algorithm path env.Scope.Cancellation
 
     let extract<'R when 'R :> IInstallFiles and 'R :> IScope>
         (request: ExtractRequest)

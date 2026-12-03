@@ -47,7 +47,8 @@ and InstallMethod =
   `TargetTriple.ofRid` gives a .NET runtime identifier's. There is no CPU feature level: Bun's x64
   `-baseline` builds are byte-identical to its default ones in 1.4.5, so `lem.runtime.bun` installs
   them everywhere (extensions/Lem.Ext.RuntimeBun/README.md).
-- **Digests** are `sha256:<64 lowercase hex>`.
+- **Digests** are `sha256:<64 lowercase hex>` or `sha512:<128 lowercase hex>` (`Digest.algorithm`); the
+  fetcher and `InstallFiles.Hash` hash with the algorithm of the digest they are checked against.
 - **Archive formats**: `zip`, `tar.gz`, `tar`. `tar.xz` and `tar.zst` need decompressors .NET 11
   lacks (no LZMA, no Zstandard); adding them means a pinned, digest-checked native library like
   SQLite's, or a managed decoder. Bun ships zips, so nothing needs them yet.
@@ -153,7 +154,7 @@ The root is given by the composition root: `InstallRoot.defaultFor` is `~/.lem/r
    (`Approvals.sizes`: `download 51.9 MiB, installed 110.0 MiB`).
 4. **Fetch** (under the install's lock): an install that appeared meanwhile is `Found`. Otherwise
    an archive left by an earlier attempt is reused if its digest matches; else it downloads to
-   `.partial`, checks the SHA-256 computed while writing, and renames it into place. Network errors,
+   `.partial`, checks the digest (with the pinned digest's algorithm) computed while writing, and renames it into place. Network errors,
    HTTP 5xx, 408 and 429 are retried with a doubling delay (`DownloadAttempts`, `RetryDelay`); a
    wrong digest never is.
 5. **Build** (under the install's lock): an install that appeared meanwhile is reused. Otherwise it

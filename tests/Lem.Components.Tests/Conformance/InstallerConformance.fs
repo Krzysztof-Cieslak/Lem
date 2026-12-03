@@ -252,6 +252,38 @@ let tests (name: string) (create: unit -> Fixture) : Test =
                 Expect.equal (leftovers fixture) [] "the download is gone"
                 Expect.equal fixture.Fetch.Requests [ toolUrl "1.2.3" ] "not retried"
 
+            test "a SHA-512 digest is checked with SHA-512"
+            <| fun fixture ->
+                let archive = toolArchive "1.2.3"
+                fixture.Fetch.Serve(toolUrl "1.2.3", archive)
+                let sha512 = DigestHash.ofBytes DigestAlgorithm.Sha512
+
+                let pinned (digest: Digest) =
+                    let tool = toolComponent "1.2.3" archive
+
+                    let methods =
+                        tool.Methods
+                        |> List.map (fun choice ->
+                            match choice.Method with
+                            | Archive spec ->
+                                { choice with
+                                    Method = Archive { spec with Digest = digest }
+                                }
+                            | _ -> choice)
+
+                    specOf target { tool with Methods = methods }
+
+                let installer = Installer(fixture, "a")
+                let actor = installer.Start fixture.Env
+
+                match failure (ensure fixture installer actor "h" (pinned (sha512 (toolArchive "6.6.6")))) with
+                | DigestMismatch(_, actual) -> Expect.equal actual (string (sha512 archive)) "hashed with SHA-512"
+                | other -> failtest $"expected a digest mismatch, got {other}"
+
+                let info = ok (ensure fixture installer actor "h" (pinned (sha512 archive)))
+                Expect.equal info.Files 2 "installed"
+                Expect.equal (leftovers fixture) [] "no staging, download or trash left"
+
             test "unsafe archives are rejected, and nothing is written outside the root"
             <| fun fixture ->
                 let installer = Installer(fixture, "a")
