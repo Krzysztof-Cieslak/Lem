@@ -42,6 +42,11 @@ type WorkerCall =
         Step: string -> Json -> Json -> Eff<HostEnv, Result<Json, string>>
         /// What the worker runs the code as.
         Mode: WorkerMode
+        /// The worker's kernel session: its launch's directories are named after it, so calls that run side by
+        /// side (script nodes of one wave) each get their own.
+        Session: string
+        /// The cell's time limit; `None`: none (a workflow's code waits on its steps).
+        TimeoutMs: int option
     }
 
     override this.ToString() = $"worker call of {this.Run}"
@@ -54,6 +59,8 @@ type ScriptCall =
         Node: string
         Script: ScriptNode
         Input: Json
+        /// How long its code may run: the node's budget's `wallSeconds`, else `scriptTimeoutMs`.
+        TimeoutMs: int
     }
 
     override this.ToString() =
@@ -117,8 +124,6 @@ type WorkflowServices =
         DestroyEnvironment: string -> Eff<HostEnv, unit>
         /// Runs a script node's code (T407c) in its language's runtime: its value, or why it failed.
         Script: ScriptCall -> Eff<HostEnv, Result<Json, string>>
-        /// Ends what a run's script nodes started (their runtimes), once its program ends or stops.
-        EndScripts: string -> Eff<HostEnv, unit>
     }
 
     override _.ToString() = "workflow services"
@@ -853,6 +858,9 @@ module HostWorkflows =
             | NodeKind.Loop _
             | NodeKind.Wait _ -> None
 
+    /// How long a script node's code may run without a budget (`wallSeconds`) of its own (T407c): a minute.
+    let scriptTimeoutMs = 60_000
+
     /// A script node's value (T407c, its fake's too): checked against its output type, canonical.
     let private scriptValue (node: Node) (value: Json) : Result<Json, string> =
         match node.Output with
@@ -1485,6 +1493,11 @@ module HostWorkflows =
                                                 Node = stepId
                                                 Script = script
                                                 Input = input
+                                                TimeoutMs =
+                                                    node.Budget
+                                                    |> Option.bind _.WallSeconds
+                                                    |> Option.map (fun s -> int (min s 86_400L) * 1000)
+                                                    |> Option.defaultValue scriptTimeoutMs
                                             }
                                     with
                                     | Ok value -> return scriptValue node value
@@ -2226,129 +2239,127 @@ module HostWorkflows =
                 Inputs = inputs
                 Step = step
                 Mode = WorkerMode.Code
+                Session = context.Run.Id
+                TimeoutMs = None
             }
 
     /// The program of runs of kind `workflow`.
     let program (services: WorkflowServices) : RunProgram<HostEnv> =
         RunProgram.create Kind (fun context ->
-            // What its script nodes started ends with the program, also when it stops (T407c).
-            Eff.bracket (Eff.ret ()) (fun () -> services.EndScripts context.Run.Id) (fun () ->
-                eff {
-                    let input = context.Run.Input
+            eff {
+                let input = context.Run.Input
 
-                    // A sub workflow of an isolated node works in the node's worktree (T304d).
-                    let environment =
-                        match Json.tryField "environment" input with
-                        | Some(Json.String id) -> Some id
-                        | _ -> None
+                // A sub workflow of an isolated node works in the node's worktree (T304d).
+                let environment =
+                    match Json.tryField "environment" input with
+                    | Some(Json.String id) -> Some id
+                    | _ -> None
 
-                    let parsed =
-                        match Json.tryField "workflow" input with
-                        | Some workflow ->
-                            Validate.json
-                                (catalogsWith
-                                    {
-                                        Agents = services.Agents
-                                        Nodes = services.Nodes
-                                        Formats = []
-                                        OutputKinds = services.OutputKinds
-                                        Worker = Some services.Worker
-                                        Shipped = []
-                                    }
-                                    (services.Copies >> Option.isSome)
-                                    services.EnvExists)
-                                workflow
-                        | None -> Error [ "the run's input has no workflow" ]
-
-                    match parsed with
-                    | Error problems ->
-                        return ProgramEnd.Fail("the workflow does not validate: " + String.concat "; " problems)
-                    | Ok plan ->
-                        match
-                            Ir.inputs plan.Workflow (Json.tryField "inputs" input |> Option.defaultValue Json.Null)
-                        with
-                        | Error problems -> return ProgramEnd.Fail("inputs: " + String.concat "; " problems)
-                        | Ok inputs ->
-                            let graph =
+                let parsed =
+                    match Json.tryField "workflow" input with
+                    | Some workflow ->
+                        Validate.json
+                            (catalogsWith
                                 {
-                                    Nodes = plan.Workflow.Nodes
-                                    Dependencies = plan.Dependencies
-                                    Waves = plan.Waves
-                                    Result = plan.Workflow.Result
+                                    Agents = services.Agents
+                                    Nodes = services.Nodes
+                                    Formats = []
+                                    OutputKinds = services.OutputKinds
+                                    Worker = Some services.Worker
+                                    Shipped = []
                                 }
+                                (services.Copies >> Option.isSome)
+                                services.EnvExists)
+                            workflow
+                    | None -> Error [ "the run's input has no workflow" ]
 
-                            // Safe outputs (T405): where they go and who applies them, before any node runs.
-                            let! resolved =
-                                match plan.Workflow.Outputs with
-                                | [] -> Eff.ret (Ok Json.Null)
-                                // Under a test's fakes (T408), outputs go nowhere.
-                                | _ when services.Fake.IsSome -> Eff.ret (Ok Json.Null)
-                                | _ -> resolveOutputs services context plan.Workflow
+                match parsed with
+                | Error problems ->
+                    return ProgramEnd.Fail("the workflow does not validate: " + String.concat "; " problems)
+                | Ok plan ->
+                    match Ir.inputs plan.Workflow (Json.tryField "inputs" input |> Option.defaultValue Json.Null) with
+                    | Error problems -> return ProgramEnd.Fail("inputs: " + String.concat "; " problems)
+                    | Ok inputs ->
+                        let graph =
+                            {
+                                Nodes = plan.Workflow.Nodes
+                                Dependencies = plan.Dependencies
+                                Waves = plan.Waves
+                                Result = plan.Workflow.Result
+                            }
 
-                            match resolved with
-                            | Error reason -> return ProgramEnd.Fail("safe outputs: " + reason)
-                            | Ok resolved ->
+                        // Safe outputs (T405): where they go and who applies them, before any node runs.
+                        let! resolved =
+                            match plan.Workflow.Outputs with
+                            | [] -> Eff.ret (Ok Json.Null)
+                            // Under a test's fakes (T408), outputs go nowhere.
+                            | _ when services.Fake.IsSome -> Eff.ret (Ok Json.Null)
+                            | _ -> resolveOutputs services context plan.Workflow
 
-                                // A plain-code workflow (T403): its code runs in the worker, each `lem.*` call a node.
-                                let! ended, scripted =
-                                    match plan.Workflow.Script with
-                                    | Some script ->
-                                        runScript services context plan.Workflow (top environment) inputs script
-                                        |> Eff.map (fun outcome ->
-                                            match outcome with
-                                            | Ok value ->
-                                                {
-                                                    Ends = Map.empty
-                                                    Scope = Map.empty
-                                                    Failed = None
-                                                },
-                                                Some value
-                                            | Error reason ->
-                                                {
-                                                    Ends = Map.empty
-                                                    Scope = Map.empty
-                                                    Failed = Some reason
-                                                },
-                                                None)
-                                    | None ->
-                                        runGraph
-                                            services
-                                            context
-                                            plan.Workflow
-                                            (top environment)
-                                            graph
-                                            (Map.ofList [ "inputs", inputs ])
-                                        |> Eff.map (fun ended -> ended, None)
+                        match resolved with
+                        | Error reason -> return ProgramEnd.Fail("safe outputs: " + reason)
+                        | Ok resolved ->
 
-                                let! applied =
-                                    match ended.Failed, plan.Workflow.Outputs with
-                                    | Some _, _
-                                    | None, [] -> Eff.ret (Ok [])
-                                    | None, _ when services.Fake.IsSome -> Eff.ret (Ok [])
-                                    | None, _ -> applyOutputs services context plan.Workflow resolved
+                            // A plain-code workflow (T403): its code runs in the worker, each `lem.*` call a node.
+                            let! ended, scripted =
+                                match plan.Workflow.Script with
+                                | Some script ->
+                                    runScript services context plan.Workflow (top environment) inputs script
+                                    |> Eff.map (fun outcome ->
+                                        match outcome with
+                                        | Ok value ->
+                                            {
+                                                Ends = Map.empty
+                                                Scope = Map.empty
+                                                Failed = None
+                                            },
+                                            Some value
+                                        | Error reason ->
+                                            {
+                                                Ends = Map.empty
+                                                Scope = Map.empty
+                                                Failed = Some reason
+                                            },
+                                            None)
+                                | None ->
+                                    runGraph
+                                        services
+                                        context
+                                        plan.Workflow
+                                        (top environment)
+                                        graph
+                                        (Map.ofList [ "inputs", inputs ])
+                                    |> Eff.map (fun ended -> ended, None)
 
-                                match ended.Failed, applied with
-                                | Some reason, _ -> return ProgramEnd.Fail reason
-                                | None, Error reason -> return ProgramEnd.Fail("safe outputs: " + reason)
-                                | None, Ok outputEvidence ->
-                                    // Without a result, every node's value by id (a body's single node gives its own).
-                                    let output =
-                                        match scripted, plan.Workflow.Result with
-                                        | Some value, _ -> value
-                                        | None, Some _ -> resultOf graph ended
-                                        | None, None ->
-                                            Json.Object(
-                                                plan.Workflow.Nodes
-                                                |> List.choose (fun n ->
-                                                    ended.Scope.TryFind n.Id |> Option.map (fun v -> n.Id, v))
-                                            )
+                            let! applied =
+                                match ended.Failed, plan.Workflow.Outputs with
+                                | Some _, _
+                                | None, [] -> Eff.ret (Ok [])
+                                | None, _ when services.Fake.IsSome -> Eff.ret (Ok [])
+                                | None, _ -> applyOutputs services context plan.Workflow resolved
 
-                                    return
-                                        ProgramEnd.Complete(
-                                            Json.canonicalize output,
-                                            evidence plan ended.Ends @ outputEvidence
+                            match ended.Failed, applied with
+                            | Some reason, _ -> return ProgramEnd.Fail reason
+                            | None, Error reason -> return ProgramEnd.Fail("safe outputs: " + reason)
+                            | None, Ok outputEvidence ->
+                                // Without a result, every node's value by id (a body's single node gives its own).
+                                let output =
+                                    match scripted, plan.Workflow.Result with
+                                    | Some value, _ -> value
+                                    | None, Some _ -> resultOf graph ended
+                                    | None, None ->
+                                        Json.Object(
+                                            plan.Workflow.Nodes
+                                            |> List.choose (fun n ->
+                                                ended.Scope.TryFind n.Id |> Option.map (fun v -> n.Id, v))
                                         )
-                }))
+
+                                return
+                                    ProgramEnd.Complete(
+                                        Json.canonicalize output,
+                                        evidence plan ended.Ends @ outputEvidence
+                                    )
+            })
 
     /// The built-in format: a file holding the IR as JSON.
     let formats: WorkflowFormat list =
@@ -2371,6 +2382,8 @@ module HostWorkflows =
                             Inputs = Json.Null
                             Step = fun _ _ _ -> Eff.ret (Error "a builder workflow's graph has no steps to run")
                             Mode = WorkerMode.Build
+                            Session = "build/" + IO.Path.GetFileName file.Path
+                            TimeoutMs = None
                         }
                     |> Eff.map (Result.mapError (fun e -> [ $"{file.Path}: {e}" ]))
                 else

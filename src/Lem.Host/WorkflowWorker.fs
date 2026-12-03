@@ -242,7 +242,9 @@ await (globalThis as any).__lemhost.done((await __node("""
 
             let plan = { plan with Sandbox = overrides }
 
-            let hands = EnvHands.ofHandle clock ids scope plan ("workflow-" + call.Run) handle
+            let hands =
+                EnvHands.ofHandle clock ids scope plan ("workflow-" + call.Session) handle
+
             let result: Json option ref = ref None
             // What a step threw (a replay's divergence, a run that cannot go on now): raised again once the
             // cell ends, so it is not an error the code can catch.
@@ -320,7 +322,7 @@ await (globalThis as any).__lemhost.done((await __node("""
                                     | WorkerMode.Node -> nodeCell call.Code call.Inputs
                                     | WorkerMode.Code -> cell call.Code call.Inputs
                                 Intent = Some "run the workflow"
-                                TimeoutMs = None
+                                TimeoutMs = call.TimeoutMs
                                 Check = false
                             }
 

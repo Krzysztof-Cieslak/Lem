@@ -1294,22 +1294,23 @@ module Host =
                                             | None -> invalidOp "the run host is not ready"
                                     Gate = Gates.outcome grants
                                     DestroyEnvironment = fun id -> Envs.destroy id |> Eff.map ignore
-                                    // Script nodes (T407c): TypeScript in the deterministic worker; other
-                                    // languages have no runtime yet (T407d).
+                                    // Script nodes (T407c): TypeScript in the deterministic worker, a kernel of
+                                    // each node's own (nodes of one wave run side by side), bounded in time.
                                     Script =
                                         fun call ->
-                                            match call.Script.Language, call.Script.Code with
-                                            | "typescript", Some code ->
+                                            match call.Script.Language with
+                                            | "typescript" ->
                                                 workflowWorker
                                                     {
                                                         Run = call.Run
-                                                        Code = code
+                                                        Code = call.Script.Code
                                                         Inputs = call.Input
                                                         Step = fun _ _ _ -> Eff.ret (Error "a script node has no steps")
                                                         Mode = WorkerMode.Node
+                                                        Session = call.Run + "/" + call.Node
+                                                        TimeoutMs = Some call.TimeoutMs
                                                     }
-                                            | language, _ -> Eff.ret (Error $"no runtime for {language} script nodes")
-                                    EndScripts = fun _ -> Eff.ret ()
+                                            | language -> Eff.ret (Error $"no runtime for {language} script nodes")
                                 }
                             HostGoals.program
                                 {
