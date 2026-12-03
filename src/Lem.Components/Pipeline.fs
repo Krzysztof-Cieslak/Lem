@@ -3,6 +3,7 @@ namespace Lem.Components
 open System
 open System.IO
 open System.Text
+open System.Text.RegularExpressions
 open Lem
 open Lem.Contracts
 open Lem.Effects
@@ -121,6 +122,11 @@ type InstallerSettings<'R> =
         /// How long to wait for a lock another installer holds.
         LockTimeout: TimeSpan
         ProbeTimeout: TimeSpan
+        /// The largest release index to read (spec §6.1 `ReleaseIndex`).
+        MaxIndexBytes: int64
+        /// The directories a `system` method looks for its program in, in order (the `PATH` of the
+        /// machine, which the composition root reads); empty: only absolute programs are found.
+        SystemPath: string list
         /// The probe's environment. By default the installer's own, without runtime injection
         /// vectors (`Manifest.deniedEnvironment`).
         ProbeEnv: EnvVars
@@ -146,6 +152,8 @@ module InstallerSettings =
             RetryDelay = TimeSpan.FromSeconds 1.0
             LockTimeout = TimeSpan.FromMinutes 10.0
             ProbeTimeout = TimeSpan.FromMinutes 1.0
+            MaxIndexBytes = 64L * 1024L * 1024L
+            SystemPath = []
             ProbeEnv =
                 Inherit(
                     Manifest.deniedEnvironment
@@ -306,7 +314,16 @@ module Pipeline =
                 match downloaded with
                 | Ok hash when hash.Digest = archive.Digest ->
                     match! Fs.move partial path with
-                    | Ok() -> outcome <- Some(Ok { Path = path; Size = hash.Size })
+                    | Ok() ->
+                        outcome <-
+                            Some(
+                                Ok
+                                    {
+                                        Path = path
+                                        Size = hash.Size
+                                        Resolved = archive
+                                    }
+                            )
                     | Error e -> outcome <- Some(Error(InstallFailure.IoFailed(string e)))
                 | Ok hash ->
                     let! _ = InstallFiles.deleteTree partial
@@ -318,57 +335,110 @@ module Pipeline =
             return Option.get outcome
         }
 
+    /// Fetches a release index and picks the archive (spec §6.1 `ReleaseIndex`). The index is
+    /// downloaded next to the archive's download, read, and deleted; transient failures are retried as
+    /// an archive's are.
+    let private resolveIndex<'R
+        when 'R :> IInstallFiles and 'R :> IFs and 'R :> IFetch and 'R :> IClock and 'R :> IScopeWith<'R>>
+        (settings: InstallerSettings<'R>)
+        (spec: InstallSpec)
+        (index: ReleaseIndexSpec)
+        : Eff<'R, Result<ArchiveSpec, InstallFailure>> =
+        eff {
+            let path = InstallRoot.download settings.Root spec.Key + ".index.json"
+            let mutable attempt = 0
+            let mutable outcome = None
+
+            while outcome.IsNone do
+                attempt <- attempt + 1
+                let! _ = InstallFiles.deleteTree path
+
+                let! downloaded =
+                    Fetch.download
+                        {
+                            Url = index.Index
+                            Destination = path
+                            MaxBytes = settings.MaxIndexBytes
+                            Algorithm = DigestAlgorithm.Sha256
+                        }
+
+                match downloaded with
+                | Ok _ ->
+                    let! read = Fs.readFile path
+                    let! _ = InstallFiles.deleteTree path
+
+                    match read with
+                    | Error e -> outcome <- Some(Error(InstallFailure.IoFailed(string e)))
+                    | Ok bytes ->
+                        outcome <-
+                            Some(
+                                ReleaseIndex.select index (utf8.GetString bytes)
+                                |> Result.mapError (fun e -> DownloadFailed $"release index: {e}")
+                            )
+                | Error e when e.Transient && attempt < settings.DownloadAttempts ->
+                    do! Clock.sleep (settings.RetryDelay * Math.Pow(2.0, float (attempt - 1)))
+                | Error e ->
+                    let! _ = InstallFiles.deleteTree path
+                    outcome <- Some(Error(DownloadFailed $"release index: {e}"))
+
+            return Option.get outcome
+        }
+
     let private fetch<'R
         when 'R :> IInstallFiles and 'R :> IFs and 'R :> IFetch and 'R :> IClock and 'R :> IScopeWith<'R>>
         (settings: InstallerSettings<'R>)
         (spec: InstallSpec)
         : Eff<'R, InstallerCommand list> =
         eff {
-            match spec.Method with
-            | Archive archive ->
-                let path = InstallRoot.download settings.Root spec.Key
+            let archiveOf: Eff<'R, Result<ArchiveSpec, InstallFailure>> =
+                match spec.Method with
+                | Archive archive -> EffResult.ok archive
+                | ReleaseIndex index -> resolveIndex settings spec index
+                | other ->
+                    EffResult.error (InstallFailure.Unsupported $"the {other.Kind} install method downloads nothing")
 
-                let final = InstallRoot.installDir settings.Root spec.Key
+            let path = InstallRoot.download settings.Root spec.Key
+            let final = InstallRoot.installDir settings.Root spec.Key
 
-                let! result =
-                    withLock
-                        settings
-                        (InstallRoot.keyLock settings.Root spec.Key.Name)
-                        (eff {
-                            // Another installer may have installed it while this one waited for the lock.
-                            match! inspectDir final spec.Key with
-                            | Some info -> return Ok(Choice2Of2 info)
-                            | None ->
-                                match! directory (Path.Combine(settings.Root, ".downloads")) with
+            let! result =
+                withLock
+                    settings
+                    (InstallRoot.keyLock settings.Root spec.Key.Name)
+                    (eff {
+                        // Another installer may have installed it while this one waited for the lock.
+                        match! inspectDir final spec.Key with
+                        | Some info -> return Ok(Choice2Of2 info)
+                        | None ->
+                            match! directory (Path.Combine(settings.Root, ".downloads")) with
+                            | Error e -> return Error e
+                            | Ok() ->
+                                match! archiveOf with
                                 | Error e -> return Error e
-                                | Ok() ->
+                                | Ok archive ->
                                     // An archive verified by an earlier attempt (or a crashed run) is reused.
                                     match! InstallFiles.hash (Digest.algorithm archive.Digest) path with
                                     | Ok hash when hash.Digest = archive.Digest ->
-                                        return Ok(Choice1Of2 { Path = path; Size = hash.Size })
+                                        return
+                                            Ok(
+                                                Choice1Of2
+                                                    {
+                                                        Path = path
+                                                        Size = hash.Size
+                                                        Resolved = archive
+                                                    }
+                                            )
                                     | Ok _
                                     | Error(NotFound _) ->
                                         let! _ = InstallFiles.deleteTree path
                                         let! downloaded = download settings spec archive path
                                         return downloaded |> Result.map Choice1Of2
                                     | Error e -> return Error(InstallFailure.IoFailed(string e))
-                        })
+                    })
 
-                match result with
-                | Ok(Choice2Of2 info) -> return [ InstallerCommand.Inspected(spec.Key, Some info) ]
-                | Ok(Choice1Of2 archive) -> return [ InstallerCommand.Fetched(spec.Key, Ok archive) ]
-                | Error failure -> return [ InstallerCommand.Fetched(spec.Key, Error failure) ]
-            | other ->
-                return
-                    [
-                        InstallerCommand.Fetched(
-                            spec.Key,
-                            Error(
-                                InstallFailure.Unsupported
-                                    $"the {other.Kind} install method is not implemented yet (T211)"
-                            )
-                        )
-                    ]
+            match result with
+            | Ok(Choice2Of2 info) -> return [ InstallerCommand.Inspected(spec.Key, Some info) ]
+            | Ok(Choice1Of2 archive) -> return [ InstallerCommand.Fetched(spec.Key, Ok archive) ]
+            | Error failure -> return [ InstallerCommand.Fetched(spec.Key, Error failure) ]
         }
 
     let private expandPath (spec: InstallSpec) (path: string) : Result<string, InstallFailure> =
@@ -450,6 +520,106 @@ module Pipeline =
                                     $"{program} printed {Json.quote printed}, expected {Json.quote (expected.Trim())}"
                             )
                     | _ -> return ()
+        }
+
+    /// The first version (`1.2.3`, with any pre-release) in a program's output.
+    let private versionIn (text: string) : SemVer option =
+        Regex.Matches(text, @"\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?")
+        |> Seq.tryPick (fun m -> SemVer.parse m.Value |> Result.toOption)
+
+    /// Looks for a `system` method's program (spec §6.1: read-only, nothing is installed): its first
+    /// argument, absolute or found in `SystemPath`, is run with the rest; the first version it prints
+    /// must be in the method's range. Found: the program's directory is the install's (exports are
+    /// relative to it). Not found: `SystemMissing`, with why.
+    let private inspectSystem<'R when 'R :> IFs and 'R :> IShell and 'R :> IClock and 'R :> IScopeWith<'R>>
+        (settings: InstallerSettings<'R>)
+        (spec: InstallSpec)
+        (system: SystemSpec)
+        : Eff<'R, InstallerCommand list> =
+        eff {
+            let missing reason =
+                [ InstallerCommand.SystemMissing(spec.Key, reason) ]
+
+            let program = List.head system.Probe
+            let suffix = TargetTriple.exeSuffix spec.Target
+
+            let name =
+                if
+                    suffix <> ""
+                    && not (program.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                then
+                    program + suffix
+                else
+                    program
+
+            let candidates =
+                if Path.IsPathRooted name then
+                    [ name ]
+                else
+                    settings.SystemPath
+                    |> List.filter (fun dir -> dir.Length > 0 && Path.IsPathRooted dir)
+                    |> List.map (fun dir -> Path.Combine(dir, name))
+
+            let mutable found = None
+
+            for candidate in candidates do
+                if found.IsNone then
+                    match! Fs.exists candidate with
+                    | Ok true -> found <- Some candidate
+                    | _ -> ()
+
+            match found with
+            | None ->
+                return
+                    missing (
+                        if Path.IsPathRooted name then
+                            $"there is no {name}"
+                        else
+                            $"no {name} in the {candidates.Length} directories of the system's PATH"
+                    )
+            | Some path ->
+                let dir =
+                    match Path.GetDirectoryName path with
+                    | null -> path
+                    | dir -> dir
+
+                let command =
+                    {
+                        Spec =
+                            {
+                                Program = Exec(path, List.tail system.Probe)
+                                Cwd = Some dir
+                                Env = settings.ProbeEnv
+                            }
+                        Stdin = [||]
+                    }
+
+                let! outcome = runFresh 0 settings.ProbeTimeout command
+
+                match outcome with
+                | None -> return missing $"{path} did not finish within {settings.ProbeTimeout}"
+                | Some(Error e) -> return missing $"{path}: {e}"
+                | Some(Ok output) when output.ExitCode <> 0 -> return missing $"{path} exited with {output.ExitCode}"
+                | Some(Ok output) ->
+                    match versionIn (Output.stdoutText output), VersionRange.parse system.Constraint with
+                    | None, _ -> return missing $"{path} printed no version"
+                    | _, Error e -> return missing $"the range {Json.quote system.Constraint}: {e}"
+                    | Some version, Ok range when not (VersionRange.satisfies range version) ->
+                        return missing $"{path} is version {version}, not in {system.Constraint}"
+                    | Some _, Ok _ ->
+                        return
+                            [
+                                InstallerCommand.Inspected(
+                                    spec.Key,
+                                    Some
+                                        {
+                                            Dir = dir
+                                            Files = 0
+                                            Bytes = 0L
+                                            Reused = true
+                                        }
+                                )
+                            ]
         }
 
     /// Unpacks, checks and probes an install in its staging directory, and writes its receipt.
@@ -605,7 +775,9 @@ module Pipeline =
         eff {
             let result =
                 match spec.Method with
-                | Archive archive ->
+                | Archive _
+                | ReleaseIndex _ ->
+                    let archive = fetched.Resolved
                     let staging = InstallRoot.staging settings.Root spec.Key
                     let final = InstallRoot.installDir settings.Root spec.Key
 
@@ -645,9 +817,7 @@ module Pipeline =
                                         return Error e
                         })
                 | other ->
-                    EffResult.error (
-                        InstallFailure.Unsupported $"the {other.Kind} install method is not implemented yet (T211)"
-                    )
+                    EffResult.error (InstallFailure.Unsupported $"the {other.Kind} install method builds nothing")
 
             let! result = result
             return [ InstallerCommand.Built(spec.Key, result) ]
@@ -763,7 +933,10 @@ module Pipeline =
         : Eff<'R, InstallerCommand list> =
         match intent with
         | InstallerIntent.Publish keys -> publish settings keys
-        | InstallerIntent.Inspect spec -> inspect settings spec
+        | InstallerIntent.Inspect spec ->
+            match spec.Method with
+            | System system -> inspectSystem settings spec system
+            | _ -> inspect settings spec
         | InstallerIntent.Ask request -> ask settings request
         | InstallerIntent.Fetch spec -> fetch settings spec
         | InstallerIntent.Build(spec, archive) -> build settings spec archive

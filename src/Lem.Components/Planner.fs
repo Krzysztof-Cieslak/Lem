@@ -68,8 +68,12 @@ type PlanSettings =
         $"""plan settings (methods: {String.Join(", ", this.Methods)})"""
 
 module PlanSettings =
-    /// The methods the installer implements today: `archive` (T211 adds the others).
-    let defaults: PlanSettings = { Methods = [ "archive" ] }
+    /// The methods the installer implements: `archive`, `release-index` and `system` (T211b adds
+    /// `script` and `package`).
+    let defaults: PlanSettings =
+        {
+            Methods = [ "archive"; "release-index"; "system" ]
+        }
 
 /// The component planner (spec §6.1, host side; pure): resolves requirements against component
 /// definitions and writes the lockfile.
@@ -119,14 +123,46 @@ module Planner =
     let private satisfiesAll (ranges: (VersionRange * Requirement) list) (version: SemVer) =
         ranges |> List.forall (fun (range, _) -> VersionRange.satisfies range version)
 
-    /// The method of a component for a target, with its URL expanded.
+    /// The method of a component for a target, with its URL (and a release index's index and
+    /// selector) expanded; for a `system` method, also the first other method after it, used when the
+    /// system lacks the component.
     let private methodFor
         (settings: PlanSettings)
         (definition: Component)
         (target: TargetTriple)
-        : Result<InstallMethod, PlanError> =
+        : Result<InstallMethod * InstallMethod option, PlanError> =
         let fail reason =
             Error(NoMethod(definition.Id, string definition.Version, target, reason))
+
+        let expandMethod (method: InstallMethod) : Result<InstallMethod, PlanError> =
+            let values = [ "version", string definition.Version ]
+
+            let expand (url: string) =
+                match Component.expand values url with
+                | Ok url -> Ok url
+                | Error e -> fail e
+
+            match method with
+            | Archive spec -> expand spec.Url |> Result.map (fun url -> Archive { spec with Url = url })
+            | Script spec -> expand spec.Url |> Result.map (fun url -> Script { spec with Url = url })
+            | ReleaseIndex spec ->
+                let values = ReleaseIndex.values definition.Version target
+
+                match Component.expand values spec.Index, Component.expand values spec.Select with
+                | Error e, _
+                | _, Error e -> fail e
+                | Ok index, Ok select ->
+                    match ReleaseIndex.parseSelector select with
+                    | Error e -> fail e
+                    | Ok _ ->
+                        Ok(
+                            ReleaseIndex
+                                { spec with
+                                    Index = index
+                                    Select = select
+                                }
+                        )
+            | other -> Ok other
 
         if
             not definition.Platforms.IsEmpty
@@ -138,31 +174,30 @@ module Planner =
                 definition.Methods
                 |> List.filter (fun m -> m.Platforms.IsEmpty || List.contains target m.Platforms)
 
-            match
-                forTarget
-                |> List.tryFind (fun m -> List.contains m.Method.Kind settings.Methods)
-            with
-            | None when forTarget.IsEmpty -> fail "it has no install method for that target"
-            | None ->
+            match forTarget |> List.filter (fun m -> List.contains m.Method.Kind settings.Methods) with
+            | [] when forTarget.IsEmpty -> fail "it has no install method for that target"
+            | [] ->
                 let kinds =
                     forTarget
                     |> List.map (fun m -> m.Method.Kind)
                     |> List.distinct
                     |> Issue.quoteAll
 
-                fail $"its methods for that target ({kinds}) are not implemented by this installer yet (T211)"
-            | Some choice ->
-                let values = [ "version", string definition.Version ]
-
-                let expand (url: string) =
-                    match Component.expand values url with
-                    | Ok url -> Ok url
-                    | Error e -> fail e
-
-                match choice.Method with
-                | Archive spec -> expand spec.Url |> Result.map (fun url -> Archive { spec with Url = url })
-                | Script spec -> expand spec.Url |> Result.map (fun url -> Script { spec with Url = url })
-                | other -> Ok other
+                fail $"its methods for that target ({kinds}) are not implemented by this installer yet (T211b)"
+            | first :: rest ->
+                match expandMethod first.Method with
+                | Error e -> Error e
+                | Ok(System _ as method) ->
+                    match
+                        rest
+                        |> List.tryFind (fun c ->
+                            match c.Method with
+                            | System _ -> false
+                            | _ -> true)
+                    with
+                    | Some fallback -> expandMethod fallback.Method |> Result.map (fun f -> method, Some f)
+                    | None -> Ok(method, None)
+                | Ok method -> Ok(method, None)
 
     /// Resolves the requirements against the definitions for the targets.
     let plan
@@ -376,7 +411,8 @@ module Planner =
                     |> List.map (fun (_, c) ->
                         let installs =
                             targets
-                            |> List.map (fun t -> methodFor settings c t |> Result.map (fun m -> t, m))
+                            |> List.map (fun t ->
+                                methodFor settings c t |> Result.map (fun (m, fallback) -> t, m, fallback))
 
                         match
                             installs
@@ -393,8 +429,17 @@ module Planner =
                                     Install =
                                         installs
                                         |> List.choose (function
-                                            | Ok pair -> Some pair
+                                            | Ok(t, m, _) -> Some(t, m)
                                             | Error _ -> None)
+                                    Fallback =
+                                        match
+                                            installs
+                                            |> List.choose (function
+                                                | Ok(t, _, Some fallback) -> Some(t, fallback)
+                                                | _ -> None)
+                                        with
+                                        | [] -> None
+                                        | fallbacks -> Some fallbacks
                                     Layout = c.Layout
                                     Exports = c.Exports
                                     Probe = c.Probe

@@ -3,6 +3,7 @@
     <Compile Include="Support.fs" />
     <Compile Include="Conformance\InstallerConformance.fs" />
     <Compile Include="ArchiveTests.fs" />
+    <Compile Include="ReleaseIndexTests.fs" />
     <Compile Include="PlannerTests.fs" />
     <Compile Include="InstallerTests.fs" />
     <Compile Include="ComponentsTests.fs" />

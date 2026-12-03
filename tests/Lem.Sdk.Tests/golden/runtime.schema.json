@@ -194,11 +194,48 @@
             },
             "index": {
               "type": "string",
-              "description": "The index's URL."
+              "description": "The index's https:// URL; it may use ${version}, ${major}, ${minor} and ${patch}."
             },
             "select": {
               "type": "string",
-              "minLength": 1
+              "minLength": 1,
+              "description": "The path to the entry: members separated by '.', each with filters such as [*], [name=value], [name$=suffix]; it may use ${version}, ${rid} and ${target}."
+            },
+            "urlField": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The entry's member with the URL.",
+              "default": "url"
+            },
+            "digestField": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The entry's member with the digest, as hex.",
+              "default": "hash"
+            },
+            "algorithm": {
+              "type": "string",
+              "enum": [
+                "sha256",
+                "sha512"
+              ],
+              "default": "sha256"
+            },
+            "format": {
+              "type": "string",
+              "enum": [
+                "zip",
+                "tar.gz",
+                "tar"
+              ],
+              "description": "How the archive is packed."
+            },
+            "strip": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 16,
+              "description": "Leading path segments to drop from every entry.",
+              "default": 0
             },
             "trust": {
               "type": "string",
@@ -207,12 +244,18 @@
                 "pinned"
               ],
               "default": "vendor-index"
+            },
+            "digest": {
+              "type": "string",
+              "pattern": "^(sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$",
+              "description": "A digest: \"sha256:\" and 64 lowercase hex digits, or \"sha512:\" and 128 lowercase hex digits."
             }
           },
           "required": [
             "kind",
             "index",
-            "select"
+            "select",
+            "format"
           ],
           "additionalProperties": false,
           "description": "Find an archive in the vendor's release index."

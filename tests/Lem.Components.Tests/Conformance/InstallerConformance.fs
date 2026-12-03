@@ -44,7 +44,7 @@ type private Installer
     let approvals = ResizeArray<string>()
     let mutable next = 0
 
-    let settings: InstallerSettings<InstallerEnv> =
+    let mutable settings: InstallerSettings<InstallerEnv> =
         { InstallerSettings.create fixture.Root name (fun request _ ->
               lock approvals (fun () -> approvals.Add request.Spec.Key.Name)
               Task.FromResult(approve request.Spec)) with
@@ -57,6 +57,11 @@ type private Installer
 
     member _.Log = log
     member _.Settings = settings
+
+    /// Where `system` methods look for programs (set before `Start`).
+    member _.SystemPath
+        with set (dirs: string list) = settings <- { settings with SystemPath = dirs }
+
     member _.Approvals = lock approvals (fun () -> List.ofSeq approvals)
 
     member _.Start(env: InstallerEnv) : ComponentInstaller.Installer =
@@ -187,6 +192,99 @@ let private serveBad (fixture: Fixture) (name: string) (entries: ArchiveItem lis
                             }
                 }
             ])
+
+let private indexUrl = "https://example.test/tool/releases.json"
+
+/// The SHA-512 of bytes, as lowercase hex (`releaseIndex` writes it in capitals, as .NET's index does).
+let private sha512Hex (bytes: byte array) : string =
+    Convert.ToHexString(Security.Cryptography.SHA512.HashData bytes).ToLowerInvariant()
+
+/// A release index shaped like .NET's: releases, each with files (rid, name, url, hash).
+let private releaseIndex (files: (string * string * string) list) : byte array =
+    let file (rid: string, url: string, hash: string) =
+        Lem.Contracts.Json.Object
+            [
+                "rid", Lem.Contracts.Json.String rid
+                "name", Lem.Contracts.Json.String "tool.tar.gz"
+                "url", Lem.Contracts.Json.String url
+                "hash", Lem.Contracts.Json.String(hash.ToUpperInvariant())
+            ]
+
+    let index =
+        Lem.Contracts.Json.Object
+            [
+                "releases",
+                Lem.Contracts.Json.Array
+                    [
+                        Lem.Contracts.Json.Object
+                            [
+                                "release-version", Lem.Contracts.Json.String "1.2.3"
+                                "files", Lem.Contracts.Json.Array(files |> List.map file)
+                            ]
+                    ]
+            ]
+
+    Text.Encoding.UTF8.GetBytes(Lem.Contracts.Json.serializeIndented index)
+
+let private indexMethod (select: string) : ReleaseIndexSpec =
+    {
+        Index = indexUrl
+        Select = select
+        UrlField = "url"
+        DigestField = "hash"
+        Algorithm = DigestAlgorithm.Sha512
+        Format = ArchiveFormat.TarGz
+        Strip = 1
+        Trust = IndexTrust.VendorIndex
+        Digest = None
+    }
+
+/// The tool, installed from the release index.
+let private indexSpec (method: ReleaseIndexSpec) : InstallSpec =
+    let tool = toolComponent "1.2.3" [||]
+
+    specOf
+        target
+        { tool with
+            Methods =
+                [
+                    {
+                        Platforms = []
+                        Method = ReleaseIndex method
+                    }
+                ]
+        }
+
+/// Git, from the system.
+let private systemSpec (constraint': string) : InstallSpec =
+    InstallSpec.create
+        "git"
+        (semver "2.40.0")
+        target
+        (InstallMethod.System
+            {
+                Probe = [ "git"; "--version" ]
+                Constraint = constraint'
+            })
+        { Executables = [] }
+
+/// Puts a program (which "prints" its content when the shell runs it) in a directory outside the
+/// install root, and gives the directory.
+let private systemProgram (fixture: Fixture) (name: string) (prints: string) : string =
+    let bin = Path.Combine(fixture.Outside, "system-" + name, "bin")
+
+    let wait (task: Task<Result<unit, FsError>>) =
+        match task.GetAwaiter().GetResult() with
+        | Ok() -> ()
+        | Error e -> failtest $"{e}"
+
+    wait (fixture.Env.Fs.CreateDirectory bin CancellationToken.None)
+
+    wait (
+        fixture.Env.Fs.WriteFile (Path.Combine(bin, name)) (Text.Encoding.UTF8.GetBytes prints) CancellationToken.None
+    )
+
+    bin
 
 /// Tests that the environments made by `create` (one per test) conform.
 let tests (name: string) (create: unit -> Fixture) : Test =
@@ -608,24 +706,219 @@ let tests (name: string) (create: unit -> Fixture) : Test =
 
                 Expect.equal fixture.Fetch.Requests.Length 4 "not retried"
 
-            test "methods other than archive are refused with a clear error"
+            test "methods other than archive, release-index and system are refused with a clear error"
             <| fun fixture ->
                 let installer = Installer(fixture, "a")
                 let actor = installer.Start fixture.Env
 
                 let spec =
                     InstallSpec.create
-                        "system-git"
+                        "scripted"
                         (semver "2.0.0")
                         target
-                        (InstallMethod.System
+                        (InstallMethod.Script
                             {
-                                Probe = [ "git"; "--version" ]
-                                Constraint = ">=2"
+                                Url = "https://example.test/install.sh"
+                                Digest = digestOf [| 1uy |]
+                                Runner = "sh"
+                                Args = []
                             })
                         { Executables = [] }
 
                 match ensure fixture installer actor "h" spec with
-                | Error(Refused reason) -> Expect.stringContains reason "T211" "names the task that adds it"
+                | Error(Refused reason) -> Expect.stringContains reason "T211b" "names the task that adds it"
                 | other -> failtest $"expected a refusal, got {other}"
+
+            test "a release index gives the archive: picked by the selector, checked against the index's digest"
+            <| fun fixture ->
+                let archive = toolArchive "1.2.3"
+                fixture.Fetch.Serve(toolUrl "1.2.3", archive)
+                fixture.Fetch.Serve(indexUrl, releaseIndex [ "linux-x64", toolUrl "1.2.3", sha512Hex archive ])
+                let spec = indexSpec (indexMethod "releases[*].files[rid=linux-x64][name$=.tar.gz]")
+                let installer = Installer(fixture, "a")
+                let actor = installer.Start fixture.Env
+                let info = ok (ensure fixture installer actor "h" spec)
+
+                Expect.isTrue (exists fixture (Path.Combine(info.Dir, "bin", "tool"))) "unpacked"
+                Expect.equal fixture.Fetch.Requests [ indexUrl; toolUrl "1.2.3" ] "the index, then the archive"
+                Expect.equal installer.Approvals [ spec.Key.Name ] "a first install is a grant"
+                Expect.equal (leftovers fixture) [] "the index is not kept"
+
+            test "a release index's archive must match the index's digest; a pinned digest must match the index's"
+            <| fun fixture ->
+                let archive = toolArchive "1.2.3"
+                let wrong = sha512Hex [| 1uy; 2uy |]
+                fixture.Fetch.Serve(toolUrl "1.2.3", archive)
+                fixture.Fetch.Serve(indexUrl, releaseIndex [ "linux-x64", toolUrl "1.2.3", wrong ])
+                let installer = Installer(fixture, "a")
+                let actor = installer.Start fixture.Env
+
+                match
+                    failure (
+                        ensure fixture installer actor "h" (indexSpec (indexMethod "releases[*].files[rid=linux-x64]"))
+                    )
+                with
+                | DigestMismatch(expected, _) -> Expect.stringContains expected wrong "the index's digest"
+                | other -> failtest $"expected a digest mismatch, got {other}"
+
+                Expect.equal (leftovers fixture) [] "nothing left behind"
+
+                let pinned =
+                    { indexMethod "releases[*].files[rid=linux-x64]" with
+                        Trust = IndexTrust.Pinned
+                        Digest = Some(Digest.Sha512(sha512Hex archive))
+                    }
+
+                let requests = fixture.Fetch.Requests.Length
+
+                match failure (ensure fixture installer actor "h2" (indexSpec pinned)) with
+                | DownloadFailed reason -> Expect.stringContains reason "pinned" "the index disagrees with the pin"
+                | other -> failtest $"expected a download failure, got {other}"
+
+                Expect.equal fixture.Fetch.Requests.Length (requests + 1) "only the index was fetched"
+
+            test "a release index with no entry, or several, for the selector installs nothing"
+            <| fun fixture ->
+                let archive = toolArchive "1.2.3"
+                fixture.Fetch.Serve(toolUrl "1.2.3", archive)
+
+                fixture.Fetch.Serve(
+                    indexUrl,
+                    releaseIndex
+                        [
+                            "linux-x64", toolUrl "1.2.3", sha512Hex archive
+                            "linux-x64", toolUrl "1.2.3" + "?mirror", sha512Hex archive
+                        ]
+                )
+
+                let installer = Installer(fixture, "a")
+                let actor = installer.Start fixture.Env
+
+                match
+                    failure (
+                        ensure fixture installer actor "h" (indexSpec (indexMethod "releases[*].files[rid=win-x64]"))
+                    )
+                with
+                | DownloadFailed reason -> Expect.stringContains reason "nothing in the index" "no entry"
+                | other -> failtest $"expected a download failure, got {other}"
+
+                match
+                    failure (
+                        ensure fixture installer actor "h" (indexSpec (indexMethod "releases[*].files[rid=linux-x64]"))
+                    )
+                with
+                | DownloadFailed reason -> Expect.stringContains reason "2 entries" "several"
+                | other -> failtest $"expected a download failure, got {other}"
+
+                Expect.equal (tree fixture (Path.Combine(fixture.Root, "tool"))) [] "nothing installed"
+
+            test "a system program in range is used as it is: nothing installed, no approval"
+            <| fun fixture ->
+                let bin = systemProgram fixture "git" "git version 2.43.0"
+                let installer = Installer(fixture, "a")
+                installer.SystemPath <- [ Path.Combine(fixture.Outside, "empty"); bin ]
+                let actor = installer.Start fixture.Env
+                let info = ok (ensure fixture installer actor "h" (systemSpec ">=2.40 <3"))
+
+                Expect.equal info.Dir bin "the program's directory"
+                Expect.equal installer.Approvals [] "reading the system needs no grant"
+                Expect.equal fixture.Fetch.Requests [] "nothing downloaded"
+                Expect.isFalse (exists fixture (Path.Combine(fixture.Root, "git"))) "nothing installed"
+
+            test "a system program out of range, or none, is not on the system"
+            <| fun fixture ->
+                let bin = systemProgram fixture "git" "git version 2.30.1"
+                let installer = Installer(fixture, "a")
+                installer.SystemPath <- [ bin ]
+                let actor = installer.Start fixture.Env
+
+                match failure (ensure fixture installer actor "h" (systemSpec ">=2.40")) with
+                | NotOnSystem reason -> Expect.stringContains reason "2.30.1, not in >=2.40" "the version found"
+                | other -> failtest $"expected not on the system, got {other}"
+
+                let other =
+                    InstallSpec.create
+                        "hg"
+                        (semver "6.0.0")
+                        target
+                        (InstallMethod.System
+                            {
+                                Probe = [ "hg"; "--version" ]
+                                Constraint = "6"
+                            })
+                        { Executables = [] }
+
+                match failure (ensure fixture installer actor "h" other) with
+                | NotOnSystem reason -> Expect.stringContains reason "no hg in the 1 directories" "not found"
+                | other -> failtest $"expected not on the system, got {other}"
+
+                Expect.equal installer.Approvals [] "no grant asked"
+
+            test "a component the system lacks is installed by the method its definition lists next"
+            <| fun fixture ->
+                let archive = toolArchive "1.2.3"
+                fixture.Fetch.Serve(toolUrl "1.2.3", archive)
+                let plain = toolComponent "1.2.3" archive
+
+                let tool =
+                    { plain with
+                        Methods =
+                            {
+                                Platforms = []
+                                Method =
+                                    System
+                                        {
+                                            Probe = [ "tool"; "--version" ]
+                                            Constraint = "^1.2"
+                                        }
+                            }
+                            :: plain.Methods
+                    }
+
+                let lockfile =
+                    match
+                        Planner.plan
+                            PlanSettings.defaults
+                            [ tool ]
+                            [
+                                {
+                                    Ref = { Id = "tool"; Version = "1" }
+                                    By = "test"
+                                }
+                            ]
+                            [ target ]
+                    with
+                    | Ok lockfile -> lockfile
+                    | Error e -> failtest $"{e}"
+
+                let request =
+                    {
+                        Holder = "h"
+                        Requires = [ { Id = "tool"; Version = "1" } ]
+                    }
+
+                // Not on the system: the archive is installed.
+                let installer = Installer(fixture, "a")
+                installer.SystemPath <- [ Path.Combine(fixture.Outside, "empty") ]
+                let actor = installer.Start fixture.Env
+                let components = ComponentInstaller.components actor lockfile target installer.Key
+
+                match await fixture (components.Ensure request CancellationToken.None) with
+                | Ok [ installed ] ->
+                    Expect.stringStarts installed.Dir fixture.Root "installed under the root"
+                    Expect.equal installer.Approvals.Length 1 "the install is a grant"
+                | other -> failtest $"expected the fallback, got {other}"
+
+                // On the system: it is used instead.
+                let bin = systemProgram fixture "tool" "tool 1.2.9"
+                let second = Installer(fixture, "b")
+                second.SystemPath <- [ bin ]
+                let actor = second.Start fixture.Env
+                let components = ComponentInstaller.components actor lockfile target second.Key
+
+                match await fixture (components.Ensure request CancellationToken.None) with
+                | Ok [ installed ] ->
+                    Expect.equal installed.Dir bin "the system's"
+                    Expect.equal installer.Approvals.Length 1 "no grant asked again"
+                | other -> failtest $"expected the system's, got {other}"
         ]

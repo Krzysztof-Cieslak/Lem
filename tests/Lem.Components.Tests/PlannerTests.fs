@@ -178,10 +178,12 @@ let tests =
                               {
                                   Platforms = []
                                   Method =
-                                      System
+                                      Script
                                           {
-                                              Probe = [ "bun"; "--version" ]
-                                              Constraint = "1"
+                                              Url = "https://example.test/install.sh"
+                                              Digest = Digest.Sha256(String('0', 64))
+                                              Runner = "sh"
+                                              Args = []
                                           }
                               }
                           ] with
@@ -205,8 +207,8 @@ let tests =
                 match errors (plan [ bun ] [ req "bun" "1" "x" ] [ linux; windows ]) with
                 | [ NoMethod("bun", "1.4.5", t, reason) ] ->
                     Expect.equal t windows "Windows"
-                    Expect.stringContains reason "\"system\"" "the method it has"
-                    Expect.stringContains reason "T211" "who implements it"
+                    Expect.stringContains reason "\"script\"" "the method it has"
+                    Expect.stringContains reason "T211b" "who implements it"
                 | other -> failtest $"{other}"
 
                 match errors (plan [ bun ] [ req "bun" "1" "x" ] [ TargetTriple.create Os.MacOs Arch.Arm64 None ]) with

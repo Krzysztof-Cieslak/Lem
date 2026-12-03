@@ -41,6 +41,8 @@ type InstallSpec =
         Size: SizeHint
         /// The ids of the components it depends on.
         DependsOn: string list
+        /// For a `system` method: what to install when the system lacks the component (spec §6.1).
+        Fallback: InstallSpec option
     }
 
     override this.ToString() = $"{this.Key} for {this.Target}"
@@ -89,6 +91,7 @@ module InstallSpec =
             Probe = None
             Size = { Download = None; Installed = None }
             DependsOn = []
+            Fallback = None
         }
 
 /// One component in the lockfile: the version the planner chose, the method for each target (with
@@ -102,6 +105,9 @@ type LockedComponent =
         DependsOn: string list
         /// The method for each target, sorted by target.
         Install: (TargetTriple * InstallMethod) list
+        /// For the targets whose method is `system`: the method used when the system lacks the
+        /// component (the next one the definition lists), sorted by target; absent when there is none.
+        Fallback: (TargetTriple * InstallMethod) list option
         Layout: InstallLayout
         Exports: Exports
         Probe: Probe option
@@ -172,6 +178,7 @@ module Lockfile =
                 Codec.defaultField "dependsOn" (fun c -> c.DependsOn) [] (Codec.list componentId)
 
             and! install = Codec.field "install" (fun c -> c.Install) installCodec
+            and! fallback = Codec.optionalField "fallback" (fun c -> c.Fallback) installCodec
             and! layout = Codec.field "layout" (fun c -> c.Layout) Component.installLayout
             and! exports = Codec.field "exports" (fun c -> c.Exports) Component.exports
             and! probe = Codec.optionalField "probe" (fun c -> c.Probe) Component.probe
@@ -183,6 +190,7 @@ module Lockfile =
                     Version = version
                     DependsOn = dependsOn
                     Install = install
+                    Fallback = fallback
                     Layout = layout
                     Exports = exports
                     Probe = probe
@@ -266,12 +274,23 @@ module Lockfile =
         match locked.Install |> List.tryFind (fun (t, _) -> t = target) with
         | None -> Error $"the lockfile has no install of {locked.Id} {locked.Version} for {target}"
         | Some(_, method) ->
-            Ok
+            let specOf method =
                 { InstallSpec.create locked.Id locked.Version target method locked.Layout with
                     Exports = locked.Exports
                     Probe = locked.Probe
                     Size = locked.Size
                     DependsOn = locked.DependsOn
+                }
+
+            let fallback =
+                locked.Fallback
+                |> Option.defaultValue []
+                |> List.tryFind (fun (t, _) -> t = target)
+                |> Option.map (fun (_, method) -> specOf method)
+
+            Ok
+                { specOf method with
+                    Fallback = fallback
                 }
 
     /// The locked components that requirements name, each checked against its range.
