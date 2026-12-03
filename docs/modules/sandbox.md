@@ -371,5 +371,5 @@ natively (`--only sandbox-`).
 | Protected paths from goals (`protect: ["tests/**"]`): globs that name a directory become its path; others need a check of the diff | T212 |
 | The user's home on other machines (home-relative denied paths there), drivers probing over the environment protocol | T501 |
 | Choosing a sandbox per environment in the TUI | when people ask |
-| Sandboxed `Script` installs; sandboxing extension processes | T211; with the extension host |
+| Sandboxed `Script` installs; sandboxing extension processes | T211b; with the extension host |
 | Plugins: nsjail, gVisor | — |

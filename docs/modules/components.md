@@ -55,9 +55,32 @@ and InstallMethod =
 - **Paths** in `Layout`, `Exports` and the probe's program are relative to the install directory,
   `/`-separated, with no `.`, `..`, `\` or `:` (`Component.isRelativePath`), and may use
   `${exeSuffix}`. URLs must be `https://`.
-- **Only `Archive` is implemented.** The other methods are typed and have codecs, so definitions can
-  declare them; the planner skips them (and says so when nothing else is left: "not implemented by
-  this installer yet (T211)"), and the installer refuses them (`installer.unsupported-method`).
+- **Methods implemented**: `Archive`, `ReleaseIndex` and `System` (T211a). `Script`, `Package` and
+  `Custom` are typed and have codecs, so definitions can declare them; the planner skips them (and says
+  so when nothing else is left: "not implemented by this installer yet (T211b)"), and the installer
+  refuses them (`installer.unsupported-method`).
+- **`ReleaseIndex`** (`{kind: "release-index", index, select, format, urlField?, digestField?,
+  algorithm?, strip?, trust?, digest?}`): the installer downloads the index (JSON, at most
+  `MaxIndexBytes`, retried like an archive, never kept), and the selector must pick exactly one entry
+  (`ReleaseIndex.select`; identical entries count once). Its `urlField` (`url`) is the archive's
+  https URL and its `digestField` (`hash`) the digest's hex in `algorithm` (`sha256` by default;
+  .NET's indexes are `sha512` in capitals, lowercased here). **Trust**: `vendor-index` (the default)
+  takes the index's digest; `pinned` requires `digest` in the definition, and the index's must equal
+  it (with `vendor-index`, a `digest` given must equal it too). The archive is then installed as an
+  `Archive` would be (`FetchedArchive.Resolved`), approval included. Selector syntax: members
+  separated by `.`, each followed by filters on the items of the array it holds: `[*]`,
+  `[name=value]`, `[name^=value]` (starts with), `[name$=value]` (ends with), all of which must hold;
+  a member without filters is taken as it is. For .NET:
+  `releases[*].sdks[version=${version}].files[rid=${rid}][name$=.tar.gz]` in
+  `https://builds.dotnet.microsoft.com/dotnet/release-metadata/${major}.${minor}/releases.json`.
+- **`System`** (`{kind: "system", probe, constraint}`): read-only, so no grant and nothing written.
+  The probe's program (its first argument, absolute or looked for in `InstallerSettings.SystemPath`,
+  the host's `PATH`; with `.exe` on Windows) runs with the rest, and the first version it prints
+  (`1.2.3[-pre]`) must be in the range. Found: the install is `Found` with the program's directory as
+  its directory (exports are relative to it, so a component that offers `system` should export paths
+  that hold there, e.g. `dotnet${exeSuffix}`). Not found: the install fails `NotOnSystem` with why,
+  and `Components.Ensure` installs the lockfile's fallback for the target instead, if there is one.
+  A later `Ensure` looks again.
 - **Codecs** for everything (`Component.codec`, strict: unknown members are issues), with paths in
   their issues. `InstallMethod`'s codec is built by `TaggedUnion` (in `Component.fs`) from one record
   codec per case: `Codec.union` refuses more than four cases under Native AOT (IL3054) in this
@@ -80,7 +103,11 @@ Planner.plan : PlanSettings -> Component list -> Requirement list -> TargetTripl
   asked for what and what exists (`NoVersion`), or name the unknown component, the invalid range, the
   dependency cycle, or two different definitions of one version.
 - For each target, the **first method** of the chosen version that is for the target and that the
-  installer implements (`PlanSettings.Methods`, `archive` today). URL templates are expanded.
+  installer implements (`PlanSettings.Methods`: `archive`, `release-index`, `system`). URL templates
+  are expanded, and a release index's `index` and `select` (with `${version}`, `${major}`,
+  `${minor}`, `${patch}`, `${rid}`, `${target}`; the selector must parse). When that method is
+  `system`, the next method that is not is locked too, as the target's **fallback** (the lockfile's
+  `fallback`, absent when there is none; `InstallSpec.Fallback`).
 - The **lockfile** (`Lockfile`, named `Product.componentsLockFileName`) records the requirements
   (sorted, deduplicated), the targets, and each component with its method per target, layout,
   exports, probe and size. It is self-contained: installing needs no definitions.
@@ -138,7 +165,8 @@ The root is given by the composition root: `InstallRoot.defaultFor` is `~/.lem/r
 
 1. **Publish**: writes the installs this installer's holders use to its roots file, atomically,
    under the root lock. It runs before the installs that rely on it (intents are sequential).
-2. **Inspect**: an install directory whose receipt matches the key is installed (perhaps by another
+2. **Inspect** (a `system` install: its probe, above, and nothing else; `SystemMissing` fails it): an
+   install directory whose receipt matches the key is installed (perhaps by another
    installer): `Found`, with no approval and no download.
 3. **Ask**: the first install of a component is a **grant** (spec §13). `InstallerSettings.Approve`
    answers it for an attempt (`ApprovalRequest`: the install, the holder whose `Ensure` started the
@@ -152,7 +180,8 @@ The root is given by the composition root: `InstallRoot.defaultFor` is `~/.lem/r
    later run) is a new one, so an answer ("once", or a request withdrawn because nobody could answer)
    is final for its attempt only. The prompt's evidence shows the sizes as people read them
    (`Approvals.sizes`: `download 51.9 MiB, installed 110.0 MiB`).
-4. **Fetch** (under the install's lock): an install that appeared meanwhile is `Found`. Otherwise
+4. **Fetch** (under the install's lock): an install that appeared meanwhile is `Found`. A release
+   index is fetched and read first, giving the archive (`FetchedArchive.Resolved`). Otherwise
    an archive left by an earlier attempt is reused if its digest matches; else it downloads to
    `.partial`, checks the digest (with the pinned digest's algorithm) computed while writing, and renames it into place. Network errors,
    HTTP 5xx, 408 and 429 are retried with a doubling delay (`DownloadAttempts`, `RetryDelay`); a
@@ -250,7 +279,14 @@ fakes and the live interpreters on a temporary directory both pass it, on Linux,
 - installs from a lockfile come dependencies first, with their bins and environment;
 - a first install needs approval, and a rejection installs nothing;
 - transient download failures are retried, others are not;
-- methods other than `archive` are refused with an error that names T211.
+- a release index gives the archive: fetched, the one entry the selector picks installed and checked
+  against the index's digest (a first install is a grant; the index is not kept);
+- a release index's archive must match the index's digest, and a pinned digest the index's;
+- a release index with no entry, or several, for the selector installs nothing;
+- a system program in range is used as it is: nothing installed or downloaded, no approval;
+- a system program out of range, or none, is not on the system (`NotOnSystem`, saying why);
+- a component the system lacks is installed by its definition's next method (the fallback);
+- `script`, `package` and `custom` are refused with an error that names T211b.
 
 `tests/Lem.Ext.RuntimeBun.Tests` (`NETWORK_TESTS=1`; its own CI step on Linux, macOS and Windows, and
 in the musl targets' Alpine containers) installs the pinned Bun for the runner's platform from GitHub through the
@@ -258,7 +294,8 @@ planner, the lockfile and the installer, and launches it (runtimes.md).
 
 ## Native AOT
 
-Scenarios `components-model`, `components-planner`, `components-archive` (tar, tar.gz and zip,
+Scenarios `components-model`, `components-planner`, `components-release-index` (selectors, picking
+an entry, runtime identifiers, a system method's fallback in the lockfile), `components-archive` (tar, tar.gz and zip,
 refusals, limits), `components-installer` (the machine on the fakes: install, retry, a second
 installer, upgrade and prune, an unsafe archive), `components-local` (`LocalInstallFiles`: modes,
 locks, deletion) and `components-http` (`HttpFetch` against a loopback server) run on the JIT and as a
@@ -269,10 +306,12 @@ bytes may differ between zlib builds.
 
 | What | Task |
 |---|---|
-| The other install methods (`ReleaseIndex` with vendor-index trust, sandboxed `Script`, `Package`, read-only `System`, `Custom`); placement `host-push` and `prebaked`, mirrors, `lem runtime bundle\|import` | T211, T503 |
+| Sandboxed `Script`, `Package` and `Custom` | T211b |
+| Mirrors, `lem runtime bundle\|import`; placement `host-push` and `prebaked` | T211c, T503 |
+| A system install's own version (it reports the component's; the probe found one in range) and exports for system programs whose files are not laid out as the archive's (a program found through a link: its directory is the link's) | when a component needs them |
 | Forwarding the approval request of an installer on another machine to the host's grants log (the host's own installer uses `Approvals.viaGrants`: [host.md](host.md)) | T501 |
-| Persisting the installer's stream in `SqliteEventStore` (an `EventSchema` for `InstallerEvent`; easiest with T101b's `Codec.union { }`), serving `IComponents` to the host over the environment protocol, envd's composition | T111, T211 |
-| Writing the lockfile next to the project (`.lem/`), the frozen-lockfile check (the host plans at startup and records the hash in profiles) | T211 |
+| Persisting the installer's stream in `SqliteEventStore` (an `EventSchema` for `InstallerEvent`; easiest with T101b's `Codec.union { }`), serving `IComponents` to the host over the environment protocol, envd's composition | T111 |
+| Writing the lockfile next to the project (`.lem/`), the frozen-lockfile check (the host plans at startup and records the hash in profiles) | T211c |
 | Symbolic links on Windows (Developer Mode, or copies) | when a component needs them |
 | `tar.xz` / `tar.zst` | when a component needs them |
 | Resumable downloads; showing download progress | when large components arrive |

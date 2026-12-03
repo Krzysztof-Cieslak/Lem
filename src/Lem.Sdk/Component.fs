@@ -310,7 +310,7 @@ type ReleaseIndexSpec =
     override this.ToString() =
         $"release index {this.Index} ({this.Select}, {this.Trust})"
 
-/// Download a script, check its digest and run it, sandboxed (spec §6.1 `Script`; T211).
+/// Download a script, check its digest and run it, sandboxed (spec §6.1 `Script`; T211b).
 type ScriptSpec =
     {
         Url: string
@@ -321,7 +321,7 @@ type ScriptSpec =
 
     override this.ToString() = $"script {this.Url} ({this.Runner})"
 
-/// Install with a package manager that is itself a component (spec §6.1 `Package`; T211).
+/// Install with a package manager that is itself a component (spec §6.1 `Package`; T211b).
 type PackageSpec =
     {
         Manager: ComponentRef
@@ -332,7 +332,7 @@ type PackageSpec =
         $"package {this.Spec} with {this.Manager}"
 
 /// Use what the system has, read-only, if its probe reports a version in the range (spec §6.1
-/// `System`; T211).
+/// `System`): the probe's program is looked for on the system's `PATH`, and nothing is installed.
 type SystemSpec =
     {
         Probe: string list
@@ -342,7 +342,7 @@ type SystemSpec =
     override this.ToString() =
         $"""system {String.Join(" ", this.Probe)} ({this.Constraint})"""
 
-/// Let an extension install it (spec §6.1 `Custom`; T211).
+/// Let an extension install it (spec §6.1 `Custom`; T211b).
 type CustomSpec =
     {
         Extension: string
@@ -350,9 +350,9 @@ type CustomSpec =
 
     override this.ToString() = $"custom {this.Extension}"
 
-/// How a component gets onto a machine (spec §6.1). The installer implements `Archive`; the other
-/// methods are typed so that components can declare them, and the planner and installer refuse
-/// them with a clear error until T211 implements them.
+/// How a component gets onto a machine (spec §6.1). The installer implements `Archive`,
+/// `ReleaseIndex` and `System`; the other methods are typed so that components can declare them, and
+/// the planner and installer refuse them with a clear error until T211b implements them.
 type InstallMethod =
     | Archive of ArchiveSpec
     | ReleaseIndex of ReleaseIndexSpec

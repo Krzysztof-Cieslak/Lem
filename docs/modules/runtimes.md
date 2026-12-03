@@ -195,6 +195,6 @@ environment). Their output does not depend on the operating system.
 |---|---|
 | The bun-ts kernel's owned directories per session (per environment: `EnvLayout.owned`, environments.md), killing stale kernels (T117 launches it on this runtime: interpreters.md) | T127, T129 |
 | Where launches' owned directories live (under the product's home, per session), serving runtimes to envd over the environment protocol | T111, T129 |
-| `ReleaseIndex` with `SHASUMS256.txt` and its signature as the vendor index | T211 |
+| Bun from a `ReleaseIndex` (its `SHASUMS256.txt` and signature as the vendor index: not JSON, so a text index format) | when wanted |
 | `--no-addons` and other optional hardening as variants | when packages come (interpreters.md) |
 | A `${shared.*}` placeholder for caches shared across launches | when a runtime needs one |
