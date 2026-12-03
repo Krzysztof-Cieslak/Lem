@@ -3,10 +3,10 @@ id: 01M89NHM5C22HT2H60TCCQ96XB
 anchor: '@file'
 created: 2026-11-25T15:35:17Z
 norm: '1'
-sig: db88ec098994fb1c
-body_hash: 3f9ae5d4b5d5252c
-raw_hash: 23028231e157e932
-vouched: 2026-11-27T02:59:27Z
+sig: 62e8cd22b03861c8
+body_hash: 6c1b75e1aecb27e8
+raw_hash: 806de534ed3c491b
+vouched: 2026-12-03T21:56:00Z
 lines: 1-349
 ---
 
