@@ -97,10 +97,12 @@ authoring form compiles to one IR, JSON, which a run of kind `workflow` executes
   node's `input` (templates) the value, `output` the value's type (a declared type's name, or a schema),
   so `${{ count }}` is an integer to the nodes that read it. It runs in the deterministic workflow worker
   (no clock, randomness, network or workspace writes) and its value is journaled: replay answers it from
-  the log and runs no code. Other languages name a file, a function in it and the file's digest
-  (`{language, path, function, digest}`, not `code`); none has a runtime yet (T407d), so such a node
-  fails when it runs. Script nodes take no `isolation` or `context`.
-- **Refused at load, naming the task**: `decide` (T402), `on`/`triggers` (T404); `output` on a node that is not an agent or a script node is a problem (safe outputs are the workflow's `outputs`).
+  the log and runs no code. Each script node gets a kernel of its own (nodes of one wave run side by
+  side), and its code a **time limit**: the node's `budget.wallSeconds`, else a minute
+  (`HostWorkflows.scriptTimeoutMs`); code that runs longer fails the node. Script nodes take no
+  `isolation` or `context`.
+- **Refused at load, naming the task**: `decide` (T402), script nodes in any language but `typescript`
+  (`<language> script nodes are not built yet (T407d)`), `on`/`triggers` (T404); `output` on a node that is not an agent or a script node is a problem (safe outputs are the workflow's `outputs`).
 
 ## Extension points (T304c)
 
@@ -474,8 +476,10 @@ values as JSON). No functions and no side effects: evaluation is deterministic, 
   fields: verdict, summary, findings)`), and `{error}` for `continueOnError` nodes; paths into an input
   against its declared type;
 - agents exist; a goal node's goal reads and passes `Goal.validate`;
-- a script node's literal input fits its input type (`script.input`; templates are checked when it runs),
-  and paths into its value are checked against its `output` type (T407c).
+- a script node's input fits its input type (`script.input`): a literal one's value, and the type of what
+  one whole template (`${{ logs.exitCode }}`) reads where it is known (an integer passes for a number);
+  other templates are checked when it runs. Paths into its value are checked against its `output` type
+  (T407c).
 
 A valid workflow has a `Plan`: each node's dependencies, and **waves**: a node's wave is one more than
 its latest dependency's, nodes in a wave in the order written.
@@ -495,7 +499,7 @@ program validates again, then runs the waves in order, a wave's nodes at once (`
 | `<node>`, then `<node>/<index>/<body node>` | `fanOut`, then the body's kinds | the fan-out's step does its items' work: each item's body runs under its prefix, at most `concurrency` at once; the join decides its end |
 | `<node>`, then `<node>/<iteration>/<body node>` | `loop`, then the body's kinds | iterations until `until` holds; reaching `max` fails it |
 | `<node>` | `sub` (a child run of kind `workflow`, `workflow-<run>-<node>`) | the workflow, its inputs checked, its budget carved |
-| `<node>` | `script` | the code's value: its input checked against its type, the code run (`WorkflowServices.Script`), the value checked against `output` before it is recorded (T407c) |
+| `<node>` | `script` | the code's value: its input checked against its type, the code run (`WorkflowServices.Script`), the value checked against `output` before it is recorded; the cell bounded by `budget.wallSeconds` or a minute (T407c) |
 
 - A node whose dependency was skipped is skipped; one whose dependency failed with
   `continueOnError` runs. A failure (after retries) without `continueOnError` fails the workflow
@@ -614,7 +618,9 @@ without a restart.
   host restart mid-workflow: done nodes stay done, the command cut short runs again; `lem workflow run`'s
   path (`Headless.workflow`); script nodes (T407c): a value counted from a command's output and read by
   the next node, replayed with services that run no code, a value of the wrong type (failing, or
-  `{error}` with `continueOnError`), a builder's `w.script`, `Date.now()` refused.
+  `{error}` with `continueOnError`), two in one wave, an interpolated input of the wrong type, the time
+  limit, a builder's `w.script`, `Date.now()` refused; `lem test` faking one by id (read downstream), a
+  fake of the wrong type, an unfaked one running.
 - `tests/Lem.Cli.Tests`: `lem workflow` arguments.
 
 ## Left for later
@@ -625,6 +631,6 @@ without a restart.
 | Per-node environments, isolation (worktrees) | T304d |
 | Markdown workflows, `/commands` | T305 |
 | TypeScript workflows, `lem.workflow.run` | T403 |
-| Script nodes in other languages (F# step functions: `path`, `function`, `digest`), a runtime kept per run (`EndScripts`) | T407d |
+| Script nodes in other languages (F# step functions in `.fsx` workflows), a runtime kept per run | T407d |
 | Safe outputs (`output` nodes) | T405 |
 | Triggers | T404 |
