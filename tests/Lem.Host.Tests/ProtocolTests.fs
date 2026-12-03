@@ -246,7 +246,6 @@ let private workflowReplays (h: Host) (run: string) =
             Fake = h.Options.WorkflowFake
             // Script nodes (T407c) replay from the log: their code never runs again.
             Script = fun _ -> Eff.ret (Error "replay runs no work")
-            EndScripts = fun _ -> Eff.ret ()
         }
 
     match
@@ -5487,6 +5486,53 @@ export function graph(w: any) {
 
                     workflowReplays h built.Run
 
+                    // (e) Two script nodes in one wave run side by side, each in a kernel of its own.
+                    let pair =
+                        parse
+                            """{"name":"pair","nodes":{
+                              "a":{"script":{"language":"typescript","code":"return input * 2"},"input":3,"output":{"type":"integer"}},
+                              "b":{"script":{"language":"typescript","code":"return input + '!'"},"input":"hi","output":{"type":"string"}}},
+                            "result":{"a":"${{ a }}","b":"${{ b }}"}}"""
+
+                    let pairRun = (started c "s6" pair).Run
+                    let pairState = settleIn 180.0 c pairRun
+
+                    match pairState.Status with
+                    | Lem.Runs.RunStatus.Ended(Lem.Runs.RunEnd.Complete(output, _)) ->
+                        Expect.equal output (Json.Object [ "a", Json.int 6; "b", Json.String "hi!" ]) "both values"
+                    | other -> failtest $"{other}"
+
+                    workflowReplays h pairRun
+
+                    // (f) An interpolated input of the wrong type (unknown at load) fails the node when it runs.
+                    let mistyped =
+                        parse
+                            """{"name":"mistyped","nodes":{
+                              "a":{"script":{"language":"typescript","code":"return 5"}},
+                              "b":{"script":{"language":"typescript","code":"return input","input":{"type":"string"}},"input":"${{ a }}"}}}"""
+
+                    let mistypedState = settleIn 120.0 c (started c "s7" mistyped).Run
+
+                    match mistypedState.Status with
+                    | Lem.Runs.RunStatus.Ended(Lem.Runs.RunEnd.Failed reason) ->
+                        Expect.stringContains reason "b failed" "the reading node fails"
+                        Expect.stringContains reason "string" "its input's type"
+                    | other -> failtest $"{other}"
+
+                    // (g) A script node's code is bounded in time: its budget's wallSeconds here.
+                    let endless =
+                        parse
+                            """{"name":"endless","nodes":{
+                              "spin":{"script":{"language":"typescript","code":"while (true) {}"},"budget":{"wallSeconds":2}}}}"""
+
+                    let watch = Diagnostics.Stopwatch.StartNew()
+
+                    match (settleIn 120.0 c (started c "s8" endless).Run).Status with
+                    | Lem.Runs.RunStatus.Ended(Lem.Runs.RunEnd.Failed reason) ->
+                        Expect.stringContains reason "spin failed" "the node fails"
+                        Expect.isLessThan watch.Elapsed.TotalSeconds 60.0 "well before the default"
+                    | other -> failtest $"{other}"
+
                     // (d) What would differ on replay is refused in a script node too.
                     let clock =
                         Json.Object
@@ -5831,6 +5877,57 @@ export function graph(w: any) {
                     wrong.Problems
                     (fun p -> p.Contains "no fake for the command gh run rerun 1 --failed")
                     $"an unfaked command says so: {wrong.Problems}"
+
+            testCase "lem test: script nodes faked by id, a fake of the wrong type, an unfaked one runs (T407c)"
+            <| fun () ->
+                let p = place "protocol-lem-test-script"
+                let opts = options p (Model()) [ "model.role.main", Json.String modelId ]
+
+                let runOne (json: string) =
+                    match WorkflowTesting.parse "t.test.json" json with
+                    | Ok [ test ] ->
+                        (WorkflowTesting.run opts "t.test.json" test CancellationToken.None).GetAwaiter().GetResult()
+                    | other -> failtest $"{other}"
+
+                // A script node counting, a command reading its value; the command is faked for one value only.
+                let counting (fakes: string) (expect: string) =
+                    runOne
+                        $"""{{"workflow":{{"name":"count","nodes":{{
+    "count":{{"script":{{"language":"typescript","code":"return 2"}},"output":{{"type":"integer"}}}},
+    "report":{{"run":"echo ${{{{ count }}}}"}}}},
+    "result":{{"n":"${{{{ count }}}}","said":"${{{{ report.stdout }}}}"}}}},
+  "fakes":{fakes},
+  "expect":{expect}}}"""
+
+                // (a) Faked by id: the downstream command reads the fake's value.
+                let faked =
+                    counting
+                        """{"nodes":{"count":5},"commands":{"echo 5":{"stdout":"five"}}}"""
+                        """{"status":"complete","result":{"n":5,"said":"five"},"ran":["count","report"]}"""
+
+                Expect.isTrue faked.Passed $"a script node faked by id: {faked.Problems}"
+
+                // (b) A fake that does not fit the node's output type fails the node.
+                let misfit =
+                    counting
+                        """{"nodes":{"count":"five"},"commands":{"echo *":{}}}"""
+                        """{"status":"failed","failure":"integer","notRan":["report"]}"""
+
+                Expect.isTrue misfit.Passed $"a fake of the wrong type fails the node: {misfit.Problems}"
+
+                // (c) Unfaked, it runs (in the worker: Bun).
+                match waitFor 600.0 (Lem.Kernel.Tests.PinnedBun.executable ()) with
+                | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
+                    failtest $"Bun is not available: {reason}"
+                | Error reason -> skiptest $"Bun is not available: {reason}"
+                | Ok _ -> ()
+
+                let ran =
+                    counting
+                        """{"commands":{"echo 2":{"stdout":"two"}}}"""
+                        """{"status":"complete","result":{"n":2,"said":"two"}}"""
+
+                Expect.isTrue ran.Passed $"an unfaked script node runs: {ran.Problems}"
 
             testCase
                 "lem test: fakes fit their types and ask for safe outputs; an agent test runs the agent on a scripted model (T408b)"
