@@ -36,8 +36,8 @@ Earliest wave in which each task can start (longest dependency chain). Tasks in 
 - **Wave 13:** T132 Milestone: lem builds lem, T133a TUI: ask once, T133d TUI: colours and themes, T134 Approval modes, T146a Kernel-first prompting, T147 A cell's working directory, T152 Edit guard: text the model typed, T154 Retyped-text hint: not for an edit's old text, T214b Goals: progress plan and commits, T214c Goals: protected paths in the sandbox, T215 Runs panel (timeline), T303 Decisions panel, T304a Workflow IR + executor, T508 Web client
 - **Wave 14:** T133c TUI: Markdown, T134b Yolo approvals, T146c Prompting: values by name, T215b Runs panel: more controls, T215c Runs in the sidebar, T304b Workflow control flow, T304c Workflow extension points, T304h Workflow host tests on Windows, T304e Workflow types, T305a Workflow catalog and runs from the TUI, T306a Wait gates: approval and timer, T307 Runs panel (graph), T403 TS workflow worker, T404 Triggers, T405 Safe outputs, T609 Desktop
 - **Wave 15:** T133b TUI: transcript layout, T148 Command output whole in the kernel, T304d Workflow isolation: worktrees and merge, T305c Workflow inputs in the TUI, T305b Markdown workflows, T306b Wait gates: choice, T403b TypeScript workflow builder, T407 F# workflows (`.fsx`, typed, CE)
-- **Wave 16:** T133e TUI: usage and sidebar, T133f TUI: commands, T133h TUI: scrolling, T133i TUI: full width, T133j TUI: expand one item, T149 Bindings: where the model points, T304g Workspace-copy providers: lane, T304f Workflow nodes' environments, T406 Templates, T407b F# workflows: a pinned .NET SDK, T407c F# code in workflow nodes
-- **Wave 17:** T133g TUI: start screen, T408 `lem test`
+- **Wave 16:** T133e TUI: usage and sidebar, T133f TUI: commands, T133h TUI: scrolling, T133i TUI: full width, T133j TUI: expand one item, T149 Bindings: where the model points, T304g Workspace-copy providers: lane, T304f Workflow nodes' environments, T406 Templates, T407b F# workflows: a pinned .NET SDK, T407c Script nodes
+- **Wave 17:** T133g TUI: start screen, T408 `lem test`, T407d F# code in workflow nodes
 - **Wave 18:** T408b `lem test`: agents and outputs
 
 **Critical path to dogfooding (T132):** T001 → T003 → T004 → T107 → T108 → T110 → T114 → T117 → T127 → T128 → T129a → T129b → T130 → T132
@@ -203,7 +203,8 @@ flowchart LR
     T408b["T408b `lem test`: agents and outputs"]
     T407["T407 F# workflows (`.fsx`, typed, CE)"]
     T407b["T407b F# workflows: a pinned .NET SDK"]
-    T407c["T407c F# code in workflow nodes"]
+    T407c["T407c Script nodes"]
+    T407d["T407d F# code in workflow nodes"]
   end
   subgraph P5["Phase 5 — Distribution & teams"]
     T501["T501 SSH provider"]
@@ -511,6 +512,9 @@ flowchart LR
   T211 --> T407b
   T407 --> T407c
   T403 --> T407c
+  T403b --> T407c
+  T407c --> T407d
+  T407 --> T407d
   T110 --> T501
   T112 --> T501
   T216 --> T502
@@ -725,7 +729,8 @@ flowchart LR
 | T407 | F# workflows (`.fsx`, typed, CE) | T304c, T305a | §8.3, §8.4, §6.1, §16 | done | Workflows written as F# scripts in the workflow folders (`.lem/workflows/*.fsx`, `<data>/workflows`), usable by lem like any workflow (the catalog, `/workflow`, `/<name>`, `lem workflow run <name>`, `sub` by name): a `workflow { }` computation expression in a new `Lem.Workflows.FSharp` package (on the SDK only) whose `let!` binds typed node handles, so references between nodes are checked by the F# compiler; a bundled `fsx` workflow format (`workflow-format`, `.fsx`) that compiles the script with `dotnet fsi` (lem is Native AOT and cannot carry the F# compiler: a pinned .NET SDK component, installed with a person's grant like Bun, or a matching installed one), the package from lem's own local feed, and caches the IR by the script's content; compile errors as the catalog's issues with file and line. Plan: [docs/plans/t407-fsharp-workflows.md](docs/plans/t407-fsharp-workflows.md). |
  Done: the library is carried as source and written beside scripts as `lem.fsx` (no packages, no network); scripts run with an installed `dotnet fsi`; workflow formats became privileged and compile in a format environment (the host's files and shell). Left: T407b, T407c. |
 | T407b | F# workflows: a pinned .NET SDK | T407, T211 | §6.1, §8.4 | todo | F# workflows run with `dotnet fsi` from an installed .NET SDK today; a pinned SDK component (installed by the components phase with a person's grant, as Bun is) so `.fsx` workflows work where no SDK is installed, with the format's message saying how to allow it. |
-| T407c | F# code in workflow nodes | T407, T403 | §8.4 | in-progress | F# functions as nodes (`step "parse" (fun logs -> ...)`): the script's process kept for the run, each call's result journaled so replay is exact (as T403 plans for TypeScript).  With it, `script` nodes: inline TypeScript as a node of an IR workflow, run by T403's worker. |
+| T407c | Script nodes | T407, T403, T403b | §8.4 | in-progress | `script` nodes in IR workflows: inline TypeScript run by T403's deterministic worker, typed input and output checked at load, each call a durable step so replay reads its value from the log and never runs the code again; `w.script` in TypeScript builder workflows; fakes for script nodes in `lem test`. Split from the former T407c; the F# half is T407d. |
+| T407d | F# code in workflow nodes | T407c, T407 | §8.4 | todo | F# functions as nodes in `.fsx` workflows (`step "parse" input (fun logs -> ...)`): the script's process kept for the run and called per node over JSON lines, the results journaled as T407c's script nodes are, so replay is exact; an edited script fails the next new step. |
 
 ### Phase 5 — Distribution & teams
 
