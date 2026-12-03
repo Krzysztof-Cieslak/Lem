@@ -3708,6 +3708,118 @@ let twice =
                 finally
                     stop h
 
+            testCase "workflows: without an SDK on the system, F# workflows say how to allow the SDK's install (T407b)"
+            <| fun () ->
+                let p = place "dotnet-sdk-missing"
+                let dir = Path.Combine(p.Data, "workflows")
+                Directory.CreateDirectory dir |> ignore
+
+                File.WriteAllText(
+                    Path.Combine(dir, "hello.fsx"),
+                    "#load \"lem.fsx\"\nopen Lem.Workflows.FSharp\n\nlet hello = workflow \"hello\" { let! a = run \"a\" \"echo hi\" in return a.Stdout }\n"
+                )
+
+                // A PATH without dotnet.
+                let empty = Path.Combine(p.Data, "empty-path")
+                Directory.CreateDirectory empty |> ignore
+                let opts = options p (Model()) []
+
+                let opts =
+                    { opts with
+                        Variables =
+                            opts.Variables
+                            |> List.map (fun (name, value) ->
+                                if String.Equals(name, "PATH", StringComparison.OrdinalIgnoreCase) then
+                                    name, empty
+                                else
+                                    name, value)
+                    }
+
+                let h = start opts
+
+                try
+                    let c = embedded h
+                    let catalog = c.Call(ClientProtocol.workflowList, ())
+                    Expect.isFalse (catalog.Workflows |> List.exists (fun w -> w.Name = "hello")) "not compiled"
+
+                    match
+                        catalog.Issues
+                        |> List.tryFind (fun (i: WorkflowIssue) -> i.Path.EndsWith "hello.fsx")
+                    with
+                    | Some issue ->
+                        Expect.stringContains issue.Message "the .NET SDK 11.0.100" "what it needs"
+
+                        Expect.stringContains
+                            issue.Message
+                            "grants allow component.install dotnet-sdk@*"
+                            "how to allow it"
+                    | None -> failtest $"no issue for hello.fsx: {catalog.Issues}"
+
+                    c.Close()
+                finally
+                    stop h
+
+            testCase
+                "workflows: once allowed, F# workflows install the pinned SDK where the system has none (T407b; NETWORK_TESTS=1)"
+            <| fun () ->
+                if Environment.GetEnvironmentVariable "NETWORK_TESTS" <> "1" then
+                    skiptest "set NETWORK_TESTS=1 to download the .NET SDK"
+
+                let p = place "dotnet-sdk-installed"
+                let dir = Path.Combine(p.Data, "workflows")
+                Directory.CreateDirectory dir |> ignore
+
+                File.WriteAllText(
+                    Path.Combine(dir, "hello.fsx"),
+                    "#load \"lem.fsx\"\nopen Lem.Workflows.FSharp\n\nlet hello = workflow \"hello\" { let! a = run \"a\" \"echo hi\" in return a.Stdout }\n"
+                )
+
+                // A PATH without dotnet.
+                let empty = Path.Combine(p.Data, "empty-path")
+                Directory.CreateDirectory empty |> ignore
+                let opts = options p (Model()) []
+
+                let opts =
+                    { opts with
+                        Variables =
+                            opts.Variables
+                            |> List.map (fun (name, value) ->
+                                if String.Equals(name, "PATH", StringComparison.OrdinalIgnoreCase) then
+                                    name, empty
+                                else
+                                    name, value)
+                    }
+
+                match
+                    waitFor
+                        60.0
+                        (Commands.grants
+                            opts
+                            (GrantsCommand.Grant(
+                                GrantEffect.Allow,
+                                "component.install",
+                                "dotnet-sdk@*",
+                                GrantsScope.Host,
+                                None
+                            )))
+                with
+                | Ok _ -> ()
+                | Error errors -> failtest (String.concat "\n" errors)
+
+                let h = start opts
+
+                try
+                    let c = embedded h
+                    let catalog = c.Call(ClientProtocol.workflowList, ())
+
+                    Expect.isTrue
+                        (catalog.Workflows |> List.exists (fun w -> w.Name = "hello"))
+                        $"compiled with the installed SDK: {catalog.Issues}"
+
+                    c.Close()
+                finally
+                    stop h
+
             testCase "workflows: an agent node cut short by a restart finishes after it (T213b)"
             <| fun () ->
                 match waitFor 600.0 (Lem.Kernel.Tests.PinnedBun.executable ()) with

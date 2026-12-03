@@ -24,8 +24,11 @@ let fixCi =
 
 - `lem.fsx` is the library (`src/Lem.Workflows.FSharp`): lem writes it beside the scripts (and again
   when lem's differs), so editors see the same types lem runs with.
-- Scripts run with `dotnet fsi`: the .NET SDK must be installed. lem is Native AOT and carries no F#
-  compiler.
+- Scripts run with `dotnet fsi` of the pinned .NET SDK (`dotnet-sdk` 11.0.100, a component this
+  extension contributes; lem is Native AOT and carries no F# compiler). An SDK of the system in
+  `~11.0.100` is used as it is; otherwise lem downloads the pinned one from .NET's release index, once
+  its first install is allowed: `lem grants allow component.install dotnet-sdk@*` (the catalog's issue
+  for the script says so).
 - A script may define several workflows; a script that defines none (shared types other scripts
   `#load`) is not a workflow. Compile errors are the catalog's issues, with their lines.
 - The IR is cached by the script's text within a host: an edit compiles again.

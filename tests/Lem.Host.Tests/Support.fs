@@ -254,7 +254,7 @@ let cachedFetch: Fetch =
                             Ok
                                 {
                                     Size = int64 bytes.Length
-                                    Digest = Digest.Sha256(Convert.ToHexStringLower(SHA256.HashData bytes))
+                                    Digest = DigestHash.ofBytes request.Algorithm bytes
                                 }
                 }
     }

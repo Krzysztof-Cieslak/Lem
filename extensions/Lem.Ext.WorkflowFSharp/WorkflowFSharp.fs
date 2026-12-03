@@ -33,6 +33,122 @@ let library: string =
     + "// when it differs. Scripts #load it: #load \"lem.fsx\".\n"
     + Library.Source
 
+/// The pinned .NET SDK (T407b): scripts compile with its `dotnet fsi`. One the system has is used
+/// when its version is in `SdkRange` (nothing is installed, no grant); otherwise the installer
+/// downloads this version from .NET's release index (a first install is a grant: see the message the
+/// format gives when it is not allowed).
+[<Literal>]
+let SdkVersion = "11.0.100"
+
+/// The SDKs of the system that can compile the library: the pinned feature band's.
+[<Literal>]
+let SdkRange = "~11.0.100"
+
+/// The component's id.
+[<Literal>]
+let SdkComponentId = "dotnet-sdk"
+
+/// .NET's release index for the SDK's channel.
+[<Literal>]
+let SdkIndex =
+    "https://builds.dotnet.microsoft.com/dotnet/release-metadata/${major}.${minor}/releases.json"
+
+let private sdkFromIndex (extension: string) (format: ArchiveFormat) : InstallMethod =
+    ReleaseIndex
+        {
+            Index = SdkIndex
+            Select = $"releases[*].sdks[version=${{version}}].files[rid=${{rid}}][name$={extension}]"
+            UrlField = "url"
+            DigestField = "hash"
+            Algorithm = DigestAlgorithm.Sha512
+            Format = format
+            Strip = 0
+            Trust = IndexTrust.VendorIndex
+            Digest = None
+        }
+
+/// The SDK as a component: the system's when it is in range, else .NET's archive for the target
+/// (a zip on Windows, a tar.gz elsewhere).
+let sdkComponent: Component =
+    let version =
+        match SemVer.parse SdkVersion with
+        | Ok version -> version
+        | Error message -> invalidOp message
+
+    let windows = TargetTriple.all |> List.filter (fun t -> t.Os = Os.Windows)
+
+    let others = TargetTriple.all |> List.filter (fun t -> t.Os <> Os.Windows)
+
+    { Component.create
+          SdkComponentId
+          version
+          [
+              {
+                  Platforms = []
+                  Method =
+                      System
+                          {
+                              Probe = [ "dotnet"; "--version" ]
+                              Constraint = SdkRange
+                          }
+              }
+              {
+                  Platforms = windows
+                  Method = sdkFromIndex ".zip" ArchiveFormat.Zip
+              }
+              {
+                  Platforms = others
+                  Method = sdkFromIndex ".tar.gz" ArchiveFormat.TarGz
+              }
+          ] with
+        Layout =
+            {
+                Executables = [ "dotnet${exeSuffix}" ]
+            }
+        Exports =
+            {
+                Bin = [ "dotnet", "dotnet${exeSuffix}" ]
+                Env =
+                    [
+                        // No telemetry, no first-run banner.
+                        "DOTNET_CLI_TELEMETRY_OPTOUT", "1"
+                        "DOTNET_NOLOGO", "1"
+                        "DOTNET_SKIP_FIRST_TIME_EXPERIENCE", "1"
+                    ]
+            }
+        Probe =
+            Some
+                {
+                    Argv = [ "dotnet${exeSuffix}"; "--version" ]
+                    Expect = Some "${version}"
+                }
+        Size =
+            {
+                Download = Some(230L * 1024L * 1024L)
+                Installed = Some(800L * 1024L * 1024L)
+            }
+    }
+
+/// What the format requires.
+let sdkRef: ComponentRef =
+    {
+        Id = SdkComponentId
+        Version = SdkRange
+    }
+
+/// The SDK's `dotnet` and the variables it runs with.
+let private dotnetOf (sdk: FormatComponent list) : string * (string * string option) list =
+    match sdk |> List.tryFind (fun c -> c.Id = SdkComponentId) with
+    | Some c ->
+        let dotnet =
+            c.Bin
+            |> List.tryFind (fun (name, _) -> name = "dotnet")
+            |> Option.map snd
+            |> Option.defaultValue "dotnet"
+
+        dotnet, c.Env |> List.map (fun (name, value) -> name, Some value)
+    | None -> "dotnet", []
+
 /// The line the library prints per workflow (`Registry.Marker`).
 [<Literal>]
 let Marker = "LEM-WORKFLOW "
@@ -138,36 +254,41 @@ let compile (source: WorkflowSource) : Eff<IFormatEnv, Result<Json, string list>
                 match! ensureLibrary dir with
                 | Error e -> return Error [ e ]
                 | Ok() ->
-                    let command: Command =
-                        {
-                            Spec =
-                                {
-                                    Program = Program.Exec("dotnet", [ "fsi"; "--quiet"; source.Path ])
-                                    Cwd = Some dir
-                                    Env = Inherit [ "LEM_WORKFLOWS_EXPORT", Some "1" ]
-                                }
-                            Stdin = [||]
-                        }
+                    match! FormatEnv.require [ sdkRef ] with
+                    | Error e -> return Error [ $"F# workflows need the .NET SDK {SdkVersion} (dotnet fsi): {e}" ]
+                    | Ok sdk ->
+                        let dotnet, variables = dotnetOf sdk
 
-                    match! Shell.run command with
-                    | Error e ->
-                        return Error [ $"F# workflows need the .NET SDK (dotnet fsi), which could not run: {e}" ]
-                    | Ok output ->
-                        let stdout = utf8.GetString output.Stdout
-                        let stderr = utf8.GetString output.Stderr
+                        let command: Command =
+                            {
+                                Spec =
+                                    {
+                                        Program = Program.Exec(dotnet, [ "fsi"; "--quiet"; source.Path ])
+                                        Cwd = Some dir
+                                        Env = Inherit(("LEM_WORKFLOWS_EXPORT", Some "1") :: variables)
+                                    }
+                                Stdin = [||]
+                            }
 
-                        let result =
-                            if output.ExitCode <> 0 then
-                                Error(problemsOf source.Path (stderr + "\n" + stdout))
-                            else
-                                match workflowsOf stdout with
-                                | Error es -> Error es
-                                | Ok [] -> Error []
-                                | Ok [ one ] -> Ok one
-                                | Ok many -> Ok(Json.Array many)
+                        match! Shell.run command with
+                        | Error e ->
+                            return Error [ $"F# workflows need the .NET SDK (dotnet fsi), which could not run: {e}" ]
+                        | Ok output ->
+                            let stdout = utf8.GetString output.Stdout
+                            let stderr = utf8.GetString output.Stderr
 
-                        cache[key] <- result
-                        return result
+                            let result =
+                                if output.ExitCode <> 0 then
+                                    Error(problemsOf source.Path (stderr + "\n" + stdout))
+                                else
+                                    match workflowsOf stdout with
+                                    | Error es -> Error es
+                                    | Ok [] -> Error []
+                                    | Ok [ one ] -> Ok one
+                                    | Ok many -> Ok(Json.Array many)
+
+                            cache[key] <- result
+                            return result
     }
 
 /// The format: `.fsx` files.
@@ -181,11 +302,26 @@ let format: WorkflowFormatter =
 let manifest: Manifest =
     { Manifest.create id "1.0.0" Runtimes.Native with
         Description = Some "F# workflows (.fsx scripts in the workflow folders), compiled with dotnet fsi."
-        Contributions = [ Declare.contribution WorkflowFormats.contributionType Name ]
+        Contributions =
+            [
+                Declare.contribution WorkflowFormats.contributionType Name
+                Declare.contribution ComponentDefinitions.contributionType $"{SdkComponentId}-{SdkVersion}"
+            ]
     }
 
 let extension: Extension =
     {
         Manifest = manifest
-        Activate = Eff.ret (Activation.create [ Contribution.create WorkflowFormats.contributionType Name format ] [])
+        Activate =
+            Eff.ret (
+                Activation.create
+                    [
+                        Contribution.create WorkflowFormats.contributionType Name format
+                        Contribution.create
+                            ComponentDefinitions.contributionType
+                            $"{SdkComponentId}-{SdkVersion}"
+                            sdkComponent
+                    ]
+                    []
+            )
     }
