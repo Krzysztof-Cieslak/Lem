@@ -244,6 +244,9 @@ let private workflowReplays (h: Host) (run: string) =
             Worker = h.WorkflowWorker
             WorkflowNamed = fun _ -> Eff.ret None
             Fake = h.Options.WorkflowFake
+            // Script nodes (T407c) replay from the log: their code never runs again.
+            Script = fun _ -> Eff.ret (Error "replay runs no work")
+            EndScripts = fun _ -> Eff.ret ()
         }
 
     match
@@ -545,7 +548,9 @@ let private echoExtension: Extension =
 
 let private fileListener () : Listener =
     if OperatingSystem.IsWindows() then
-        Lem.Transport.Http.LocalServer.NamedPipe(Product.Name + "-tests-" + Guid.NewGuid().ToString("N").Substring(0, 8))
+        Lem.Transport.Http.LocalServer.NamedPipe(
+            Product.Name + "-tests-" + Guid.NewGuid().ToString("N").Substring(0, 8)
+        )
     else
         Lem.Transport.Http.LocalServer.UnixSocket(
             "/tmp/"
@@ -3640,7 +3645,10 @@ let twice =
 """
                 )
 
-                IO.File.WriteAllText(IO.Path.Combine(dir, "shared.fsx"), "#load \"lem.fsx\"\ntype Shared = { X: int }\n")
+                IO.File.WriteAllText(
+                    IO.Path.Combine(dir, "shared.fsx"),
+                    "#load \"lem.fsx\"\ntype Shared = { X: int }\n"
+                )
 
                 IO.File.WriteAllText(
                     IO.Path.Combine(dir, "broken.fsx"),
@@ -3956,7 +3964,13 @@ let twice =
 
                 let exe =
                     Lem.Kernel.Tests.Repo.path
-                        [ "artifacts"; "bin"; "Lem.Aot.Scenarios"; "debug"; "Lem.Aot.Scenarios" + suffix ]
+                        [
+                            "artifacts"
+                            "bin"
+                            "Lem.Aot.Scenarios"
+                            "debug"
+                            "Lem.Aot.Scenarios" + suffix
+                        ]
 
                 if not (IO.File.Exists exe) then
                     skiptest $"the scenarios binary is not built: {exe}"
@@ -4140,7 +4154,9 @@ let twice =
 
                     // The agent was told the type, and why its first output did not fit.
                     let prompts =
-                        model.Requests |> List.map Lem.Effects.HttpRequest.bodyText |> String.concat "\n"
+                        model.Requests
+                        |> List.map Lem.Effects.HttpRequest.bodyText
+                        |> String.concat "\n"
 
                     Expect.stringContains prompts "Classification" "the type's name in the prompt"
                     Expect.stringContains prompts "flaky" "its schema"
@@ -4165,7 +4181,8 @@ let twice =
                 let config =
                     Json.Object
                         [
-                            "extensions", Json.Object [ "disabled", Json.Array [ Json.String "lem.interpreter.bun-ts" ] ]
+                            "extensions",
+                            Json.Object [ "disabled", Json.Array [ Json.String "lem.interpreter.bun-ts" ] ]
                             "environments",
                             Json.Object
                                 [
