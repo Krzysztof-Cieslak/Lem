@@ -55,10 +55,28 @@ and InstallMethod =
 - **Paths** in `Layout`, `Exports` and the probe's program are relative to the install directory,
   `/`-separated, with no `.`, `..`, `\` or `:` (`Component.isRelativePath`), and may use
   `${exeSuffix}`. URLs must be `https://`.
-- **Methods implemented**: `Archive`, `ReleaseIndex` and `System` (T211a). `Script`, `Package` and
-  `Custom` are typed and have codecs, so definitions can declare them; the planner skips them (and says
-  so when nothing else is left: "not implemented by this installer yet (T211b)"), and the installer
-  refuses them (`installer.unsupported-method`).
+- **Methods implemented**: all but `Custom` (`Archive`; `ReleaseIndex`, `System`: T211a; `Script`,
+  `Package`: T211b). `Custom` is typed and has a codec, so definitions can declare it; the planner
+  skips it (and says so when nothing else is left: "not implemented by this installer"), and the
+  installer refuses it (`installer.unsupported-method`).
+- **`Script`** (`{kind: "script", url, digest, runner, args?}`): downloaded and checked like an
+  archive, then run by `runner` (a program of the system, found as a `system` probe is) with `args`
+  (`["${script}"]` by default; `${script}`, `${dir}`, `${version}`), in the staging directory, which
+  it installs into. It runs only confined (`InstallerSettings.Scripts`): `ScriptsConfined` gets a
+  `ConfineRequest` (the command, the one writable directory, network allowed, the holder, required)
+  and returns the command to run; `ScriptsOff` (the default) refuses with how to allow it. The host
+  confines in the sandbox of the environment whose `Ensure` asked (`ScriptSandboxes`,
+  Lem.Environments): staging is its only writable path, and where its sandbox confines nothing
+  (`sandbox.driver` none) the script is refused. The script is deleted after the install.
+- **`Package`** (`{kind: "package", manager, spec, args, bin?}`): the manager is a component the
+  definition depends on (the planner checks), so `Components.Ensure` installs it first and gives its
+  exported program (`bin`, the manager's id by default) to the install (`InstallSpec.Tool`, not part
+  of the key). It runs with `args` (`${spec}`, `${dir}`, `${version}`) in staging, confined where the
+  environment's sandbox confines (network allowed), as it is elsewhere: the manager is a pinned
+  component the person approved. Nothing is downloaded by the installer itself.
+- What a script or a manager leaves in staging is then handled as an unpacked archive: declared files
+  checked, receipt written, probed, activated (`RunFailed` when it exits with an error or runs past
+  `InstallTimeout`, 30 minutes).
 - **`ReleaseIndex`** (`{kind: "release-index", index, select, format, urlField?, digestField?,
   algorithm?, strip?, trust?, digest?}`): the installer downloads the index (JSON, at most
   `MaxIndexBytes`, retried like an archive, never kept), and the selector must pick exactly one entry
@@ -286,7 +304,13 @@ fakes and the live interpreters on a temporary directory both pass it, on Linux,
 - a system program in range is used as it is: nothing installed or downloaded, no approval;
 - a system program out of range, or none, is not on the system (`NotOnSystem`, saying why);
 - a component the system lacks is installed by its definition's next method (the fallback);
-- `script`, `package` and `custom` are refused with an error that names T211b.
+- an install script runs confined into staging (its confinement writes only staging), and what it
+  leaves is checked, probed and activated; the script is not kept;
+- with scripts off, a script install fails saying why, and nothing runs;
+- a failing script, or one that leaves out what the component declares, installs nothing;
+- a package is installed by its manager, a dependency installed first (confined, with the network),
+  and a package method whose manager is not a dependency is not planned;
+- `custom` is refused (`installer.unsupported-method`): an extension installs it.
 
 `tests/Lem.Ext.RuntimeBun.Tests` (`NETWORK_TESTS=1`; its own CI step on Linux, macOS and Windows, and
 in the musl targets' Alpine containers) installs the pinned Bun for the runner's platform from GitHub through the
@@ -306,7 +330,8 @@ bytes may differ between zlib builds.
 
 | What | Task |
 |---|---|
-| Sandboxed `Script`, `Package` and `Custom` | T211b |
+| `Custom` (an extension's installer as a contribution) | when an extension needs it |
+| Install scripts for components installed outside an environment (an extension's, at the host's start): today they are refused, having no sandbox to run in | when a component needs it |
 | Mirrors, `lem runtime bundle\|import`; placement `host-push` and `prebaked` | T211c, T503 |
 | A system install's own version (it reports the component's; the probe found one in range) and exports for system programs whose files are not laid out as the archive's (a program found through a link: its directory is the link's) | when a component needs them |
 | Forwarding the approval request of an installer on another machine to the host's grants log (the host's own installer uses `Approvals.viaGrants`: [host.md](host.md)) | T501 |
