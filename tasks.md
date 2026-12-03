@@ -26,10 +26,10 @@ Earliest wave in which each task can start (longest dependency chain). Tasks in 
 - **Wave 3:** T101b Codec AOT limits, T102 Schema→TS gen, T104 Machine host, T105 Event + blob store, T106 Variants + profiles, T107 JSON-RPC
 - **Wave 4:** T108 Extension system, T111 envd core, T116 Kernel protocol, T125 Session machine
 - **Wave 5:** T109 Public SDKs, T110 Component installer, T112 Env provider + local, T113 Sandbox drivers, T118 Canonical model, T121 Auth + credential stores, T122 Identity + tokens, T123 Grants log, T301 Ledger core, T504 Relay + Dialback
-- **Wave 6:** T109b Extension host capabilities, T113b envd paths beneath roots, T114 lem.runtime.bun, T119 anthropic.messages, T120 openai.responses, T124 Egress hooks, T126 Prompt render, T137 Sandbox opt-in, T207 openai.chat, T208 Catalog + probes + roles, T211 Install methods, T216 Benchmark env provider, T302 Ledger git store, T401 Decision adapters, T501 SSH provider, T505 Device pairing, T506 GitHub OAuth + OIDC, T509 Cloud model routes, T511 AppContainer sandbox
-- **Wave 7:** T115 lem.exthost.bun, T117 bun-ts kernel, T144 Prompt cache across pauses, T209 Sign in with ChatGPT, T210 Copilot provider, T402 Judgments, T502 Docker provider, T503 Materialize/export, T512 Sandbox: copy-on-write home, T601 Egress redaction, T602 fsi interpreter, T603 python + monty, T607 LSP components
-- **Wave 8:** T115b Bun extension host in the host, T127 CodeAct strategy, T201a Values: blobs and output overflow, T510 First cloud env (E2B)
-- **Wave 9:** T115c Extension packages in the CLI host, T127b CodeAct grants, T128 Crash recovery, T131 Record + replay, T135 CodeAct: a kernel that stays, T150 Refusals end the turn, T201b Values: handles and history, T203a Readable results, T205a Step snapshots and per-cell diffs, T206 Steering + compaction, T604 Memory, T605 MCP bridge
+- **Wave 6:** T109b Extension host capabilities, T113b envd paths beneath roots, T114 lem.runtime.bun, T119 anthropic.messages, T120 openai.responses, T124 Egress hooks, T126 Prompt render, T137 Sandbox opt-in, T207 openai.chat, T208 Catalog + probes + roles, T211a Install methods: release index and system, T216 Benchmark env provider, T302 Ledger git store, T401 Decision adapters, T501 SSH provider, T505 Device pairing, T506 GitHub OAuth + OIDC, T509 Cloud model routes, T511 AppContainer sandbox
+- **Wave 7:** T115 lem.exthost.bun, T117 bun-ts kernel, T144 Prompt cache across pauses, T209 Sign in with ChatGPT, T210 Copilot provider, T211b Install methods: script and package, T211c Mirrors and offline bundles, T402 Judgments, T502 Docker provider, T512 Sandbox: copy-on-write home, T601 Egress redaction
+- **Wave 8:** T115b Bun extension host in the host, T127 CodeAct strategy, T201a Values: blobs and output overflow, T503 Materialize/export, T602 fsi interpreter, T603 python + monty, T607 LSP components
+- **Wave 9:** T115c Extension packages in the CLI host, T127b CodeAct grants, T128 Crash recovery, T131 Record + replay, T135 CodeAct: a kernel that stays, T150 Refusals end the turn, T201b Values: handles and history, T203a Readable results, T205a Step snapshots and per-cell diffs, T206 Steering + compaction, T510 First cloud env (E2B), T604 Memory, T605 MCP bridge
 - **Wave 10:** T129a Host composition + headless run, T138 Environments: chosen variables, T139 Cells: large arguments, T141 Cells: outcomes that say why, T143 Background jobs, T151 File bindings without a sandbox, T201c Values: context pins, T203b Smart previews, T204a Anchored edits, T205b Activity and two-phase undo, T212a Run machine, T213 Agents, T217 Eval harness
 - **Wave 11:** T129b Client protocol + `lem serve`, T140 Cells: text without escaping, T142 Shell results with structure, T145 Jobs: notices for ends nobody saw, T155 A turn's time budget, T202 Repo search, T212b Run host, T213b Agent runs after a host restart, T216a Harbor baseline, T218 Terminal-Bench 4 + 4.1, T219 Capability tests, T220 Public dashboard, T608 Agent teams
 - **Wave 12:** T129c Client protocol: session/context under load, T130 Minimal TUI, T132a Headless approvals, T146b Retyped-text hint, T153 Cells: slips caught before they run, T204b Edit guard, T212c `run/*` protocol, T214 Goals, T507 Multi-client + inbox, T606 ACP adapter
@@ -153,7 +153,9 @@ flowchart LR
     T208["T208 Catalog + probes + roles"]
     T209["T209 Sign in with ChatGPT"]
     T210["T210 Copilot provider"]
-    T211["T211 Install methods"]
+    T211a["T211a Install methods: release index and system"]
+    T211b["T211b Install methods: script and package"]
+    T211c["T211c Mirrors and offline bundles"]
     T212a["T212a Run machine"]
     T212b["T212b Run host"]
     T212c["T212c `run/*` protocol"]
@@ -422,8 +424,10 @@ flowchart LR
   T121 --> T210
   T124 --> T210
   T207 --> T210
-  T110 --> T211
-  T113 --> T211
+  T110 --> T211a
+  T113 --> T211a
+  T211a --> T211b
+  T211a --> T211c
   T104 --> T212a
   T131 --> T212a
   T212a --> T212b
@@ -509,7 +513,7 @@ flowchart LR
   T304c --> T407
   T305a --> T407
   T407 --> T407b
-  T211 --> T407b
+  T211a --> T407b
   T407 --> T407c
   T403 --> T407c
   T403b --> T407c
@@ -519,7 +523,7 @@ flowchart LR
   T112 --> T501
   T216 --> T502
   T112 --> T503
-  T211 --> T503
+  T211c --> T503
   T107 --> T504
   T111 --> T504
   T122 --> T505
@@ -536,22 +540,22 @@ flowchart LR
   T137 --> T512
   T124 --> T601
   T116 --> T602
-  T211 --> T602
+  T211b --> T602
   T116 --> T603
-  T211 --> T603
+  T211b --> T603
   T108 --> T604
   T127 --> T604
   T108 --> T605
   T127 --> T605
   T129b --> T606
-  T211 --> T607
+  T211b --> T607
   T213 --> T608
   T508 --> T609
   classDef done fill:#c8e6c9,stroke:#2e7d32
   classDef inprogress fill:#fff3c4,stroke:#f9a825
   classDef blocked fill:#ffcdd2,stroke:#c62828
   class T001,T002,T003,T004,T005,T006,T007,T008,T009,T101,T101b,T102,T103,T104,T105,T106,T107,T108,T109,T109b,T110,T111,T112,T113,T113b,T114,T115,T115b,T115c,T116,T117,T118,T119,T120,T121,T122,T123,T124,T125,T126,T127,T127b,T128,T129a,T129b,T129c,T130,T131,T132a,T132,T133a,T133d,T133c,T133b,T133e,T133f,T133g,T133h,T133i,T133j,T134,T134b,T135,T137,T138,T139,T140,T141,T142,T143,T144,T145,T146a,T146b,T146c,T148,T147,T149,T150,T151,T152,T153,T154,T155,T201a,T201b,T201c,T202,T203a,T203b,T204a,T204b,T205a,T206,T212a,T212b,T212c,T213,T213b,T214,T215,T215c,T216a,T304a,T304b,T304c,T304d,T304g,T304h,T304f,T304e,T305a,T305c,T305b,T306a,T403,T403b,T405,T406,T408,T408b,T407,T407c done
-  class T211 inprogress
+  class T211a inprogress
 ```
 
 <!-- /tasks:generated -->
@@ -672,7 +676,9 @@ flowchart LR
 | T208 | Catalog + probes + roles | T106, T118, T123 | §10.4 | todo | Bundled catalog + live discovery, `lem connect` probes, model roles as variant slots, fallback chains (paid fallback = grant); agents' `model: { role }` resolves through the roles (from T213: until then an agent's role keeps the session's model). |
 | T209 | Sign in with ChatGPT | T120, T121 | §10.5 | todo | `oauth_pkce` method + SIWC provider with enforced request constraints and per-host ID. |
 | T210 | Copilot provider | T119, T120, T121, T124, T207 | §10.6 | todo | `lem.model.copilot`: identity profiles (`vscode-chat`, `copilot-cli`), switching, device flow, endpoint discovery, routing, content-exclusion fetch, premium-request usage. On by default. |
-| T211 | Install methods | T110, T113 | §6.1 | in-progress | `ReleaseIndex` (vendor-index trust default), `Package`, `System`, sandboxed `Script`; mirrors; `lem runtime bundle|import`. |
+| T211a | Install methods: release index and system | T110, T113 | §6.1 | in-progress | `ReleaseIndex` (a vendor's release index: fetched, an asset selected for the target and version, its digest taken from the index by default (vendor-index trust) or required pinned in the lockfile (`pinned`), then installed as an archive) and read-only `System` (a probe run, its version parsed and checked against the constraint; the component points at the system's files and nothing is installed), in the planner, the lockfile and the installer, with conformance cases. Split from T211. |
+| T211b | Install methods: script and package | T211a | §6.1 | todo | Sandboxed `Script` (fetched, digest checked, run by its runner in the sandbox into the staging directory; can be turned off by policy) and `Package` (a package manager that is itself a component installs a spec into the staging directory). |
+| T211c | Mirrors and offline bundles | T211a | §6.1 | todo | Mirrors for component downloads (URL rewrites from config), `lem runtime bundle\|import` for offline machines. |
 | T212a | Run machine | T104, T131 | §8.1, §19.3 | done | Pure `Lem.Runs` (Fable): a run's steps as a tree with recorded outputs (a done step never runs again), statuses of §19.3, atomic budgets (USD, tokens, steps, wall clock: reserve before spending, checked with the append), carved child budgets with depth limits, raises recorded with their grant; the codecs, version 1 of the event schema. Plan: `docs/plans/t212-run-kernel.md`. |
 | T212b | Run host | T212a | §8.1, §5, §15 | done | `Lem.Runs.Host`: run actors on the event store with snapshots, durable steps that resume by replay (`IRuns`: a step's recorded output answers a program run again; in-doubt steps after a crash), child runs created and reported to their parent, the wall-clock timer, cancellation, recovery; replaying a run from its journal. |
 | T212c | `run/*` protocol | T212b, T123, T129b | §17, §19.3 | done | `run/get`, `run/list`, `run/subscribe` (replay then live), `run/pause`, `run/resume`, `run/cancel`, `run/extendBudget` (a `budget.raise` grant); generated TypeScript; `answer`, `attach`, `fork`, `relaunch` with their owners (T306, T213, later). |
@@ -728,7 +734,7 @@ flowchart LR
 | T408b | `lem test`: agents and outputs | T408 | §15 | done | Agent unit tests (an agent with scripted model replies in a fake workspace, expectations on its output and changes); safe-output intents in workflow tests (fakes that ask for outputs, expectations on what would be applied); fakes checked against agents' and nodes' declared output types.  Done: agent tests (`agent`, `input`, `model` script; `ScriptedModel` answers the Claude API's Messages requests); `$outputs` in agents' fakes, checked against the workflow's outputs and the kinds' schemas, recorded as intents; expectations `output`, `files`, `outputs` (and `max`); agents' fakes checked against the node's or the agent's output type. |
 | T407 | F# workflows (`.fsx`, typed, CE) | T304c, T305a | §8.3, §8.4, §6.1, §16 | done | Workflows written as F# scripts in the workflow folders (`.lem/workflows/*.fsx`, `<data>/workflows`), usable by lem like any workflow (the catalog, `/workflow`, `/<name>`, `lem workflow run <name>`, `sub` by name): a `workflow { }` computation expression in a new `Lem.Workflows.FSharp` package (on the SDK only) whose `let!` binds typed node handles, so references between nodes are checked by the F# compiler; a bundled `fsx` workflow format (`workflow-format`, `.fsx`) that compiles the script with `dotnet fsi` (lem is Native AOT and cannot carry the F# compiler: a pinned .NET SDK component, installed with a person's grant like Bun, or a matching installed one), the package from lem's own local feed, and caches the IR by the script's content; compile errors as the catalog's issues with file and line. Plan: [docs/plans/t407-fsharp-workflows.md](docs/plans/t407-fsharp-workflows.md). |
  Done: the library is carried as source and written beside scripts as `lem.fsx` (no packages, no network); scripts run with an installed `dotnet fsi`; workflow formats became privileged and compile in a format environment (the host's files and shell). Left: T407b, T407c. |
-| T407b | F# workflows: a pinned .NET SDK | T407, T211 | §6.1, §8.4 | todo | F# workflows run with `dotnet fsi` from an installed .NET SDK today; a pinned SDK component (installed by the components phase with a person's grant, as Bun is) so `.fsx` workflows work where no SDK is installed, with the format's message saying how to allow it. |
+| T407b | F# workflows: a pinned .NET SDK | T407, T211a | §6.1, §8.4 | todo | F# workflows run with `dotnet fsi` from an installed .NET SDK today; a pinned SDK component (installed by the components phase with a person's grant, as Bun is) so `.fsx` workflows work where no SDK is installed, with the format's message saying how to allow it. |
 | T407c | Script nodes | T407, T403, T403b | §8.4 | done | `script` nodes in IR workflows: inline TypeScript run by T403's deterministic worker, typed input and output checked at load, each call a durable step so replay reads its value from the log and never runs the code again; `w.script` in TypeScript builder workflows; fakes for script nodes in `lem test`. Split from the former T407c; the F# half is T407d. Done so far: the `script` node kind (`{language: typescript, code, input?}`, `input`, `output`; other languages refused at load until T407d), validated and typed (literal and whole-template inputs); executed as a `script` step through `WorkflowServices.Script` (TypeScript in the worker, `WorkerMode.Node`, a kernel per node, bounded by `wallSeconds` or a minute), its value checked against `output` before it is journaled; `w.script`; `lem test` fakes by id (unfaked ones run). Left: T407d. |
 | T407d | F# code in workflow nodes | T407c, T407 | §8.4 | todo | F# functions as nodes in `.fsx` workflows (`step "parse" input (fun logs -> ...)`): the script's process kept for the run and called per node over JSON lines, the results journaled as T407c's script nodes are, so replay is exact; an edited script fails the next new step. |
 
@@ -738,7 +744,7 @@ flowchart LR
 |---|---|---|---|---|---|
 | T501 | SSH provider | T110, T112 | §9 | todo | `lem.env.ssh` with envd bootstrap over SSH; values that live as blobs in kernels (`value/encode` giving `Value.Blob`, kept by reference) and host-call arguments as blobs, so content stays in the remote environment (from T201a); `recall` keeps data that holds references (`Value.Data`, from T213: today such a value is lost when a kernel restarts). |
 | T502 | Docker provider | T216 | §9 | todo | `lem.env.docker` general-purpose provider. |
-| T503 | Materialize/export | T112, T211 | §9.3, §6.1 | todo | Workspace materialize (`existing|mount|git|upload|snapshot`) and export (`patch|branch|pr|download`); `host-push`/`prebaked` component placement. |
+| T503 | Materialize/export | T112, T211c | §9.3, §6.1 | todo | Workspace materialize (`existing|mount|git|upload|snapshot`) and export (`patch|branch|pr|download`); `host-push`/`prebaked` component placement. |
 | T504 | Relay + Dialback | T107, T111 | §3, §17 | todo | Relay service, Dialback transport, Noise end-to-end encryption. |
 | T505 | Device pairing | T122 | §11.2 | todo | `lem.identity.device-pairing` (QR / one-time code, per-device keys). |
 | T506 | GitHub OAuth + OIDC | T122 | §11.2 | todo | Identity plugins for GitHub OAuth and generic OIDC. |
@@ -754,11 +760,11 @@ flowchart LR
 | ID | Task | Depends on | Spec | Status | Done when |
 |---|---|---|---|---|---|
 | T601 | Egress redaction | T124 | §18 | todo | `lem.egress.redaction` secret-redaction policy extension. |
-| T602 | fsi interpreter | T116, T211 | §6.11 | todo | `lem.runtime.dotnet` + `lem.interpreter.fsi`; passes kernel conformance. |
-| T603 | python + monty | T116, T211 | §6.2 | todo | Python (python-build-standalone) and Monty interpreters as eval candidates. |
+| T602 | fsi interpreter | T116, T211b | §6.11 | todo | `lem.runtime.dotnet` + `lem.interpreter.fsi`; passes kernel conformance. |
+| T603 | python + monty | T116, T211b | §6.2 | todo | Python (python-build-standalone) and Monty interpreters as eval candidates. |
 | T604 | Memory | T108, T127 | §16.4 | todo | `lem.memory` extension (agent-written, decaying; distinct from the ledger). |
 | T605 | MCP bridge | T108, T127 | §16.4 | todo | `lem.mcp`: MCP servers exposed as capabilities (deferred by default). |
 | T606 | ACP adapter | T129b | §17 | todo | `lem.acp` adapter for editors (Zed, JetBrains). |
-| T607 | LSP components | T211 | §6.7 | todo | Language servers installed as components; diagnostics in activity; an LSP proxy for definitions, references and document symbols (moved from T202), only if measurements show agents need it. |
+| T607 | LSP components | T211b | §6.7 | todo | Language servers installed as components; diagnostics in activity; an LSP proxy for definitions, references and document symbols (moved from T202), only if measurements show agents need it. |
 | T608 | Agent teams | T213 | §7.4 | todo | Peer messaging and shared task board between agents. |
 | T609 | Desktop | T508 | §3 | todo | Tauri desktop shell around the web client. |
