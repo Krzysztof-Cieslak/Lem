@@ -257,6 +257,7 @@ type InstallMethod =
 - **Placement:** `env-fetch`, `host-push`, `prebaked`. Mirrors; `lem runtime bundle|import` for offline.
 - **Trust:** **vendor-index digests accepted by default** (policy can require pinned digests); `Script` sandboxed and disable-able; `System` read-only; first install is a **grant**.
 - Installer conformance suite.
+- **As built (T211a):** `ReleaseIndex` reads a JSON index with a small selector syntax (members, `[*]`, `[name=value]`, `[name^=value]`, `[name$=value]`) that must pick exactly one entry; its URL and digest (`sha256` or `sha512`) install as an `Archive`, `pinned` trust requiring the digest in the definition. `System` probes a program on the host's `PATH` and checks the version it prints; when the system lacks it, the lockfile's fallback (the definition's next method) is installed. Indexes are fetched at install time, so the lockfile names the index and selector, not the vendor's digest. `Script`, `Package` and `Custom`: T211b; mirrors and offline bundles: T211c.
 
 ### 6.2 Runtimes and interpreters (extensions)
 
@@ -292,7 +293,7 @@ and InterpreterCaps =
 
 | Package | Extension runtime | Contributes |
 |---|---|---|
-| `lem.runtime.bun` | declarative | `Component` + `RuntimeSpec` (pinned digests, all targets incl. Windows x64/arm64; x64 takes the `-baseline` builds, the same executable as the default ones in 1.4.5) + `bun` package method (with T211's `Package`) |
+| `lem.runtime.bun` | declarative | `Component` + `RuntimeSpec` (pinned digests, all targets incl. Windows x64/arm64; x64 takes the `-baseline` builds, the same executable as the default ones in 1.4.5) + `bun` package method (with T211b's `Package`) |
 | `lem.exthost.bun` | process | `ExtensionRuntime "bun"` + **deterministic workflow worker** |
 | `lem.interpreter.bun-ts` | native | TypeScript `InterpreterProvider` (kernel sources embedded, `lem.d.ts`, prompt pack, `bun check`); the kernel itself is TypeScript on `lem.runtime.bun` |
 

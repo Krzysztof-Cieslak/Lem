@@ -538,7 +538,7 @@ never sent, which stops at the first install's approval (no terminal), withdraws
 |---|---|
 | `auth/*` over the client protocol (status, list, logout; logins forwarded to a capable client); browser logins on the command line (a loopback listener) | T509 |
 | Extensions from host config (process and Bun packages, pins: `HostOptions.Extensions` stands for them); their slots, grant actions and component definitions (the registry and grants are made before they load) | with host-config extensions |
-| Persisting the installer's journal in the event store; the project's lockfile (`.lem/`), frozen-lockfile checks | with T211 |
+| Persisting the installer's journal in the event store; the project's lockfile (`.lem/`), frozen-lockfile checks | with T211c |
 | Machine retry delays and store page sizes as slots | when tuned |
 | Choosing an environment per session (the picker) | later (after T130) |
 | An interactive trust prompt (trusting from the TUI, then reading the project's config without a restart); the TUI only says `lem trust` | later |
