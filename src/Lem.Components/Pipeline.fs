@@ -111,6 +111,11 @@ type ConfineRequest =
         Writable: string
         /// Whether it may reach the network (installers download what they install).
         Network: bool
+        /// Whose `Ensure` started the install (e.g. `environment:<id>`): whose sandbox to run it in.
+        Holder: string
+        /// Whether it must be confined (a script) or only where it can be (a package manager, a
+        /// component the person approved).
+        Required: bool
     }
 
     override this.ToString() =
@@ -852,6 +857,7 @@ module Pipeline =
         (settings: InstallerSettings<'R>)
         (spec: InstallSpec)
         (fetched: FetchedArchive)
+        (holder: string)
         (staging: string)
         : Eff<'R, Result<ExtractReport, InstallFailure>> =
         effResult {
@@ -928,6 +934,8 @@ module Pipeline =
                             Command = command
                             Writable = staging
                             Network = true
+                            Holder = holder
+                            Required = scripted
                         }
                         : ConfineRequest
                     )
@@ -1047,13 +1055,14 @@ module Pipeline =
         (settings: InstallerSettings<'R>)
         (spec: InstallSpec)
         (fetched: FetchedArchive)
+        (holder: string)
         : Eff<'R, InstallerCommand list> =
         eff {
             let result =
                 let stageWith: (string -> Eff<'R, Result<ExtractReport, InstallFailure>>) option =
                     match spec.Method, fetched.Resolved with
                     | (Archive _ | ReleaseIndex _), Some archive -> Some(stage settings spec archive fetched)
-                    | (Script _ | Package _), _ -> Some(runStaged settings spec fetched)
+                    | (Script _ | Package _), _ -> Some(runStaged settings spec fetched holder)
                     | _ -> None
 
                 match stageWith with
@@ -1219,5 +1228,5 @@ module Pipeline =
             | _ -> inspect settings spec
         | InstallerIntent.Ask request -> ask settings request
         | InstallerIntent.Fetch spec -> fetch settings spec
-        | InstallerIntent.Build(spec, archive) -> build settings spec archive
+        | InstallerIntent.Build(spec, archive, holder) -> build settings spec archive holder
         | InstallerIntent.Sweep round -> sweep settings round

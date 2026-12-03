@@ -596,6 +596,9 @@ module Host =
 
             let newId () = string (options.Ids.NewId())
 
+            // Install scripts run in the sandbox of the environment whose components need them.
+            let scriptSandboxes = ScriptSandboxes()
+
             let! installer =
                 eff {
                     let! hostGrants = GrantSettings.ofVariants variants
@@ -626,6 +629,7 @@ module Host =
                         { InstallerSettings.create paths.Runtimes Name approve with
                             ProbeEnv = probeEnvironment options.Variables
                             SystemPath = systemPath options.Variables
+                            Scripts = ScriptSandboxes.policy scriptSandboxes
                         }
 
                     let! installer =
@@ -644,6 +648,7 @@ module Host =
                     {
                         Requires = lockfile.Requires
                         For = fun machine -> if machine.SameHost then Some installs else None
+                        Sandboxes = scriptSandboxes
                     }
 
             // Extensions, the later phases (spec §16.1): bundled packages' files written with hash

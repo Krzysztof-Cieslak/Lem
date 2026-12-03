@@ -17,6 +17,7 @@ open Lem.Ext.EnvLocal
 open Lem.Machines.Host
 open Lem.Sdk
 open Lem.Store
+open Lem.Components
 
 let private subjects () : SandboxConformance.Subject list =
     sandboxes ()
@@ -198,7 +199,12 @@ let choosing =
 
                 Expect.equal (access "/home/u/.lem/environments/e1/owned/k-1/home") PathAccess.ReadWrite "owned"
                 Expect.equal (access "/home/u/.lem/environments/e1/tmp/x") PathAccess.ReadWrite "temporary files"
-                Expect.equal (access "/home/u/.lem/environments/e1/cache/bun/x") PathAccess.ReadWrite "the tools' caches"
+
+                Expect.equal
+                    (access "/home/u/.lem/environments/e1/cache/bun/x")
+                    PathAccess.ReadWrite
+                    "the tools' caches"
+
                 Expect.equal (access "/home/u/.lem/environments/e1/envd/blobs") PathAccess.NoAccess "envd's state"
                 Expect.equal (access "/home/u/.lem/environments/e1/assets/kernel.ts") PathAccess.ReadOnly "assets"
                 Expect.equal (access "/home/u/.lem/runtimes/bun/bin/bun") PathAccess.ReadOnly "components"
@@ -385,6 +391,90 @@ let environments =
                             ((Output.stdoutText output).Trim())
                             "ok"
                             "the environment's own sandbox is unchanged")
+            }
+
+            test "an install script runs in its environment's sandbox, writing only the install's staging directory" {
+                withEnvironment auto id (fun created envs ->
+                    match created with
+                    | Error e -> failtest (string e)
+                    | Ok record when not (record.Sandbox |> Option.exists _.Confines) ->
+                        skiptest "nothing confines processes here"
+                    | Ok record ->
+                        let handle =
+                            wait (envs.Open record.Id CancellationToken.None)
+                            |> Result.toOption
+                            |> Option.get
+
+                        let staging = Path.Combine(Scratch.directory (), "staging")
+                        Directory.CreateDirectory staging |> ignore
+                        let outside = Path.Combine(Scratch.directory (), "outside.txt")
+
+                        let request: ConfineRequest =
+                            {
+                                Command =
+                                    Command.script $"echo in > in.txt; echo x > '{outside}' 2>/dev/null; exit 0"
+                                    |> Command.inDir staging
+                                Writable = staging
+                                Network = false
+                                Holder = "environment:" + record.Id
+                                Required = true
+                            }
+
+                        match wait (ScriptSandboxes.confine handle.Sandbox request CancellationToken.None) with
+                        | Error e -> failtest e
+                        | Ok confined ->
+                            match wait (handle.Sandbox.Unsandboxed.Shell.Run confined CancellationToken.None) with
+                            | Ok output -> Expect.equal output.ExitCode 0 $"it ran: {Output.stderrText output}"
+                            | Error e -> failtest (string e)
+
+                        Expect.isTrue (File.Exists(Path.Combine(staging, "in.txt"))) "staging is writable"
+                        Expect.isFalse (File.Exists outside) "nothing else is"
+
+                        Expect.isFalse
+                            (File.Exists(Path.Combine(handle.Layout.Workspace, "in.txt")))
+                            "not even the workspace")
+            }
+
+            test
+                "where nothing confines, an install script is refused, saying how to allow it; a package manager runs as it is" {
+                withEnvironment [] id (fun created envs ->
+                    match created with
+                    | Error e -> failtest (string e)
+                    | Ok record ->
+                        let handle =
+                            wait (envs.Open record.Id CancellationToken.None)
+                            |> Result.toOption
+                            |> Option.get
+
+                        let request: ConfineRequest =
+                            {
+                                Command = Command.script "exit 0"
+                                Writable = Scratch.directory ()
+                                Network = true
+                                Holder = "environment:" + record.Id
+                                Required = true
+                            }
+
+                        match wait (ScriptSandboxes.confine handle.Sandbox request CancellationToken.None) with
+                        | Error e -> Expect.stringContains e "sandbox.driver" "how to allow it"
+                        | Ok _ -> failtest "a script ran unconfined"
+
+                        match
+                            wait (
+                                ScriptSandboxes.confine
+                                    handle.Sandbox
+                                    { request with Required = false }
+                                    CancellationToken.None
+                            )
+                        with
+                        | Ok command -> Expect.equal command request.Command "as it is"
+                        | Error e -> failtest e
+
+                        let sandboxes = ScriptSandboxes()
+                        sandboxes.Register(request.Holder, handle.Sandbox)
+                        Expect.isSome (sandboxes.TryFind request.Holder) "registered while its components install"
+                        sandboxes.Remove request.Holder
+                        Expect.isNone (sandboxes.TryFind request.Holder) "and no longer after")
             }
 
             test "a spec cannot turn off the sandbox the host gives" {

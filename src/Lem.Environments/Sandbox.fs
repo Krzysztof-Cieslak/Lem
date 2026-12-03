@@ -3,6 +3,7 @@ namespace Lem.Environments
 open System
 open System.Threading
 open System.Threading.Tasks
+open Lem.Components
 open Lem.Contracts
 open Lem.Effects
 open Lem.Envd
@@ -379,3 +380,86 @@ module EnvSandbox =
             Shell = shell sandbox policy
             Terminal = terminal sandbox policy
         }
+
+/// The sandboxes install scripts run in (spec §6.1 `Script`), by holder: an environment on the
+/// host's machine registers its sandbox (as `environment:<id>`) while its components are installed,
+/// so a script it needs runs as confined as its own processes, writing only the install's staging
+/// directory. A holder with no sandbox here (an extension's components at the host's start) runs no
+/// scripts.
+[<Sealed>]
+type ScriptSandboxes() =
+    let sandboxes =
+        System.Collections.Concurrent.ConcurrentDictionary<string, EnvSandbox>()
+
+    member _.Register(holder: string, sandbox: EnvSandbox) = sandboxes[holder] <- sandbox
+
+    member _.Remove(holder: string) = sandboxes.TryRemove holder |> ignore
+
+    member _.TryFind(holder: string) : EnvSandbox option =
+        match sandboxes.TryGetValue holder with
+        | true, sandbox -> Some sandbox
+        | _ -> None
+
+    override _.ToString() = $"ScriptSandboxes({sandboxes.Count})"
+
+[<RequireQualifiedAccess>]
+module ScriptSandboxes =
+    /// An install's command run in an environment's sandbox: its policy with the staging directory
+    /// as the only writable path, and the network as the request says. A sandbox that confines
+    /// nothing (`sandbox.driver` none) runs no script, and runs a package manager as it is.
+    let confine
+        (sandbox: EnvSandbox)
+        (request: ConfineRequest)
+        (cancellation: CancellationToken)
+        : Task<Result<Command, string>> =
+        if not sandbox.Driver.Confines then
+            if request.Required then
+                Task.FromResult(
+                    Error
+                        $"the sandbox of {request.Holder} confines nothing (driver {sandbox.Driver.Id}): install scripts run only in a sandbox; a host turns it on with the privileged variant sandbox.driver (auto or a driver)"
+                )
+            else
+                Task.FromResult(Ok request.Command)
+        else
+            task {
+                let policy =
+                    { sandbox.Policy with
+                        Workspace = request.Writable
+                        WorkspaceAccess = WorkspaceAccess.ReadWrite
+                        Writable = []
+                        Network =
+                            if request.Network then
+                                NetworkAccess.Allowed
+                            else
+                                NetworkAccess.Denied
+                    }
+
+                let spec = request.Command.Spec
+
+                match!
+                    EnvSandbox.wrap
+                        sandbox
+                        policy
+                        {
+                            Program = spec.Program
+                            Cwd = spec.Cwd
+                            Env = spec.Env
+                            Terminal = false
+                        }
+                        cancellation
+                with
+                | Ok wrapped -> return Ok { request.Command with Spec = wrapped }
+                | Error e -> return Error e
+            }
+
+    /// The installer's script policy over the registered sandboxes.
+    let policy<'R when 'R :> IScope> (sandboxes: ScriptSandboxes) : ScriptPolicy<'R> =
+        ScriptsConfined(fun request env ->
+            match sandboxes.TryFind request.Holder with
+            | Some sandbox -> confine sandbox request env.Scope.Cancellation
+            | None when request.Required ->
+                Task.FromResult(
+                    Error
+                        $"{request.Holder} has no sandbox to run install scripts in: they run only for an environment's components, in its sandbox"
+                )
+            | None -> Task.FromResult(Ok request.Command))

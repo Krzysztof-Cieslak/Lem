@@ -179,7 +179,7 @@ let tests =
                     (Installer.recover state)
                     [
                         InstallerIntent.Publish(List.sort [ key; other.Key ])
-                        InstallerIntent.Build(spec, archive)
+                        InstallerIntent.Build(spec, archive, "h")
                         InstallerIntent.Inspect other
                         InstallerIntent.Sweep 1
                     ]

@@ -53,6 +53,9 @@ type EnvComponents =
         /// and target); `None` when the host cannot reach one there yet (remote installs over the
         /// environment protocol come with T501).
         For: EnvMachine -> Components option
+        /// Where install scripts run: an environment's sandbox is registered here while its
+        /// components are installed (the host's installer runs scripts through it).
+        Sandboxes: ScriptSandboxes
     }
 
     override this.ToString() =
@@ -60,7 +63,12 @@ type EnvComponents =
 
 module EnvComponents =
     /// No components.
-    let none: EnvComponents = { Requires = []; For = fun _ -> None }
+    let none: EnvComponents =
+        {
+            Requires = []
+            For = fun _ -> None
+            Sandboxes = ScriptSandboxes()
+        }
 
 /// What an environment's start asks the host for: the variables its commands get (T138).
 type EnvVariablesAsk =
@@ -914,36 +922,49 @@ type EnvsHost<'R when 'R :> IClock and 'R :> ITrace and 'R :> IIds and 'R :> IVa
         eff {
             match live.Get id with
             | Some({ Client = Some client } as entry) when entry.Attempt = attempt ->
-                let! installed =
-                    if settings.Components.Requires.IsEmpty then
-                        Eff.ret (Ok [])
-                    else
-                        match settings.Components.For entry.Machine with
-                        | None ->
-                            Eff.ret (
-                                Error
-                                    $"no component installer serves {entry.Machine} yet: components there come with T501"
-                            )
-                        | Some components ->
-                            fun (env: 'R) ->
-                                task {
-                                    let! result =
-                                        components.Ensure
-                                            {
-                                                Holder = "environment:" + id
-                                                Requires = settings.Components.Requires
-                                            }
-                                            env.Scope.Cancellation
-
-                                    return result |> Result.mapError (fun e -> $"components: {e}")
-                                }
-
-                match installed with
+                // The sandbox first: install scripts of the environment's components run in it.
+                match! sandboxFor entry client spec with
                 | Error e -> return [ EnvCommand.Installed(id, attempt, Error e) ]
-                | Ok installed ->
-                    match! sandboxFor entry client spec with
+                | Ok sandbox ->
+                    let! installed =
+                        if settings.Components.Requires.IsEmpty then
+                            Eff.ret (Ok [])
+                        else
+                            match settings.Components.For entry.Machine with
+                            | None ->
+                                Eff.ret (
+                                    Error
+                                        $"no component installer serves {entry.Machine} yet: components there come with T501"
+                                )
+                            | Some components ->
+                                fun (env: 'R) ->
+                                    task {
+                                        let holder = "environment:" + id
+
+                                        // An install script runs in this environment's sandbox.
+                                        if entry.Machine.SameHost then
+                                            settings.Components.Sandboxes.Register(holder, sandbox)
+
+                                        let! result =
+                                            task {
+                                                try
+                                                    return!
+                                                        components.Ensure
+                                                            {
+                                                                Holder = holder
+                                                                Requires = settings.Components.Requires
+                                                            }
+                                                            env.Scope.Cancellation
+                                                finally
+                                                    settings.Components.Sandboxes.Remove holder
+                                            }
+
+                                        return result |> Result.mapError (fun e -> $"components: {e}")
+                                    }
+
+                    match installed with
                     | Error e -> return [ EnvCommand.Installed(id, attempt, Error e) ]
-                    | Ok sandbox ->
+                    | Ok installed ->
                         // Setup is the project's code: it runs sandboxed, with its own network policy.
                         let setupPolicy =
                             { sandbox.Policy with
