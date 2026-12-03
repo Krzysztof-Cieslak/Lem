@@ -96,7 +96,12 @@ let profiles =
                 let rendered = Profile.render (request policy)
                 let metadata = having rendered "(allow file-read-metadata"
 
-                for path in [ "/Users/u/.lem"; "/Users/u/.lem/environments"; "/Users/u/.lem/environments/e1" ] do
+                for path in
+                    [
+                        "/Users/u/.lem"
+                        "/Users/u/.lem/environments"
+                        "/Users/u/.lem/environments/e1"
+                    ] do
                     Expect.contains metadata $"(allow file-read-metadata (literal {param rendered path}))" path
 
                 Expect.equal metadata.Length 3 "nothing else: not the paths above the keys"

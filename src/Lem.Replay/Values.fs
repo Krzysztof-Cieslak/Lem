@@ -224,7 +224,8 @@ module Values =
     let jobInfo: Codec<Lem.CodeAct.JobInfo option> =
         Codec.option Lem.CodeAct.JobCodecs.info
 
-    let jobInfos: Codec<Lem.CodeAct.JobInfo list> = Codec.list Lem.CodeAct.JobCodecs.info
+    let jobInfos: Codec<Lem.CodeAct.JobInfo list> =
+        Codec.list Lem.CodeAct.JobCodecs.info
 
     let jobOutput: Codec<Lem.CodeAct.JobOutput option> =
         Codec.option Lem.CodeAct.JobCodecs.output

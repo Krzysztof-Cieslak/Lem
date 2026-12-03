@@ -1271,7 +1271,8 @@ let tests =
                     (Some "the sandbox does not let this session read /home/u/.ssh/id_ed25519 (none)")
                     "a confining driver's refusal names the sandbox"
 
-                let reviewer = Lem.Sdk.SandboxPolicy.tighten Lem.Sdk.SandboxOverrides.readOnly policy
+                let reviewer =
+                    Lem.Sdk.SandboxPolicy.tighten Lem.Sdk.SandboxOverrides.readOnly policy
 
                 Expect.equal
                     (SandboxGuard.refusal reviewer false Lem.Sdk.Os.Linux (write "src/a.py"))

@@ -82,7 +82,9 @@ let tests =
         [
             testCase "KernelFiles.fs is generated from the kernel's sources"
             <| fun () ->
-                Repo.expectGenerated [ "extensions"; "Lem.Ext.InterpreterBunTs"; "KernelFiles.fs" ] (render (sources ()))
+                Repo.expectGenerated
+                    [ "extensions"; "Lem.Ext.InterpreterBunTs"; "KernelFiles.fs" ]
+                    (render (sources ()))
 
             testCase "the assets are the kernel's sources, byte for byte"
             <| fun () ->

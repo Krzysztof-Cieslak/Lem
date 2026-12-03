@@ -233,7 +233,9 @@ let fakeGh (state: string) : OutputsGitHub.Gh =
 /// A workspace with a change, its origin `https://github.com/acme/app.git` rewritten to a local bare
 /// repository (git's `insteadOf`), and the fake gh's state.
 let gitHubPlace (name: string) : string * string * string =
-    let root = Path.Combine(Path.GetTempPath(), $"lem-outputs-{name}-{Guid.NewGuid():N}")
+    let root =
+        Path.Combine(Path.GetTempPath(), $"lem-outputs-{name}-{Guid.NewGuid():N}")
+
     let bare = Path.Combine(root, "remote.git")
     let work = Path.Combine(root, "work")
     Directory.CreateDirectory work |> ignore

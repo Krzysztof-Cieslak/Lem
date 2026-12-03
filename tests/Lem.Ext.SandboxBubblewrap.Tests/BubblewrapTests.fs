@@ -261,7 +261,10 @@ let wrapping =
                     }
 
                 let args = argv writable
-                Expect.isFalse (List.contains "/home/u/.lem/environments/e1/owned" args) "a writable link is not granted"
+
+                Expect.isFalse
+                    (List.contains "/home/u/.lem/environments/e1/owned" args)
+                    "a writable link is not granted"
             }
         ]
 

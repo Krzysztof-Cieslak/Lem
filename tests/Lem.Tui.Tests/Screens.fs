@@ -214,7 +214,13 @@ let compacted (width: int) (height: int) : Model =
             yield
                 s.Collapse(s.Seq, "Porting the parser: read grammar.y (1200 lines), ported 84 rules.\nNext: the tests.")
             s.Advance 1.0
-            yield s.Reply(3, [ cell "toolu_3" "// intent: run the tests\nawait lem.shell.run(\"make test\")" ])
+            yield
+                s.Reply(
+                    3,
+                    [
+                        cell "toolu_3" "// intent: run the tests\nawait lem.shell.run(\"make test\")"
+                    ]
+                )
             s.Advance 3.0
             yield s.Receipt(3, "toolu_3", "cell", "all passed")
             yield! s.End(TurnResult.Done("Ported the parser", [], None))
@@ -374,7 +380,9 @@ let usage (width: int) (height: int) : Model =
                 s.Reply(
                     1,
                     [
-                        cell "toolu_1" "// intent: look for a speed option\nawait lem.fs.read(\"src/Lem.Models/Chat.fs\")"
+                        cell
+                            "toolu_1"
+                            "// intent: look for a speed option\nawait lem.fs.read(\"src/Lem.Models/Chat.fs\")"
                     ],
                     used 60_000 400 0.95m
                 )
