@@ -8,8 +8,9 @@ Code: [`src/Lem.Envd`](../../src/Lem.Envd) (pure: capabilities, protocol, envd's
 host's proxies) and [`src/Lem.Envd.Live`](../../src/Lem.Envd.Live) (interpreters and the composition
 root). Entry point: `lem envd --stdio` (hidden from the usage; hosts start it).
 Tests: `tests/Lem.Envd.Tests` (over fakes), `tests/Lem.Envd.Live.Tests` (real files, processes,
-terminals and git; in process and as an `lem envd --stdio` child), and the `envd-*` scenarios of the
-JIT-vs-native diff.
+terminals and git; in process, as an `lem envd --stdio` child, and with `DOCKER_TESTS=1` as a native
+binary uploaded into a Docker container: [T010](../spikes/envd-bootstrap.md)), and the `envd-*`
+scenarios of the JIT-vs-native diff.
 
 envd is a mode of the single binary that runs inside an environment and serves its capabilities over
 the **environment protocol**. The host uses the same capability records whether the environment is in

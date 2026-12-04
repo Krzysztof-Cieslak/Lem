@@ -23,7 +23,7 @@ Earliest wave in which each task can start (longest dependency chain). Tasks in 
 - **Wave 0:** T001 Scaffold
 - **Wave 1:** T002 Analyzers, T003 AOT gates, T009 Spike: Bun kernel
 - **Wave 2:** T004 Spike: Kestrel/WS/SSE, T005 Spike: PTY, T006 Spike: SQLite, T007 Spike: keychains, T008 Spike: tree-sitter, T010 Spike: envd bootstrap, T101 Codecs + JSON, T103 Eff + capabilities
-- **Wave 3:** T101b Codec AOT limits, T102 Schema→TS gen, T104 Machine host, T105 Event + blob store, T106 Variants + profiles, T107 JSON-RPC
+- **Wave 3:** T010b Static Linux envd, T101b Codec AOT limits, T102 Schema→TS gen, T104 Machine host, T105 Event + blob store, T106 Variants + profiles, T107 JSON-RPC
 - **Wave 4:** T108 Extension system, T111 envd core, T116 Kernel protocol, T125 Session machine
 - **Wave 5:** T109 Public SDKs, T110 Component installer, T112 Env provider + local, T113 Sandbox drivers, T118 Canonical model, T121 Auth + credential stores, T122 Identity + tokens, T123 Grants log, T301 Ledger core, T504 Relay + Dialback
 - **Wave 6:** T109b Extension host capabilities, T113b envd paths beneath roots, T114 lem.runtime.bun, T119 anthropic.messages, T120 openai.responses, T124 Egress hooks, T126 Prompt render, T137 Sandbox opt-in, T207 openai.chat, T208 Catalog + probes + roles, T211a Install methods: release index and system, T216 Benchmark env provider, T302 Ledger git store, T401 Decision adapters, T501 SSH provider, T505 Device pairing, T506 GitHub OAuth + OIDC, T509 Cloud model routes, T511 AppContainer sandbox
@@ -59,6 +59,7 @@ flowchart LR
     T008["T008 Spike: tree-sitter"]
     T009["T009 Spike: Bun kernel"]
     T010["T010 Spike: envd bootstrap"]
+    T010b["T010b Static Linux envd"]
   end
   subgraph P1["Phase 1 — Core (usable for building lem with lem)"]
     T101["T101 Codecs + JSON"]
@@ -243,6 +244,7 @@ flowchart LR
   T003 --> T008
   T001 --> T009
   T003 --> T010
+  T010 --> T010b
   T002 --> T101
   T101 --> T101b
   T101 --> T102
@@ -454,7 +456,7 @@ flowchart LR
   T215 --> T215b
   T215 --> T215c
   T129a --> T216a
-  T010 --> T216
+  T010b --> T216
   T112 --> T216
   T106 --> T217
   T131 --> T217
@@ -522,6 +524,7 @@ flowchart LR
   T403b --> T407c
   T407c --> T407d
   T407 --> T407d
+  T010b --> T501
   T110 --> T501
   T112 --> T501
   T216 --> T502
@@ -557,8 +560,7 @@ flowchart LR
   classDef done fill:#c8e6c9,stroke:#2e7d32
   classDef inprogress fill:#fff3c4,stroke:#f9a825
   classDef blocked fill:#ffcdd2,stroke:#c62828
-  class T001,T002,T003,T004,T005,T006,T007,T008,T009,T101,T101b,T102,T103,T104,T105,T106,T107,T108,T109,T109b,T110,T111,T112,T113,T113b,T114,T115,T115b,T115c,T116,T117,T118,T119,T120,T121,T122,T123,T124,T125,T126,T127,T127b,T128,T129a,T129b,T129c,T130,T131,T132a,T132,T133a,T133d,T133c,T133b,T133e,T133f,T133g,T133h,T133i,T133j,T134,T134b,T135,T137,T138,T139,T140,T141,T142,T143,T144,T145,T146a,T146b,T146c,T148,T147,T149,T150,T151,T152,T153,T154,T155,T201a,T201b,T201c,T202,T203a,T203b,T204a,T204b,T205a,T206,T211a,T211b,T212a,T212b,T212c,T213,T213b,T213c,T214,T215,T215c,T216a,T304a,T304b,T304c,T304d,T304g,T304h,T304f,T304e,T305a,T305c,T305b,T306a,T403,T403b,T405,T406,T408,T408b,T407,T407b,T407c done
-  class T010 inprogress
+  class T001,T002,T003,T004,T005,T006,T007,T008,T009,T010,T101,T101b,T102,T103,T104,T105,T106,T107,T108,T109,T109b,T110,T111,T112,T113,T113b,T114,T115,T115b,T115c,T116,T117,T118,T119,T120,T121,T122,T123,T124,T125,T126,T127,T127b,T128,T129a,T129b,T129c,T130,T131,T132a,T132,T133a,T133d,T133c,T133b,T133e,T133f,T133g,T133h,T133i,T133j,T134,T134b,T135,T137,T138,T139,T140,T141,T142,T143,T144,T145,T146a,T146b,T146c,T148,T147,T149,T150,T151,T152,T153,T154,T155,T201a,T201b,T201c,T202,T203a,T203b,T204a,T204b,T205a,T206,T211a,T211b,T212a,T212b,T212c,T213,T213b,T213c,T214,T215,T215c,T216a,T304a,T304b,T304c,T304d,T304g,T304h,T304f,T304e,T305a,T305c,T305b,T306a,T403,T403b,T405,T406,T408,T408b,T407,T407b,T407c done
 ```
 
 <!-- /tasks:generated -->
@@ -578,7 +580,8 @@ flowchart LR
 | T007 | Spike: keychains | T003 | §11.4 | done | Keychain, CredMan/DPAPI and Secret Service read/write via P/Invoke/D-Bus under AOT; headless fallback behaviour documented. |
 | T008 | Spike: tree-sitter | T003 | §6.7 | done | Native tree-sitter with a few grammars (F#, TS, C#, Python) under AOT; outline extraction prototype. Works, not adopted: no evidence it helps and ~25 MB of grammars; code kept on the branch `spike/t008-tree-sitter`. Findings: [docs/spikes/tree-sitter.md](docs/spikes/tree-sitter.md). |
 | T009 | Spike: Bun kernel | T001 | §6.3 | done | TS prototype: pinned Bun with hardened flags, `node:vm` context + `Bun.Transpiler` replMode persistence, top-level await, `bun check` against a `.d.ts`. |
-| T010 | Spike: envd bootstrap | T003 | §9.2 | in-progress | Upload + exec a native binary into a Docker container and talk to it over stdio JSON-RPC. |
+| T010 | Spike: envd bootstrap | T003 | §9.2 | done | Upload + exec a native binary into a Docker container and talk to it over stdio JSON-RPC. |
+| T010b | Static Linux envd | T010 | §9.2 | todo | Fully static builds of `lem` for linux-x64 and linux-arm64 (musl, `StaticExecutable`, OpenSSL linked in, libc P/Invokes bound at link time with a checked or generated list) are release artifacts and what providers upload to Linux machines; CI builds them in the Alpine SDK image and runs `DOCKER_TESTS=1` with them in an image without OpenSSL, one with glibc older than 2.34, and Alpine ([spike](docs/spikes/envd-bootstrap.md)). |
 
 ### Phase 1 — Core (usable for building lem with lem)
 
@@ -695,7 +698,7 @@ flowchart LR
 | T215b | Runs panel: more controls | T215 | §19.3 | todo | From the runs panel: attach to a step's session, fork and relaunch a run, raise its budget (a `budget.raise` grant, as `run/extendBudget`); the timeline projection (`RunTimeline`) shared with other clients (Fable, the web UI). |
 | T215c | Runs in the sidebar | T215 | §19.3 | done | The TUI's sidebar shows the workspace's workflows and goals (active ones live, this session's first, what one waits on; the last three that ended), the footer a summary without it; `run/list` gives each run's status, spend and what it waits on, and runs record their workspace and starting session. |
 | T216a | Harbor baseline | T129a | §15 | done | Closed without the full baseline: SWE-bench Verified and Terminal-Bench 2.0 no longer give the model comparisons we need; later evals run newer suites (Terminal-Bench 4, 4.1). lem as a Harbor agent (`evals/harbor`: the published binary uploaded into each task's container, `lem run -p` headless with yolo approvals, the data directory kept with the trial, tokens and cost from the event store); fixed stratified subsets; a 20-task pilot with measured cost per task, then a first baseline of the current defaults on Claude Opus 5.5 (TB2 in full, SWE-bench Verified on the 50-task dev subset or in full), next to other harnesses' published numbers for the same model. Plan: `docs/plans/t216a-harbor-baseline.md`. |
-| T216 | Benchmark env provider | T010, T112 | §15 | todo | Docker-based benchmark-task environment provider for Terminal-Bench containers. |
+| T216 | Benchmark env provider | T010b, T112 | §15 | todo | Docker-based benchmark-task environment provider for Terminal-Bench containers. |
 | T217 | Eval harness | T106, T131, T216 | §15 | todo | Suite runner over profile matrices, metrics as folds over logs, `lem eval`, `lem test`, eval profiles restricted to API-key routes. |
 | T218 | Terminal-Bench 4 + 4.1 | T217 | §15 | todo | Terminal-Bench 4 and 4.1 suites wired up; baseline runs for both action surfaces, next to other harnesses' published numbers for the same model. (Was SWE-bench Verified and Terminal-Bench 2.0: they no longer give the model comparisons we need, see T216a.) |
 | T219 | Capability tests | T217 | §15 | todo | NOOA-style capability/stress tests for harness features (pass-by-reference, finish validation, previews, …). |
@@ -746,7 +749,7 @@ flowchart LR
 
 | ID | Task | Depends on | Spec | Status | Done when |
 |---|---|---|---|---|---|
-| T501 | SSH provider | T110, T112 | §9 | todo | `lem.env.ssh` with envd bootstrap over SSH; values that live as blobs in kernels (`value/encode` giving `Value.Blob`, kept by reference) and host-call arguments as blobs, so content stays in the remote environment (from T201a); `recall` keeps data that holds references (`Value.Data`, from T213: today such a value is lost when a kernel restarts). |
+| T501 | SSH provider | T010b, T110, T112 | §9 | todo | `lem.env.ssh` with envd bootstrap over SSH; values that live as blobs in kernels (`value/encode` giving `Value.Blob`, kept by reference) and host-call arguments as blobs, so content stays in the remote environment (from T201a); `recall` keeps data that holds references (`Value.Data`, from T213: today such a value is lost when a kernel restarts). |
 | T502 | Docker provider | T216 | §9 | todo | `lem.env.docker` general-purpose provider. |
 | T503 | Materialize/export | T112, T211c | §9.3, §6.1 | todo | Workspace materialize (`existing|mount|git|upload|snapshot`) and export (`patch|branch|pr|download`); `host-push`/`prebaked` component placement. |
 | T504 | Relay + Dialback | T107, T111 | §3, §17 | todo | Relay service, Dialback transport, Noise end-to-end encryption. |

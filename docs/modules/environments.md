@@ -181,7 +181,8 @@ file `tests/Lem.Environments.Tests/golden/events-v1.jsonl`).
    - `Piped`: the host's own binary (`EnvsSettings.Binary`, `BinaryArgs` before `envd` on the JIT)
      through `provider.Exec` with `envd --stdio --workspace <w> --state <s> [--shell <shell>]`; its
      standard output is the protocol (`ProcTransport`), the end of its standard error is kept for the
-     error message. Another machine needs envd for its target, uploaded (T501).
+     error message. Another machine needs envd for its target, uploaded: a fully static Linux build runs
+     in any Linux container or host ([the T010 spike](../spikes/envd-bootstrap.md); T010b, T501, T502).
    - On Windows the shell is the **`shell.windows` variant** (`pwsh` or `powershell`), read by the host.
 3. `EnvClient.connect` (the handshake checks the protocol version and reads envd's platform). The
    connection lives as long as the host, not the intent.
