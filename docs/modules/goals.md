@@ -1,6 +1,6 @@
 # Goals (`Lem.Goals`, `Lem.Host` HostGoals)
 
-Spec: §8.2 (goals), §8.1 (one run kernel), §7 (agents). Tasks: T214, T214b (plan and commits). Plan: [workflows-and-goals.md](../plans/workflows-and-goals.md).
+Spec: §8.2 (goals), §8.1 (one run kernel), §7 (agents). Tasks: T214, T214b (plan and commits), T214c (protected paths in the sandbox, tamper metrics). Plan: [workflows-and-goals.md](../plans/workflows-and-goals.md).
 
 A goal is an objective, the checks that verify it, and the rules it stops by. The model only proposes
 completion: the harness runs the checks after every iteration and completes the goal only when they
@@ -10,11 +10,12 @@ all pass.
 
 | What | Where |
 |---|---|
-| `GoalSpec`, `Check`, `StopRules`, `GoalContext`, `CommitTo`, `Iteration`, `Checkpoint`, `CheckResult`, `Mark`, `CommitResult`, `PlanItem`, `Verdict` | `src/Lem.Goals/Model.fs` |
+| `GoalSpec`, `Check`, `StopRules`, `GoalContext`, `CommitTo`, `Iteration`, `Checkpoint`, `CheckResult`, `Mark`, `CommitResult`, `PlanItem`, `Tamper`, `Verdict` | `src/Lem.Goals/Model.fs` |
 | Their JSON (`GoalCodecs`): a goal (a run's input, `goal/start`), and what its steps record | `src/Lem.Goals/Codecs.fs` |
-| `Goal.validate`, `Goal.decide` (stop rules), `Goal.plan` (marks folded), `Goal.handoff` (what a worker reads), `Goal.workOf`, `Goal.protects`, `Goal.evidence`, `Goal.branchProblem` | `src/Lem.Goals/Goal.fs` |
+| `Goal.validate`, `Goal.decide` (stop rules), `Goal.plan` (marks folded), `Goal.handoff` (what a worker reads), `Goal.workOf`, `Goal.protects`, `Goal.sandboxPaths` (globs to sandbox paths), `Goal.tamperOf`/`Goal.tamper` (tamper metrics), `Goal.evidence`, `Goal.branchProblem` | `src/Lem.Goals/Goal.fs` |
 | `lem.goal.mark` (a worker's binding, `AgentBindings.mark`); recorded in the worker's run by `HostAgents.Mark`; the goal link on the invocation (`Invocation.Goal`) | `src/Lem.CodeAct/Agents.fs`, `src/Lem.Host/HostAgents.fs`, `src/Lem.Agents/Invocation.fs` |
 | The run program of kind `goal`, `HostGoals.start` | `src/Lem.Host/HostGoals.fs` |
+| Refused writes of a worker recorded in its run (`HostAgents.Refused`, from the hands' guard in `Host.fs`) | `src/Lem.Host/HostAgents.fs`, `src/Lem.Host/Host.fs` |
 | `goal-check`: checks extensions contribute | `src/Lem.Sdk/Goals.fs`; TypeScript `GoalChecks` in `packages/sdk/src/extension.ts` |
 | `goal/start` (client protocol), `lem goal` (headless), `/goal` (TUI) | `ClientProtocol.fs`, `ClientServer.fs`, `Headless.fs`, `src/Lem.Cli`, `src/Lem.Tui` |
 
@@ -56,9 +57,11 @@ Steps of a goal's run (each durable, so a goal resumes by replay):
 | Step | Kind | Records |
 |---|---|---|
 | `start` | `checkpoint` | the workspace when the goal began (a snapshot) |
+| `protect` | `protect` | with `protect`: the concrete paths the workers' sandbox keeps read-only (`Goal.sandboxPaths`) |
 | `<n>/work` | `work` (a child run of kind `agent`) | the worker's run, with its budget carved from the goal's (`iteration`) |
 | `<n>/marks` | `marks` | the marks the worker recorded on the plan during the iteration (`mark/<k>` steps of its run) |
 | `<n>/checkpoint` | `checkpoint` | the workspace after the iteration: changed files since the last checkpoint; protected paths changed since `start` put back (`Restore`) and named |
+| `<n>/tamper` | `tamper` | with `protect`: the iteration's attempts on protected paths `{paths, refused, restored}` |
 | `<n>/check/<i>` | `check` or `evaluator` (child run) | each check's result (`<n>/check/<i>/diff`: the diff an evaluator reads) |
 | `<n>/commit` | `commit` | with `commit`: the iteration's checkpoint commit `{branch, commit}` on the goal's branch, or `{skipped}` with why |
 | `<n>/verdict` | `verdict` | what `Goal.decide` said |
@@ -77,6 +80,34 @@ Steps of a goal's run (each durable, so a goal resumes by replay):
 - **Replay**: `RunReplay.check (HostGoals.program …)` over a goal's final state asks the same steps and
   ends the same way (the host tests check it). Objects in outputs and evidence are written in canonical
   key order, as the event store keeps them.
+
+## Protected paths and tamper metrics
+
+- **Put back**: after each iteration the checkpoint puts back, as they were at `start`, the protected
+  paths the iteration changed (`Goal.protects`: `*` within a segment, `**` across, a trailing `/` for a
+  subtree), and the worker is told which.
+- **In the sandbox** (T214c): the step `protect` makes the globs concrete once, so a resumed or replayed
+  goal gives its workers the same policy: a glob without wildcards names its path (`ci/check.sh`,
+  `tests/`), `dir/**` the directory, any other glob (`**/*.snap`) the workspace files that match it then
+  (listed with envd's search, hidden files included and `.gitignore`d ones left out, as snapshots see
+  them; listed only when such a glob is there); sorted, paths below another left out. The worker's
+  invocation (not evaluators') adds them to its agent's `SandboxOverrides.Protect`: a confining driver
+  (bubblewrap, Seatbelt) keeps them read-only for its commands, terminals and kernels, and its file
+  bindings refuse writes there with or without a driver (`SandboxGuard`). The handoff says writes to them
+  are refused, and changes put back.
+- **Limits**: files created after the goal began that match a wildcard glob are not read-only, only put
+  back; bubblewrap does not mount a protected path missing when a process starts (it would create it), so
+  a worker can create it there, and the checkpoint puts it back.
+- **Tamper metrics**: an attempt is a protected path the checkpoint put back, or a write to a protected
+  path the worker's file bindings were refused. The hands' guard of a goal's worker records each refused
+  write as a step `refused/<k>` (kind `refused`, `{paths}` relative to the workspace) of the worker's run
+  (`HostAgents.Refused`), so it is durable; `<n>/tamper` reads them (those the goal's globs protect) with
+  the checkpoint's put-back paths. The handoff tells the worker how many writes were refused; a completed
+  goal's output and evidence (kind `tamper`) carry `tamper: {attempts, refused, restored}`. A command the
+  OS sandbox refused (EROFS, EPERM) is seen only as its exit code: it changed nothing, so it is not
+  counted.
+- **Goals begun before T214c** (an iteration ran, no `protect` step) go on without `protect` and
+  `<n>/tamper`, with the handoff as it was, so their replay asks the same steps and ends the same way.
 
 ## The plan (`lem.goal.mark`)
 
@@ -131,8 +162,12 @@ Steps of a goal's run (each durable, so a goal resumes by replay):
 - `tests/Lem.Goals.Tests`: definitions and JSON, validation (commit branches too), every stop rule, the
   handoff (hidden output stays hidden; the plan, marks not kept, commits), workers' ends, protected-path globs,
   the plan's folding (marks that stick, that do not, reopened items) and its evidence.
+- `tests/Lem.Goals.Tests`: also globs to sandbox paths, tamper attempts (per iteration, summed, their JSON
+  and evidence) and the handoff's refusals.
 - `tests/Lem.Host.Tests` (`goals:`): end to end with a scripted model and the bun-ts kernel: iterating
-  until a check passes with a protected file put back; stuck, restarted and resumed; an extension's
+  until a check passes, a binding's write to a protected file refused and a command's change to another put
+  back (tamper attempts 2: refused 1, restored 1); under bubblewrap (Linux; skipped where it does not
+  confine unless `SANDBOX_TESTS=1`) a command cannot change a protected path and nothing is put back; stuck, restarted and resumed; an extension's
   check; checkpoint commits (one per iteration on the goal's branch, the user's branch and index untouched,
   the worker's marks making the plan, a mark made again after it was opened, an unknown check refused, the
   private index removed), the current branch and a branch the goal does not own refused, a workspace outside
@@ -144,5 +179,4 @@ Steps of a goal's run (each durable, so a goal resumes by replay):
 | What | Task |
 |---|---|
 | Blocked goals as ledger decisions, answered with `run/answer` | T301, T306b |
-| Protected paths enforced by the sandbox (read-only mounts) as well as put back | T214c |
 | Goals as workflow nodes | T304 |
