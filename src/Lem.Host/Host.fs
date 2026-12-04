@@ -1046,6 +1046,34 @@ module Host =
                                 | None -> Agents.none
                         }
 
+                    // A goal's worker: the writes its sandbox policy refuses its file bindings are recorded in
+                    // its run, for the goal's tamper metrics (T214c). The hands' guard is the policy's alone
+                    // here (the grants' comes after), so what it refuses the policy refused.
+                    let hands =
+                        match hostAgents.Value with
+                        | Some agents when (agents.GoalOf turn.Session).IsSome ->
+                            let policy = (EnvHandle.attenuate plan.Sandbox handle).Sandbox.Policy
+                            let check = hands.Guard
+
+                            { hands with
+                                Guard =
+                                    fun call ->
+                                        eff {
+                                            let! allowed = check call
+
+                                            match allowed with
+                                            | Error(HostCallError.Denied _) ->
+                                                let paths = HostGoals.refusedPaths policy hands.Workspace hands.Os call
+
+                                                if not paths.IsEmpty then
+                                                    do! fun _ -> Eff.run env (agents.Refused turn.Session paths)
+                                            | _ -> ()
+
+                                            return allowed
+                                        }
+                            }
+                        | _ -> hands
+
                     return GrantGuard.attach guarded hands
                 }
 
@@ -1447,6 +1475,16 @@ module Host =
                                                 |> Eff.map (fun read ->
                                                     match read with
                                                     | Ok snapshot -> HostGoals.marksOf snapshot.State
+                                                    | Error _ -> [])
+                                            | None -> Eff.ret []
+                                    Refused =
+                                        fun run ->
+                                            match runsHolder.Value with
+                                            | Some runs ->
+                                                Eff.catch (RunHost.state runs run)
+                                                |> Eff.map (fun read ->
+                                                    match read with
+                                                    | Ok snapshot -> HostGoals.refusedOf snapshot.State
                                                     | Error _ -> [])
                                             | None -> Eff.ret []
                                     ExtCheck =

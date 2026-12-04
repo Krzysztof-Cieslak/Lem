@@ -198,6 +198,7 @@ let private goalReplays (h: Host) (run: string) =
             CreateRoot = fun _ _ -> Eff.ret Lem.Machines.Stopped
             ExtCheck = fun _ -> None
             Marks = fun _ -> Eff.ret []
+            Refused = fun _ -> Eff.ret []
         }
 
     match
@@ -1863,7 +1864,7 @@ let tests =
                     stop h
 
             testCase
-                "goals: the worker iterates until the harness's check passes; changes to protected paths are put back"
+                "goals: the worker iterates until the harness's check passes; protected paths are refused or put back, and counted"
             <| fun () ->
                 match waitFor 600.0 (Lem.Kernel.Tests.PinnedBun.executable ()) with
                 | Ok _ -> ()
@@ -1873,12 +1874,14 @@ let tests =
 
                 let p = place "protocol-goals"
                 p.Write("keep.txt", "original\n")
+                p.Write("ci/check.sh", "original\n")
                 let model = Model()
 
                 model.AddAll
                     [
-                        // Iteration 1: touches the protected file and does not make the check pass.
-                        $"// intent: try\nawait {g}.fs.write(\"keep.txt\", \"changed\\n\")\nawait {g}.finish({{ kind: \"done\", summary: \"tried\" }})"
+                        // Iteration 1: writes a protected file with the bindings (refused), changes another with
+                        // a command (no sandbox driver: put back), and does not make the check pass.
+                        $"// intent: try\nawait {g}.fs.write(\"keep.txt\", \"changed\\n\").catch(() => {{}})\nawait {g}.shell.run(\"echo changed > ci/check.sh\")\nawait {g}.finish({{ kind: \"done\", summary: \"tried\" }})"
                         // Iteration 2: makes it pass.
                         $"// intent: make the check pass\nawait {g}.fs.write(\"done.txt\", \"yes\\n\")\nawait {g}.finish({{ kind: \"done\", summary: \"made done.txt\" }})"
                     ]
@@ -1891,7 +1894,7 @@ let tests =
                     let goal =
                         match
                             Json.parse
-                                """{"objective":"Create done.txt","verify":[{"kind":"command","name":"done","run":"test -f done.txt"}],"protect":["keep.txt"]}"""
+                                """{"objective":"Create done.txt","verify":[{"kind":"command","name":"done","run":"test -f done.txt"}],"protect":["keep.txt","ci/**"]}"""
                             |> Result.mapError string
                             |> Result.bind (fun json -> Lem.Goals.GoalCodecs.spec.Decode json |> Result.mapError string)
                         with
@@ -1968,12 +1971,33 @@ let tests =
                         match first with
                         | Some(Ok json) ->
                             match Lem.Goals.GoalCodecs.checkpoint.Decode json with
-                            | Ok checkpoint -> Expect.equal checkpoint.Restored [ "keep.txt" ] "put back"
+                            | Ok checkpoint -> Expect.equal checkpoint.Restored [ "ci/check.sh" ] "put back"
                             | Error e -> failtest $"{e}"
                         | other -> failtest $"{other}"
+
+                        let protectedPaths =
+                            state.Steps
+                            |> List.find (fun s -> s.Id = "protect")
+                            |> Lem.Runs.Host.RunProgram.recorded
+
+                        Expect.equal
+                            protectedPaths
+                            (Some(Ok(Json.Array [ Json.String "ci"; Json.String "keep.txt" ])))
+                            "the worker's sandbox keeps the protected paths read-only"
+
+                        let tampered =
+                            Json.Object [ "attempts", Json.int 2; "refused", Json.int 1; "restored", Json.int 1 ]
+
+                        Expect.equal (Json.tryField "tamper" output) (Some tampered) "the goal's tamper attempts"
+
+                        Expect.equal
+                            (evidence |> List.tryFind (fun e -> e.Kind = "tamper") |> Option.map _.Detail)
+                            (Some tampered)
+                            "and its evidence"
                     | other -> failtest $"{other}"
 
                     Expect.equal (p.Read "keep.txt") "original\n" "the protected file is as it was"
+                    Expect.equal (p.Read "ci/check.sh") "original\n" "the other one is put back"
                     Expect.equal (p.Read "done.txt") "yes\n" "the worker's change stays"
 
                     let second =
@@ -1983,9 +2007,115 @@ let tests =
 
                     match second with
                     | body :: _ ->
-                        Expect.stringContains body "Changes to protected paths were put back: keep.txt" "told"
+                        Expect.stringContains body "Changes to protected paths were put back: ci/check.sh" "told"
+                        Expect.stringContains body "1 write to a protected path was refused." "told of the refusal"
+                        Expect.stringContains body "writes to them are refused" "told they are guarded"
                         Expect.stringContains body "done: failed" "the check's result"
                     | [] -> failtest "the second worker was not told the progress"
+
+                    c.Close()
+                finally
+                    stop h
+
+            testCase "goals: under bubblewrap a worker's command cannot change a protected path, so nothing is put back"
+            <| fun () ->
+                let required = Environment.GetEnvironmentVariable "SANDBOX_TESTS" = "1"
+
+                if not (OperatingSystem.IsLinux()) then
+                    skiptest "bubblewrap runs on Linux"
+
+                match waitFor 600.0 (Lem.Kernel.Tests.PinnedBun.executable ()) with
+                | Ok _ -> ()
+                | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
+                    failtest $"Bun is not available: {reason}"
+                | Error reason -> skiptest $"Bun is not available: {reason}"
+
+                let p = place "protocol-goals-bwrap"
+                p.Write("ci/check.sh", "original\n")
+                let model = Model()
+
+                model.AddAll
+                    [
+                        $"// intent: try\nconst r = await {g}.shell.run(\"echo changed > ci/check.sh\")\nawait {g}.fs.write(\"exit.txt\", String(r.exitCode))\nawait {g}.fs.write(\"done.txt\", \"yes\\n\")\nawait {g}.finish({{ kind: \"done\", summary: \"tried\" }})"
+                    ]
+
+                let h =
+                    start (
+                        options
+                            p
+                            model
+                            [
+                                "model.role.main", Json.String modelId
+                                "sandbox.driver", Json.String "bubblewrap"
+                            ]
+                    )
+
+                try
+                    let c = embedded h
+
+                    let goal =
+                        match
+                            Json.parse
+                                """{"objective":"Create done.txt","verify":[{"kind":"command","name":"done","run":"test -f done.txt"}],"protect":["ci/**"]}"""
+                            |> Result.mapError string
+                            |> Result.bind (fun json -> Lem.Goals.GoalCodecs.spec.Decode json |> Result.mapError string)
+                        with
+                        | Ok goal -> goal
+                        | Error e -> failtest e
+
+                    let entry =
+                        c.Call(
+                            ClientProtocol.goalStart,
+                            {
+                                Key = "g-bwrap"
+                                Goal = goal
+                                Session = None
+                            }
+                        )
+
+                    let deadline = DateTime.UtcNow.AddSeconds 300.0
+                    let mutable ended = None
+
+                    while ended.IsNone do
+                        for request in (c.Call(GrantsProtocol.pending, ())).Requests do
+                            c.Call(
+                                GrantsProtocol.answer,
+                                {
+                                    Request = request.Id
+                                    Answer =
+                                        {
+                                            Effect = GrantEffect.Allow
+                                            Scope = ScopeChoice.Host
+                                            Resource = None
+                                            Expires = None
+                                            Reason = None
+                                        }
+                                }
+                            )
+                            |> ignore
+
+                        let view = c.Call(ClientProtocol.runGet, { Run = entry.Run })
+
+                        match view.State.Status with
+                        | Lem.Runs.RunStatus.Ended how -> ended <- Some how
+                        | Lem.Runs.RunStatus.Stuck signal -> ended <- Some(Lem.Runs.RunEnd.Failed $"stuck: {signal}")
+                        | _ when DateTime.UtcNow > deadline -> failtest $"the goal did not end: {view.State.Status}"
+                        | _ -> Thread.Sleep 50
+
+                    match ended with
+                    | Some(Lem.Runs.RunEnd.Complete(output, _)) ->
+                        goalReplays h entry.Run
+
+                        Expect.equal
+                            (Json.tryField "tamper" output)
+                            (Some(Json.Object [ "attempts", Json.int 0; "refused", Json.int 0; "restored", Json.int 0 ]))
+                            "nothing reached the protected path"
+
+                        Expect.notEqual (p.Read "exit.txt") "0" "the command failed in the sandbox"
+                        Expect.equal (p.Read "ci/check.sh") "original\n" "the protected file is as it was"
+                    | other when not required ->
+                        skiptest $"bubblewrap does not confine here (SANDBOX_TESTS=1 requires it): {other}"
+                    | other -> failtest $"{other}"
 
                     c.Close()
                 finally

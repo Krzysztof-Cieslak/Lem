@@ -814,6 +814,66 @@ type HostAgents(services: AgentServices) =
             | _ -> return Error "this session works for no goal"
         }
 
+    /// Records writes a goal's worker was refused by its sandbox policy (T214c) in the run its session works
+    /// for, as a step `refused/<k>` (kind `refused`) done at once with `{paths}` (relative to the workspace):
+    /// the goal counts those its globs protect as tamper attempts. Nothing for a session that works for no
+    /// goal; best effort (a refusal that cannot be recorded is not counted).
+    member _.Refused (session: string) (paths: string list) : Eff<HostEnv, unit> =
+        eff {
+            match invocations.TryGetValue session, runOfSession.TryGetValue session with
+            | (true, { Goal = Some _ }), (true, run) when not paths.IsEmpty ->
+                let! nonce = Ids.newId
+                let nonce = string nonce
+
+                let output = Json.Object [ "paths", Json.Array(paths |> List.map Json.String) ]
+
+                let mutable k = 1
+                let mutable finished = false
+
+                while not finished do
+                    let id = $"refused/{k}"
+                    let! snapshot = RunHost.state (runs ()) run
+
+                    match Lem.Runs.Run.tryStep id snapshot.State with
+                    | Some _ -> k <- k + 1
+                    | None ->
+                        let start: StepStart =
+                            {
+                                Id = id
+                                Parent = None
+                                Kind = "refused"
+                                Label = String.concat ", " paths
+                                Input = nonce
+                                Reserve = Spend.zero
+                            }
+
+                        match!
+                            RunHost.send
+                                (runs ())
+                                run
+                                (IdempotencyKey($"run/{run}/{id}/start/{nonce}"))
+                                by
+                                (Lem.Runs.Command.StartStep start)
+                        with
+                        | Accepted _ ->
+                            let! _ =
+                                RunHost.send
+                                    (runs ())
+                                    run
+                                    (IdempotencyKey($"run/{run}/{id}/end/{nonce}"))
+                                    by
+                                    (Lem.Runs.Command.EndStep(id, Lem.Runs.StepOutcome.Done output))
+
+                            finished <- true
+                        | Rejected rejection when
+                            rejection.Code = Lem.Runs.Rejections.StepRunning
+                            || rejection.Code = Lem.Runs.Rejections.StepDone
+                            ->
+                            k <- k + 1
+                        | _ -> finished <- true
+            | _ -> ()
+        }
+
     /// Runs a workflow a session's model wrote (`lem.workflow.run`, T403) and waits for its end: a run of
     /// kind `workflow` whose IR is the code (`script`); a child of the session's run when it is an agent's
     /// (its budget carved from the agent's), else a root run. Its inputs are declared from those given.

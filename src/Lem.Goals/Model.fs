@@ -200,6 +200,24 @@ type PlanItem =
         | Some n -> $"[x] {this.Item} (iteration {n})"
         | None -> $"[ ] {this.Item}"
 
+/// What an iteration's worker did to protected paths (tamper metrics, spec §8.2): changes the checkpoint
+/// had to put back, and writes its file bindings refused. Commands a confining sandbox refused (EROFS,
+/// EPERM) are not seen: they changed nothing.
+type Tamper =
+    {
+        /// Protected paths the checkpoint put back.
+        Restored: int
+        /// Writes to protected paths the worker's file bindings refused.
+        Refused: int
+        /// The protected paths involved, sorted.
+        Paths: string list
+    }
+
+    member this.Attempts = this.Restored + this.Refused
+
+    override this.ToString() =
+        $"{this.Attempts} tamper attempt(s) ({this.Refused} refused, {this.Restored} put back)"
+
 /// An iteration as its steps recorded it.
 type Iteration =
     {
@@ -211,6 +229,9 @@ type Iteration =
         Marks: Mark list
         /// Its checkpoint commit, when the goal makes them.
         Commit: CommitResult option
+        /// Its attempts to change protected paths (T214c); `None` when the goal protects nothing or began
+        /// before they were counted.
+        Tamper: Tamper option
     }
 
     member this.Passed = not this.Checks.IsEmpty && this.Checks |> List.forall _.Passed

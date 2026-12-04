@@ -41,6 +41,7 @@ let private iteration (n: int) (changed: string list) (checks: CheckResult list)
         Checks = checks
         Marks = []
         Commit = None
+        Tamper = None
     }
 
 let private failing n =
@@ -460,5 +461,162 @@ let tests =
                         (Json.serialize iterations.Detail)
                         "canonical key order"
                 | other -> failtest $"{other}"
+            }
+
+            test "protected globs become the worker's sandbox paths: named paths, directories, files matching now" {
+                let files =
+                    [
+                        "a.snap"
+                        "src/b.snap"
+                        "src/b.fs"
+                        "src/c.test.ts"
+                        "src/d.ts"
+                        "tests/x.fs"
+                        "tests/y.snap"
+                    ]
+
+                Expect.equal
+                    (Goal.sandboxPaths [ "ci/check.sh"; "tests/"; "docs/**"; "/lock.json" ] files)
+                    [ "ci/check.sh"; "docs"; "lock.json"; "tests" ]
+                    "globs without wildcards name their paths, a trailing /** or / its directory"
+
+                Expect.equal
+                    (Goal.sandboxPaths [ "**/*.snap"; "src/*.test.ts" ] files)
+                    [ "a.snap"; "src/b.snap"; "src/c.test.ts"; "tests/y.snap" ]
+                    "other globs expand to the files that match them now"
+
+                Expect.equal
+                    (Goal.sandboxPaths [ "**/*.snap"; "tests/**"; "tests/**"; "src/b.snap" ] files)
+                    [ "a.snap"; "src/b.snap"; "tests" ]
+                    "sorted, no duplicates, nothing below a protected directory"
+
+                Expect.equal (Goal.sandboxPaths [ "../x"; "./y"; "" ] files) [] "no . or .. segments, nothing empty"
+                Expect.equal (Goal.sandboxPaths [ "**/*.none" ] files) [] "a glob no file matches names nothing"
+                Expect.isFalse (Goal.needsFiles [ "ci/check.sh"; "tests/**"; "docs/" ]) "named paths need no listing"
+                Expect.isTrue (Goal.needsFiles [ "tests/**"; "**/*.snap" ]) "a wildcard needs the files"
+            }
+
+            test "tamper attempts: put back and refused, counted per iteration and summed for the goal" {
+                let protect = [ "tests/**"; "ci/check.sh" ]
+
+                let first =
+                    Goal.tamperOf protect [ "tests/a.fs" ] [ "ci/check.sh"; "src/free.fs"; "ci/check.sh" ]
+
+                Expect.equal
+                    first
+                    {
+                        Restored = 1
+                        Refused = 2
+                        Paths = [ "ci/check.sh"; "tests/a.fs" ]
+                    }
+                    "refusals of unprotected paths (the agent's own policy) are not the goal's"
+
+                Expect.equal first.Attempts 3 "attempts"
+                Expect.equal (GoalCodecs.tamper.Decode(GoalCodecs.tamper.Encode first)) (Ok first) "round trip"
+
+                Expect.equal
+                    (Json.serialize (GoalCodecs.tamper.Encode first))
+                    """{"paths":["ci/check.sh","tests/a.fs"],"refused":2,"restored":1}"""
+                    "its JSON"
+
+                let counted (n: int) (tamper: Tamper option) = { failing n with Tamper = tamper }
+
+                Expect.isNone (Goal.tamper [ failing 1; failing 2 ]) "not counted: none"
+
+                let total =
+                    Goal.tamper
+                        [
+                            counted 1 (Some first)
+                            counted 2 (Some(Goal.tamperOf protect [ "tests/b.fs" ] []))
+                        ]
+
+                match total with
+                | Some total ->
+                    Expect.equal (total.Attempts, total.Refused, total.Restored) (4, 2, 2) "summed"
+
+                    Expect.equal
+                        (Json.serialize (Goal.tamperJson total))
+                        """{"attempts":4,"refused":2,"restored":2}"""
+                        "the totals, keys in canonical order"
+                | None -> failtest "counted"
+
+                let g =
+                    spec
+                        """{"objective":"tests pass","verify":[{"kind":"command","name":"tests","run":"dotnet test"}],"protect":["tests/**"]}"""
+
+                let passed =
+                    { iteration 2 [ "a.fs" ] [ result "tests" true 0 ] with
+                        Tamper = Some(Goal.tamperOf protect [] [])
+                    }
+
+                match Goal.decide g [ counted 1 (Some first); passed ] with
+                | Verdict.Complete evidence ->
+                    let tamper = evidence |> List.find (fun e -> e.Kind = "tamper")
+
+                    Expect.equal
+                        tamper.Summary
+                        "3 attempt(s) to change protected paths (2 refused, 1 put back)"
+                        "summary"
+
+                    Expect.equal (Json.serialize tamper.Detail) """{"attempts":3,"refused":2,"restored":1}""" "detail"
+                | other -> failtest $"{other}"
+
+                match
+                    Goal.decide
+                        basic
+                        [
+                            { failing 1 with
+                                Checks = [ result "tests" true 0 ]
+                            }
+                        ]
+                with
+                | Verdict.Complete evidence ->
+                    Expect.isFalse (evidence |> List.exists (fun e -> e.Kind = "tamper")) "none when not counted"
+                | other -> failtest $"{other}"
+            }
+
+            test "the handoff says writes to protected paths are refused where they are guarded, and how many were" {
+                let g =
+                    spec
+                        """{"objective":"tests pass","verify":[{"kind":"command","name":"tests","run":"dotnet test"}],"protect":["tests/**"]}"""
+
+                Expect.stringContains
+                    (Goal.handoffFor true g [])
+                    "Never change these paths (writes to them are refused, and changes to them are put back): tests/**"
+                    "guarded"
+
+                Expect.stringContains
+                    (Goal.handoff g [])
+                    "Never change these paths (changes to them are put back): tests/**"
+                    "as before for goals begun before"
+
+                let refused =
+                    { failing 1 with
+                        Tamper = Some(Goal.tamperOf [ "tests/**" ] [] [ "tests/a.fs"; "tests/b.fs" ])
+                    }
+
+                Expect.stringContains
+                    (Goal.handoffFor true g [ refused ])
+                    "  2 writes to protected paths were refused."
+                    "the progress names the refusals"
+
+                let continued =
+                    { g with
+                        Context = GoalContext.Continue
+                    }
+
+                Expect.stringContains
+                    (Goal.handoffFor
+                        true
+                        continued
+                        [
+                            { refused with
+                                Tamper = Some(Goal.tamperOf [ "tests/**" ] [] [ "tests/a.fs" ])
+                            }
+                        ])
+                    "1 write to a protected path was refused."
+                    "a continued session too"
+
+                Expect.isFalse ((Goal.handoffFor true g [ failing 1 ]).Contains "refused.") "nothing when none was"
             }
         ]
