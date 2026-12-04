@@ -469,6 +469,7 @@ Run from the repository root. The SDK is pinned in `global.json`; all output goe
 | Format | `dotnet tool restore` once, then `dotnet fantomas src tests tools extensions` (CI runs `--check`) |
 | Analyzers | `dotnet tool restore` once, then `bun scripts/analyzers.ts`; `bun scripts/analyzers.ts samples` proves they fail on the samples |
 | AOT publish | `dotnet publish src/Lem.Cli -c Release -r <rid>`, e.g. `linux-x64`; binary in `artifacts/publish/Lem.Cli/release_<rid>/` |
+| Static Linux envd | `dotnet publish src/Lem.Cli -c Release -r linux-musl-<arch> -p:LemStaticLinux=true` in the Alpine SDK image with `openssl-libs-static cmake make linux-headers` (CI's `static` job); binary in `artifacts/publish/Lem.Cli/static_release_<rid>/`; `DOCKER_TESTS=1 ENVD_LINUX_BINARY=<it> dotnet test --project tests/Lem.Envd.Live.Tests` uploads it into containers ([native/static/Static.targets](native/static/Static.targets)) |
 | JIT-vs-native diff | `dotnet run --project tests/aot/Lem.Aot.Diff -c Release`: publishes for this machine's RID, then diffs. `-- --no-publish` reuses `artifacts/`, `-- --self-test` runs the canaries, `-- --rid <rid>` picks the RID |
 | Eff benchmark | `dotnet run -c Release --project tools/Lem.Effects.Bench` (results in `docs/modules/eff.md`) |
 | Store benchmark | `dotnet run -c Release --project tools/Lem.Store.Bench` (results in `docs/modules/store.md`) |
