@@ -12,12 +12,15 @@
     <Compile Include="Product.fs" />
   </ItemGroup>
 
-  <!-- Turns the LemProductName/Version build constants into F# literals. -->
+  <!-- Turns the LemProductName/Version/LemStaticLinux build constants into F# literals. -->
   <Target Name="GenerateProductConstants" BeforeTargets="BeforeCompile;CoreCompile">
     <Error
       Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(LemProductName)', '^[a-z][a-z0-9]*$'))"
       Text="LemProductName '$(LemProductName)' must match ^[a-z][a-z0-9]*$: it is used as a JS identifier, npm scope, file name and environment-variable prefix." />
     <PropertyGroup>
+      <!-- The fully static Linux build (native/static/Static.targets, T010b). -->
+      <_LemStaticLinuxLiteral>false</_LemStaticLinuxLiteral>
+      <_LemStaticLinuxLiteral Condition="'$(LemStaticLinux)' == 'true'">true</_LemStaticLinuxLiteral>
       <ProductConstantsFile>$(IntermediateOutputPath)ProductConstants.g.fs</ProductConstantsFile>
     </PropertyGroup>
     <ItemGroup>
@@ -28,6 +31,8 @@
       <ProductConstantsLine Include="let Name = &quot;$(LemProductName)&quot;" />
       <ProductConstantsLine Include="[&lt;Literal&gt;]" />
       <ProductConstantsLine Include="let Version = &quot;$(Version)&quot;" />
+      <ProductConstantsLine Include="[&lt;Literal&gt;]" />
+      <ProductConstantsLine Include="let StaticLinux = $(_LemStaticLinuxLiteral)" />
     </ItemGroup>
     <WriteLinesToFile File="$(ProductConstantsFile)" Lines="@(ProductConstantsLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
     <ItemGroup>
