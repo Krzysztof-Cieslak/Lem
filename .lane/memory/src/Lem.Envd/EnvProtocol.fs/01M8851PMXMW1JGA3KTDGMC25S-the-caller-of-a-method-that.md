@@ -3,10 +3,10 @@ id: 01M8851PMXMW1JGA3KTDGMC25S
 anchor: '@file'
 created: 2026-11-25T01:27:44Z
 norm: '1'
-sig: 1c8cc5a01680bc71
-body_hash: c86cb666d447088c
-raw_hash: 61a68bc4c380d3c4
-vouched: 2026-11-28T18:33:29Z
+sig: d83f04a9509dfee2
+body_hash: 02abe3276113b008
+raw_hash: e775a635a214eff4
+vouched: 2026-12-04T16:25:37Z
 lines: 1-556
 ---
 
