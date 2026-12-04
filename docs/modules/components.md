@@ -278,6 +278,27 @@ so project extensions cannot contribute them) and installs them with the same in
 use; installs for extensions never wait for a person (`ExtensionInstalls`, [host.md](host.md)). The
 environments' lockfile (interpreters' requirements) is recorded in the profile (`Lockfile.hash`).
 
+### On other machines (T216d)
+
+An environment on a machine that is not the host's (a container, `lem.env.docker`) gets its
+components from an installer **on that machine**: envd's (`EnvdComponents` in `Lem.Envd.Live`), over the
+machine's install root (`<data dir>/runtimes`), started at the first request and stopped with envd.
+The host plans the same requirements for the machine's target (`Host.plan`, cached per target) and
+calls `components/ensure` (`RemoteComponents.over`; the wire types are `RemoteEnsure` and
+`RemoteOutcome` in `Remote.fs`). The installer is named after the holder (`environment-<id>`), so its
+roots file is the environment's. Downloads happen on that machine: its network and CA certificates.
+
+**Approvals stay on the host.** envd's `Approve` answers only the installs the host listed as approved;
+any other first install fails its attempt with `Remote.AwaitingHost`, and the request answers
+`NeedsApproval` with the installs and attempts. The host asks its own approver for each (the grants
+log, `Approvals.viaGrants` with yolo and extension rules, exactly as for its own installs), then calls
+again with them approved (the installer's next attempt). A refusal fails the environment with the
+reason. envd remembers approvals for its lifetime; a new envd asks again, and the grants log answers
+what a person allowed for good.
+
+Install scripts do not run there yet (no sandbox driver is wired into envd's installer): such a
+component fails with the reason. Archives, release indexes and `system` methods work.
+
 ## Conformance suite v1
 
 `InstallerConformance.tests name create` (`tests/Lem.Components.Tests/Conformance`) is a function from
@@ -334,8 +355,8 @@ bytes may differ between zlib builds.
 | Install scripts for components installed outside an environment (an extension's, at the host's start): today they are refused, having no sandbox to run in | when a component needs it |
 | Mirrors, `lem runtime bundle\|import`; placement `host-push` and `prebaked` | T211c, T503 |
 | A system install's own version (it reports the component's; the probe found one in range) and exports for system programs whose files are not laid out as the archive's (a program found through a link: its directory is the link's) | when a component needs them |
-| Forwarding the approval request of an installer on another machine to the host's grants log (the host's own installer uses `Approvals.viaGrants`: [host.md](host.md)) | T501 |
-| Persisting the installer's stream in `SqliteEventStore` (an `EventSchema` for `InstallerEvent`; easiest with T101b's `Codec.union { }`), serving `IComponents` to the host over the environment protocol, envd's composition | T111 |
+| Install scripts on another machine (envd's installer has no sandbox driver; scripts are refused there) | when a component needs it |
+| Persisting the installer's stream in `SqliteEventStore` (an `EventSchema` for `InstallerEvent`; easiest with T101b's `Codec.union { }`) (envd's installer keeps it in memory too: a new envd asks the host again, which its grants answer) | T111 |
 | Writing the lockfile next to the project (`.lem/`), the frozen-lockfile check (the host plans at startup and records the hash in profiles) | T211c |
 | Symbolic links on Windows (Developer Mode, or copies) | when a component needs them |
 | `tar.xz` / `tar.zst` | when a component needs them |
