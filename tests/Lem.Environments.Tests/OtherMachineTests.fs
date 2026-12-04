@@ -14,6 +14,7 @@ open Lem.Effects
 open Lem.Environments
 open Lem.Environments.Tests.Conformance
 open Lem.Environments.Tests.Local
+open Lem.Components
 open Lem.Ext.EnvLocal
 open Lem.Machines.Host
 open Lem.Sdk
@@ -106,6 +107,122 @@ let private subject () : ProviderConformance.Subject =
 
 let private newLog () : EventLog<EnvEvent> =
     EnvLog.typed (InMemoryEventLog<Payload>().Log)
+
+/// A tool component served over HTTP from this process: `tool-1.0.0/bin/tool`, a shell script that
+/// prints `tool 1.0.0`, packed with a top directory.
+let private toolArchive () : byte array =
+    use plain = new MemoryStream()
+
+    do
+        use writer =
+            new Formats.Tar.TarWriter(plain, Formats.Tar.TarEntryFormat.Ustar, true)
+
+        let add (kind: Formats.Tar.TarEntryType) (path: string) (mode: int) (content: string option) =
+            let entry =
+                Formats.Tar.UstarTarEntry(
+                    kind,
+                    path,
+                    ModificationTime = DateTimeOffset.UnixEpoch,
+                    Mode = enum<UnixFileMode> mode
+                )
+
+            match content with
+            | Some text -> entry.DataStream <- new MemoryStream(Text.Encoding.UTF8.GetBytes text)
+            | None -> ()
+
+            writer.WriteEntry entry
+
+        add Formats.Tar.TarEntryType.Directory "tool-1.0.0" 0o755 None
+        add Formats.Tar.TarEntryType.Directory "tool-1.0.0/bin" 0o755 None
+        add Formats.Tar.TarEntryType.RegularFile "tool-1.0.0/bin/tool" 0o755 (Some "#!/bin/sh\necho 'tool 1.0.0'\n")
+
+    use gz = new MemoryStream()
+
+    do
+        use zip =
+            new IO.Compression.GZipStream(gz, IO.Compression.CompressionLevel.Fastest, true)
+
+        zip.Write(plain.ToArray(), 0, int plain.Length)
+
+    gz.ToArray()
+
+/// Where the tool is downloaded from: nothing answers there, so an approved install fails at the
+/// download (the Docker tests install a real component, T216d).
+let private toolUrl = "https://127.0.0.1:1/tool.tar.gz"
+
+let private toolRef: ComponentRef = { Id = "tool"; Version = "^1.0.0" }
+
+/// The tool's definition, from `url`.
+let private toolComponent (url: string) (archive: byte array) : Component =
+    { Component.create
+          "tool"
+          (match SemVer.parse "1.0.0" with
+           | Ok v -> v
+           | Error e -> failwith e)
+          [
+              {
+                  Platforms = []
+                  Method =
+                      Archive
+                          {
+                              Url = url
+                              Digest = Sha256(Convert.ToHexStringLower(Security.Cryptography.SHA256.HashData archive))
+                              Format = ArchiveFormat.TarGz
+                              Strip = 1
+                          }
+              }
+          ] with
+        Layout = { Executables = [ "bin/tool" ] }
+        Exports =
+            {
+                Bin = [ "tool", "bin/tool" ]
+                Env = []
+            }
+        Probe =
+            Some
+                {
+                    Argv = [ "bin/tool"; "--version" ]
+                    Expect = Some "tool 1.0.0"
+                }
+    }
+
+/// A host whose environments on the other machine get the tool, installed there by envd, first
+/// installs answered by `answer` (each request is recorded).
+let private withTool
+    (url: string)
+    (archive: byte array)
+    (answer: ApprovalAnswer)
+    (asked: Collections.Concurrent.ConcurrentQueue<ApprovalRequest>)
+    (settings: EnvsSettings)
+    : EnvsSettings =
+    { settings with
+        Components =
+            {
+                Requires = [ toolRef ]
+                For =
+                    fun machine client ->
+                        match
+                            Lem.Components.Planner.plan
+                                Lem.Components.PlanSettings.defaults
+                                [ toolComponent url archive ]
+                                [ { Ref = toolRef; By = "test" } ]
+                                [ machine.Target ]
+                        with
+                        | Error errors -> failtest $"no plan: {errors}"
+                        | Ok lockfile ->
+                            Some(
+                                RemoteComponents.over
+                                    client
+                                    (EnvLayout.join machine.Target.Os machine.DataDir Lem.Components.InstallRoot.DirName)
+                                    machine.Target
+                                    lockfile
+                                    (fun request _ ->
+                                        asked.Enqueue request
+                                        Threading.Tasks.Task.FromResult answer)
+                            )
+                Sandboxes = ScriptSandboxes()
+            }
+    }
 
 [<Tests>]
 let lookup =
@@ -230,6 +347,73 @@ let otherMachines =
                             Expect.stringContains (Output.stdoutText output) "envd --stdio" "envd runs"
                             wait (envs.Destroy record.Id none) |> ignore
                         | Error e -> failtest $"create: {e}"
+                    finally
+                        wait (EnvsHost.stop host)
+                }
+
+                test "envd asks the host to approve a first install, then goes on with it" {
+                    let archive = toolArchive ()
+                    let machineData = Scratch.directory ()
+                    let asked = Collections.Concurrent.ConcurrentQueue<ApprovalRequest>()
+
+                    let envds =
+                        {
+                            Static = None
+                            Directories = [ envdDirectory () ]
+                        }
+
+                    let settings =
+                        settingsFor (Scratch.directory ()) machineData envds
+                        |> withTool toolUrl archive (Approved "the test") asked
+
+                    let host = start settings (newLog ())
+
+                    try
+                        match wait ((EnvsHost.envs host).Create (spec TransportKind.Piped) none) with
+                        | Error(EnvError.NotReady record) ->
+                            // Approved, so envd went on: to the download, which nothing answers.
+                            let reason = record.Reason |> Option.defaultValue ""
+                            Expect.stringContains reason "download failed" $"approved, then fetched: {reason}"
+
+                            match List.ofSeq asked with
+                            | [ request ] ->
+                                Expect.equal request.Spec.Id "tool" "the host was asked about the tool"
+                                Expect.equal request.Holder $"environment:{record.Id}" "for the environment"
+                                Expect.equal request.Attempt 1 "its first attempt"
+                            | other -> failtest $"expected one approval, got {other}"
+                        | other -> failtest $"expected the download to fail, got {other}"
+                    finally
+                        wait (EnvsHost.stop host)
+                }
+
+                test "a first install the host refuses fails the environment, and nothing is installed" {
+                    let archive = toolArchive ()
+                    let machineData = Scratch.directory ()
+                    let asked = Collections.Concurrent.ConcurrentQueue<ApprovalRequest>()
+
+                    let envds =
+                        {
+                            Static = None
+                            Directories = [ envdDirectory () ]
+                        }
+
+                    let settings =
+                        settingsFor (Scratch.directory ()) machineData envds
+                        |> withTool toolUrl archive (Rejected "the person said no") asked
+
+                    let host = start settings (newLog ())
+
+                    try
+                        match wait ((EnvsHost.envs host).Create (spec TransportKind.Piped) none) with
+                        | Error(EnvError.NotReady record) ->
+                            Expect.equal record.Phase Phase.Failed "failed"
+                            let reason = record.Reason |> Option.defaultValue ""
+                            Expect.stringContains reason "the person said no" "says why"
+
+                            Expect.isFalse
+                                (Directory.Exists(Path.Combine(machineData, "runtimes", "tool")))
+                                "nothing installed"
+                        | other -> failtest $"expected a failure, got {other}"
                     finally
                         wait (EnvsHost.stop host)
                 }

@@ -46,6 +46,7 @@
     <ProjectReference Include="..\..\extensions\Lem.Ext.ModelAnthropic\Lem.Ext.ModelAnthropic.fsproj" />
     <ProjectReference Include="..\..\extensions\Lem.Ext.ModelOpenAI\Lem.Ext.ModelOpenAI.fsproj" />
     <ProjectReference Include="..\..\extensions\Lem.Ext.EnvLocal\Lem.Ext.EnvLocal.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.EnvDocker\Lem.Ext.EnvDocker.fsproj" />
     <!-- The script kernel. -->
     <ProjectReference Include="..\aot\Lem.Aot.Scenarios\Lem.Aot.Scenarios.fsproj" />
   </ItemGroup>
