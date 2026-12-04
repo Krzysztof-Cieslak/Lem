@@ -795,6 +795,15 @@ module Host =
                                 }
                             Binary = options.Binary
                             BinaryArgs = options.BinaryArgs
+                            Envds =
+                                EnvdBinaries.forHost
+                                    {
+                                        Target = options.Target
+                                        DataDir = paths.Data
+                                        Home = options.Home
+                                    }
+                                    options.Binary
+                                    Product.StaticLinux
                             HostEnvironment = options.Variables
                             Embed = options.Embed
                             Components = components

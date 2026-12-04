@@ -245,7 +245,8 @@ type Upload =
     {
         /// The file on the host (absolute).
         Source: string
-        /// Where it goes in the environment (absolute).
+        /// Where it goes in the environment (absolute): the provider makes its missing directories and
+        /// replaces a file that is there (`docker cp` and `scp` make neither on their own).
         Destination: string
         /// Whether to make it executable.
         Executable: bool

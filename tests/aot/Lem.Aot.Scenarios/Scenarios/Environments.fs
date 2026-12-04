@@ -354,6 +354,7 @@ let private settings (dataDir: string) : EnvsSettings =
             }
         Binary = binary
         BinaryArgs = binaryArgs
+        Envds = EnvdBinaries.none
         HostEnvironment = variables () @ [ "SCENARIO_PLAIN", "plain"; "SCENARIO_API_KEY", "secret" ]
         Embed =
             Some(fun launch ->

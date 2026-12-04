@@ -12,6 +12,11 @@ let Name = ProductConstants.Name
 [<Literal>]
 let Version = ProductConstants.Version
 
+/// Whether this binary is the fully static Linux build (`-p:LemStaticLinux=true`, T010b): it runs on
+/// every Linux machine of its architecture, so the host can upload itself as envd.
+[<Literal>]
+let StaticLinux = ProductConstants.StaticLinux
+
 /// The name with a leading capital, for .NET-facing names such as NuGet package ids.
 let pascalName = string (System.Char.ToUpperInvariant Name[0]) + Name.Substring 1
 

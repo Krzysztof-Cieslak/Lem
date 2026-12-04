@@ -50,8 +50,8 @@ type EnvComponents =
         /// What every environment gets: the lockfile's requirements. Empty: nothing to install.
         Requires: ComponentRef list
         /// The installer that serves a machine (`ComponentInstaller.components` over its install root
-        /// and target); `None` when the host cannot reach one there yet (remote installs over the
-        /// environment protocol come with T501).
+        /// and target); `None` when the host cannot reach one there yet (installs on other machines
+        /// come with T216d).
         For: EnvMachine -> Components option
         /// Where install scripts run: an environment's sandbox is registered here while its
         /// components are installed (the host's installer runs scripts through it).
@@ -104,6 +104,9 @@ type EnvsSettings =
         Binary: string
         /// Arguments before `envd`: the assembly, when the binary is `dotnet` (the JIT).
         BinaryArgs: string list
+        /// Where envd for another machine is found on the host (`EnvdBinaries.forHost`): uploaded with
+        /// the provider's `Upload`, then started with its `Exec` (T216b).
+        Envds: EnvdSources
         /// The host's variables, read once; environments on the host's machine get them scrubbed.
         HostEnvironment: (string * string) list
         /// Starts envd in the host's process; `None`: the in-process transport is not available.
@@ -533,16 +536,56 @@ type EnvsHost<'R when 'R :> IClock and 'R :> ITrace and 'R :> IIds and 'R :> IVa
         (environment: (string * string) list)
         : Eff<'R, Result<Transport * (unit -> Task<unit>) * ErrorTail, string>> =
         eff {
-            if not machine.SameHost then
-                // envd binaries for other targets are components (T501): until then only the host's own
-                // binary runs, on the host's machine.
-                return Error "starting envd on another machine needs an envd for its target (T501)"
-            else
+            // On the host's machine envd is the running binary, with the host's variables scrubbed.
+            // Another machine gets an envd for its target, uploaded (T216b), and runs it with its own
+            // variables: the host's never leave the host (spec §18).
+            let! program =
+                if machine.SameHost then
+                    Eff.ret (Ok(Exec(settings.Binary, settings.BinaryArgs @ args), Exactly environment))
+                else
+                    eff {
+                        let hostOs = settings.HostInfo.Target.Os
+                        let candidates = EnvdBinaries.candidates hostOs settings.Envds machine.Target
+
+                        // The first candidate that is a file on the host.
+                        let find (env: 'R) : Task<string option> =
+                            task {
+                                let mutable found = None
+
+                                for path in candidates do
+                                    if found.IsNone then
+                                        match! settings.FsRead.Stat path env.Scope.Cancellation with
+                                        | Ok entry when entry.Kind = EntryKind.File -> found <- Some path
+                                        | _ -> ()
+
+                                return found
+                            }
+
+                        match! find with
+                        | None -> return Error(EnvdBinaries.missing settings.Envds hostOs machine.Target)
+                        | Some source ->
+                            let destination = EnvdBinaries.destination machine
+
+                            let upload: Upload =
+                                {
+                                    Source = source
+                                    Destination = destination
+                                    Executable = true
+                                }
+
+                            match! call providerEnv (provider.Upload(lease, upload)) with
+                            | Error e -> return Error $"envd could not be uploaded to {machine}: {e}"
+                            | Ok() -> return Ok(Exec(destination, args), Inherit [])
+                    }
+
+            match program with
+            | Error e -> return Error e
+            | Ok(program, env) ->
                 let spec: ProcSpec =
                     {
-                        Program = Exec(settings.Binary, settings.BinaryArgs @ args)
+                        Program = program
                         Cwd = None
-                        Env = Exactly environment
+                        Env = env
                     }
 
                 match! call providerEnv (provider.Exec(lease, spec)) with
@@ -934,7 +977,7 @@ type EnvsHost<'R when 'R :> IClock and 'R :> ITrace and 'R :> IIds and 'R :> IVa
                             | None ->
                                 Eff.ret (
                                     Error
-                                        $"no component installer serves {entry.Machine} yet: components there come with T501"
+                                        $"no component installer serves {entry.Machine} yet: components there come with T216d"
                                 )
                             | Some components ->
                                 fun (env: 'R) ->

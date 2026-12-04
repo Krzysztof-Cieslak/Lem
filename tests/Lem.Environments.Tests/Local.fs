@@ -156,6 +156,7 @@ let settings (dataDir: string) : EnvsSettings =
         HostInfo = hostInfo dataDir
         Binary = binary
         BinaryArgs = []
+        Envds = EnvdBinaries.none
         HostEnvironment = hostEnvironment ()
         Embed = Some embed
         Components = EnvComponents.none
