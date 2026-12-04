@@ -1,4 +1,4 @@
-# Module spec: environments (`Lem.Sdk` contract, `src/Lem.Environments`, `lem.env.local`)
+# Module spec: environments (`Lem.Sdk` contract, `src/Lem.Environments`, `lem.env.local`, `lem.env.docker`)
 
 Spec: §9 (9.1 contribution types, 9.2 provider contract and bootstrap, 9.3 workspaces, 9.4 specs, 9.5
 lifecycle), §3 (embedded mode), §6.1 (components in the environment), §16.4–16.5 (built-ins,
@@ -264,6 +264,35 @@ suspend, fork or snapshots; config `{}`.
 - Its processes are sandboxed like every environment's when the host turns a sandbox on
   ([sandbox.md](sandbox.md)); its home holds the sandbox's temporary directory and the driver's files.
 
+## `lem.env.docker`
+
+A native extension (`Product.extensionId "env.docker"`, T216c) contributing the `docker` provider:
+a container per environment, envd uploaded into it (T216b) and reached through `docker exec -i`.
+Caps: transport `piped`; materializes `existing` (a directory of the image) and `mount` (a host
+directory); no suspend, fork or snapshots. It runs the host's `docker` client through `IProviderEnv`'s
+shell (with the host's variables, so `DOCKER_HOST` and the client's config apply; none reach the
+container). README: [extensions/Lem.Ext.EnvDocker](../../extensions/Lem.Ext.EnvDocker/README.md).
+
+- **Config** (strict): `image` (required), `user` (`docker run --user`), `idle` (what the container
+  runs in place of the image's entrypoint; default `sleep infinity`).
+- `Create`: the container is `<product>-env-<id>`, labelled `<product>.provider=docker` and with the
+  lease's JSON (`<product>.lease`): created again, the container is found by its name and started if
+  it stopped (idempotent); `List` reads the labels of the provider's containers, running or not. The
+  home is `/opt/<product>/environments/<id>`, made by root and given to the container's user; the
+  workspace is the image's directory (`existing`: absolute, checked to be a directory) or the host
+  directory mounted at the same path (`mount`; not from Windows hosts yet). A failure after
+  `docker run` removes the container.
+- `Platform`: Linux, the image's architecture (`docker image inspect`), the C library by the musl
+  loader's presence (`/lib/ld-musl-*`), the data directory `/opt/<product>`, `SameHost = false`.
+- `Exec`: `docker exec --interactive [--workdir] [--env …] <container> <program>`; scripts run with
+  `/bin/sh -c`. `docker exec` adds variables to the container's, so `Exactly` and removals are
+  unsupported (envd on another machine starts with `Inherit []`).
+- `Upload`: the directory made as root, `docker cp` beside the destination, then `chmod` and a rename
+  over it, so a running envd's binary is replaced, not rewritten.
+- `Destroy`: `docker rm --force --volumes`; gone already is done; a mounted workspace stays.
+- The image needs `/bin/sh` and the idle program (T502: images without a shell, with envd as the main
+  process, [the spike](../spikes/envd-bootstrap.md)).
+
 ## Conformance suite v1
 
 `ProviderConformance.tests subject` (`tests/Lem.Environments.Tests/Conformance`) is a function from a
@@ -289,7 +318,9 @@ lease) to tests. Everything goes through `EnvsHost` and envd's capability record
 - `Create` and `Destroy` are idempotent per id at the provider.
 
 `lem.env.local` passes it in process and piped (the `lem` binary next to the tests), on Linux, macOS and
-Windows. A new provider is done when it passes it for every transport it offers.
+Windows; piped on a provider that reports another machine (T216b); and `lem.env.docker` passes it
+piped against real containers with `DOCKER_TESTS=1` (CI's `static` job, x64 and arm64). A new
+provider is done when it passes it for every transport it offers.
 
 ## Native AOT
 
@@ -305,10 +336,12 @@ reconciles, destroy; piped runs the scenarios program's own `envd --stdio` mode)
 |---|---|
 | Network allowlists (the egress proxy); agents' overrides from their definitions | with the egress proxy; T213 ([sandbox.md](sandbox.md)) |
 | Choosing an environment per session (the host's composition and `env/*` are [host.md](host.md)) | T130 |
-| envd for other targets (upload), installing components over the environment protocol, `lem.env.ssh`, `Direct` over WebSocket | T501 |
+| Installing components on other machines (over the environment protocol, or host-push) | T216d |
+| `lem.env.ssh`, `Direct` over WebSocket | T501 |
 | `Dialback` through a relay; reconnecting transports | T504 |
 | Materialize `mount`, `git`, `upload`, `snapshot`; export after diff review; `host-push` and `prebaked` placement | T503 |
-| `lem.env.docker`, benchmark containers; suspend, fork and provider snapshots | T216, T502 |
+| Benchmark containers (Terminal-Bench) | T216 |
+| Docker beyond the core: images without a shell, mounts from Windows hosts, volumes, networks, resource limits; suspend, fork and provider snapshots | T502 |
 | Providers in extension processes and on Bun (a remote form of the contribution type) | T510 |
 | Policy: idle suspend, TTL, budgets; cost tracking | with the run kernel's budgets (T212) |
 | Kernels per session on an opened environment (`EnvHands.ofHandle`: assets at `EnvLayout.Assets`, owned directories per launch under `EnvLayout.Owned`) are T127's ([codeact.md](codeact.md)); serving runtimes and kernels to a remote envd | T129, T501 |
