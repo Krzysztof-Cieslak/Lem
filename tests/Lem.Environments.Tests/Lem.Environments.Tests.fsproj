@@ -8,6 +8,7 @@
     <Compile Include="LifecycleTests.fs" />
     <Compile Include="LocalTests.fs" />
     <Compile Include="OtherMachineTests.fs" />
+    <Compile Include="DockerTests.fs" />
     <Compile Include="SandboxTests.fs" />
   </ItemGroup>
 
@@ -19,6 +20,7 @@
     <ProjectReference Include="..\..\src\Lem.Environments\Lem.Environments.fsproj" />
     <ProjectReference Include="..\..\src\Lem.Envd.Live\Lem.Envd.Live.fsproj" />
     <ProjectReference Include="..\..\extensions\Lem.Ext.EnvLocal\Lem.Ext.EnvLocal.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.EnvDocker\Lem.Ext.EnvDocker.fsproj" />
     <ProjectReference Include="..\..\extensions\Lem.Ext.SandboxNone\Lem.Ext.SandboxNone.fsproj" />
     <ProjectReference Include="..\..\extensions\Lem.Ext.SandboxBubblewrap\Lem.Ext.SandboxBubblewrap.fsproj" />
     <ProjectReference Include="..\..\extensions\Lem.Ext.SandboxSeatbelt\Lem.Ext.SandboxSeatbelt.fsproj" />

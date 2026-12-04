@@ -429,6 +429,14 @@ jobs:
           DOCKER_TESTS: "1"
           ENVD_LINUX_BINARY: ${{ steps.publish.outputs.bin }}
         run: dotnet test --project tests/Lem.Envd.Live.Tests --no-build --configuration Release --filter "FullyQualifiedName~Docker"
+      # The Docker provider (T216c) uploads the same static envd into the containers it makes.
+      - name: Build the environments tests
+        run: dotnet build tests/Lem.Environments.Tests --configuration Release
+      - name: The Docker provider in containers
+        env:
+          DOCKER_TESTS: "1"
+          ENVD_LINUX_BINARY: ${{ steps.publish.outputs.bin }}
+        run: dotnet test --project tests/Lem.Environments.Tests --no-build --configuration Release --filter "FullyQualifiedName~lem.env.docker"
       - name: The container tests where the release binaries do not run
         env:
           DOCKER_TESTS: "1"

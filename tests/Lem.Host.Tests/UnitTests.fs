@@ -287,6 +287,7 @@ let tests =
                             (Builtins.ids |> List.sort)
                             ([
                                 "env.local"
+                                "env.docker"
                                 "identity.local-os-user"
                                 "model.anthropic"
                                 "model.openai"
