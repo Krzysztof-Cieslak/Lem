@@ -437,6 +437,15 @@ jobs:
           DOCKER_TESTS: "1"
           ENVD_LINUX_BINARY: ${{ steps.publish.outputs.bin }}
         run: dotnet test --project tests/Lem.Environments.Tests --no-build --configuration Release --filter "FullyQualifiedName~lem.env.docker"
+      # An agent's turn in a container (T216d): envd installs the bun-ts kernel's Bun there, from the
+      # network, and the kernel runs there.
+      - name: Build the CodeAct tests
+        run: dotnet build tests/Lem.CodeAct.Tests --configuration Release
+      - name: An agent's turn in a container
+        env:
+          DOCKER_TESTS: "1"
+          ENVD_LINUX_BINARY: ${{ steps.publish.outputs.bin }}
+        run: dotnet test --project tests/Lem.CodeAct.Tests --no-build --configuration Release --filter "FullyQualifiedName~Docker container"
       - name: The container tests where the release binaries do not run
         env:
           DOCKER_TESTS: "1"

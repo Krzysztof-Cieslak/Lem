@@ -204,6 +204,173 @@ let private inEnvironmentOn
             do! body(f).WaitAsync(TimeSpan.FromSeconds 180.0)
         }
 
+/// `DOCKER_TESTS=1` (CI's static job): Docker and the static Linux envd (`ENVD_LINUX_BINARY`, else the
+/// static publish for this machine's architecture under `artifacts/`).
+let private dockerRequired () =
+    Environment.GetEnvironmentVariable "DOCKER_TESTS" = "1"
+
+let private staticEnvd () : string option =
+    match Environment.GetEnvironmentVariable "ENVD_LINUX_BINARY" with
+    | null
+    | "" ->
+        let path =
+            Lem.Kernel.Tests.Repo.path
+                [
+                    "artifacts"
+                    "publish"
+                    "Lem.Cli"
+                    $"static_release_{EnvdBinaries.rid target}"
+                    Lem.Product.binaryName
+                ]
+
+        if File.Exists path then Some path else None
+    | path when File.Exists path -> Some path
+    | _ -> None
+
+/// Hands in a container of `lem.env.docker` (T216c) on the fixture's workspace, mounted at its path,
+/// running as this user: envd uploaded into it, and the bun-ts kernel's Bun installed there by envd's
+/// installer (T216d), approved by the test as the host's grants would.
+let private dockerEnvironmentOn (root: string) (workspace: string) (cleanup: ResizeArray<unit -> Task>) =
+    let wait (task: Task<'T>) =
+        task.WaitAsync(TimeSpan.FromSeconds 300.0).GetAwaiter().GetResult()
+
+    let dataDir = Path.Combine(root, "data")
+    Directory.CreateDirectory dataDir |> ignore
+    let envds = Path.Combine(root, "envd")
+    let builds = Path.Combine(envds, EnvdBinaries.rid target)
+    Directory.CreateDirectory builds |> ignore
+    File.Copy((staticEnvd ()).Value, Path.Combine(builds, Lem.Product.binaryName))
+    let requires = Lem.Ext.InterpreterBunTs.BunTs.provider.Requires
+
+    let components: EnvComponents =
+        {
+            Requires = requires
+            For =
+                fun machine client ->
+                    match
+                        Lem.Components.Planner.plan
+                            Lem.Components.PlanSettings.defaults
+                            [ Lem.Ext.RuntimeBun.RuntimeBun.bunComponent ]
+                            (requires |> List.map (fun r -> { Ref = r; By = "test" }))
+                            [ machine.Target ]
+                    with
+                    | Error errors -> failtest $"no plan for {machine.Target}: {errors}"
+                    | Ok lockfile ->
+                        Some(
+                            RemoteComponents.over
+                                client
+                                (EnvLayout.join machine.Target.Os machine.DataDir Lem.Components.InstallRoot.DirName)
+                                machine.Target
+                                lockfile
+                                (fun _ _ -> Task.FromResult(Lem.Components.Approved "the test"))
+                        )
+            Sandboxes = ScriptSandboxes()
+        }
+
+    let settings =
+        { Lem.Environments.Tests.Local.settings dataDir with
+            Providers =
+                Lem.Environments.Tests.Local.contributionsOf
+                    Lem.Ext.EnvDocker.EnvDocker.extension
+                    EnvProviders.contributionType
+                    (fun _ -> Lem.Ext.EnvDocker.EnvDocker.Kind)
+            Envds =
+                {
+                    Static = None
+                    Directories = [ envds ]
+                }
+            Components = components
+        }
+
+    let log = InMemoryEventLog<EnvEvent>()
+    let host = Lem.Environments.Tests.Local.start settings log.Log
+    cleanup.Add(fun () -> EnvsHost.stop host)
+    let envs = EnvsHost.envs host
+
+    let id (flag: string) =
+        let info =
+            Diagnostics.ProcessStartInfo("id", [ flag ], RedirectStandardOutput = true)
+
+        match Diagnostics.Process.Start info with
+        | null -> failtest "id did not start"
+        | child ->
+            use child = child
+            let text = child.StandardOutput.ReadToEnd().Trim()
+            child.WaitForExit()
+            text
+
+    let spec =
+        { EnvSpec.create "box" Lem.Ext.EnvDocker.EnvDocker.Kind with
+            Config =
+                Json.Object
+                    [
+                        "image", Json.String "buildpack-deps:bookworm-scm"
+                        "user", Json.String(id "-u" + ":" + id "-g")
+                    ]
+            Workspace =
+                { EnvSpec.defaultWorkspace with
+                    Source = MaterializeKind.Mount
+                    Path = Some workspace
+                }
+        }
+
+    let record =
+        match wait (envs.Create spec Threading.CancellationToken.None) with
+        | Ok record -> record
+        | Error e ->
+            // A failed environment keeps its container until it is destroyed.
+            match e with
+            | EnvError.NotReady record -> wait (envs.Destroy record.Id Threading.CancellationToken.None) |> ignore
+            | _ -> ()
+
+            failtest $"the environment was not created: {e}"
+
+    // Before the host stops (cleanups run in order).
+    cleanup.Insert(0, (fun () -> envs.Destroy record.Id Threading.CancellationToken.None :> Task))
+
+    let handle =
+        match wait (envs.Open record.Id Threading.CancellationToken.None) with
+        | Ok handle -> handle
+        | Error e -> failtest $"the environment did not open: {e}"
+
+    let plan: KernelPlan =
+        {
+            Provider = Lem.Ext.InterpreterBunTs.BunTs.provider
+            Runtime = Lem.Ext.RuntimeBun.RuntimeBun.runtime
+            Options =
+                { KernelOptions.defaults with
+                    ExitGrace = TimeSpan.FromSeconds 3.0
+                }
+            ProjectTrusted = false
+            Launcher = []
+            Guard = fun _ -> EffResult.ok []
+            Sandbox = SandboxOverrides.none
+        }
+
+    sandboxes[root] <- handle.Sandbox.Info
+
+    EnvHands.ofHandle
+        Lem.Effects.Live.SystemClock.clock
+        (Lem.Effects.Live.SystemIds.create Lem.Effects.Live.SystemClock.clock)
+        Scope.root
+        plan
+        "s1"
+        handle
+
+/// Runs a test on a fixture whose hands are a Docker container, and disposes it.
+let private inDocker (name: string) (body: Fixture -> Task<unit>) : unit -> Task =
+    fun () ->
+        task {
+            if not (dockerRequired ()) then
+                skiptest "set DOCKER_TESTS=1 (Docker and the static Linux envd)"
+
+            if (staticEnvd ()).IsNone then
+                failtest "DOCKER_TESTS=1, but there is no static Linux envd (ENVD_LINUX_BINARY)"
+
+            use f = createOn name [] dockerEnvironmentOn None (fun _ -> None)
+            do! body(f).WaitAsync(TimeSpan.FromSeconds 300.0)
+        }
+
 /// On a host that opted in to the sandbox (`auto`).
 let private inEnvironmentWith = inEnvironmentOn Lem.Environments.SandboxSlots.Auto
 
@@ -721,6 +888,39 @@ let tests =
                     }
 
                 do! inEnvironment "live-env" checkedIn ()
+            }
+
+            testTask "cells-only, in a Docker container: envd uploaded, Bun installed there, the kernel runs there" {
+                let inContainer (f: Fixture) =
+                    task {
+                        do! cellsOnly f
+
+                        // A second turn: where the kernel runs.
+                        f.Model.AddAll
+                            [
+                                Say.cell
+                                    $"// intent: where am I\nconst os = await {g}.shell.run(\"grep ^ID= /etc/os-release\");\nconst p = await import(\"node:process\");\n`${{p.execPath}} | ${{os.stdout.trim()}}`"
+                                Say.cell
+                                    $"// intent: finish\nawait {g}.finish({{ kind: \"done\", summary: \"Looked around\", evidence: [{{ kind: \"command\", summary: \"grep /etc/os-release\" }}] }})"
+                            ]
+
+                        do! prompt f "s1" "p2" "Where do you run?"
+                        let! _ = (ended f "s1" 2).WaitAsync(TimeSpan.FromSeconds 180.0)
+
+                        let where =
+                            match receipts f "s1" |> List.map text |> List.tryFind (fun t -> t.Contains "ID=") with
+                            | Some where -> where
+                            | None -> failtest $"no receipt says where: {seen f}"
+
+                        Expect.stringContains
+                            where
+                            "/opt/lem/runtimes/bun/"
+                            $"the kernel's Bun is the container's: {where}"
+
+                        Expect.stringContains where "ID=debian" $"its commands run in the image: {where}"
+                    }
+
+                do! inDocker "live-docker" inContainer ()
             }
 
             testTask "a reviewer's read-only sandbox, in an environment: bindings and commands cannot write" {
