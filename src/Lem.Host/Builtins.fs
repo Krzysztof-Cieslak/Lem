@@ -61,6 +61,8 @@ module Builtins =
     let candidates (extensions: string) : Candidate list =
         [
             Package.Native Lem.Ext.EnvLocal.EnvLocal.extension
+            // Containers (T216c): envd uploaded into each.
+            Package.Native Lem.Ext.EnvDocker.EnvDocker.extension
             // Sandbox drivers: `auto` takes the first that confines processes on an environment's OS,
             // so the confining ones come before `none`.
             Package.Native Lem.Ext.SandboxBubblewrap.Bubblewrap.extension

@@ -68,6 +68,7 @@
     <Project Path="extensions/Lem.Ext.ExthostBun/Lem.Ext.ExthostBun.fsproj" />
     <Project Path="extensions/Lem.Ext.ModelAnthropic/Lem.Ext.ModelAnthropic.fsproj" />
     <Project Path="extensions/Lem.Ext.EgressExclusions/Lem.Ext.EgressExclusions.fsproj" />
+    <Project Path="extensions/Lem.Ext.EnvDocker/Lem.Ext.EnvDocker.fsproj" />
     <Project Path="extensions/Lem.Ext.EnvLocal/Lem.Ext.EnvLocal.fsproj" />
     <Project Path="extensions/Lem.Ext.IdentityLocalOsUser/Lem.Ext.IdentityLocalOsUser.fsproj" />
     <Project Path="extensions/Lem.Ext.AuthStandard/Lem.Ext.AuthStandard.fsproj" />

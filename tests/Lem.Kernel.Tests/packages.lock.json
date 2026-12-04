@@ -284,6 +284,13 @@
           "Lem.Sdk": "[0.0.0, )"
         }
       },
+      "lem.ext.envdocker": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Sdk": "[0.0.0, )"
+        }
+      },
       "lem.ext.envlocal": {
         "type": "Project",
         "dependencies": {
@@ -476,6 +483,7 @@
           "Lem.Ext.CopyLane": "[0.0.0, )",
           "Lem.Ext.CopyWorktree": "[0.0.0, )",
           "Lem.Ext.EgressExclusions": "[0.0.0, )",
+          "Lem.Ext.EnvDocker": "[0.0.0, )",
           "Lem.Ext.EnvLocal": "[0.0.0, )",
           "Lem.Ext.ExthostBun": "[0.0.0, )",
           "Lem.Ext.IdentityLocalOsUser": "[0.0.0, )",
