@@ -57,11 +57,11 @@ Steps of a goal's run (each durable, so a goal resumes by replay):
 | Step | Kind | Records |
 |---|---|---|
 | `start` | `checkpoint` | the workspace when the goal began (a snapshot) |
-| `protect` | `protect` | with `protect`: the concrete paths the workers' sandbox keeps read-only (`Goal.sandboxPaths`) |
+| `protect` | `protect` | with `protect`: `{paths, skipped}`, the concrete paths the workers' sandbox keeps read-only and the globs left out of it with why (`Goal.protection`) |
 | `<n>/work` | `work` (a child run of kind `agent`) | the worker's run, with its budget carved from the goal's (`iteration`) |
 | `<n>/marks` | `marks` | the marks the worker recorded on the plan during the iteration (`mark/<k>` steps of its run) |
 | `<n>/checkpoint` | `checkpoint` | the workspace after the iteration: changed files since the last checkpoint; protected paths changed since `start` put back (`Restore`) and named |
-| `<n>/tamper` | `tamper` | with `protect`: the iteration's attempts on protected paths `{paths, refused, restored}` |
+| `<n>/tamper` | `tamper` | with `protect`: the iteration's attempts on protected paths `{error?, paths, refused, restored}` (`error`: why the worker's refused writes could not be read) |
 | `<n>/check/<i>` | `check` or `evaluator` (child run) | each check's result (`<n>/check/<i>/diff`: the diff an evaluator reads) |
 | `<n>/commit` | `commit` | with `commit`: the iteration's checkpoint commit `{branch, commit}` on the goal's branch, or `{skipped}` with why |
 | `<n>/verdict` | `verdict` | what `Goal.decide` said |
@@ -90,7 +90,9 @@ Steps of a goal's run (each durable, so a goal resumes by replay):
   goal gives its workers the same policy: a glob without wildcards names its path (`ci/check.sh`,
   `tests/`), `dir/**` the directory, any other glob (`**/*.snap`) the workspace files that match it then
   (listed with envd's search, hidden files included and `.gitignore`d ones left out, as snapshots see
-  them; listed only when such a glob is there); sorted, paths below another left out. The worker's
+  them; listed only when such a glob is there); sorted, paths below another left out. A wildcard glob that
+  matches more than `Goal.MaxExpanded` (1000) files is left out of the sandbox (every path is a mount and a
+  stat before each process starts) and stays put back only: the step's `skipped` names it with the reason. The worker's
   invocation (not evaluators') adds them to its agent's `SandboxOverrides.Protect`: a confining driver
   (bubblewrap, Seatbelt) keeps them read-only for its commands, terminals and kernels, and its file
   bindings refuse writes there with or without a driver (`SandboxGuard`). The handoff says writes to them
@@ -105,7 +107,9 @@ Steps of a goal's run (each durable, so a goal resumes by replay):
   the checkpoint's put-back paths. The handoff tells the worker how many writes were refused; a completed
   goal's output and evidence (kind `tamper`) carry `tamper: {attempts, refused, restored}`. A command the
   OS sandbox refused (EROFS, EPERM) is seen only as its exit code: it changed nothing, so it is not
-  counted.
+  counted. The metric is best effort: a refusal that could not be recorded in the worker's run is not
+  counted, and when the worker's run cannot be read `<n>/tamper` records `error` and counts no refusals
+  (the goal goes on).
 - **Goals begun before T214c** (an iteration ran, no `protect` step) go on without `protect` and
   `<n>/tamper`, with the handoff as it was, so their replay asks the same steps and ends the same way.
 
@@ -162,12 +166,16 @@ Steps of a goal's run (each durable, so a goal resumes by replay):
 - `tests/Lem.Goals.Tests`: definitions and JSON, validation (commit branches too), every stop rule, the
   handoff (hidden output stays hidden; the plan, marks not kept, commits), workers' ends, protected-path globs,
   the plan's folding (marks that stick, that do not, reopened items) and its evidence.
-- `tests/Lem.Goals.Tests`: also globs to sandbox paths, tamper attempts (per iteration, summed, their JSON
-  and evidence) and the handoff's refusals.
+- `tests/Lem.Goals.Tests`: also globs to sandbox paths (and a glob matching more than `MaxExpanded` files
+  skipped), tamper attempts (per iteration, summed, their JSON with an `error`, and evidence) and the
+  handoff's refusals.
 - `tests/Lem.Host.Tests` (`goals:`): end to end with a scripted model and the bun-ts kernel: iterating
   until a check passes, a binding's write to a protected file refused and a command's change to another put
-  back (tamper attempts 2: refused 1, restored 1); under bubblewrap (Linux; skipped where it does not
-  confine unless `SANDBOX_TESTS=1`) a command cannot change a protected path and nothing is put back; stuck, restarted and resumed; an extension's
+  back (tamper attempts 2: refused 1, restored 1), and the same log shaped as before T214c (no `protect`,
+  no `<n>/tamper`, no tamper in the output) replays and gives its workers the old handoff and sandbox,
+  while one with only `start` goes on with `protect`; under a confining driver (`auto`: bubblewrap,
+  Seatbelt; skipped only where none confines the worker, unless `SANDBOX_TESTS=1`) a command cannot change
+  a protected path and nothing is put back; stuck, restarted and resumed; an extension's
   check; checkpoint commits (one per iteration on the goal's branch, the user's branch and index untouched,
   the worker's marks making the plan, a mark made again after it was opened, an unknown check refused, the
   private index removed), the current branch and a branch the goal does not own refused, a workspace outside

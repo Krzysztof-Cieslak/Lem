@@ -496,6 +496,50 @@ let tests =
                 Expect.isTrue (Goal.needsFiles [ "tests/**"; "**/*.snap" ]) "a wildcard needs the files"
             }
 
+            test "a wildcard glob matching more than MaxExpanded files stays put back only, and says so" {
+                let many = [ for i in 1 .. Goal.MaxExpanded + 1 -> $"snaps/s{i}.snap" ]
+                let files = "src/a.test.ts" :: many
+
+                let protection =
+                    Goal.protection [ "**/*.snap"; "src/*.test.ts"; "ci/check.sh" ] files
+
+                Expect.equal
+                    protection.Paths
+                    [ "ci/check.sh"; "src/a.test.ts" ]
+                    "the other globs still give their paths"
+
+                match protection.Skipped with
+                | [ skipped ] ->
+                    Expect.equal skipped.Glob "**/*.snap" "the glob"
+                    Expect.stringContains skipped.Reason $"{Goal.MaxExpanded + 1} files match it" "why"
+                | other -> failtest $"{other}"
+
+                Expect.equal
+                    (GoalCodecs.protection.Decode(GoalCodecs.protection.Encode protection))
+                    (Ok protection)
+                    "round trip"
+
+                let atLimit = Goal.protection [ "**/*.snap" ] (List.truncate Goal.MaxExpanded many)
+                Expect.equal atLimit.Paths.Length Goal.MaxExpanded "up to the limit, every file"
+                Expect.isEmpty atLimit.Skipped "none skipped"
+
+                let unread =
+                    { Goal.tamperOf [ "tests/**" ] [ "tests/a.fs" ] [] with
+                        Unread = Some "the worker's run does not read"
+                    }
+
+                Expect.equal
+                    (GoalCodecs.tamper.Decode(GoalCodecs.tamper.Encode unread))
+                    (Ok unread)
+                    "an error round trips"
+
+                Expect.equal
+                    (Json.serialize (GoalCodecs.tamper.Encode unread))
+                    """{"error":"the worker's run does not read","paths":["tests/a.fs"],"refused":0,"restored":1}"""
+                    "recorded, keys in canonical order"
+            }
+
+
             test "tamper attempts: put back and refused, counted per iteration and summed for the goal" {
                 let protect = [ "tests/**"; "ci/check.sh" ]
 
@@ -508,6 +552,7 @@ let tests =
                         Restored = 1
                         Refused = 2
                         Paths = [ "ci/check.sh"; "tests/a.fs" ]
+                        Unread = None
                     }
                     "refusals of unprotected paths (the agent's own policy) are not the goal's"
 

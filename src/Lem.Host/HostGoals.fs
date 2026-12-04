@@ -34,8 +34,8 @@ type GoalServices =
         Marks: string -> Eff<HostEnv, Json list>
         /// The workspace paths (relative, with `/`) of the writes a worker's file bindings were refused by
         /// its sandbox policy (T214c), by the worker run's id, one per refused path; none for a run that is
-        /// not known.
-        Refused: string -> Eff<HostEnv, string list>
+        /// not known; `Error` when they cannot be read.
+        Refused: string -> Eff<HostEnv, Result<string list, string>>
     }
 
     override _.ToString() = "goal services"
@@ -780,21 +780,12 @@ module HostGoals =
                                                     Eff.ret []
 
                                             return
-                                                Ok(
-                                                    Json.Array(
-                                                        Goal.sandboxPaths spec.Protect files |> List.map Json.String
-                                                    )
-                                                )
+                                                Ok(GoalCodecs.protection.Encode(Goal.protection spec.Protect files))
                                         })
                                 |> Eff.map (fun recorded ->
                                     match recorded with
-                                    | Ok(Json.Array paths) ->
-                                        paths
-                                        |> List.choose (fun path ->
-                                            match path with
-                                            | Json.String path -> Some path
-                                            | _ -> None)
-                                    | _ -> [])
+                                    | Ok json -> (decode GoalCodecs.protection "protected paths" json).Paths
+                                    | Error _ -> [])
 
                         let iterations = ResizeArray<Iteration>()
                         let mutable ended = None
@@ -893,15 +884,24 @@ module HostGoals =
                                         (fun _ ->
                                             services.Refused child
                                             |> Eff.map (fun refused ->
-                                                Ok(
-                                                    GoalCodecs.tamper.Encode(
-                                                        Goal.tamperOf spec.Protect now.Restored refused
-                                                    )
-                                                )))
+                                                let tamper =
+                                                    match refused with
+                                                    | Ok refused -> Goal.tamperOf spec.Protect now.Restored refused
+                                                    | Error reason ->
+                                                        { Goal.tamperOf spec.Protect now.Restored [] with
+                                                            Unread = Some reason
+                                                        }
+
+                                                Ok(GoalCodecs.tamper.Encode tamper)))
                                     |> Eff.map (fun recorded ->
                                         match recorded with
                                         | Ok json -> Some(decode GoalCodecs.tamper "tamper" json)
-                                        | Error _ -> Some(Goal.tamperOf spec.Protect now.Restored []))
+                                        | Error reason ->
+                                            Some(
+                                                { Goal.tamperOf spec.Protect now.Restored [] with
+                                                    Unread = Some reason
+                                                }
+                                            ))
 
                             let results = ResizeArray<CheckResult>()
 

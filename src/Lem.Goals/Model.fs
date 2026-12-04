@@ -211,12 +211,35 @@ type Tamper =
         Refused: int
         /// The protected paths involved, sorted.
         Paths: string list
+        /// Why the worker's refused writes could not be read (`Refused` counts none of them then).
+        Unread: string option
     }
 
     member this.Attempts = this.Restored + this.Refused
 
     override this.ToString() =
         $"{this.Attempts} tamper attempt(s) ({this.Refused} refused, {this.Restored} put back)"
+
+/// A `protect` glob left out of the workers' sandbox policy, and why: it stays put back only.
+type SkippedGlob =
+    {
+        Glob: string
+        Reason: string
+    }
+
+    override this.ToString() = $"{this.Glob}: {this.Reason}"
+
+/// The concrete paths a goal's workers' sandbox keeps read-only (its `protect` step, T214c), and the globs
+/// left out of it.
+type Protection =
+    {
+        /// Relative to the workspace, with `/`, sorted.
+        Paths: string list
+        Skipped: SkippedGlob list
+    }
+
+    override this.ToString() =
+        $"{this.Paths.Length} protected path(s), {this.Skipped.Length} glob(s) put back only"
 
 /// An iteration as its steps recorded it.
 type Iteration =
