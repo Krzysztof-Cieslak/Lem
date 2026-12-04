@@ -357,7 +357,14 @@ With the sandbox on:
   named pipes (MSBuild's nodes, the compiler server) cannot connect. With the network allowed the
   environment's writable directories and `TMPDIR` keep their sockets.
 - **Protected paths that do not exist** when a process starts are not mounted by bubblewrap (it would
-  create them in the workspace): a sandboxed process can create a missing `.git/hooks`.
+  create them in the workspace): a sandboxed process can create a missing `.git/hooks`, or a goal's
+  protected path that did not exist when the goal began.
+- **Goals' protected paths** (T214c): a goal's `protect` globs become concrete workspace paths once, when
+  the goal begins (its `protect` step: a glob without wildcards names its path, `tests/**` its directory,
+  any other glob the files that match it then), and go into its workers' `SandboxOverrides.Protect`. Files
+  created later that match a wildcard glob are not read-only: the goal's checkpoint puts them back. A
+  command the sandbox refuses (EROFS, EPERM) is seen only as its exit code; the goal counts what reached
+  the workspace or was refused to the file bindings (docs/modules/goals.md).
 - **One temporary directory per environment**: processes under different policies in one environment
   (an implementer and a read-only reviewer) share `TMPDIR`, so a long-lived process of one can serve
   the other over a unix socket there.
@@ -380,7 +387,6 @@ natively (`--only sandbox-`).
 | A copy-on-write home per environment (the real home as a read-only lower layer, a private upper layer, credential paths as whiteouts), so tools that keep state under `~` work in the sandbox without per-tool variables; bubblewrap's `--overlay` needs 0.10 (Ubuntu 24.04 has 0.9), Seatbelt cannot remap paths | T512 |
 | Network allowlists (`allowlist:<name>`), credential injection, per-call attribution: the egress proxy | with the egress proxy (spec §18) |
 | Agents' `sandbox:` from their definitions into `KernelPlan.Sandbox`; child sessions | T213 |
-| Protected paths from goals (`protect: ["tests/**"]`): globs that name a directory become its path; others need a check of the diff | T212 |
 | The user's home on other machines (home-relative denied paths there), drivers probing over the environment protocol | T501 |
 | Choosing a sandbox per environment in the TUI | when people ask |
 | Sandboxing extension processes | with the extension host |
