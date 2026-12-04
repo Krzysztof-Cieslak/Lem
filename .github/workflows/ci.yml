@@ -33,7 +33,8 @@ env:
   ALPINE_SDK_IMAGE: mcr.microsoft.com/dotnet/sdk:11.0.100-alpine3.24-aot@sha256:a6a89666d050f5d4806aa03edbc677291c7fb92191b5b2a8f3bccdec869ab87a
 
 # A pull request runs five jobs: plan, lint and one `os` job per OS. The full tier (main, the
-# schedule, manual runs, the `ci:full` label) adds the `targets` job's five other targets.
+# schedule, manual runs, the `ci:full` label) adds the `targets` job's five other targets and
+# the `static` job's fully static Linux envd (x64, arm64).
 # In the os and targets jobs, every part runs once what it needs has succeeded, even when another part
 # failed (`!cancelled() && steps.<id>.outcome == 'success'`), so one run reports the tests, Native AOT
 # and each area on their own.
@@ -364,6 +365,86 @@ jobs:
         env:
           SANDBOX_TESTS: "1"
         run: dotnet run --project tests/aot/Lem.Aot.Diff --configuration Release -- --rid "$RID" --no-publish --only sandbox-
+
+  static:
+    # The fully static Linux envd (T010b, native/static/Static.targets): what providers upload to
+    # Linux machines. Built in the Alpine SDK image (musl) with OpenSSL's static libraries, then
+    # uploaded into containers by the envd tests on the runner: the capability suites in an image with
+    # git, and the container tests in images the release binaries cannot serve (no OpenSSL, glibc older
+    # than 2.34, musl). Kept as an artifact. Full tier: a link that breaks shows on main or `ci:full`.
+    name: Static Linux envd (${{ matrix.rid }})
+    needs: plan
+    if: needs.plan.outputs.full == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: linux-musl-x64, os: ubuntu-24.04 }
+          - { rid: linux-musl-arm64, os: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      RID: ${{ matrix.rid }}
+    steps:
+      - uses: actions/checkout@v7
+      # The envd tests build and run on the runner.
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Cache NuGet packages
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.NUGET_PACKAGES }}
+          key: nuget-static-${{ matrix.rid }}-${{ hashFiles('global.json', 'Directory.Packages.props', '**/packages.lock.json') }}
+          restore-keys: nuget-static-${{ matrix.rid }}-
+      - name: Start the Alpine container
+        run: >-
+          docker run --detach --name alpine
+          --user "$(id -u):$(id -g)" --env HOME=/tmp
+          --env CI --env GITHUB_ACTIONS --env NUGET_PACKAGES
+          --env DOTNET_CLI_TELEMETRY_OPTOUT --env DOTNET_NOLOGO --env DOTNET_SKIP_FIRST_TIME_EXPERIENCE
+          --volume "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" --workdir "$GITHUB_WORKSPACE"
+          "$ALPINE_SDK_IMAGE" sleep infinity
+      # The ILCompiler package builds its OpenSSL shim from source to link OpenSSL in.
+      - name: Install OpenSSL's static libraries and the build tools
+        run: docker exec --user 0 alpine apk add --no-cache openssl-libs-static cmake make linux-headers
+      - name: Publish the static binary
+        id: publish
+        run: |
+          docker exec alpine dotnet publish src/Lem.Cli --configuration Release --runtime "$RID" -p:LemStaticLinux=true
+          name=$(docker exec alpine dotnet msbuild src/Lem.Cli -getProperty:AssemblyName | tr -d '\r')
+          bin="$PWD/artifacts/publish/Lem.Cli/static_release_$RID/$name"
+          file "$bin"
+          file "$bin" | grep -q 'static-pie linked'
+          ls -l "$bin"
+          echo "bin=$bin" >> "$GITHUB_OUTPUT"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - name: Build the envd tests
+        run: dotnet build tests/Lem.Envd.Live.Tests --configuration Release
+      - name: The capability suites and the container tests, uploaded
+        env:
+          DOCKER_TESTS: "1"
+          ENVD_LINUX_BINARY: ${{ steps.publish.outputs.bin }}
+        run: dotnet test --project tests/Lem.Envd.Live.Tests --no-build --configuration Release --filter "FullyQualifiedName~Docker"
+      - name: The container tests where the release binaries do not run
+        env:
+          DOCKER_TESTS: "1"
+          ENVD_LINUX_BINARY: ${{ steps.publish.outputs.bin }}
+        run: |
+          for image in debian:bookworm-slim ubuntu:20.04 alpine:3.24; do
+            echo "::group::$image"
+            DOCKER_TEST_IMAGE=$image dotnet test --project tests/Lem.Envd.Live.Tests --no-build --configuration Release --filter "FullyQualifiedName~envd in Docker"
+            echo "::endgroup::"
+          done
+      - name: Upload the static binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: envd-${{ steps.publish.outputs.name }}-${{ matrix.rid }}-static
+          path: ${{ steps.publish.outputs.bin }}
+          if-no-files-found: error
 
   targets:
     # The full tier's other targets (scripts/ci-plan.ts, TARGETS), natively: Native AOT publish, smoke
