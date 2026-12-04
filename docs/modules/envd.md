@@ -129,7 +129,7 @@ refuses another version (`UnsupportedVersion`) and adds `platform` to its result
 ```json
 {"os":"linux","arch":"x64","libc":"glibc","shell":{"program":"/bin/sh","args":["-c"]},
  "pathSeparator":"/","caseSensitive":true,"workspace":"/src/app","version":"0.0.0",
- "features":["pty","watch","snapshots"]}
+ "features":["pty","watch","snapshots","components"]}
 ```
 
 `features` lists the optional groups that work here (`snapshots` needs git). Methods (typed errors in
@@ -142,6 +142,7 @@ brackets; all definitions in `EnvProtocol`):
 | Processes | `exec/start {program, cwd?, env, terminal?}` → `{id, pid}`; `exec/attach {id, out, err, channel}`; `exec/write {id, data}` (base64, at most 64 KiB); `exec/closeStdin`, `exec/resize`, `exec/kill`, `exec/wait` → `{exitCode}`, `exec/status`, `exec/list`, `exec/release` [`ExecError`: `notStarted`, `invalidSize`, `unknownProcess`] |
 | Blobs | `blobs/put {channel}` → `BlobRef`; `blobs/get {hash, offset?, count?, channel}` [`BlobError`]; `blobs/stat {hash}` → `{blob?}` |
 | Snapshots | `snapshot/take {message}` → `SnapshotRef`; `snapshot/diff {from, to}` → `{changes}`; `snapshot/patch {from, to, paths?, channel}`; `snapshot/restore {to, paths?}` [`SnapshotError`] |
+| Components (T216d) | `components/ensure {installer, root, target, lockfile, holder, requires, approved}` → `{installed}` \| `{needsApproval: [{install, attempt}]}` \| `{failed}`: envd's installer on its machine (`EnvdComponents`, served by the composition root beside envd's handlers; [components.md](components.md)) |
 
 - **Bulk data goes over binary channels that the caller opens** and names in the request. The handler
   accepts the channel first thing. Downloads (`fs/read`, `blobs/get`, `snapshot/patch`, `exec/attach`):

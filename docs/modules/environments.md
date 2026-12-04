@@ -201,7 +201,8 @@ file `tests/Lem.Environments.Tests/golden/events-v1.jsonl`).
    connection lives as long as the host, not the intent.
 4. **Components** of the lockfile (`EnvComponents.Requires`, held by `environment:<id>`), through the
    installer that serves the machine (`EnvComponents.For`: on the host's machine, the host's
-   `ComponentInstaller.components`; elsewhere over the environment protocol, T501). Then the **sandbox**
+   `ComponentInstaller.components`; on another machine, envd's installer there, over the environment
+   protocol: `RemoteComponents.over` and `components/ensure`, [components.md](components.md), T216d). Then the **sandbox**
    ([sandbox.md](sandbox.md)): the driver the host's `sandbox.driver` (default `none`: the sandbox is
    opt-in, T137) and the spec choose, probed in the environment, and the environment's policy; a
    required driver that cannot run fails the step, `auto` falls back to `none` with notes. Then `setup.run`, each command with the environment's shell in the
