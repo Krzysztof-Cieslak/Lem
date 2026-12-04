@@ -9,7 +9,8 @@ from the capabilities it is handed); the local provider in
 [`extensions/Lem.Ext.EnvLocal`](../../extensions/Lem.Ext.EnvLocal); embedded envd in `EnvdMain.embed`
 ([`src/Lem.Envd.Live`](../../src/Lem.Envd.Live)).
 Tests: `tests/Lem.Environments.Tests` (specs, the lifecycle machine and its replay, the provider
-conformance suite on `lem.env.local` in process and piped, sandboxed environments), `tests/Lem.Extensions.Tests` (the package
+conformance suite on `lem.env.local` in process and piped, and piped on a provider
+whose machine is not the host's with envd uploaded (T216b, `OtherMachineTests`), sandboxed environments), `tests/Lem.Extensions.Tests` (the package
 loads, a project cannot contribute providers, architecture), and the `environments-*` scenarios of the
 JIT-vs-native diff.
 
@@ -181,8 +182,20 @@ file `tests/Lem.Environments.Tests/golden/events-v1.jsonl`).
    - `Piped`: the host's own binary (`EnvsSettings.Binary`, `BinaryArgs` before `envd` on the JIT)
      through `provider.Exec` with `envd --stdio --workspace <w> --state <s> [--shell <shell>]`; its
      standard output is the protocol (`ProcTransport`), the end of its standard error is kept for the
-     error message. Another machine needs envd for its target, uploaded: a fully static Linux build runs
-     in any Linux container or host ([the T010 spike](../spikes/envd-bootstrap.md); T010b, T501, T502).
+     error message. On the host's machine envd is the running binary with the host's variables
+     scrubbed.
+   - **Another machine** (`EnvMachine.SameHost = false`, T216b) needs an envd for its target, found on
+     the host (`EnvsSettings.Envds`, `EnvdBinaries.forHost`): the running binary when it is the fully
+     static Linux build for the machine's architecture (`Product.StaticLinux`), else
+     `<rid>/<binary>` in `envd` next to the binary, then in `<data dir>/envd/<version>`. For Linux the
+     rid is always the static build's (`linux-musl-<arch>`): it runs whatever the machine's C library,
+     glibc version or OpenSSL ([the T010 spike](../spikes/envd-bootstrap.md)). The bootstrap uploads
+     it with `provider.Upload` to `<machine's data dir>/envd/<version>/<binary>` (one per version, so
+     hosts of different versions do not replace each other's; the provider makes missing directories)
+     and starts it with `provider.Exec` there, with the machine's own variables (`Inherit []`): the
+     host's never leave the host. Without one the step fails, naming where the host looked and the
+     publish command that makes it. Components on other machines come with T216d, so an environment
+     there reaches `ready` only when the lockfile requires nothing.
    - On Windows the shell is the **`shell.windows` variant** (`pwsh` or `powershell`), read by the host.
 3. `EnvClient.connect` (the handshake checks the protocol version and reads envd's platform). The
    connection lives as long as the host, not the intent.
