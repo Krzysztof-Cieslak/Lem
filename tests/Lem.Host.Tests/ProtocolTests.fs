@@ -2010,7 +2010,7 @@ let tests =
                         // Iteration 1: marks the item done, but the check fails: the mark is not kept.
                         $"// intent: claim it\nawait {g}.goal.mark(\"create done.txt\", {{ checks: [\"done\"] }})\nawait {g}.fs.write(\"notes.txt\", \"later\\n\")\nawait {g}.finish({{ kind: \"done\", summary: \"tried\" }})"
                         // Iteration 2: a check name the goal has not is refused; then it does the work.
-                        $"// intent: do it\nconst refused = await {g}.goal.mark(\"x\", {{ checks: [\"nope\"] }}).then(() => \"accepted\", (e) => String(e.message ?? e))\nawait {g}.fs.write(\"refused.txt\", refused)\nawait {g}.fs.write(\"done.txt\", \"yes\\n\")\nawait {g}.goal.mark(\"create done.txt\")\nawait {g}.finish({{ kind: \"done\", summary: \"made done.txt\" }})"
+                        $"// intent: do it\nconst refused = await {g}.goal.mark(\"x\", {{ checks: [\"nope\"] }}).then(() => \"accepted\", (e) => String(e.message ?? e))\nawait {g}.fs.write(\"refused.txt\", refused)\nawait {g}.fs.write(\"done.txt\", \"yes\\n\")\nawait {g}.goal.mark(\"create done.txt\")\nawait {g}.goal.mark(\"toggle\")\nawait {g}.goal.mark(\"toggle\", {{ done: false }})\nawait {g}.goal.mark(\"toggle\")\nawait {g}.finish({{ kind: \"done\", summary: \"made done.txt\" }})"
                     ]
 
                 let h = start (options p model [ "model.role.main", Json.String modelId ])
@@ -2053,7 +2053,11 @@ let tests =
                         goalReplays h entry.Run
 
                         match evidence |> List.tryFind (fun e -> e.Kind = "plan") with
-                        | Some plan -> Expect.equal plan.Summary "1 of 1 plan items done" "the plan sticks"
+                        | Some plan ->
+                            Expect.equal
+                                plan.Summary
+                                "2 of 2 plan items done"
+                                "the plan sticks, a mark made again after it was opened counts"
                         | None -> failtest $"no plan in {evidence}"
 
                         let marks =
@@ -2091,6 +2095,11 @@ let tests =
                     Expect.equal ((gitIn p [ "rev-parse"; "HEAD" ]).Trim()) head "HEAD stays"
                     Expect.equal ((gitIn p [ "symbolic-ref"; "HEAD" ]).Trim()) current "on the same branch"
                     Expect.equal (gitIn p [ "diff"; "--cached"; "--name-only" ]) "" "nothing staged"
+
+                    Expect.isEmpty
+                        (IO.Directory.GetFiles(IO.Path.Combine(p.Workspace, ".git"), "lem-goal-*.index"))
+                        "the goal's private index is removed"
+
                     Expect.equal (p.Read "done.txt") "yes\n" "the worker's change stays in the workspace"
                     Expect.stringContains (p.Read "refused.txt") "no check nope" "an unknown check is refused"
 
@@ -2190,6 +2199,13 @@ let tests =
                 skipped p (Json.serialize (Json.Object [ "branch", Json.String current ])) "is the current branch"
                 Expect.equal ((gitIn p [ "rev-parse"; "HEAD" ]).Trim()) head "the current branch stays"
                 Expect.equal (gitIn p [ "diff"; "--cached"; "--name-only" ]) "" "nothing staged"
+
+                // A branch the goal does not own: skipped, and the branch stays where it was.
+                let p = repository "protocol-goals-not-owned"
+                gitIn p [ "branch"; "other" ] |> ignore
+                let other = (gitIn p [ "rev-parse"; "other" ]).Trim()
+                skipped p (Json.serialize (Json.Object [ "branch", Json.String "other" ])) "was not made by this goal"
+                Expect.equal ((gitIn p [ "rev-parse"; "other" ]).Trim()) other "the branch stays"
 
                 // No repository: skipped, and the goal completes.
                 skipped (place "protocol-goals-no-repository") "true" "not in a git repository"

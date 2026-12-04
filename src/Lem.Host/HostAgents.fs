@@ -697,7 +697,8 @@ type HostAgents(services: AgentServices) =
     /// Records a mark on a goal's plan (T214b) in the run the worker's session works for, as a step
     /// `mark/<k>` (kind `mark`) that is done at once with the mark (`{checks, done, item}`): the goal reads
     /// them after the iteration, and keeps a done item only if its checks pass. A mark already recorded
-    /// in the run answers with its step, so a call made again after a restart records nothing new.
+    /// as the run's latest answers with its step, so a call made again after a restart records nothing new;
+    /// the same mark after other marks is recorded again (marks fold in order).
     member _.Mark (session: string) (mark: Json) : Eff<HostEnv, Result<Json, string>> =
         eff {
             match invocations.TryGetValue session, runOfSession.TryGetValue session with
@@ -746,7 +747,12 @@ type HostAgents(services: AgentServices) =
                         let! snapshot = RunHost.state (runs ()) run
 
                         match Lem.Runs.Run.tryStep id snapshot.State with
-                        | Some step when step.Input = digest ->
+                        // Only the latest mark answers a call made again: marks fold in order, so the same mark
+                        // after others (done, open, done again) is a new one.
+                        | Some step when
+                            step.Input = digest
+                            && (Lem.Runs.Run.tryStep $"mark/{k + 1}" snapshot.State).IsNone
+                            ->
                             match Lem.Runs.Run.output id snapshot.State with
                             | Some _ -> result <- Some(receipt k)
                             | None ->

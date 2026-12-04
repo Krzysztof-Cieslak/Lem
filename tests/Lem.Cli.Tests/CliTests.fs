@@ -71,6 +71,23 @@ let tests =
 
                 Expect.equal (printed [ "goal"; "no checks" ]).ExitCode 2 "a goal needs a check"
                 Expect.stringContains Cli.usage "goal <objective> --verify <command>" "the usage"
+
+                let commitOf (args: string list) =
+                    match Cli.parse ([ "goal"; "x"; "--verify"; "true" ] @ args) with
+                    | Cli.Goal { Goal = Some spec } -> spec.Commit
+                    | other -> failtest $"{other}"
+
+                Expect.equal (commitOf []) None "no commits by default"
+                Expect.equal (commitOf [ "--commit" ]) (Some Lem.Goals.CommitTo.Default) "--commit"
+
+                Expect.equal (commitOf [ "--branch"; "wip/x" ]) (Some(Lem.Goals.CommitTo.Branch "wip/x")) "--branch"
+
+                Expect.equal
+                    (commitOf [ "--branch"; "wip/x"; "--commit" ])
+                    (Some(Lem.Goals.CommitTo.Branch "wip/x"))
+                    "--commit keeps the branch"
+
+                Expect.equal (printed [ "goal"; "x"; "--verify"; "true"; "--branch"; "a..b" ]).ExitCode 2 "a bad branch"
             }
 
             test "workflow run|validate: a file, inputs as JSON or text, selections" {

@@ -85,7 +85,8 @@ Steps of a goal's run (each durable, so a goal resumes by replay):
   item again), `checks` the goal's checks that show the item (all of them by default; a name the goal does
   not have is refused with its checks named). The call returns a receipt saying the mark is provisional.
 - Each call is a step `mark/<k>` (kind `mark`) of the worker's own agent run, done at once with the mark
-  `{checks, done, item}`; the same mark made again answers with its step. It is journaled (`Goal.Mark`), and
+  `{checks, done, item}`; a call made again whose mark is the run's latest answers with its step, while the
+  same mark after other marks is recorded again (marks fold in order). It is journaled (`Goal.Mark`), and
   the hands' info keeps the goal, so a session replays with the same binding.
 - After `<n>/work` the goal records `<n>/marks` from the worker's run, and `Goal.plan` folds the iterations
   oldest first: an item (matched by its trimmed text) appears open when first marked; a done mark sticks
@@ -107,8 +108,12 @@ Steps of a goal's run (each durable, so a goal resumes by replay):
   `add -A -- .` from the workspace, `write-tree`, `commit-tree` as `lem` with the message `goal <run>:
   iteration <n>`, the objective's first line and each check's `passed`/`failed`, then `update-ref` from the old
   tip (or none).
+- The branch is the goal's own: it is created from the goal's first commit (`update-ref` from none), and an
+  existing branch is committed to only when its tip is one of this goal's commits (its subject starts with
+  `goal <run>:`). The private index is removed once the tree is written (best effort).
 - Skipped with the reason, never the goal's failure: the workspace is in no repository, the branch is the
-  current branch or checked out in a worktree, or git fails (e.g. a sandbox that keeps `.git` read-only).
+  current branch, checked out in a worktree or exists without being the goal's, or git fails (e.g. a
+  sandbox that keeps `.git` read-only).
 - The handoff names each iteration's commit; a completed goal's output and its `iterations` evidence carry
   `branch` and `commit` when the last iteration made one.
 
@@ -129,8 +134,9 @@ Steps of a goal's run (each durable, so a goal resumes by replay):
 - `tests/Lem.Host.Tests` (`goals:`): end to end with a scripted model and the bun-ts kernel: iterating
   until a check passes with a protected file put back; stuck, restarted and resumed; an extension's
   check; checkpoint commits (one per iteration on the goal's branch, the user's branch and index untouched,
-  the worker's marks making the plan, an unknown check refused), the current branch refused and a workspace
-  outside a repository skipped; each replayed.
+  the worker's marks making the plan, a mark made again after it was opened, an unknown check refused, the
+  private index removed), the current branch and a branch the goal does not own refused, a workspace outside
+  a repository skipped; each replayed.
 - `packages/sdk/test/goal-check.test.ts`: a TypeScript goal check served over the extension protocol.
 
 ## Left for later
