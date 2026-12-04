@@ -86,6 +86,22 @@
         "resolved": "0.11.6",
         "contentHash": "f33RkDtZO8VlGXCtmQIviOtxgnUdym9xx/b1p9h91CRGOsJFxCFOFK1FDbVt1OCf1aWwYejUFa2MOQyFWTFjbA=="
       },
+      "lem.components": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Machines": "[0.0.0, )",
+          "Lem.Machines.Host": "[0.0.0, )",
+          "Lem.Sdk": "[0.0.0, )"
+        }
+      },
+      "lem.components.live": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Components": "[0.0.0, )"
+        }
+      },
       "lem.contracts": {
         "type": "Project",
         "dependencies": {
@@ -127,6 +143,7 @@
         "type": "Project",
         "dependencies": {
           "FSharp.Core": "[11.0.101, )",
+          "Lem.Components.Live": "[0.0.0, )",
           "Lem.Effects.Live": "[0.0.0, )",
           "Lem.Envd": "[0.0.0, )",
           "Lem.Store.Live": "[0.0.0, )"

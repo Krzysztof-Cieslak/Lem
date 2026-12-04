@@ -216,9 +216,13 @@ module EnvdServer =
         }
 
     /// The service envd accepts connections with: it refuses a host that does not speak this version
-    /// of the protocol, and announces its platform.
-    let service<'R when 'R :> IClock and 'R :> IScopeWith<'R>> (envd: Envd) : Service<'R> =
-        Service.create peerInfo (handlers envd)
+    /// of the protocol, and announces its platform. `extra`: handlers of method groups the composition
+    /// root serves beside envd's own (`components/ensure`, T216d).
+    let serviceWith<'R when 'R :> IClock and 'R :> IScopeWith<'R>>
+        (extra: Handler<'R> list)
+        (envd: Envd)
+        : Service<'R> =
+        Service.create peerInfo (handlers envd @ extra)
         |> Service.withAccept (fun remote ->
             Eff.ret (
                 match Json.tryField EnvProtocol.Members.Protocol remote.Members with
@@ -235,3 +239,6 @@ module EnvdServer =
                             $"envd speaks version {EnvProtocol.Version} of the environment protocol"
                     )
             ))
+
+    /// `serviceWith` envd's own handlers only.
+    let service<'R when 'R :> IClock and 'R :> IScopeWith<'R>> (envd: Envd) : Service<'R> = serviceWith [] envd

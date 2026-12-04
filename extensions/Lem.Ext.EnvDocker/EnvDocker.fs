@@ -93,6 +93,10 @@ let config: Codec<Json> =
 /// environments' homes (`environments/<id>`).
 let dataDir = $"/opt/{Product.Name}"
 
+/// The component install root in a container (`InstallRoot.DirName` under the data directory), where
+/// envd installs the environment's components (T216d).
+let runtimes = $"{dataDir}/runtimes"
+
 /// The home of an environment in its container.
 let homeOf (id: string) = $"{dataDir}/environments/{id}"
 
@@ -216,7 +220,15 @@ let private prepare
         match! shellIn container None "echo \"$(id -u):$(id -g)\"" [] with
         | Error e -> return Error(failed $"the container cannot run /bin/sh: {e}")
         | Ok owner ->
-            match! shellIn container (Some "0") "mkdir -p \"$1\" && chown \"$2\" \"$1\"" [ lease.Home; owner ] with
+            // The home, and the machine's install root (`<data dir>/runtimes`, where envd installs
+            // components, T216d): the container's user's.
+            match!
+                shellIn
+                    container
+                    (Some "0")
+                    "mkdir -p \"$1\" \"$3\" && chown \"$2\" \"$1\" \"$3\""
+                    [ lease.Home; owner; runtimes ]
+            with
             | Error e -> return Error(failed $"could not make the environment's home {lease.Home}: {e}")
             | Ok _ ->
                 if mounted then

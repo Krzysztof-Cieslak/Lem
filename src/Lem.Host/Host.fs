@@ -607,7 +607,7 @@ module Host =
             // Install scripts run in the sandbox of the environment whose components need them.
             let scriptSandboxes = ScriptSandboxes()
 
-            let! installer =
+            let! installer, approve =
                 eff {
                     let! hostGrants = GrantSettings.ofVariants variants
 
@@ -644,7 +644,7 @@ module Host =
                         Eff.provide env2 (ComponentInstaller.start settings (InMemoryEventLog<InstallerEvent>()).Log)
 
                     cleanup.Push(fun () -> Eff.run env2 (Actor.stop installer) :> Task)
-                    return installer
+                    return installer, approve
                 }
 
             let components =
@@ -653,9 +653,42 @@ module Host =
                 | Some lockfile ->
                     let installs = ComponentInstaller.components installer lockfile options.Target newId
 
+                    // Another machine (T216d): the same requirements, planned for its target, installed
+                    // there by its envd; first installs are approved here, as the host's own are.
+                    let planned = ConcurrentDictionary<TargetTriple, Result<Lockfile, string>>()
+
+                    let approveTask (request: ApprovalRequest) (_: Threading.CancellationToken) =
+                        Eff.run env2 (approve request)
+
+                    let elsewhere (machine: EnvMachine) (client: Lem.Envd.EnvClient) : Components =
+                        match planned.GetOrAdd(machine.Target, fun target -> plan target inBinary) with
+                        | Error reason ->
+                            {
+                                Ensure =
+                                    fun _ _ ->
+                                        Task.FromResult(
+                                            Error(
+                                                NotLocked
+                                                    $"components could not be planned for {machine.Target}: {reason}"
+                                            )
+                                        )
+                            }
+                        | Ok remote ->
+                            RemoteComponents.over
+                                client
+                                (EnvLayout.join machine.Target.Os machine.DataDir InstallRoot.DirName)
+                                machine.Target
+                                remote
+                                approveTask
+
                     {
                         Requires = lockfile.Requires
-                        For = fun machine -> if machine.SameHost then Some installs else None
+                        For =
+                            fun machine client ->
+                                if machine.SameHost then
+                                    Some installs
+                                else
+                                    Some(elsewhere machine client)
                         Sandboxes = scriptSandboxes
                     }
 

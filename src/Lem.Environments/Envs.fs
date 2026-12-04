@@ -49,10 +49,10 @@ type EnvComponents =
     {
         /// What every environment gets: the lockfile's requirements. Empty: nothing to install.
         Requires: ComponentRef list
-        /// The installer that serves a machine (`ComponentInstaller.components` over its install root
-        /// and target); `None` when the host cannot reach one there yet (installs on other machines
-        /// come with T216d).
-        For: EnvMachine -> Components option
+        /// The installer that serves a machine, reached through its envd: the host's own
+        /// (`ComponentInstaller.components` over its install root) on the host's machine, envd's on
+        /// another (`RemoteComponents.over`, T216d); `None` when none serves it.
+        For: EnvMachine -> EnvClient -> Components option
         /// Where install scripts run: an environment's sandbox is registered here while its
         /// components are installed (the host's installer runs scripts through it).
         Sandboxes: ScriptSandboxes
@@ -66,7 +66,7 @@ module EnvComponents =
     let none: EnvComponents =
         {
             Requires = []
-            For = fun _ -> None
+            For = fun _ _ -> None
             Sandboxes = ScriptSandboxes()
         }
 
@@ -973,12 +973,8 @@ type EnvsHost<'R when 'R :> IClock and 'R :> ITrace and 'R :> IIds and 'R :> IVa
                         if settings.Components.Requires.IsEmpty then
                             Eff.ret (Ok [])
                         else
-                            match settings.Components.For entry.Machine with
-                            | None ->
-                                Eff.ret (
-                                    Error
-                                        $"no component installer serves {entry.Machine} yet: components there come with T216d"
-                                )
+                            match settings.Components.For entry.Machine client with
+                            | None -> Eff.ret (Error $"no component installer serves {entry.Machine}")
                             | Some components ->
                                 fun (env: 'R) ->
                                     task {

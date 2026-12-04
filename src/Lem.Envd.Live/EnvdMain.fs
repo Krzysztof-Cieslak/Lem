@@ -49,6 +49,8 @@ module EnvdOptions =
 type EnvdInstance =
     {
         Envd: Envd
+        /// Installs components on this machine for the host (`components/ensure`, T216d).
+        Components: EnvdComponents
         /// Where its state lives.
         State: string
         /// Kills its processes and closes its stores.
@@ -187,8 +189,9 @@ module EnvdMain =
                                     WorkTree = workspace
                                     Exclude = inside workspace state |> Option.toList
                                 },
-                            [ Feature.Pty; Feature.Watch; Feature.Snapshots ]
-                        | _ -> Snapshot.unavailable "git was not found", [ Feature.Pty; Feature.Watch ]
+                            [ Feature.Pty; Feature.Watch; Feature.Snapshots; Feature.Components ]
+                        | _ ->
+                            Snapshot.unavailable "git was not found", [ Feature.Pty; Feature.Watch; Feature.Components ]
 
                     let services =
                         {
@@ -208,22 +211,35 @@ module EnvdMain =
 
                     let envd = Envd services
 
+                    // The machine's PATH, where components with a `system` method are looked for.
+                    let systemPath =
+                        match Environment.GetEnvironmentVariable "PATH" with
+                        | null -> []
+                        | path ->
+                            path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+                            |> List.ofArray
+
+                    let components = EnvdComponents(localShell, systemPath)
+
                     return
                         Ok
                             {
                                 Envd = envd
+                                Components = components
                                 State = state
                                 Dispose =
                                     fun () ->
                                         task {
+                                            do! components.Stop()
                                             do! envd.DisposeAsync()
                                             blobStore.Dispose()
                                         }
                             }
                 }
 
-    /// Serves one connection on a transport until it ends.
-    let serve (envd: Envd) (transport: Transport) : Task<Result<CloseReason, ConnectError>> =
+    /// Serves one connection on a transport until it ends: the environment protocol and the
+    /// components envd installs for the host.
+    let serve (instance: EnvdInstance) (transport: Transport) : Task<Result<CloseReason, ConnectError>> =
         task {
             let env =
                 {
@@ -231,7 +247,9 @@ module EnvdMain =
                     Scope = Scope.root
                 }
 
-            match! Eff.run env (Rpc.accept (EnvdServer.service envd) transport) with
+            let service = EnvdServer.serviceWith [ instance.Components.Handler() ] instance.Envd
+
+            match! Eff.run env (Rpc.accept service transport) with
             | Error e -> return Error e
             | Ok peer ->
                 let! reason = peer.Completion
@@ -248,7 +266,7 @@ module EnvdMain =
             | Ok instance ->
                 let limits = ConnectionLimits.frames ConnectionLimits.defaults
                 let client, server = InProcess.pair (256 * 1024) limits limits
-                let served = serve instance.Envd server
+                let served = serve instance server
 
                 return
                     Ok
@@ -279,7 +297,7 @@ module EnvdMain =
                     let transport =
                         StreamTransport.create (ConnectionLimits.frames ConnectionLimits.defaults) input output
 
-                    let! served = serve instance.Envd transport
+                    let! served = serve instance transport
                     do! instance.Dispose()
 
                     match served with

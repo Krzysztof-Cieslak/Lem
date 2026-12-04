@@ -518,6 +518,13 @@ module EnvProtocol =
                 return blob
             })
 
+    // ---- Components (T216d) ----------------------------------------------------------------------
+
+    /// Installs components on envd's machine (`Feature.Components`). The request and the outcome are
+    /// `Lem.Components`' `RemoteEnsure` and `RemoteOutcome` (`Remote.ensure`, `Remote.outcome`): JSON
+    /// here, so the protocol does not depend on the installer; envd's composition root serves it.
+    let componentsEnsure = Method.define "components/ensure" Codec.json Codec.json
+
     // ---- Snapshots ------------------------------------------------------------------------------
 
     let snapshotTake =

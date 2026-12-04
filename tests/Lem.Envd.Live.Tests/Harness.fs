@@ -257,7 +257,7 @@ let attachInProcess (instance: EnvdInstance) : EnvClient * (unit -> unit) =
             (ConnectionLimits.frames ConnectionLimits.defaults)
             (ConnectionLimits.frames ConnectionLimits.defaults)
 
-    EnvdMain.serve instance.Envd server |> ignore
+    EnvdMain.serve instance server |> ignore
 
     connect client,
     fun () ->

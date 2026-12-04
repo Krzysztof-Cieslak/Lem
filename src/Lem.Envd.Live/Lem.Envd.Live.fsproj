@@ -17,11 +17,13 @@
     <Compile Include="LocalBeneath.fs" />
     <Compile Include="LocalSpill.fs" />
     <Compile Include="LocalPlatform.fs" />
+    <Compile Include="EnvdComponents.fs" />
     <Compile Include="EnvdMain.fs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Lem.Envd\Lem.Envd.fsproj" />
     <ProjectReference Include="..\Lem.Effects.Live\Lem.Effects.Live.fsproj" />
     <ProjectReference Include="..\Lem.Store.Live\Lem.Store.Live.fsproj" />
+    <ProjectReference Include="..\Lem.Components.Live\Lem.Components.Live.fsproj" />
   </ItemGroup>
 </Project>

@@ -246,7 +246,7 @@ let private inProcess () : Task<string list> =
                         (ConnectionLimits.frames ConnectionLimits.defaults)
                         (ConnectionLimits.frames ConnectionLimits.defaults)
 
-                EnvdMain.serve instance.Envd server |> ignore
+                EnvdMain.serve instance server |> ignore
                 let! client = connect client
                 let! lines = session client workspace
                 let! _ = EnvClient.close client

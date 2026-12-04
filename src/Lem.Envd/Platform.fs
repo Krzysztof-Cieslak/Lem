@@ -50,6 +50,10 @@ module Feature =
     [<Literal>]
     let Snapshots = "snapshots"
 
+    /// Installing components on envd's machine for the host (`components/ensure`, T216d).
+    [<Literal>]
+    let Components = "components"
+
 module Platform =
     /// Whether envd announced a feature.
     let has (feature: string) (platform: Platform) = List.contains feature platform.Features
