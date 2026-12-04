@@ -1484,9 +1484,10 @@ module Host =
                                                 Eff.catch (RunHost.state runs run)
                                                 |> Eff.map (fun read ->
                                                     match read with
-                                                    | Ok snapshot -> HostGoals.refusedOf snapshot.State
-                                                    | Error _ -> [])
-                                            | None -> Eff.ret []
+                                                    | Ok snapshot -> Ok(HostGoals.refusedOf snapshot.State)
+                                                    | Error e ->
+                                                        Error $"the worker's run {run} does not read: {e.Message}")
+                                            | None -> Eff.ret (Error "the run host is not up")
                                     ExtCheck =
                                         let checks = ExtensionHost.contributions GoalChecks.contributionType extensions
 

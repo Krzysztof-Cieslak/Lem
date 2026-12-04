@@ -142,6 +142,7 @@ module Goal =
                     Restored = counted |> List.sumBy _.Restored
                     Refused = counted |> List.sumBy _.Refused
                     Paths = counted |> List.collect _.Paths |> List.distinct |> List.sort
+                    Unread = counted |> List.tryPick _.Unread
                 }
 
     /// Tamper totals as a goal's output and evidence carry them: `{attempts, refused, restored}` (keys in
@@ -519,13 +520,19 @@ module Goal =
         else
             path
 
+    /// The most workspace files one wildcard glob may name in the workers' sandbox policy: past it the glob
+    /// stays put back only (every path is a mount and a stat before each process starts).
+    [<Literal>]
+    let MaxExpanded = 1000
+
     /// The concrete workspace paths (relative, with `/`) a goal's `protect` globs name, for the worker's
     /// sandbox policy (`SandboxOverrides.Protect` takes no globs; T214c): a glob without wildcards names its
     /// path (`ci/check.sh`, `tests/`), one whose only wildcard is a trailing `/**` its directory (`tests/**`:
-    /// `tests`); any other (`**/*.snap`) the workspace files that match it now (`files`). Sorted, without
-    /// duplicates, paths below another one left out, and paths with `.` or `..` segments dropped. Files
-    /// created later that match a glob of the last kind are not in the list: they are only put back.
-    let sandboxPaths (globs: string list) (files: string list) : string list =
+    /// `tests`); any other (`**/*.snap`) the workspace files that match it now (`files`), unless more than
+    /// `MaxExpanded` do: then it is skipped, with why. Sorted, without duplicates, paths below another one
+    /// left out, and paths with `.` or `..` segments dropped. Files created later that match a glob of the
+    /// last kind are not in the list: they are only put back.
+    let protection (globs: string list) (files: string list) : Protection =
         let segments (path: string) =
             path.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries)
 
@@ -545,10 +552,21 @@ module Goal =
                         path :: named, patterns)
                 ([], [])
 
-        let expanded =
-            match patterns with
-            | [] -> []
-            | patterns -> files |> List.filter (protects patterns)
+        let expanded, skipped =
+            patterns
+            |> List.rev
+            |> List.fold
+                (fun (expanded, skipped) glob ->
+                    let matching = files |> List.filter (protects [ glob ])
+
+                    if matching.Length > MaxExpanded then
+                        let reason =
+                            $"{matching.Length} files match it, more than {MaxExpanded}: put back only, not read-only in the sandbox"
+
+                        expanded, skipped @ [ { Glob = glob; Reason = reason } ]
+                    else
+                        expanded @ matching, skipped)
+                ([], [])
 
         let all =
             named @ expanded
@@ -557,12 +575,19 @@ module Goal =
             |> List.distinct
             |> List.sort
 
-        all
-        |> List.filter (fun path ->
-            not (
+        {
+            Paths =
                 all
-                |> List.exists (fun other -> path.StartsWith(other + "/", StringComparison.Ordinal))
-            ))
+                |> List.filter (fun path ->
+                    not (
+                        all
+                        |> List.exists (fun other -> path.StartsWith(other + "/", StringComparison.Ordinal))
+                    ))
+            Skipped = skipped
+        }
+
+    /// The paths of `protection`.
+    let sandboxPaths (globs: string list) (files: string list) : string list = (protection globs files).Paths
 
     /// Whether a goal's `protect` globs need the workspace's files to name their paths (`sandboxPaths`):
     /// some has a wildcard other than a trailing `/**`.
@@ -578,4 +603,5 @@ module Goal =
             Restored = restored.Length
             Refused = refused.Length
             Paths = restored @ refused |> List.distinct |> List.sort
+            Unread = None
         }

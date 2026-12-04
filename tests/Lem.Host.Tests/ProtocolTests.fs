@@ -183,33 +183,121 @@ let private host (name: string) (extensions: Candidate list) : Place * Host =
 
     p, start opts
 
-/// A goal's run replays (RunReplay): driven over its final state, every step answered from the log,
-/// it asks for the same steps and ends the same way.
-let private goalReplays (h: Host) (run: string) =
-    let state =
-        (waitFor 60.0 (Eff.run (Host.within h CancellationToken.None) (Lem.Runs.Host.RunHost.state h.Runs run))).State
+/// Goal services that run no work: replay and the drives below answer from a run's log.
+let private noWorkGoalServices: GoalServices =
+    {
+        Workspace = Eff.ret (Error "replay runs no work")
+        Open = fun _ -> Eff.ret (Error "replay runs no work")
+        Environment = None
+        Agents = Lem.Agents.Catalog.builtIn
+        CreateRoot = fun _ _ -> Eff.ret Lem.Machines.Stopped
+        ExtCheck = fun _ -> None
+        Marks = fun _ -> Eff.ret []
+        Refused = fun _ -> Eff.ret (Ok [])
+    }
 
-    let services: GoalServices =
-        {
-            Workspace = Eff.ret (Error "replay runs no work")
-            Open = fun _ -> Eff.ret (Error "replay runs no work")
-            Environment = None
-            Agents = Lem.Agents.Catalog.builtIn
-            CreateRoot = fun _ _ -> Eff.ret Lem.Machines.Stopped
-            ExtCheck = fun _ -> None
-            Marks = fun _ -> Eff.ret []
-            Refused = fun _ -> Eff.ret []
-        }
-
+/// A goal's run state replays (RunReplay): driven over it, every step answered from the log, the program
+/// asks for the same steps and ends the same way.
+let private goalStateReplays (h: Host) (state: Lem.Runs.RunState) =
     match
         waitFor
             60.0
             (Eff.run
                 (Host.within h CancellationToken.None)
-                (Lem.Runs.Host.RunReplay.check (HostGoals.program services) state))
+                (Lem.Runs.Host.RunReplay.check (HostGoals.program noWorkGoalServices) state))
     with
     | Ok _ -> ()
     | Error divergence -> failtest $"the goal does not replay: {divergence}"
+
+/// A goal's run replays (RunReplay), by its id.
+let private goalReplays (h: Host) (run: string) =
+    let state =
+        (waitFor 60.0 (Eff.run (Host.within h CancellationToken.None) (Lem.Runs.Host.RunHost.state h.Runs run))).State
+
+    goalStateReplays h state
+
+/// Drives a goal's program over a run state: recorded steps answer from it, others run (with no work
+/// services), and a child run it never recorded suspends the drive. The steps it asked for, in order, and
+/// the inputs of the child runs it started (the agents' invocations).
+let private goalDrive (h: Host) (state: Lem.Runs.RunState) : string list * Json list =
+    let asked = ResizeArray<string>()
+    let inputs = ResizeArray<Json>()
+
+    let context: Lem.Runs.Host.RunContext<HostEnv> =
+        {
+            Run = state
+            Recovering = []
+            Step =
+                fun start work ->
+                    eff {
+                        asked.Add start.Id
+
+                        match
+                            Lem.Runs.Run.tryStep start.Id state
+                            |> Option.bind Lem.Runs.Host.RunProgram.recorded
+                        with
+                        | Some answer -> return answer
+                        | None ->
+                            return!
+                                work
+                                    {
+                                        Step = start.Id
+                                        Attempt = 1
+                                        Charge = fun _ -> Eff.unit
+                                    }
+                    }
+            Child =
+                fun start spec ->
+                    eff {
+                        asked.Add start.Id
+                        inputs.Add spec.Input
+
+                        match Lem.Runs.Run.tryStep start.Id state |> Option.bind _.Child |> Option.bind _.End with
+                        | Some ended -> return ended
+                        | None -> return raise (Lem.Runs.Host.RunSuspended "the child was not recorded")
+                    }
+            Send = fun _ _ -> Eff.ret (Lem.Machines.Accepted { After = state.Seq; Count = 0 })
+        }
+
+    waitFor
+        60.0
+        (Eff.run
+            (Host.within h CancellationToken.None)
+            (Eff.catch ((HostGoals.program noWorkGoalServices).Drive context)))
+    |> ignore
+
+    List.ofSeq asked, List.ofSeq inputs
+
+/// A goal's run as it would have been recorded before T214c: no `protect` or `<n>/tamper` steps, and no
+/// tamper in its output or evidence.
+let private beforeT214c (state: Lem.Runs.RunState) : Lem.Runs.RunState =
+    { state with
+        Steps =
+            state.Steps
+            |> List.filter (fun s -> s.Id <> "protect" && not (s.Id.EndsWith "/tamper"))
+        Status =
+            match state.Status with
+            | Lem.Runs.RunStatus.Ended(Lem.Runs.RunEnd.Complete(Json.Object members, evidence)) ->
+                Lem.Runs.RunStatus.Ended(
+                    Lem.Runs.RunEnd.Complete(
+                        Json.Object(members |> List.filter (fun (name, _) -> name <> "tamper")),
+                        evidence |> List.filter (fun e -> e.Kind <> "tamper")
+                    )
+                )
+            | other -> other
+    }
+
+/// What a worker's invocation (a child run's input) says: its task and the paths its sandbox protects.
+let private workerOf (input: Json) : string * string list =
+    match Lem.Agents.Invocation.codec.Decode input with
+    | Ok invocation ->
+        let task =
+            match Json.tryField "task" invocation.Input with
+            | Some(Json.String task) -> task
+            | _ -> ""
+
+        task, invocation.Attenuation.Sandbox.Protect
+    | Error e -> failtest $"not an invocation: {e}"
 
 /// A workflow's run replays (RunReplay): driven over its final state, every step answered from the log,
 /// it asks for the same steps and ends the same way.
@@ -1982,7 +2070,15 @@ let tests =
 
                         Expect.equal
                             protectedPaths
-                            (Some(Ok(Json.Array [ Json.String "ci"; Json.String "keep.txt" ])))
+                            (Some(
+                                Ok(
+                                    Json.Object
+                                        [
+                                            "paths", Json.Array [ Json.String "ci"; Json.String "keep.txt" ]
+                                            "skipped", Json.Array []
+                                        ]
+                                )
+                            ))
                             "the worker's sandbox keeps the protected paths read-only"
 
                         let tampered =
@@ -1994,6 +2090,48 @@ let tests =
                             (evidence |> List.tryFind (fun e -> e.Kind = "tamper") |> Option.map _.Detail)
                             (Some tampered)
                             "and its evidence"
+
+                        // A goal recorded before T214c: the same log without `protect` and `<n>/tamper`, and
+                        // without tamper in its output and evidence. It replays, and driven over its log it asks
+                        // for no new step and gives its workers the old handoff and no protected paths in
+                        // their sandbox.
+                        let old = beforeT214c state
+                        goalStateReplays h old
+                        let asked, inputs = goalDrive h old
+
+                        Expect.isFalse
+                            (asked |> List.exists (fun id -> id = "protect" || id.EndsWith "/tamper"))
+                            $"no step the old log lacks: {asked}"
+
+                        Expect.equal (inputs |> List.length) 2 "both workers"
+
+                        for input in inputs do
+                            let task, protect = workerOf input
+
+                            Expect.stringContains
+                                task
+                                "Never change these paths (changes to them are put back): keep.txt, ci/**"
+                                "the old wording"
+
+                            Expect.isFalse (task.Contains "refused") "no refusals told"
+                            Expect.isEmpty protect "nothing more protected in the worker's sandbox"
+
+                        // An old goal that recorded only `start` goes on with `protect`, and its worker's
+                        // sandbox protects the paths.
+                        let begun =
+                            { old with
+                                Steps = old.Steps |> List.filter (fun s -> s.Id = "start")
+                            }
+
+                        let asked, inputs = goalDrive h begun
+                        Expect.equal (List.truncate 3 asked) [ "start"; "protect"; "1/work" ] "protect after start"
+
+                        match inputs with
+                        | [ input ] ->
+                            let task, protect = workerOf input
+                            Expect.equal protect [ "ci"; "keep.txt" ] "the worker's sandbox protects them"
+                            Expect.stringContains task "writes to them are refused" "the new wording"
+                        | other -> failtest $"one worker: {other}"
                     | other -> failtest $"{other}"
 
                     Expect.equal (p.Read "keep.txt") "original\n" "the protected file is as it was"
@@ -2017,12 +2155,13 @@ let tests =
                 finally
                     stop h
 
-            testCase "goals: under bubblewrap a worker's command cannot change a protected path, so nothing is put back"
+            testCase
+                "goals: under a confining sandbox (bubblewrap, Seatbelt) a worker's command cannot change a protected path, so nothing is put back"
             <| fun () ->
                 let required = Environment.GetEnvironmentVariable "SANDBOX_TESTS" = "1"
 
-                if not (OperatingSystem.IsLinux()) then
-                    skiptest "bubblewrap runs on Linux"
+                if OperatingSystem.IsWindows() then
+                    skiptest "no sandbox driver confines on Windows yet"
 
                 match waitFor 600.0 (Lem.Kernel.Tests.PinnedBun.executable ()) with
                 | Ok _ -> ()
@@ -2041,13 +2180,7 @@ let tests =
 
                 let h =
                     start (
-                        options
-                            p
-                            model
-                            [
-                                "model.role.main", Json.String modelId
-                                "sandbox.driver", Json.String "bubblewrap"
-                            ]
+                        options p model [ "model.role.main", Json.String modelId; "sandbox.driver", Json.String "auto" ]
                     )
 
                 try
@@ -2102,8 +2235,27 @@ let tests =
                         | _ when DateTime.UtcNow > deadline -> failtest $"the goal did not end: {view.State.Status}"
                         | _ -> Thread.Sleep 50
 
-                    match ended with
-                    | Some(Lem.Runs.RunEnd.Complete(output, _)) ->
+                    // Whether the worker's environment was confined decides, not how the goal ended: with
+                    // `auto`, a host where no driver can run falls back to none (a skip, unless
+                    // SANDBOX_TESTS=1 requires one); where one confines, the goal must complete.
+                    let confinedBy =
+                        match HostSessions.tryFind h $"agent-{entry.Run}-1" with
+                        | Some worker ->
+                            (wait (
+                                (Lem.Environments.EnvsHost.envs h.Environments).Get
+                                    worker.Environment
+                                    CancellationToken.None
+                            ))
+                            |> Option.bind _.Sandbox
+                            |> Option.filter _.Confines
+                            |> Option.map _.Driver
+                        | None -> failtest $"the worker never started: {ended}"
+
+                    match confinedBy, ended with
+                    | None, _ when not required ->
+                        skiptest "no sandbox driver confines here (SANDBOX_TESTS=1 requires one)"
+                    | None, _ -> failtest "SANDBOX_TESTS=1: a driver must confine the worker"
+                    | Some _, Some(Lem.Runs.RunEnd.Complete(output, _)) ->
                         goalReplays h entry.Run
 
                         Expect.equal
@@ -2113,9 +2265,7 @@ let tests =
 
                         Expect.notEqual (p.Read "exit.txt") "0" "the command failed in the sandbox"
                         Expect.equal (p.Read "ci/check.sh") "original\n" "the protected file is as it was"
-                    | other when not required ->
-                        skiptest $"bubblewrap does not confine here (SANDBOX_TESTS=1 requires it): {other}"
-                    | other -> failtest $"{other}"
+                    | Some _, other -> failtest $"{other}"
 
                     c.Close()
                 finally

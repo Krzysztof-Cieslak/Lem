@@ -296,11 +296,14 @@ module GoalCodecs =
                 | CommitResult.Skipped reason -> None, None, Some reason)
         |> Codec.named "GoalCommit"
 
-    /// An iteration's attempts on protected paths (`<n>/tamper`, T214c): `{paths, refused, restored}`.
+    /// An iteration's attempts on protected paths (`<n>/tamper`, T214c): `{error?, paths, refused, restored}`,
+    /// `error` saying why the worker's refused writes could not be read.
     let tamper: Codec<Tamper> =
         Codec.record {
-            let! paths =
-                Codec.defaultField "paths" (fun (t: Tamper) -> t.Paths) [] (Codec.list Codec.string)
+            let! unread = Codec.optionalField "error" (fun (t: Tamper) -> t.Unread) Codec.string
+
+            and! paths =
+                Codec.defaultField "paths" (fun t -> t.Paths) [] (Codec.list Codec.string)
 
             and! refused =
                 Codec.defaultField "refused" (fun t -> t.Refused) 0 (Codec.int |> Codec.atLeast 0)
@@ -313,6 +316,32 @@ module GoalCodecs =
                     Restored = restored
                     Refused = refused
                     Paths = paths
+                    Unread = unread
                 }
         }
         |> Codec.named "GoalTamper"
+
+    /// The `protect` step's output (T214c): `{paths, skipped}`, `skipped` the globs put back only, each
+    /// `{glob, reason}`.
+    let protection: Codec<Protection> =
+        let skipped: Codec<SkippedGlob> =
+            Codec.record {
+                let! glob = Codec.field "glob" (fun (s: SkippedGlob) -> s.Glob) Codec.string
+                and! reason = Codec.field "reason" (fun s -> s.Reason) Codec.string
+                return { Glob = glob; Reason = reason }
+            }
+
+        Codec.record {
+            let! paths =
+                Codec.defaultField "paths" (fun (p: Protection) -> p.Paths) [] (Codec.list Codec.string)
+
+            and! skippedGlobs =
+                Codec.defaultField "skipped" (fun p -> p.Skipped) [] (Codec.list skipped)
+
+            return
+                {
+                    Paths = paths
+                    Skipped = skippedGlobs
+                }
+        }
+        |> Codec.named "GoalProtection"

@@ -361,7 +361,8 @@ With the sandbox on:
   protected path that did not exist when the goal began.
 - **Goals' protected paths** (T214c): a goal's `protect` globs become concrete workspace paths once, when
   the goal begins (its `protect` step: a glob without wildcards names its path, `tests/**` its directory,
-  any other glob the files that match it then), and go into its workers' `SandboxOverrides.Protect`. Files
+  any other glob the files that match it then, unless more than 1000 do: then that glob is put back only),
+  and go into its workers' `SandboxOverrides.Protect`. Files
   created later that match a wildcard glob are not read-only: the goal's checkpoint puts them back. A
   command the sandbox refuses (EROFS, EPERM) is seen only as its exit code; the goal counts what reached
   the workspace or was refused to the file bindings (docs/modules/goals.md).
