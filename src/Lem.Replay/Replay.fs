@@ -594,6 +594,7 @@ module Replay =
         (allowed: string list option)
         (outputs: Lem.CodeAct.OutputInfo list)
         (workflows: bool)
+        (goal: Lem.CodeAct.GoalInfo option)
         : Lem.CodeAct.Agents<'K> =
         {
             List = list
@@ -634,6 +635,19 @@ module Replay =
                             Lem.CodeAct.AgentCodecs.emitted
                             env.Scope.Cancellation
             Workflows = workflows
+            // Goal plans (T214b): the binding is the recorded session's; marks answer as recorded.
+            Goal = goal
+            Mark =
+                fun mark ->
+                    fun env ->
+                        answer
+                            segment
+                            lane
+                            Ops.GoalMark
+                            (Inputs.json mark)
+                            "mark"
+                            Lem.CodeAct.AgentCodecs.emitted
+                            env.Scope.Cancellation
         }
 
     /// The hands' background jobs (T143) answer as recorded: no process starts. A job's state and

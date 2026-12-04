@@ -13,6 +13,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Lem.Contracts\Lem.Contracts.fsproj" />
+    <ProjectReference Include="..\Lem.Prelude\Lem.Prelude.fsproj" />
     <ProjectReference Include="..\Lem.Runs\Lem.Runs.fsproj" />
   </ItemGroup>
 </Project>

@@ -1439,6 +1439,16 @@ module Host =
                                     Environment = None
                                     Agents = agentCatalog
                                     CreateRoot = agentServices.CreateRoot
+                                    Marks =
+                                        fun run ->
+                                            match runsHolder.Value with
+                                            | Some runs ->
+                                                Eff.catch (RunHost.state runs run)
+                                                |> Eff.map (fun read ->
+                                                    match read with
+                                                    | Ok snapshot -> HostGoals.marksOf snapshot.State
+                                                    | Error _ -> [])
+                                            | None -> Eff.ret []
                                     ExtCheck =
                                         let checks = ExtensionHost.contributions GoalChecks.contributionType extensions
 

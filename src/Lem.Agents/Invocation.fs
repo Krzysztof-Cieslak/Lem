@@ -14,6 +14,16 @@ type OutputsLink =
 
     override this.ToString() = $"outputs of {this.Run}"
 
+/// The goal a worker's session works for (T214b): the goal's run, and the names of its checks (what a mark
+/// on the plan may name, `lem.goal.mark`).
+type GoalLink =
+    {
+        Run: string
+        Checks: string list
+    }
+
+    override this.ToString() = $"goal {this.Run}"
+
 type Invocation =
     {
         Agent: string
@@ -33,6 +43,8 @@ type Invocation =
         OutputType: (string * Json) option
         /// The safe outputs it may ask for (an agent node of a workflow that declares some, T405).
         Outputs: OutputsLink option
+        /// The goal it works for (a goal's worker, T214b): its session may mark the goal's plan.
+        Goal: GoalLink option
     }
 
     override this.ToString() =
@@ -105,8 +117,20 @@ module Invocation =
                                 ]))
                     Codec.json
 
+            // Added with goal plans (T214b): absent for agents that work for no goal.
+            and! goal =
+                Codec.optionalField
+                    "goal"
+                    (fun (i: Invocation) -> i.Goal)
+                    (Codec.record {
+                        let! run = Codec.field "run" (fun (g: GoalLink) -> g.Run) Codec.string
+                        and! checks = Codec.field "checks" (fun g -> g.Checks) (Codec.list Codec.string)
+                        return { Run = run; Checks = checks }
+                    })
+
             return
                 {
+                    Goal = goal
                     Outputs =
                         outputs
                         |> Option.bind (fun json ->

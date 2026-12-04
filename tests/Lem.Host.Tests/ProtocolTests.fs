@@ -197,6 +197,7 @@ let private goalReplays (h: Host) (run: string) =
             Agents = Lem.Agents.Catalog.builtIn
             CreateRoot = fun _ _ -> Eff.ret Lem.Machines.Stopped
             ExtCheck = fun _ -> None
+            Marks = fun _ -> Eff.ret []
         }
 
     match
@@ -1989,6 +1990,209 @@ let tests =
                     c.Close()
                 finally
                     stop h
+
+            testCase
+                "goals: checkpoint commits on the goal's branch, one per iteration; the worker's marks make the plan"
+            <| fun () ->
+                match waitFor 600.0 (Lem.Kernel.Tests.PinnedBun.executable ()) with
+                | Ok _ -> ()
+                | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
+                    failtest $"Bun is not available: {reason}"
+                | Error reason -> skiptest $"Bun is not available: {reason}"
+
+                let p = repository "protocol-goals-commit"
+                let head = (gitIn p [ "rev-parse"; "HEAD" ]).Trim()
+                let current = (gitIn p [ "symbolic-ref"; "HEAD" ]).Trim()
+                let model = Model()
+
+                model.AddAll
+                    [
+                        // Iteration 1: marks the item done, but the check fails: the mark is not kept.
+                        $"// intent: claim it\nawait {g}.goal.mark(\"create done.txt\", {{ checks: [\"done\"] }})\nawait {g}.fs.write(\"notes.txt\", \"later\\n\")\nawait {g}.finish({{ kind: \"done\", summary: \"tried\" }})"
+                        // Iteration 2: a check name the goal has not is refused; then it does the work.
+                        $"// intent: do it\nconst refused = await {g}.goal.mark(\"x\", {{ checks: [\"nope\"] }}).then(() => \"accepted\", (e) => String(e.message ?? e))\nawait {g}.fs.write(\"refused.txt\", refused)\nawait {g}.fs.write(\"done.txt\", \"yes\\n\")\nawait {g}.goal.mark(\"create done.txt\")\nawait {g}.finish({{ kind: \"done\", summary: \"made done.txt\" }})"
+                    ]
+
+                let h = start (options p model [ "model.role.main", Json.String modelId ])
+
+                try
+                    let c = embedded h
+
+                    let goal =
+                        match
+                            Json.parse (
+                                """{"objective":"Create done.txt","verify":[{"kind":"command","name":"done","run":"""
+                                + command "test -f done.txt" "if (Test-Path done.txt) { exit 0 } else { exit 1 }"
+                                + """}],"commit":true}"""
+                            )
+                            |> Result.mapError string
+                            |> Result.bind (fun json -> Lem.Goals.GoalCodecs.spec.Decode json |> Result.mapError string)
+                        with
+                        | Ok goal -> goal
+                        | Error e -> failtest e
+
+                    let entry =
+                        c.Call(
+                            ClientProtocol.goalStart,
+                            {
+                                Key = "g1"
+                                Goal = goal
+                                Session = None
+                            }
+                        )
+
+                    let state = settle c entry.Run
+                    let branch = "lem/goals/" + entry.Run
+
+                    match state.Status with
+                    | Lem.Runs.RunStatus.Ended(Lem.Runs.RunEnd.Complete(output, evidence)) ->
+                        Expect.equal (Json.tryField "iterations" output) (Some(Json.int 2)) "two iterations"
+                        Expect.equal (Json.tryField "branch" output) (Some(Json.String branch)) "the goal's branch"
+                        let tip = (gitIn p [ "rev-parse"; branch ]).Trim()
+                        Expect.equal (Json.tryField "commit" output) (Some(Json.String tip)) "its last commit"
+                        goalReplays h entry.Run
+
+                        match evidence |> List.tryFind (fun e -> e.Kind = "plan") with
+                        | Some plan -> Expect.equal plan.Summary "1 of 1 plan items done" "the plan sticks"
+                        | None -> failtest $"no plan in {evidence}"
+
+                        let marks =
+                            state.Steps
+                            |> List.find (fun s -> s.Id = "1/marks")
+                            |> Lem.Runs.Host.RunProgram.recorded
+
+                        match marks with
+                        | Some(Ok(Json.Array [ mark ])) ->
+                            Expect.equal
+                                (Lem.Goals.GoalCodecs.mark.Decode mark)
+                                (Ok
+                                    {
+                                        Item = "create done.txt"
+                                        Done = true
+                                        Checks = [ "done" ]
+                                    })
+                                "the first iteration's mark"
+                        | other -> failtest $"marks: {other}"
+                    | other -> failtest $"{other}"
+
+                    // One commit per iteration on the goal's branch, over the user's HEAD.
+                    let log = gitIn p [ "log"; "--format=%s"; branch ]
+
+                    Expect.equal
+                        (log.Trim().Split('\n') |> List.ofArray)
+                        [ $"goal {entry.Run}: iteration 2"; $"goal {entry.Run}: iteration 1"; "base" ]
+                        "the branch's commits"
+
+                    Expect.equal (gitIn p [ "show"; branch + ":done.txt" ]) "yes\n" "the work is committed"
+                    Expect.equal (gitIn p [ "show"; branch + "~1:notes.txt" ]) "later\n" "each iteration's"
+                    Expect.stringContains (gitIn p [ "log"; "-1"; "--format=%B"; branch ]) "done: passed" "the checks"
+
+                    // The user's branch, index and working tree are untouched.
+                    Expect.equal ((gitIn p [ "rev-parse"; "HEAD" ]).Trim()) head "HEAD stays"
+                    Expect.equal ((gitIn p [ "symbolic-ref"; "HEAD" ]).Trim()) current "on the same branch"
+                    Expect.equal (gitIn p [ "diff"; "--cached"; "--name-only" ]) "" "nothing staged"
+                    Expect.equal (p.Read "done.txt") "yes\n" "the worker's change stays in the workspace"
+                    Expect.stringContains (p.Read "refused.txt") "no check nope" "an unknown check is refused"
+
+                    let second =
+                        model.Requests
+                        |> List.map Lem.Effects.HttpRequest.bodyText
+                        |> List.filter (fun body -> body.Contains "Iteration 1")
+
+                    match second with
+                    | body :: _ ->
+                        Expect.stringContains body "- [ ] create done.txt" "the plan"
+                        Expect.stringContains body "- create done.txt: done failed" "why the mark was not kept"
+                        Expect.stringContains body branch "the commit"
+                    | [] -> failtest "the second worker was not told the progress"
+
+                    c.Close()
+                finally
+                    stop h
+
+            testCase
+                "goals: a checkpoint commit never goes to the current branch, and outside a repository it is skipped"
+            <| fun () ->
+                match waitFor 600.0 (Lem.Kernel.Tests.PinnedBun.executable ()) with
+                | Ok _ -> ()
+                | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
+                    failtest $"Bun is not available: {reason}"
+                | Error reason -> skiptest $"Bun is not available: {reason}"
+
+                let work =
+                    $"// intent: do it\nawait {g}.fs.write(\"done.txt\", \"yes\\n\")\nawait {g}.finish({{ kind: \"done\", summary: \"did it\" }})"
+
+                let check =
+                    command "test -f done.txt" "if (Test-Path done.txt) { exit 0 } else { exit 1 }"
+
+                let skipped (p: Place) (commit: string) (expected: string) =
+                    let model = Model()
+                    model.AddAll [ work ]
+                    let h = start (options p model [ "model.role.main", Json.String modelId ])
+
+                    try
+                        let c = embedded h
+
+                        let goal =
+                            match
+                                Json.parse (
+                                    """{"objective":"Create done.txt","verify":[{"kind":"command","name":"done","run":"""
+                                    + check
+                                    + """}],"commit":"""
+                                    + commit
+                                    + "}"
+                                )
+                                |> Result.mapError string
+                                |> Result.bind (fun json ->
+                                    Lem.Goals.GoalCodecs.spec.Decode json |> Result.mapError string)
+                            with
+                            | Ok goal -> goal
+                            | Error e -> failtest e
+
+                        let entry =
+                            c.Call(
+                                ClientProtocol.goalStart,
+                                {
+                                    Key = "g1"
+                                    Goal = goal
+                                    Session = None
+                                }
+                            )
+
+                        let state = settle c entry.Run
+
+                        match state.Status with
+                        | Lem.Runs.RunStatus.Ended(Lem.Runs.RunEnd.Complete(output, _)) ->
+                            Expect.isNone (Json.tryField "commit" output) "no commit"
+                            goalReplays h entry.Run
+
+                            match
+                                state.Steps
+                                |> List.find (fun s -> s.Id = "1/commit")
+                                |> Lem.Runs.Host.RunProgram.recorded
+                            with
+                            | Some(Ok json) ->
+                                match Lem.Goals.GoalCodecs.commitResult.Decode json with
+                                | Ok(Lem.Goals.CommitResult.Skipped reason) ->
+                                    Expect.stringContains reason expected "why it was skipped"
+                                | other -> failtest $"{other}"
+                            | other -> failtest $"{other}"
+                        | other -> failtest $"{other}"
+
+                        c.Close()
+                    finally
+                        stop h
+
+                // The user's current branch.
+                let p = repository "protocol-goals-current"
+                let head = (gitIn p [ "rev-parse"; "HEAD" ]).Trim()
+                let current = (gitIn p [ "symbolic-ref"; "--short"; "HEAD" ]).Trim()
+                skipped p (Json.serialize (Json.Object [ "branch", Json.String current ])) "is the current branch"
+                Expect.equal ((gitIn p [ "rev-parse"; "HEAD" ]).Trim()) head "the current branch stays"
+                Expect.equal (gitIn p [ "diff"; "--cached"; "--name-only" ]) "" "nothing staged"
+
+                // No repository: skipped, and the goal completes.
+                skipped (place "protocol-goals-no-repository") "true" "not in a git repository"
 
             testCase "goals: stuck after iterations that change nothing; resumed after a restart, it goes on"
             <| fun () ->

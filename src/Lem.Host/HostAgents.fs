@@ -472,6 +472,7 @@ type HostAgents(services: AgentServices) =
 
                         let invocation: Invocation =
                             {
+                                Goal = None
                                 Outputs = None
                                 OutputType = None
                                 Agent = agent.Name
@@ -687,6 +688,126 @@ type HostAgents(services: AgentServices) =
             | _ -> return Error $"this session may ask for no safe outputs ({kind})"
         }
 
+    /// The goal a session works for (a goal's worker, T214b), if it is one.
+    member _.GoalOf(session: string) : GoalInfo option =
+        match invocations.TryGetValue session with
+        | true, { Goal = Some link } -> Some { Run = link.Run; Checks = link.Checks }
+        | _ -> None
+
+    /// Records a mark on a goal's plan (T214b) in the run the worker's session works for, as a step
+    /// `mark/<k>` (kind `mark`) that is done at once with the mark (`{checks, done, item}`): the goal reads
+    /// them after the iteration, and keeps a done item only if its checks pass. A mark already recorded
+    /// in the run answers with its step, so a call made again after a restart records nothing new.
+    member _.Mark (session: string) (mark: Json) : Eff<HostEnv, Result<Json, string>> =
+        eff {
+            match invocations.TryGetValue session, runOfSession.TryGetValue session with
+            | (true, { Goal = Some link }), (true, run) ->
+                let checks =
+                    match Json.tryField "checks" mark with
+                    | Some(Json.Array items) ->
+                        items
+                        |> List.choose (fun item ->
+                            match item with
+                            | Json.String name -> Some name
+                            | _ -> None)
+                    | _ -> []
+
+                match checks |> List.filter (fun c -> not (List.contains c link.Checks)) with
+                | _ :: _ as unknown ->
+                    let names = String.concat ", " unknown
+                    let known = String.concat ", " link.Checks
+                    return Error $"no check {names} in the goal {link.Run}; its checks: {known}"
+                | [] ->
+                    let mark = Json.canonicalize mark
+
+                    let digest =
+                        Security.Cryptography.SHA256.HashData(Text.Encoding.UTF8.GetBytes(Json.serializeCanonical mark))
+                        |> Convert.ToHexString
+                        |> fun h -> h.Substring(0, 16).ToLowerInvariant()
+
+                    let label =
+                        match Json.tryField "item" mark with
+                        | Some(Json.String item) -> item
+                        | _ -> "mark"
+
+                    let named = String.concat ", " (if checks.IsEmpty then link.Checks else checks)
+
+                    let receipt (k: int) =
+                        Ok(
+                            Json.String
+                                $"marked (mark {k} of this iteration); provisional: it sticks only if {named} pass after this iteration"
+                        )
+
+                    let mutable k = 1
+                    let mutable result = None
+
+                    while result.IsNone do
+                        let id = $"mark/{k}"
+                        let! snapshot = RunHost.state (runs ()) run
+
+                        match Lem.Runs.Run.tryStep id snapshot.State with
+                        | Some step when step.Input = digest ->
+                            match Lem.Runs.Run.output id snapshot.State with
+                            | Some _ -> result <- Some(receipt k)
+                            | None ->
+                                // Started by an earlier call that did not end it.
+                                let! _ =
+                                    RunHost.send
+                                        (runs ())
+                                        run
+                                        (IdempotencyKey($"run/{run}/{id}/end/{digest}"))
+                                        by
+                                        (Lem.Runs.Command.EndStep(id, Lem.Runs.StepOutcome.Done mark))
+
+                                result <- Some(receipt k)
+                        | Some _ -> k <- k + 1
+                        | None ->
+                            let start: StepStart =
+                                {
+                                    Id = id
+                                    Parent = None
+                                    Kind = "mark"
+                                    Label = label
+                                    Input = digest
+                                    Reserve = Spend.zero
+                                }
+
+                            match!
+                                RunHost.send
+                                    (runs ())
+                                    run
+                                    (IdempotencyKey($"run/{run}/{id}/start/{digest}"))
+                                    by
+                                    (Lem.Runs.Command.StartStep start)
+                            with
+                            | Accepted _ ->
+                                let! after = RunHost.state (runs ()) run
+
+                                match Lem.Runs.Run.tryStep id after.State with
+                                | Some step when step.Input = digest ->
+                                    let! _ =
+                                        RunHost.send
+                                            (runs ())
+                                            run
+                                            (IdempotencyKey($"run/{run}/{id}/end/{digest}"))
+                                            by
+                                            (Lem.Runs.Command.EndStep(id, Lem.Runs.StepOutcome.Done mark))
+
+                                    result <- Some(receipt k)
+                                | _ -> k <- k + 1
+                            | Rejected rejection when
+                                rejection.Code = Lem.Runs.Rejections.StepRunning
+                                || rejection.Code = Lem.Runs.Rejections.StepDone
+                                ->
+                                k <- k + 1
+                            | Rejected rejection -> result <- Some(Error $"the mark was not recorded: {rejection}")
+                            | Stopped -> result <- Some(Error "the worker's run stopped")
+
+                    return result.Value
+            | (true, { Goal = Some _ }), _ -> return Error "the worker's run is not known yet"
+            | _ -> return Error "this session works for no goal"
+        }
+
     /// Runs a workflow a session's model wrote (`lem.workflow.run`, T403) and waits for its end: a run of
     /// kind `workflow` whose IR is the code (`script`); a child of the session's run when it is an agent's
     /// (its budget carved from the agent's), else a root run. Its inputs are declared from those given.
@@ -779,25 +900,27 @@ type HostAgents(services: AgentServices) =
                     | other -> return Error $"the workflow {run} ended {other}"
         }
 
-    /// The hands' agents of a session's turn: whom it may invoke, what its own agent may use, and the
-    /// safe outputs its workflow lets it ask for.
+    /// The hands' agents of a session's turn: whom it may invoke, what its own agent may use, the safe
+    /// outputs its workflow lets it ask for, and the goal whose plan it may mark.
     member this.ForSession (env: HostEnv) (session: string) : Agents<'K> =
         let outputs = this.OutputsOf session
+        let goal = this.GoalOf session
 
         {
             List = this.Listed session
             Allowed =
                 this.AttenuationOf session
                 |> Option.map (fun a ->
-                    if outputs.IsEmpty then
-                        a.Bindings
-                    else
-                        a.Bindings @ [ "outputs.*" ])
+                    a.Bindings
+                    @ (if outputs.IsEmpty then [] else [ "outputs.*" ])
+                    @ (if goal.IsSome then [ "goal.*" ] else []))
             Invoke = fun call -> fun _ -> Eff.run env (this.Invoke call)
             Outputs = outputs
             Emit = fun kind intent -> fun _ -> Eff.run env (this.Emit session kind intent)
             RunWorkflow = fun request -> fun _ -> Eff.run env (this.RunWorkflow session request)
             Workflows = true
+            Goal = goal
+            Mark = fun mark -> fun _ -> Eff.run env (this.Mark session mark)
         }
 
     override _.ToString() = "host agents"

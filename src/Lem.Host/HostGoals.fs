@@ -29,6 +29,9 @@ type GoalServices =
         /// An extension's check (`goal-check`), by name: settings in, whether it passed and what it says
         /// out.
         ExtCheck: string -> (string -> Json -> Eff<HostEnv, Result<bool * string, string>>) option
+        /// The marks a worker's run recorded on the plan (`lem.goal.mark`, T214b), by the run's id, in order;
+        /// none for a run that is not known.
+        Marks: string -> Eff<HostEnv, Json list>
     }
 
     override _.ToString() = "goal services"
@@ -203,6 +206,7 @@ module HostGoals =
         (run: string)
         (agent: string)
         (session: string)
+        (goal: GoalLink option)
         (input: Json)
         =
         match Catalog.tryFind agent catalog with
@@ -220,8 +224,235 @@ module HostGoals =
                         Environment = environment
                         OutputType = None
                         Outputs = None
+                        Goal = goal
                     }
             )
+
+    /// The marks a worker's run recorded on the plan (`mark/<k>` steps of kind `mark`, T214b), in order.
+    let marksOf (state: RunState) : Json list =
+        let order (id: string) =
+            match Int32.TryParse(id.Substring(id.IndexOf '/' + 1)) with
+            | true, k -> k
+            | _ -> Int32.MaxValue
+
+        state.Steps
+        |> List.filter (fun s -> s.Kind = "mark" && s.Id.StartsWith("mark/", StringComparison.Ordinal))
+        |> List.choose (fun s ->
+            match RunProgram.recorded s with
+            | Some(Ok json) -> Some(order s.Id, json)
+            | _ -> None)
+        |> List.sortBy fst
+        |> List.map snd
+
+    // Variables that would point git at another repository or index than the workspace's.
+    let private gitClean: (string * string option) list =
+        [
+            "GIT_DIR", None
+            "GIT_WORK_TREE", None
+            "GIT_INDEX_FILE", None
+            "GIT_OBJECT_DIRECTORY", None
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES", None
+            "GIT_PREFIX", None
+        ]
+
+    // The author and committer of checkpoint commits (the user's identity may be unset).
+    let private gitIdentity: (string * string option) list =
+        [
+            "GIT_AUTHOR_NAME", Some "lem"
+            "GIT_AUTHOR_EMAIL", Some "lem@localhost"
+            "GIT_COMMITTER_NAME", Some "lem"
+            "GIT_COMMITTER_EMAIL", Some "lem@localhost"
+        ]
+
+    /// Runs git in a directory of the workspace's environment: its exit code and output, or why it did not
+    /// run.
+    let private git
+        (handle: EnvHandle)
+        (dir: string)
+        (env: (string * string option) list)
+        (args: string list)
+        : Eff<HostEnv, Result<int * string, string>> =
+        eff {
+            let! token = Eff.cancellation
+
+            let command: Lem.Effects.Command =
+                {
+                    Spec =
+                        {
+                            Program = Program.Exec("git", args)
+                            Cwd = Some dir
+                            Env = Inherit(gitClean @ env)
+                        }
+                    Stdin = [||]
+                }
+
+            match! Eff.ofTask (fun () -> handle.Client.Shell.Run command token) with
+            | Ok output ->
+                return Ok(output.ExitCode, (utf8.GetString output.Stdout + utf8.GetString output.Stderr).Trim())
+            | Error e -> return Error $"git did not run: {e}"
+        }
+
+    /// Runs git and gives its output, or why it failed.
+    let private gitOk
+        (handle: EnvHandle)
+        (dir: string)
+        (env: (string * string option) list)
+        (args: string list)
+        : Eff<HostEnv, Result<string, string>> =
+        git handle dir env args
+        |> Eff.map (fun result ->
+            match result with
+            | Ok(0, out) -> Ok out
+            | Ok(code, out) ->
+                let words = String.concat " " (List.truncate 2 args)
+                Error $"git {words} exited {code}: {out}"
+            | Error e -> Error e)
+
+    /// An iteration's checkpoint commit (T214b) in the repository the workspace is in, on the goal's branch:
+    /// the workspace's files (as `git add -A` sees them) over the branch's tip (else HEAD), through an index
+    /// of the goal's own, so the user's index, HEAD and working tree stay as they are. Skipped, with why,
+    /// when the workspace is in no repository, the branch is checked out, or git fails: never the goal's
+    /// failure.
+    let private commit
+        (services: GoalServices)
+        (spec: GoalSpec)
+        (run: string)
+        (n: int)
+        (target: CommitTo)
+        (results: CheckResult list)
+        : Eff<HostEnv, Result<Json, string>> =
+        eff {
+            let branch = Goal.branchOf target run
+            let reference = "refs/heads/" + branch
+
+            let! made =
+                match Goal.branchProblem branch with
+                | Some problem -> EffResult.error problem
+                | None ->
+                    effResult {
+                        let! handle =
+                            services.Workspace
+                            |> EffResult.mapError (fun e -> "the workspace is not available: " + e)
+
+                        let dir = handle.Layout.Workspace
+                        let! inRepository = git handle dir [] [ "rev-parse"; "--show-toplevel" ]
+
+                        let! top =
+                            match inRepository with
+                            | 0, top -> EffResult.ok top
+                            | _ -> EffResult.error "the workspace is not in a git repository"
+
+                        let! current = git handle dir [] [ "symbolic-ref"; "-q"; "HEAD" ]
+                        let! worktrees = git handle top [] [ "worktree"; "list"; "--porcelain" ]
+
+                        let checkedOut =
+                            match worktrees with
+                            | 0, out ->
+                                out.Split('\n')
+                                |> Array.exists (fun line -> line.Trim() = "branch " + reference)
+                            | _ -> false
+
+                        do!
+                            match current with
+                            | 0, head when head = reference ->
+                                EffResult.error $"{branch} is the current branch; a goal never commits to it"
+                            | _ when checkedOut ->
+                                EffResult.error
+                                    $"{branch} is checked out in a worktree; a goal commits only to a branch of its own"
+                            | _ -> EffResult.ok ()
+
+                        let safe =
+                            String(
+                                run
+                                |> Seq.map (fun c -> if Char.IsAsciiLetterOrDigit c || c = '-' then c else '_')
+                                |> Array.ofSeq
+                            )
+
+                        let! index =
+                            gitOk handle top [] [ "rev-parse"; "--git-path"; $"lem-goal-{safe}.index" ]
+
+                        let index =
+                            if IO.Path.IsPathRooted index then
+                                index
+                            else
+                                IO.Path.Combine(top, index)
+
+                        let withIndex = [ "GIT_INDEX_FILE", Some index ]
+
+                        let! tip =
+                            git handle top [] [ "rev-parse"; "-q"; "--verify"; reference + "^{commit}" ]
+
+                        let! head = git handle top [] [ "rev-parse"; "-q"; "--verify"; "HEAD^{commit}" ]
+
+                        let old =
+                            match tip with
+                            | 0, commit -> Some commit
+                            | _ -> None
+
+                        let parent =
+                            match old, head with
+                            | Some commit, _ -> Some commit
+                            | None, (0, commit) -> Some commit
+                            | None, _ -> None
+
+                        // The parent's tree first, so a workspace below the repository's top keeps the rest.
+                        let! _ =
+                            gitOk
+                                handle
+                                top
+                                withIndex
+                                (match parent with
+                                 | Some commit -> [ "read-tree"; commit ]
+                                 | None -> [ "read-tree"; "--empty" ])
+
+                        let! _ = gitOk handle dir withIndex [ "add"; "-A"; "--"; "." ]
+                        let! tree = gitOk handle top withIndex [ "write-tree" ]
+
+                        let checks =
+                            results
+                            |> List.map (fun r -> r.Name + ": " + (if r.Passed then "passed" else "failed"))
+                            |> String.concat "\n"
+
+                        let objective = spec.Objective.Split('\n').[0].Trim()
+
+                        let message =
+                            [ "-m"; $"goal {run}: iteration {n}"; "-m"; objective ]
+                            @ (if checks = "" then [] else [ "-m"; checks ])
+
+                        let parents =
+                            match parent with
+                            | Some commit -> [ "-p"; commit ]
+                            | None -> []
+
+                        let! made =
+                            gitOk handle top gitIdentity ([ "commit-tree"; tree ] @ parents @ message)
+
+                        let! _ =
+                            gitOk
+                                handle
+                                top
+                                []
+                                [
+                                    "update-ref"
+                                    "-m"
+                                    $"goal {run}: iteration {n}"
+                                    reference
+                                    made
+                                    defaultArg old ""
+                                ]
+
+                        return made
+                    }
+
+            return
+                Ok(
+                    GoalCodecs.commitResult.Encode(
+                        match made with
+                        | Ok made -> CommitResult.Made(branch, made)
+                        | Error reason -> CommitResult.Skipped reason
+                    )
+                )
+        }
 
     let private noLimits: Budget =
         {
@@ -343,7 +574,7 @@ module HostGoals =
                             "intent", Json.String(spec.Objective + "\n\nJudge it against: " + rubric)
                         ]
 
-                match invocation services.Agents services.Environment context.Run.Id agent child input with
+                match invocation services.Agents services.Environment context.Run.Id agent child None input with
                 | Error reason -> return result false reason
                 | Ok input ->
                     let! ended =
@@ -430,8 +661,23 @@ module HostGoals =
 
                             let task = Json.Object [ "task", Json.String(Goal.handoff spec done') ]
 
+                            let link: GoalLink =
+                                {
+                                    Run = run
+                                    Checks = spec.Verify |> List.map _.Name
+                                }
+
                             let! work =
-                                match invocation services.Agents services.Environment run spec.Agent session task with
+                                match
+                                    invocation
+                                        services.Agents
+                                        services.Environment
+                                        run
+                                        spec.Agent
+                                        session
+                                        (Some link)
+                                        task
+                                with
                                 | Error reason -> Eff.ret (WorkEnd.Failed reason)
                                 | Ok input ->
                                     context.Child
@@ -444,6 +690,23 @@ module HostGoals =
                                             Budget = spec.Iteration
                                         }
                                     |> Eff.map Goal.workOf
+
+                            // What the worker marked on the plan, read from its run once it ended (a step, so
+                            // the goal reads the same marks when it is driven again).
+                            let! marked =
+                                context.Step
+                                    (step $"{n}/marks" "marks" $"the plan as iteration {n} marked it")
+                                    (fun _ -> services.Marks child |> Eff.map (fun marks -> Ok(Json.Array marks)))
+
+                            let marks =
+                                match marked with
+                                | Ok(Json.Array items) ->
+                                    items
+                                    |> List.choose (fun item ->
+                                        match GoalCodecs.mark.Decode item with
+                                        | Ok mark -> Some mark
+                                        | Error _ -> None)
+                                | _ -> []
 
                             let previous =
                                 if iterations.Count = 0 then
@@ -473,12 +736,27 @@ module HostGoals =
                                 let! result = check services context spec n (index + 1) start now c
                                 results.Add result
 
+                            // The checkpoint commit in the user's repository, when the goal makes them (T214b).
+                            let! committed =
+                                match spec.Commit with
+                                | None -> Eff.ret None
+                                | Some target ->
+                                    context.Step
+                                        (step $"{n}/commit" "commit" $"the checkpoint commit of iteration {n}")
+                                        (fun _ -> commit services spec run n target (List.ofSeq results))
+                                    |> Eff.map (fun recorded ->
+                                        match recorded with
+                                        | Ok json -> Some(decode GoalCodecs.commitResult "commit" json)
+                                        | Error reason -> Some(CommitResult.Skipped reason))
+
                             let iteration =
                                 {
                                     Number = n
                                     Work = work
                                     Checkpoint = now
                                     Checks = List.ofSeq results
+                                    Marks = marks
+                                    Commit = committed
                                 }
 
                             iterations.Add iteration
@@ -501,8 +779,19 @@ module HostGoals =
                             match verdict with
                             | Verdict.Next -> ()
                             | Verdict.Complete evidence ->
+                                // Keys in canonical order, as the event store keeps the output.
                                 let output =
-                                    Json.Object [ "checkpoint", Json.String now.Commit; "iterations", Json.int n ]
+                                    Json.Object
+                                        [
+                                            match committed with
+                                            | Some(CommitResult.Made(branch, _)) -> "branch", Json.String branch
+                                            | _ -> ()
+                                            "checkpoint", Json.String now.Commit
+                                            match committed with
+                                            | Some(CommitResult.Made(_, made)) -> "commit", Json.String made
+                                            | _ -> ()
+                                            "iterations", Json.int n
+                                        ]
 
                                 ended <- Some(ProgramEnd.Complete(output, evidence))
                             | Verdict.Stuck _

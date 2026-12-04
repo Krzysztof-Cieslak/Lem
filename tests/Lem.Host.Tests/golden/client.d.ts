@@ -445,6 +445,16 @@ export interface GoalSpec {
   budget?: Budget;
   /** @default {} */
   iteration?: Budget;
+  /** A checkpoint commit per iteration in the user's git repository, on a branch the goal owns: true for `lem/goals/<run id>`, or { branch }. */
+  commit?:
+    | boolean
+    | {
+        /**
+         * The branch the goal owns (never the current one); `lem/goals/<run id>` by default.
+         * Non-empty.
+         */
+        branch?: string;
+      };
 }
 
 /** When a goal stops without completing. */

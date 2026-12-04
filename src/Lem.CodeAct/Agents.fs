@@ -40,6 +40,17 @@ type OutputInfo =
 
     override this.ToString() = $"{this.Kind} (max {this.Max})"
 
+/// The goal a session's worker works for (T214b), as its cells see it: `lem.goal.mark(item, options?)`.
+type GoalInfo =
+    {
+        /// The goal's run.
+        Run: string
+        /// The names of the goal's checks: what a mark may name.
+        Checks: string list
+    }
+
+    override this.ToString() = $"goal {this.Run}"
+
 /// What an invocation's child session starts from; `Default` is the agent's own policy.
 [<RequireQualifiedAccess>]
 type AgentContext =
@@ -103,6 +114,11 @@ type Agents<'K> =
         RunWorkflow: Json -> Eff<'K, Result<Json, string>>
         /// Whether the session's cells get `workflow.run` (T403): sessions of a host that has the worker.
         Workflows: bool
+        /// The goal the session works for (a goal's worker, T214b): its cells get `goal.mark`.
+        Goal: GoalInfo option
+        /// Records a mark on the goal's plan (`{item, done, checks}`) in the worker's run: a receipt, or why
+        /// not.
+        Mark: Json -> Eff<'K, Result<Json, string>>
     }
 
     override this.ToString() = $"agents ({this.List.Length})"
@@ -119,6 +135,8 @@ module Agents =
             Emit = fun kind _ -> EffResult.error $"no safe output {kind} here"
             RunWorkflow = fun _ -> EffResult.error "no workflows here"
             Workflows = false
+            Goal = None
+            Mark = fun _ -> EffResult.error "this session works for no goal"
         }
 
     /// Whether a binding's path is allowed (exact paths, or `group.*`).
@@ -284,6 +302,14 @@ module AgentCodecs =
             return kind, intent
         }
 
+    /// The goal a worker's hands work for (T214b), for journals.
+    let goal: Codec<GoalInfo> =
+        Codec.record {
+            let! run = Codec.field "run" (fun (g: GoalInfo) -> g.Run) Codec.string
+            and! checks = Codec.field "checks" (fun g -> g.Checks) (Codec.list Codec.string)
+            return { Run = run; Checks = checks }
+        }
+
     let emitted: Codec<Result<Json, string>> =
         Codec.union "kind" {
             let! ok = Codec.case1 "ok" Ok (Field.required "value" Codec.json)
@@ -309,6 +335,8 @@ module AgentBindings =
             "Workflows you write (spec §8.4): `workflow.run(code, inputs?)` runs TypeScript as a workflow in a deterministic worker: each `lem.*` call of the code (`lem.run`, `lem.agent`, `lem.goal`, `lem.workflow`, `lem.approval`, `lem.timer`, `lem.all`) is a durable step of its run. No Date.now, Math.random, timers, imports or network in the code."
             "outputs",
             "Safe outputs your workflow declares (spec §8.5): each call records an intent (a pull request, an issue, a comment); the workflow applies them after it ends, so nothing outside changes now."
+            "goal",
+            "The goal you work for (spec §8.2): `goal.mark(item, options?)` keeps its plan. A mark is provisional: the harness keeps an item done only if the checks the mark names pass after your turn."
         ]
 
     /// The kind of the handles of invocations.
@@ -631,7 +659,76 @@ module AgentBindings =
                 agents.Hands.RunWorkflow(Json.Object [ "code", Json.String code; "inputs", inputs ])
                 |> Eff.map (Result.mapError (fun reason -> HostCallError.Failed("workflowFailed", reason, None))))
 
-    /// The agents bindings of a session, for the agents its hands list now, and its safe outputs.
+    /// `lem.goal.mark(item, options?)` (T214b): marks an item of the goal's plan done (or open again with
+    /// `done: false`), naming the checks that show it (all of the goal's by default). The mark is recorded in
+    /// the worker's run and is provisional: it sticks only if those checks pass after this iteration.
+    let mark<'K> (agents: SessionAgents<'K>) (goal: GoalInfo) : HostBinding<'K> =
+        let options: Codec<bool * string list> =
+            Codec.record {
+                let! isDone =
+                    Codec.defaultField
+                        "done"
+                        fst
+                        true
+                        (Codec.bool
+                         |> Codec.describe "true: the item is done (the default); false: it is open again.")
+
+                and! checks =
+                    Codec.defaultField
+                        "checks"
+                        snd
+                        []
+                        (Codec.list Codec.string
+                         |> Codec.describe "The goal's checks that show the item is done; all of them by default.")
+
+                return isDone, checks
+            }
+            |> Codec.named "GoalMarkOptions"
+
+        let known = String.concat ", " goal.Checks
+
+        HostBinding.create2
+            "goal.mark"
+            $"Marks an item of the goal's plan done, naming the checks that show it (the goal's: {known}). Provisional: the item stays done only if those checks pass after this iteration; the next handoff shows the plan."
+            (Arg.required
+                "item"
+                "The plan item, in your words (the same words mark it again)."
+                (Codec.string |> Codec.nonEmpty),
+             Arg.withDefault "options" "{ done?, checks? }" (true, []) options)
+            Codec.string
+            (fun (item, (isDone, checks)) ->
+                match checks |> List.filter (fun c -> not (List.contains c goal.Checks)) with
+                | _ :: _ as unknown ->
+                    let names = String.concat ", " unknown
+
+                    EffResult.error (
+                        HostCallError.InvalidArguments
+                            [
+                                Issue.at
+                                    [ PathSegment.Key "options"; PathSegment.Key "checks" ]
+                                    $"no check {names} in this goal; its checks: {known}"
+                            ]
+                    )
+                | [] when item.Trim() = "" ->
+                    EffResult.error (HostCallError.InvalidArguments [ Issue.create "item: empty" ])
+                | [] ->
+                    let mark =
+                        Json.Object
+                            [
+                                "checks", Json.Array(checks |> List.map Json.String)
+                                "done", Json.Bool isDone
+                                "item", Json.String(item.Trim())
+                            ]
+
+                    agents.Hands.Mark mark
+                    |> Eff.map (fun result ->
+                        match result with
+                        | Ok(Json.String receipt) -> Ok receipt
+                        | Ok other -> Ok(Json.serialize other)
+                        | Error reason -> Error(HostCallError.Failed("markRefused", reason, None))))
+
+    /// The agents bindings of a session, for the agents its hands list now, its safe outputs, and the plan of
+    /// the goal it works for.
     let all<'K when 'K :> IIds>
         (session: string)
         (agents: SessionAgents<'K>)
@@ -648,3 +745,6 @@ module AgentBindings =
                [ runWorkflow agents ]
            else
                [])
+        @ (match agents.Hands.Goal with
+           | Some goal -> [ mark agents goal ]
+           | None -> [])

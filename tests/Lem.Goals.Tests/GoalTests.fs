@@ -39,6 +39,8 @@ let private iteration (n: int) (changed: string list) (checks: CheckResult list)
                 Restored = []
             }
         Checks = checks
+        Marks = []
+        Commit = None
     }
 
 let private failing n =
@@ -233,5 +235,230 @@ let tests =
 
                 for work in [ WorkEnd.Proposed "s"; WorkEnd.Asked [ "q" ]; WorkEnd.Failed "r" ] do
                     Expect.equal (GoalCodecs.workEnd.Decode(GoalCodecs.workEnd.Encode work)) (Ok work) "work"
+            }
+
+            test "marks and commits round trip; a goal's commit reads as true, a branch, or nothing" {
+                let mark =
+                    {
+                        Item = "parse the config"
+                        Done = true
+                        Checks = [ "tests" ]
+                    }
+
+                Expect.equal (GoalCodecs.mark.Decode(GoalCodecs.mark.Encode mark)) (Ok mark) "mark"
+
+                Expect.equal
+                    (GoalCodecs.mark.Decode(Json.parse """{"item":"x"}""" |> ok))
+                    (Ok { Item = "x"; Done = true; Checks = [] })
+                    "done by default, every check"
+
+                for c in
+                    [
+                        CommitResult.Made("lem/goals/g", "abc")
+                        CommitResult.Skipped "no repository"
+                    ] do
+                    Expect.equal (GoalCodecs.commitResult.Decode(GoalCodecs.commitResult.Encode c)) (Ok c) "commit"
+
+                Expect.equal basic.Commit None "no commits by default"
+
+                let withCommit (value: string) =
+                    spec (
+                        "{\"objective\":\"x\",\"verify\":[{\"kind\":\"command\",\"name\":\"t\",\"run\":\"a\"}],\"commit\":"
+                        + value
+                        + "}"
+                    )
+
+                Expect.equal (withCommit "true").Commit (Some CommitTo.Default) "true"
+                Expect.equal (withCommit "false").Commit None "false"
+                Expect.equal (withCommit """{"branch":"wip/x"}""").Commit (Some(CommitTo.Branch "wip/x")) "a branch"
+
+                for g in [ withCommit "true"; withCommit """{"branch":"wip/x"}""" ] do
+                    Expect.equal (GoalCodecs.spec.Decode(GoalCodecs.spec.Encode g)) (Ok g) "round trip"
+
+                Expect.isNone (Json.tryField "commit" (GoalCodecs.spec.Encode basic)) "absent when off"
+            }
+
+            test "a commit branch git would refuse is a problem; the default is the run's" {
+                for name in [ "lem/goals/g1"; "wip"; "feature/a-b_c" ] do
+                    Expect.isNone (Goal.branchProblem name) name
+
+                for name in
+                    [
+                        ""
+                        "a..b"
+                        "-x"
+                        "a/"
+                        "/a"
+                        "a b"
+                        "a~1"
+                        "a:b"
+                        "x.lock"
+                        ".hidden"
+                        "a//b"
+                        "a@{1"
+                        "end."
+                    ] do
+                    Expect.isSome (Goal.branchProblem name) name
+
+                let bad =
+                    { basic with
+                        Commit = Some(CommitTo.Branch "a..b")
+                    }
+
+                Expect.equal (Goal.validate bad).Length 1 "one problem"
+                Expect.equal (Goal.branchOf CommitTo.Default "g1") "lem/goals/g1" "the default branch"
+            }
+
+            test "the plan: items appear when marked; a done mark sticks only when its checks passed" {
+                let two =
+                    { basic with
+                        Verify = basic.Verify @ [ Check.Command("lint", "make lint", 0) ]
+                    }
+
+                let marked (n: int) (checks: CheckResult list) (marks: Mark list) =
+                    { iteration n [ "a.fs" ] checks with
+                        Marks = marks
+                    }
+
+                let m item isDone named =
+                    {
+                        Item = item
+                        Done = isDone
+                        Checks = named
+                    }
+
+                let its =
+                    [
+                        // Tests fail, lint passes: the item naming lint sticks, the one naming all does not.
+                        marked
+                            1
+                            [ result "tests" false 1; result "lint" true 0 ]
+                            [ m "lint clean" true [ "lint" ]; m "parser" true []; m "docs" false [] ]
+                        // Everything passes; " parser " is the same item (trimmed).
+                        marked 2 [ result "tests" true 0; result "lint" true 0 ] [ m " parser " true [ "tests" ] ]
+                    ]
+
+                let after1 = Goal.plan two [ its.Head ]
+
+                Expect.equal
+                    after1
+                    [
+                        {
+                            Item = "lint clean"
+                            DoneIn = Some 1
+                            NotKept = None
+                        }
+                        {
+                            Item = "parser"
+                            DoneIn = None
+                            NotKept = Some(1, [ "tests" ])
+                        }
+                        {
+                            Item = "docs"
+                            DoneIn = None
+                            NotKept = None
+                        }
+                    ]
+                    "after iteration 1"
+
+                let after2 = Goal.plan two its
+
+                Expect.equal
+                    (after2 |> List.map (fun i -> i.Item, i.DoneIn))
+                    [ "lint clean", Some 1; "parser", Some 2; "docs", None ]
+                    "after iteration 2"
+
+                // Opened again.
+                let reopened =
+                    Goal.plan two (its @ [ marked 3 [ result "tests" true 0 ] [ m "lint clean" false [] ] ])
+
+                Expect.equal (reopened.Head.DoneIn) None "open again"
+
+                // A done item whose next done mark fails is open again.
+                let failedLater =
+                    Goal.plan two (its @ [ marked 3 [ result "tests" false 1 ] [ m "parser" true [ "tests" ] ] ])
+
+                Expect.equal (failedLater[1].DoneIn, failedLater[1].NotKept) (None, Some(3, [ "tests" ])) "not kept"
+            }
+
+            test "the handoff shows the plan, the marks not kept and how to mark; the evidence has the plan" {
+                let first = Goal.handoff basic []
+                Expect.stringContains first ".goal.mark(item, { checks })" "how to mark"
+                Expect.isFalse (first.Contains "Plan (") "no plan yet"
+
+                let its =
+                    [
+                        { failing 1 with
+                            Marks =
+                                [
+                                    {
+                                        Item = "parser"
+                                        Done = true
+                                        Checks = [ "tests" ]
+                                    }
+                                    {
+                                        Item = "docs"
+                                        Done = false
+                                        Checks = []
+                                    }
+                                ]
+                            Commit = Some(CommitResult.Made("lem/goals/g", "0123456789abcdef0123"))
+                        }
+                    ]
+
+                let later = Goal.handoff basic its
+                Expect.stringContains later "- [ ] parser" "open"
+                Expect.stringContains later "- [ ] docs" "open too"
+                Expect.stringContains later "Marks of iteration 1 not kept" "not kept"
+                Expect.stringContains later "- parser: tests failed" "why"
+                Expect.stringContains later "Committed as 0123456789ab on lem/goals/g." "the commit"
+
+                let continued =
+                    Goal.handoff
+                        { basic with
+                            Context = GoalContext.Continue
+                        }
+                        its
+
+                Expect.stringContains continued "- [ ] parser" "the plan in a continued session"
+
+                let passed =
+                    { iteration 2 [ "a.fs" ] [ result "tests" true 0 ] with
+                        Marks =
+                            [
+                                {
+                                    Item = "parser"
+                                    Done = true
+                                    Checks = []
+                                }
+                            ]
+                        Commit = Some(CommitResult.Made("lem/goals/g", "c2"))
+                    }
+
+                Expect.stringContains
+                    (Goal.handoff basic (its @ [ passed ]))
+                    "- [x] parser (done in iteration 2)"
+                    "done"
+
+                match Goal.decide basic (its @ [ passed ]) with
+                | Verdict.Complete evidence ->
+                    Expect.equal (evidence |> List.map _.Kind) [ "check"; "iterations"; "plan" ] "evidence"
+
+                    let plan = evidence |> List.find (fun e -> e.Kind = "plan")
+                    Expect.equal plan.Summary "1 of 2 plan items done" "summary"
+
+                    Expect.equal
+                        (Json.serializeCanonical plan.Detail)
+                        (Json.serialize plan.Detail)
+                        "canonical key order"
+
+                    let iterations = evidence |> List.find (fun e -> e.Kind = "iterations")
+                    Expect.equal (Json.tryField "commit" iterations.Detail) (Some(Json.String "c2")) "the commit"
+
+                    Expect.equal
+                        (Json.serializeCanonical iterations.Detail)
+                        (Json.serialize iterations.Detail)
+                        "canonical key order"
+                | other -> failtest $"{other}"
             }
         ]

@@ -12,8 +12,39 @@ module Goal =
     [<Literal>]
     let SummaryChars = 2000
 
+    /// The branch of a goal's checkpoint commits when it names none: `lem/goals/<run id>`.
+    let defaultBranch (run: string) : string = "lem/goals/" + run
+
+    /// The branch a goal's checkpoint commits go to.
+    let branchOf (commit: CommitTo) (run: string) : string =
+        match commit with
+        | CommitTo.Default -> defaultBranch run
+        | CommitTo.Branch name -> name
+
+    /// Why git would refuse a branch name (`git check-ref-format --branch`'s rules, simply): `None` when
+    /// it takes it.
+    let branchProblem (name: string) : string option =
+        let refused =
+            name = ""
+            || name = "@"
+            || name.StartsWith '/'
+            || name.StartsWith '-'
+            || name.EndsWith '/'
+            || name.EndsWith '.'
+            || name.Contains ".."
+            || name.Contains "//"
+            || name.Contains "@{"
+            || name |> Seq.exists (fun c -> c < ' ' || c = '\127' || " ~^:?*[\\".Contains c)
+            || name.Split '/'
+               |> Array.exists (fun part -> part.StartsWith '.' || part.EndsWith(".lock", StringComparison.Ordinal))
+
+        if refused then
+            Some $"the commit branch {Json.quote name} is not a branch name git takes"
+        else
+            None
+
     /// A goal's problems: an empty objective, no checks, checks with the same name, stop rules whose
-    /// minimum is above their maximum.
+    /// minimum is above their maximum, a commit branch git would refuse.
     let validate (spec: GoalSpec) : string list =
         [
             if String.IsNullOrWhiteSpace spec.Objective then
@@ -25,6 +56,12 @@ module Goal =
                     $"two checks are named {name}"
             if spec.Stop.MinIterations > spec.Stop.MaxIterations then
                 "minIterations is above maxIterations"
+            match spec.Commit with
+            | Some(CommitTo.Branch name) ->
+                match branchProblem name with
+                | Some problem -> problem
+                | None -> ()
+            | _ -> ()
         ]
 
     /// The failing checks of an iteration, as a value two iterations failing the same way share.
@@ -40,8 +77,63 @@ module Goal =
         else
             Some(List.skip (items.Length - n) items)
 
-    /// The evidence of a goal whose checks passed: each check, and how many iterations it took.
-    let evidence (iterations: Iteration list) : Evidence list =
+    /// The plan the worker kept with `lem.goal.mark`, folded over the iterations oldest first: an item
+    /// appears (open) the first time it is marked, matched by its trimmed text; a done mark sticks only if
+    /// every check it names (all the goal's when it names none) passed after that same iteration, else
+    /// the item is open and the mark is not kept (with the checks that failed); `done: false` reopens it.
+    let plan (spec: GoalSpec) (iterations: Iteration list) : PlanItem list =
+        let all = spec.Verify |> List.map _.Name
+        let items = ResizeArray<PlanItem>()
+
+        for iteration in iterations do
+            for mark in iteration.Marks do
+                let text = mark.Item.Trim()
+
+                if text <> "" then
+                    let index = items.FindIndex(fun i -> i.Item = text)
+
+                    let current =
+                        if index >= 0 then
+                            items[index]
+                        else
+                            {
+                                Item = text
+                                DoneIn = None
+                                NotKept = None
+                            }
+
+                    let next =
+                        if mark.Done then
+                            let named = if mark.Checks.IsEmpty then all else mark.Checks
+
+                            let failed =
+                                named
+                                |> List.filter (fun name ->
+                                    not (iteration.Checks |> List.exists (fun c -> c.Name = name && c.Passed)))
+
+                            if failed.IsEmpty then
+                                { current with
+                                    DoneIn = Some iteration.Number
+                                    NotKept = None
+                                }
+                            else
+                                { current with
+                                    DoneIn = None
+                                    NotKept = Some(iteration.Number, failed)
+                                }
+                        else
+                            { current with
+                                DoneIn = None
+                                NotKept = None
+                            }
+
+                    if index >= 0 then items[index] <- next else items.Add next
+
+        List.ofSeq items
+
+    /// The evidence of a goal whose checks passed: each check, how many iterations it took (and the last
+    /// checkpoint commit), and the plan when the worker marked one.
+    let evidence (spec: GoalSpec) (iterations: Iteration list) : Evidence list =
         match List.tryLast iterations with
         | None -> []
         | Some last ->
@@ -67,10 +159,41 @@ module Goal =
                     Detail =
                         Json.Object
                             [
+                                match last.Commit with
+                                | Some(CommitResult.Made(branch, _)) -> "branch", Json.String branch
+                                | _ -> ()
                                 "checkpoint", Json.String last.Checkpoint.Commit
+                                match last.Commit with
+                                | Some(CommitResult.Made(_, commit)) -> "commit", Json.String commit
+                                | _ -> ()
                                 "iterations", Json.int last.Number
                             ]
                 }
+                match plan spec iterations with
+                | [] -> ()
+                | items ->
+                    let doneCount = items |> List.filter _.DoneIn.IsSome |> List.length
+
+                    {
+                        Kind = "plan"
+                        Summary = $"{doneCount} of {items.Length} plan items done"
+                        Detail =
+                            Json.Object
+                                [
+                                    "items",
+                                    Json.Array
+                                        [
+                                            for item in items do
+                                                Json.Object
+                                                    [
+                                                        match item.DoneIn with
+                                                        | Some n -> "doneIn", Json.int n
+                                                        | None -> ()
+                                                        "item", Json.String item.Item
+                                                    ]
+                                        ]
+                                ]
+                    }
             ]
 
     /// What happens after the last of the iterations (oldest first), by the stop rules: complete when
@@ -83,7 +206,7 @@ module Goal =
             let rules = spec.Stop
 
             if last.Passed && last.Number >= rules.MinIterations then
-                Verdict.Complete(evidence iterations)
+                Verdict.Complete(evidence spec iterations)
             else
                 match last.Work with
                 | WorkEnd.Asked questions -> Verdict.Blocked questions
@@ -154,9 +277,58 @@ module Goal =
         | WorkEnd.Asked questions -> "the worker asked: " + String.concat "; " questions
         | WorkEnd.Failed reason -> "the work failed: " + reason
 
+    let private markHint: string =
+        let g = Lem.Product.kernelGlobal
+
+        $"Keep a plan as you work: {g}.goal.mark(item, {{ checks }}) marks an item done ({{ done: false }} opens it again); a mark sticks only if the checks it names (all of them by default) pass after your turn."
+
+    let private commitLine (commit: CommitResult option) : string =
+        match commit with
+        | Some(CommitResult.Made(branch, commit)) ->
+            let short =
+                if commit.Length > 12 then
+                    commit.Substring(0, 12)
+                else
+                    commit
+
+            $" Committed as {short} on {branch}."
+        | Some(CommitResult.Skipped reason) -> $" Not committed: {reason}."
+        | None -> ""
+
+    let private planLines (spec: GoalSpec) (iterations: Iteration list) : string list =
+        match plan spec iterations with
+        | [] -> []
+        | items ->
+            let last = iterations |> List.tryLast |> Option.map _.Number
+
+            let notKept =
+                items
+                |> List.choose (fun item ->
+                    match item.NotKept with
+                    | Some(n, failed) when Some n = last -> Some(item.Item, failed)
+                    | _ -> None)
+
+            [
+                ""
+                "Plan (an item is done only when the checks its mark named passed):"
+                for item in items do
+                    match item.DoneIn with
+                    | Some n -> $"- [x] {item.Item} (done in iteration {n})"
+                    | None -> $"- [ ] {item.Item}"
+
+                if not notKept.IsEmpty then
+                    match last with
+                    | Some n -> $"Marks of iteration {n} not kept, because checks they named failed:"
+                    | None -> ()
+
+                    for item, failed in notKept do
+                        $"- {item}: " + String.concat ", " failed + " failed"
+            ]
+
     /// What an iteration's worker is told (spec §8.2): the objective, how it is verified, what it must not
-    /// change, and with a fresh handoff the progress so far (each iteration's outcome and its checks).
-    /// In a continued session, only the last iteration's checks follow the first prompt.
+    /// change, how to mark the plan, and with a fresh handoff the progress so far (each iteration's
+    /// outcome, its commit, its checks) and the plan. In a continued session, only the last iteration's
+    /// checks and the plan follow the first prompt.
     let handoff (spec: GoalSpec) (iterations: Iteration list) : string =
         let lines =
             [
@@ -169,6 +341,7 @@ module Goal =
                         "Your changes to protected paths were put back: "
                         + String.concat ", " last.Checkpoint.Restored
 
+                    yield! planLines spec iterations
                     ""
                     "Keep working toward the objective, then finish your turn."
                 | _ ->
@@ -190,6 +363,9 @@ module Goal =
                         "Constraints:"
                         yield! spec.Notes |> List.map (fun n -> "- " + n)
 
+                    ""
+                    markHint
+
                     if not iterations.IsEmpty then
                         ""
                         "Progress so far (the workspace keeps every earlier iteration's changes):"
@@ -201,7 +377,7 @@ module Goal =
                                 | 1 -> "1 file changed"
                                 | n -> $"{n} files changed"
 
-                            $"- Iteration {iteration.Number}: {workLine iteration.Work}; {changed}."
+                            $"- Iteration {iteration.Number}: {workLine iteration.Work}; {changed}.{commitLine iteration.Commit}"
 
                             if not iteration.Checkpoint.Restored.IsEmpty then
                                 "  Changes to protected paths were put back: "
@@ -213,6 +389,8 @@ module Goal =
                             $"The checks after iteration {last.Number}:"
                             yield! resultLines last
                         | None -> ()
+
+                        yield! planLines spec iterations
 
                     ""
                     "Make progress on what still fails, keep what works, then finish your turn with a summary."

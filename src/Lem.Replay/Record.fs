@@ -159,6 +159,10 @@ module Ops =
     [<Literal>]
     let WorkflowRun = "Workflows.Run"
 
+    /// A mark on a goal's plan recorded in the worker's run (T214b), journaled with what it answered.
+    [<Literal>]
+    let GoalMark = "Goal.Mark"
+
     [<Literal>]
     let ReadFile = "Fs.ReadFile"
 
