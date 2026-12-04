@@ -17,6 +17,11 @@ open Microsoft.FSharp.NativeInterop
 [<Literal>]
 let private Libc = "libc"
 
+/// macOS's C library under its own name, for the entry points only macOS has: a static Linux build
+/// binds every `libc` import at link time (T010b), and these would not link there.
+[<Literal>]
+let private MacLibc = "/usr/lib/libSystem.B.dylib"
+
 let private macOS = OperatingSystem.IsMacOS()
 let private arm64 = RuntimeInformation.ProcessArchitecture = Architecture.Arm64
 
@@ -148,19 +153,19 @@ extern int64 private syscall4(int64 number, int64 a, int64 b, int64 c, int64 d)
 [<DllImport(Libc, EntryPoint = "fstatat", SetLastError = true)>]
 extern int private fstatatPlain(int dirfd, nativeint path, nativeint buffer, int flags)
 
-[<DllImport(Libc, EntryPoint = "fstatat$INODE64", SetLastError = true)>]
+[<DllImport(MacLibc, EntryPoint = "fstatat$INODE64", SetLastError = true)>]
 extern int private fstatatInode64(int dirfd, nativeint path, nativeint buffer, int flags)
 
 [<DllImport(Libc, EntryPoint = "fdopendir", SetLastError = true)>]
 extern nativeint private fdopendirPlain(int fd)
 
-[<DllImport(Libc, EntryPoint = "fdopendir$INODE64", SetLastError = true)>]
+[<DllImport(MacLibc, EntryPoint = "fdopendir$INODE64", SetLastError = true)>]
 extern nativeint private fdopendirInode64(int fd)
 
 [<DllImport(Libc, EntryPoint = "readdir", SetLastError = true)>]
 extern nativeint private readdirPlain(nativeint dir)
 
-[<DllImport(Libc, EntryPoint = "readdir$INODE64", SetLastError = true)>]
+[<DllImport(MacLibc, EntryPoint = "readdir$INODE64", SetLastError = true)>]
 extern nativeint private readdirInode64(nativeint dir)
 
 [<DllImport(Libc, SetLastError = true)>]

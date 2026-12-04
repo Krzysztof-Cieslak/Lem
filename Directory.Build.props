@@ -34,6 +34,12 @@
   </PropertyGroup>
 
   <PropertyGroup Label="Native AOT">
+    <!--
+      The fully static Linux build (native/static/Static.targets) builds in its own directories: the
+      native link does not rerun when only how it links changes, so sharing them with the dynamic
+      build of the same runtime identifier would publish whichever linked last.
+    -->
+    <ArtifactsPivots Condition="'$(LemStaticLinux)' == 'true'">static_$(Configuration.ToLowerInvariant())_$(RuntimeIdentifier)</ArtifactsPivots>
     <IsAotCompatible>true</IsAotCompatible>
     <!-- No compiler-generated reflection (e.g. `%A`-based ToString on unions and records). -->
     <OtherFlags>$(OtherFlags) --reflectionfree</OtherFlags>

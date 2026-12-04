@@ -1,0 +1,36 @@
+<Project>
+  <!--
+    The fully static Linux build of an executable (T010b, docs/spikes/envd-bootstrap.md): with
+    LemStaticLinux=true and a linux-musl runtime identifier, `dotnet publish` links a static-pie binary
+    that needs nothing from the machine it runs on: no loader, no C library, no OpenSSL. It is the envd
+    that providers upload to Linux machines, whatever their distribution, glibc version or image.
+
+      dotnet publish src/Lem.Cli -c Release -r linux-musl-x64 -p:LemStaticLinux=true
+
+    Built where the musl targets build (the Alpine SDK image), with openssl-libs-static, cmake, make and
+    linux-headers installed: the ILCompiler package builds its OpenSSL shim from source to link it in.
+    The output is artifacts/publish/<project>/static_<configuration>_<rid>/ (ArtifactsPivots, in
+    Directory.Build.props), apart from the dynamic build's.
+  -->
+  <PropertyGroup Condition="'$(LemStaticLinux)' == 'true'">
+    <StaticExecutable>true</StaticExecutable>
+    <!-- .NET loads OpenSSL (hashing, TLS) when first needed, and a static binary cannot load anything. -->
+    <StaticOpenSslLinking>true</StaticOpenSslLinking>
+  </PropertyGroup>
+
+  <!--
+    A static binary cannot dlopen, so every P/Invoke into the C library is bound at link time: an
+    import missing from musl fails the link instead of throwing DllNotFoundException at run time.
+    macOS-only entry points use macOS's library name (MacLibc in src/Lem.Envd.Live/Native/Posix.fs)
+    and stay unbound. SQLite is linked in already (native/sqlite).
+  -->
+  <ItemGroup Condition="'$(LemStaticLinux)' == 'true'">
+    <DirectPInvoke Include="libc" />
+  </ItemGroup>
+
+  <Target Name="LemStaticLinuxNeedsMusl"
+          BeforeTargets="_CheckForInvalidConfigurationAndPlatform"
+          Condition="'$(LemStaticLinux)' == 'true' and '$(LemNativeAot)' == 'true' and !$(RuntimeIdentifier.StartsWith('linux-musl-'))">
+    <Error Text="LemStaticLinux=true links against musl: publish with -r linux-musl-x64 or -r linux-musl-arm64 (got '$(RuntimeIdentifier)')." />
+  </Target>
+</Project>

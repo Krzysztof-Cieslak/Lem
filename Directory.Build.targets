@@ -25,4 +25,7 @@
     to whatever references it; linked statically into a Native AOT executable that references it.
   -->
   <Import Project="$(MSBuildThisFileDirectory)native/sqlite/Sqlite.targets" />
+
+  <!-- The fully static Linux build (LemStaticLinux=true): the envd providers upload (T010b). -->
+  <Import Project="$(MSBuildThisFileDirectory)native/static/Static.targets" />
 </Project>
