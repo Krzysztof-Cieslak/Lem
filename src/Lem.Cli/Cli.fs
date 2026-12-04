@@ -154,6 +154,7 @@ let usage =
     + "      Runs one prompt in the current directory, headless, and prints how its turn ended.\n"
     + $"  {bin} goal <objective> --verify <command>... [--hidden <command>]... [--review <rubric>]\n"
     + "      [--protect <glob>]... [--note <text>]... [--usd <amount>] [--max-iterations <n>] [--continue]\n"
+    + "      [--commit [--branch <name>]]\n"
     + "      [--agent <name>] [--model <provider/model>] [--variant <slot>=<value>]... | goal --resume <run>\n"
     + "      Works toward an objective until the checks pass, headless, and prints how the goal ended.\n"
     + $"  {bin} workflow run <file.json | name> [--input <name>=<value>]... [--json] [--model <provider/model>] [--variant <slot>=<value>]...\n"
@@ -196,8 +197,9 @@ let private grantsUsage =
        |> String.concat "")
 
 let private goalUsage =
-    $"Usage: {bin} goal <objective> --verify <command>... [--hidden <command>]... [--review <rubric>] [--protect <glob>]... [--note <text>]... [--usd <amount>] [--max-iterations <n>] [--continue] [--agent <name>] [--model <provider/model>] [--variant <slot>=<value>]... [--json]\n"
+    $"Usage: {bin} goal <objective> --verify <command>... [--hidden <command>]... [--review <rubric>] [--protect <glob>]... [--note <text>]... [--usd <amount>] [--max-iterations <n>] [--continue] [--commit [--branch <name>]] [--agent <name>] [--model <provider/model>] [--variant <slot>=<value>]... [--json]\n"
     + $"       {bin} goal --resume <run> [--json]\n"
+    + "  --commit: a checkpoint commit per iteration on a branch the goal owns (lem/goals/<run>, or --branch), never the current one\n"
 
 let private workflowUsage =
     $"Usage: {bin} workflow run <file.json> [--input <name>=<value>]... [--json] [--model <provider/model>] [--variant <slot>=<value>]...\n"
@@ -402,6 +404,7 @@ let private parseGoal (args: string list) : Command =
                     Steps = None
                     WallSeconds = None
                 }
+            Commit = None
         }
 
     let named (prefix: string) (spec: Lem.Goals.GoalSpec) =
@@ -468,6 +471,21 @@ let private parseGoal (args: string list) : Command =
                 objective
                 rest
         | "--agent" :: agent :: rest -> loop goal { spec with Agent = agent } objective rest
+        | "--commit" :: rest ->
+            let commit =
+                match spec.Commit with
+                | Some(Lem.Goals.CommitTo.Branch _) -> spec.Commit
+                | _ -> Some Lem.Goals.CommitTo.Default
+
+            loop goal { spec with Commit = commit } objective rest
+        | "--branch" :: branch :: rest ->
+            loop
+                goal
+                { spec with
+                    Commit = Some(Lem.Goals.CommitTo.Branch branch)
+                }
+                objective
+                rest
         | "--continue" :: rest ->
             loop
                 goal

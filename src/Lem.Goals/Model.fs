@@ -69,6 +69,19 @@ type StopRules =
     override this.ToString() =
         $"stop after {this.MaxIterations} iterations"
 
+/// Where a goal's checkpoint commits go (spec §8.2): a branch of the user's repository that the goal owns,
+/// never the user's current one.
+[<RequireQualifiedAccess>]
+type CommitTo =
+    /// `lem/goals/<run id>`.
+    | Default
+    | Branch of name: string
+
+    override this.ToString() =
+        match this with
+        | Default -> "the goal's own branch"
+        | Branch name -> name
+
 /// A goal (spec §8.2): an objective, the checks that verify it, what the worker must not touch, and
 /// the budgets and rules it runs under. The model only proposes completion; the checks decide.
 type GoalSpec =
@@ -88,6 +101,9 @@ type GoalSpec =
         Budget: Budget
         /// What each iteration may spend at most (carved from what is left).
         Iteration: Budget
+        /// A checkpoint commit per iteration in the user's repository, on a branch the goal owns; `None`:
+        /// none.
+        Commit: CommitTo option
     }
 
     override this.ToString() = $"goal: {this.Objective}"
@@ -140,6 +156,50 @@ type CheckResult =
         let verdict = if this.Passed then "passed" else "failed"
         $"{this.Name} {verdict}"
 
+/// A plan item as the worker marked it during an iteration (`lem.goal.mark`): provisional until the checks
+/// after the iteration ran.
+type Mark =
+    {
+        /// The item, in the worker's words.
+        Item: string
+        /// Done (`true`), or open again (`false`).
+        Done: bool
+        /// The checks that show it is done; empty: all of the goal's.
+        Checks: string list
+    }
+
+    override this.ToString() =
+        let state = if this.Done then "done" else "open"
+        $"{this.Item} ({state})"
+
+/// An iteration's checkpoint commit in the user's repository: made on the goal's branch, or skipped (and
+/// why: no repository, the branch is the current one, git failed).
+[<RequireQualifiedAccess>]
+type CommitResult =
+    | Made of branch: string * commit: string
+    | Skipped of reason: string
+
+    override this.ToString() =
+        match this with
+        | Made(branch, commit) -> $"{commit} on {branch}"
+        | Skipped reason -> "skipped: " + reason
+
+/// An item of a goal's plan, folded from the iterations' marks (`Goal.plan`).
+type PlanItem =
+    {
+        Item: string
+        /// The iteration whose checks kept it done; `None`: open.
+        DoneIn: int option
+        /// The latest done mark that its checks did not keep: the iteration and the checks that failed
+        /// (cleared when a later mark sticks or reopens it).
+        NotKept: (int * string list) option
+    }
+
+    override this.ToString() =
+        match this.DoneIn with
+        | Some n -> $"[x] {this.Item} (iteration {n})"
+        | None -> $"[ ] {this.Item}"
+
 /// An iteration as its steps recorded it.
 type Iteration =
     {
@@ -147,6 +207,10 @@ type Iteration =
         Work: WorkEnd
         Checkpoint: Checkpoint
         Checks: CheckResult list
+        /// What the worker marked on the plan during it (`lem.goal.mark`), in order.
+        Marks: Mark list
+        /// Its checkpoint commit, when the goal makes them.
+        Commit: CommitResult option
     }
 
     member this.Passed = not this.Checks.IsEmpty && this.Checks |> List.forall _.Passed

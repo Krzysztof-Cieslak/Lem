@@ -100,6 +100,40 @@ module GoalCodecs =
         |> Codec.describe "When a goal stops without completing."
         |> Codec.named "GoalStopRules"
 
+    /// Where checkpoint commits go: `true` (the goal's own branch, `lem/goals/<run id>`) or `{ branch }`.
+    let commitTo: Codec<CommitTo> =
+        let branch: Codec<string option> =
+            Codec.record {
+                let! name =
+                    Codec.optionalField
+                        "branch"
+                        id
+                        (text
+                         |> Codec.describe
+                             "The branch the goal owns (never the current one); `lem/goals/<run id>` by default.")
+
+                return name
+            }
+
+        Codec.create
+            (Schema.ofKind (SchemaKind.AnyOf [ Codec.bool.Schema; branch.Schema ]))
+            (fun value ->
+                match value with
+                | CommitTo.Default -> Json.Bool true
+                | CommitTo.Branch name -> branch.Encode(Some name))
+            (fun json ->
+                match json with
+                | Json.Bool true -> Ok CommitTo.Default
+                | Json.Object _ ->
+                    branch.Decode json
+                    |> Result.map (fun name ->
+                        match name with
+                        | Some name -> CommitTo.Branch name
+                        | None -> CommitTo.Default)
+                | other -> Error [ Issue.create $"expected true or {{ branch }}, got {Json.serialize other}" ])
+        |> Codec.describe
+            "A checkpoint commit per iteration in the user's git repository, on a branch the goal owns: true for `lem/goals/<run id>`, or { branch }."
+
     let private noLimits: Budget =
         {
             Usd = None
@@ -125,6 +159,20 @@ module GoalCodecs =
             and! iteration =
                 Codec.defaultField "iteration" (fun g -> g.Iteration) noLimits Codecs.budget
 
+            // Added with checkpoint commits (T214b): absent (or `false`) for none.
+            and! commit =
+                Codec.fieldOf
+                    { Field.optional "commit" commitTo with
+                        Decode =
+                            fun json ->
+                                match json with
+                                | None
+                                | Some Json.Null
+                                | Some(Json.Bool false) -> Ok None
+                                | Some json -> commitTo.Decode json |> Result.map Some
+                    }
+                    (fun g -> g.Commit)
+
             return
                 {
                     Objective = objective
@@ -136,6 +184,7 @@ module GoalCodecs =
                     Stop = stopRules
                     Budget = budget
                     Iteration = iteration
+                    Commit = commit
                 }
         }
         |> Codec.describe
@@ -205,3 +254,44 @@ module GoalCodecs =
         |> Codec.named "GoalCheckResult"
 
     let checks: Codec<CheckResult list> = Codec.list checkResult
+
+    /// A mark on the plan (`lem.goal.mark`), as the worker's run records it (`mark/<k>`).
+    let mark: Codec<Mark> =
+        Codec.record {
+            let! checks =
+                Codec.defaultField "checks" (fun (m: Mark) -> m.Checks) [] (Codec.list Codec.string)
+
+            and! isDone = Codec.defaultField "done" (fun m -> m.Done) true Codec.bool
+            and! item = Codec.field "item" (fun m -> m.Item) text
+
+            return
+                {
+                    Item = item
+                    Done = isDone
+                    Checks = checks
+                }
+        }
+        |> Codec.named "GoalMark"
+
+    /// An iteration's checkpoint commit: `{ branch, commit }`, or `{ skipped }` with why.
+    let commitResult: Codec<CommitResult> =
+        let fields: Codec<string option * string option * string option> =
+            Codec.record {
+                let! branch = Codec.optionalField "branch" (fun (b, _, _) -> b) Codec.string
+                and! commit = Codec.optionalField "commit" (fun (_, c, _) -> c) Codec.string
+                and! skipped = Codec.optionalField "skipped" (fun (_, _, s) -> s) Codec.string
+                return branch, commit, skipped
+            }
+
+        fields
+        |> Codec.tryMap
+            (fun value ->
+                match value with
+                | Some branch, Some commit, None -> Ok(CommitResult.Made(branch, commit))
+                | None, None, Some reason -> Ok(CommitResult.Skipped reason)
+                | _ -> Error "expected { branch, commit } or { skipped }")
+            (fun value ->
+                match value with
+                | CommitResult.Made(branch, commit) -> Some branch, Some commit, None
+                | CommitResult.Skipped reason -> None, None, Some reason)
+        |> Codec.named "GoalCommit"

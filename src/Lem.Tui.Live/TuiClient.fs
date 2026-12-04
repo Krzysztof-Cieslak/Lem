@@ -310,6 +310,7 @@ module TuiClient =
                         Stop = Lem.Goals.StopRules.Defaults
                         Budget = noLimits
                         Iteration = noLimits
+                        Commit = None
                     }
 
                 let! result =

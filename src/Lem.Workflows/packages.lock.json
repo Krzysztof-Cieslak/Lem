@@ -25,10 +25,17 @@
         "dependencies": {
           "FSharp.Core": "[11.0.101, )",
           "Lem.Contracts": "[0.0.0, )",
+          "Lem.Prelude": "[0.0.0, )",
           "Lem.Runs": "[0.0.0, )"
         }
       },
       "lem.machines": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )"
+        }
+      },
+      "lem.prelude": {
         "type": "Project",
         "dependencies": {
           "FSharp.Core": "[11.0.101, )"

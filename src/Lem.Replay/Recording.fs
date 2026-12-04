@@ -233,6 +233,8 @@ type HandsInfo =
         Outputs: OutputInfo list
         /// Whether its cells had `workflow.run` (T403; absent when not).
         Workflows: bool
+        /// The goal it worked for, whose plan its cells could mark (T214b; absent when none).
+        Goal: GoalInfo option
     }
 
     override this.ToString() =
@@ -326,6 +328,10 @@ module HandsInfo =
                     }
                     (fun (h: HandsInfo) -> h.Outputs)
 
+            // Added with goal plans (T214b): absent when none, so earlier journals read the same.
+            and! goal =
+                Codec.optionalField "goal" (fun (h: HandsInfo) -> h.Goal) AgentCodecs.goal
+
             return
                 {
                     Workspace = workspace
@@ -341,6 +347,7 @@ module HandsInfo =
                     Allowed = allowed
                     Outputs = outputs
                     Workflows = workflows
+                    Goal = goal
                 }
         }
 
@@ -369,6 +376,7 @@ module HandsInfo =
             Allowed = hands.Agents.Allowed
             Outputs = hands.Agents.Outputs
             Workflows = hands.Agents.Workflows
+            Goal = hands.Agents.Goal
         }
 
     /// The variables commands get, by name, with empty values (replay runs no command).
@@ -689,6 +697,17 @@ type RecordedCodeAct<'R, 'K
                                     "workflow",
                                     AgentCodecs.emitted.Encode,
                                     fun () -> agents.RunWorkflow request (inner env)
+                                )
+                    Mark =
+                        fun mark ->
+                            fun env ->
+                                journal.RunActing(
+                                    lane,
+                                    Ops.GoalMark,
+                                    Inputs.json mark,
+                                    "mark",
+                                    AgentCodecs.emitted.Encode,
+                                    fun () -> agents.Mark mark (inner env)
                                 )
                 }
             Guard =

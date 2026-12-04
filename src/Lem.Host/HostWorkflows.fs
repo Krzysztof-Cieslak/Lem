@@ -365,6 +365,7 @@ module HostWorkflows =
             {
                 OutputType = outputType
                 Outputs = outputs
+                Goal = None
                 Agent = agent.Name
                 Caller = run
                 Session = session

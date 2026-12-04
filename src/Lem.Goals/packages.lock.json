@@ -26,6 +26,12 @@
           "FSharp.Core": "[11.0.101, )"
         }
       },
+      "lem.prelude": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )"
+        }
+      },
       "lem.runs": {
         "type": "Project",
         "dependencies": {
