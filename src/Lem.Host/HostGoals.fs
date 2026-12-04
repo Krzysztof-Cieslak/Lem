@@ -311,8 +311,9 @@ module HostGoals =
     /// An iteration's checkpoint commit (T214b) in the repository the workspace is in, on the goal's branch:
     /// the workspace's files (as `git add -A` sees them) over the branch's tip (else HEAD), through an index
     /// of the goal's own, so the user's index, HEAD and working tree stay as they are. Skipped, with why,
-    /// when the workspace is in no repository, the branch is checked out, or git fails: never the goal's
-    /// failure.
+    /// when the workspace is in no repository, the branch is checked out or exists without being the goal's
+    /// (its tip not one of the goal's commits), or git fails: never the goal's failure. The private index
+    /// is removed once the tree is written.
     let private commit
         (services: GoalServices)
         (spec: GoalSpec)
@@ -389,6 +390,20 @@ module HostGoals =
                             | 0, commit -> Some commit
                             | _ -> None
 
+                        // An existing branch is the goal's only when its tip is one of the goal's commits; a
+                        // new one is created from the goal's first commit (update-ref from none).
+                        let! subject =
+                            match old with
+                            | Some tip -> gitOk handle top [] [ "log"; "-1"; "--format=%s"; tip ]
+                            | None -> EffResult.ok ""
+
+                        do!
+                            match old with
+                            | Some _ when not (subject.StartsWith($"goal {run}:", StringComparison.Ordinal)) ->
+                                EffResult.error
+                                    $"{branch} exists and was not made by this goal; a goal commits only to a branch of its own"
+                            | _ -> EffResult.ok ()
+
                         let parent =
                             match old, head with
                             | Some commit, _ -> Some commit
@@ -405,8 +420,22 @@ module HostGoals =
                                  | Some commit -> [ "read-tree"; commit ]
                                  | None -> [ "read-tree"; "--empty" ])
 
-                        let! _ = gitOk handle dir withIndex [ "add"; "-A"; "--"; "." ]
-                        let! tree = gitOk handle top withIndex [ "write-tree" ]
+                        let! staged = gitOk handle dir withIndex [ "add"; "-A"; "--"; "." ] |> Eff.map Ok
+
+                        let! written =
+                            match staged with
+                            | Ok _ -> gitOk handle top withIndex [ "write-tree" ] |> Eff.map Ok
+                            | Error e -> EffResult.ok (Error e)
+
+                        // The index is the goal's own and done with: removed (best effort), so the user's .git
+                        // keeps none.
+                        let! token = Eff.cancellation |> Eff.map Ok
+
+                        let! _ =
+                            Eff.catch (Eff.ofTask (fun () -> handle.Client.Fs.Delete index token))
+                            |> Eff.map (fun _ -> Ok())
+
+                        let! tree = Eff.ret written
 
                         let checks =
                             results
