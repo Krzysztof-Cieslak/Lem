@@ -1,6 +1,6 @@
 # Goals (`Lem.Goals`, `Lem.Host` HostGoals)
 
-Spec: §8.2 (goals), §8.1 (one run kernel), §7 (agents). Task: T214. Plan: [workflows-and-goals.md](../plans/workflows-and-goals.md).
+Spec: §8.2 (goals), §8.1 (one run kernel), §7 (agents). Tasks: T214, T214b (plan and commits). Plan: [workflows-and-goals.md](../plans/workflows-and-goals.md).
 
 A goal is an objective, the checks that verify it, and the rules it stops by. The model only proposes
 completion: the harness runs the checks after every iteration and completes the goal only when they
@@ -10,9 +10,10 @@ all pass.
 
 | What | Where |
 |---|---|
-| `GoalSpec`, `Check`, `StopRules`, `GoalContext`, `Iteration`, `Checkpoint`, `CheckResult`, `Verdict` | `src/Lem.Goals/Model.fs` |
+| `GoalSpec`, `Check`, `StopRules`, `GoalContext`, `CommitTo`, `Iteration`, `Checkpoint`, `CheckResult`, `Mark`, `CommitResult`, `PlanItem`, `Verdict` | `src/Lem.Goals/Model.fs` |
 | Their JSON (`GoalCodecs`): a goal (a run's input, `goal/start`), and what its steps record | `src/Lem.Goals/Codecs.fs` |
-| `Goal.validate`, `Goal.decide` (stop rules), `Goal.handoff` (what a worker reads), `Goal.workOf`, `Goal.protects`, `Goal.evidence` | `src/Lem.Goals/Goal.fs` |
+| `Goal.validate`, `Goal.decide` (stop rules), `Goal.plan` (marks folded), `Goal.handoff` (what a worker reads), `Goal.workOf`, `Goal.protects`, `Goal.evidence`, `Goal.branchProblem` | `src/Lem.Goals/Goal.fs` |
+| `lem.goal.mark` (a worker's binding, `AgentBindings.mark`); recorded in the worker's run by `HostAgents.Mark`; the goal link on the invocation (`Invocation.Goal`) | `src/Lem.CodeAct/Agents.fs`, `src/Lem.Host/HostAgents.fs`, `src/Lem.Agents/Invocation.fs` |
 | The run program of kind `goal`, `HostGoals.start` | `src/Lem.Host/HostGoals.fs` |
 | `goal-check`: checks extensions contribute | `src/Lem.Sdk/Goals.fs`; TypeScript `GoalChecks` in `packages/sdk/src/extension.ts` |
 | `goal/start` (client protocol), `lem goal` (headless), `/goal` (TUI) | `ClientProtocol.fs`, `ClientServer.fs`, `Headless.fs`, `src/Lem.Cli`, `src/Lem.Tui` |
@@ -34,7 +35,8 @@ all pass.
   "context": "freshHandoff",
   "stop": { "maxIterations": 10, "minIterations": 1, "sameFailures": 3, "emptyDiffs": 2 },
   "budget": { "usd": 15 },
-  "iteration": { "usd": 3 }
+  "iteration": { "usd": 3 },
+  "commit": { "branch": "lem/goal/tests" }
 }
 ```
 
@@ -55,12 +57,14 @@ Steps of a goal's run (each durable, so a goal resumes by replay):
 |---|---|---|
 | `start` | `checkpoint` | the workspace when the goal began (a snapshot) |
 | `<n>/work` | `work` (a child run of kind `agent`) | the worker's run, with its budget carved from the goal's (`iteration`) |
+| `<n>/marks` | `marks` | the marks the worker recorded on the plan during the iteration (`mark/<k>` steps of its run) |
 | `<n>/checkpoint` | `checkpoint` | the workspace after the iteration: changed files since the last checkpoint; protected paths changed since `start` put back (`Restore`) and named |
 | `<n>/check/<i>` | `check` or `evaluator` (child run) | each check's result (`<n>/check/<i>/diff`: the diff an evaluator reads) |
+| `<n>/commit` | `commit` | with `commit`: the iteration's checkpoint commit `{branch, commit}` on the goal's branch, or `{skipped}` with why |
 | `<n>/verdict` | `verdict` | what `Goal.decide` said |
 
 - **Verdicts** (`Goal.decide`): complete when every check passed (and at least `minIterations` ran),
-  with evidence (each check, the iterations and the last checkpoint); blocked when the worker asked
+  with evidence (each check, the iterations and the last checkpoint and commit, the plan when there is one); blocked when the worker asked
   (`Command.Block` with its questions, until the ledger); stuck at `maxIterations`, after
   `sameFailures` iterations failing the same checks with the same exit codes, or after `emptyDiffs`
   iterations that changed no file (known only with snapshots) (`Command.Stick`); otherwise another
@@ -74,22 +78,59 @@ Steps of a goal's run (each durable, so a goal resumes by replay):
   ends the same way (the host tests check it). Objects in outputs and evidence are written in canonical
   key order, as the event store keeps them.
 
+## The plan (`lem.goal.mark`)
+
+- A worker's session (and only a goal's worker: the invocation carries the goal's run and check names,
+  `Invocation.Goal`) has `lem.goal.mark(item, { done?, checks? })`: `done` true by default (`false` opens the
+  item again), `checks` the goal's checks that show the item (all of them by default; a name the goal does
+  not have is refused with its checks named). The call returns a receipt saying the mark is provisional.
+- Each call is a step `mark/<k>` (kind `mark`) of the worker's own agent run, done at once with the mark
+  `{checks, done, item}`; the same mark made again answers with its step. It is journaled (`Goal.Mark`), and
+  the hands' info keeps the goal, so a session replays with the same binding.
+- After `<n>/work` the goal records `<n>/marks` from the worker's run, and `Goal.plan` folds the iterations
+  oldest first: an item (matched by its trimmed text) appears open when first marked; a done mark sticks
+  (done in iteration `n`) only if every check it names passed after that same iteration, else the item is
+  open and the mark was not kept; `done: false` reopens it.
+- Each handoff shows the plan (`[x]` done in iteration `k`, `[ ]` open) and the marks of the last iteration
+  that were not kept, with the checks that failed; the first one says how to mark. A completed goal's
+  evidence has the plan (kind `plan`).
+
+## Checkpoint commits
+
+- `"commit": true` (the branch `lem/goals/<run id>`) or `"commit": { "branch": "<name>" }` (`lem goal --commit
+  [--branch <name>]`): after each iteration's checks, the step `<n>/commit` commits the workspace in the
+  repository it is in, on a branch the goal owns. Absent: no commits. A branch name git would refuse is a
+  problem of the goal (`Goal.branchProblem`).
+- Git plumbing through the workspace environment's shell, never touching the user's index, HEAD or working
+  tree: a private index (`rev-parse --git-path lem-goal-<run>.index`) seeded with `read-tree` of the parent
+  (the branch's tip, else HEAD, so a workspace below the repository's top keeps the rest of the tree),
+  `add -A -- .` from the workspace, `write-tree`, `commit-tree` as `lem` with the message `goal <run>:
+  iteration <n>`, the objective's first line and each check's `passed`/`failed`, then `update-ref` from the old
+  tip (or none).
+- Skipped with the reason, never the goal's failure: the workspace is in no repository, the branch is the
+  current branch or checked out in a worktree, or git fails (e.g. a sandbox that keeps `.git` read-only).
+- The handoff names each iteration's commit; a completed goal's output and its `iterations` evidence carry
+  `branch` and `commit` when the last iteration made one.
+
 ## Starting and following goals
 
 - `goal/start {key, goal}` (collaborator) → the run's entry; the run id follows from the client's key.
 - `lem goal <objective> --verify <cmd>... [--hidden <cmd>] [--review <rubric>] [--protect <glob>]
-  [--note <text>] [--usd <n>] [--max-iterations <n>] [--continue] [--agent <name>]` follows the goal
+  [--note <text>] [--usd <n>] [--max-iterations <n>] [--continue] [--commit [--branch <name>]] [--agent <name>]` follows the goal
   headless, putting its workers' grant requests to the person; exit 0 complete, 3 stuck, blocked or out
   of budget (`lem goal --resume <run>`), 1 failed, 130 interrupted.
 - `/goal <objective> -- <check command>` in the TUI starts one; `/runs` shows it (T215).
 
 ## Testing
 
-- `tests/Lem.Goals.Tests`: definitions and JSON, validation, every stop rule, the handoff (hidden output
-  stays hidden), workers' ends, protected-path globs.
+- `tests/Lem.Goals.Tests`: definitions and JSON, validation (commit branches too), every stop rule, the
+  handoff (hidden output stays hidden; the plan, marks not kept, commits), workers' ends, protected-path globs,
+  the plan's folding (marks that stick, that do not, reopened items) and its evidence.
 - `tests/Lem.Host.Tests` (`goals:`): end to end with a scripted model and the bun-ts kernel: iterating
   until a check passes with a protected file put back; stuck, restarted and resumed; an extension's
-  check; each replayed.
+  check; checkpoint commits (one per iteration on the goal's branch, the user's branch and index untouched,
+  the worker's marks making the plan, an unknown check refused), the current branch refused and a workspace
+  outside a repository skipped; each replayed.
 - `packages/sdk/test/goal-check.test.ts`: a TypeScript goal check served over the extension protocol.
 
 ## Left for later
@@ -97,6 +138,5 @@ Steps of a goal's run (each durable, so a goal resumes by replay):
 | What | Task |
 |---|---|
 | Blocked goals as ledger decisions, answered with `run/answer` | T301, T306b |
-| `lem.goal.mark` (a plan whose items stick only when checks pass) and checkpoint commits in the user's repository | T214b |
 | Protected paths enforced by the sandbox (read-only mounts) as well as put back | T214c |
 | Goals as workflow nodes | T304 |
