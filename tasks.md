@@ -26,9 +26,9 @@ Earliest wave in which each task can start (longest dependency chain). Tasks in 
 - **Wave 3:** T010b Static Linux envd, T101b Codec AOT limits, T102 Schema→TS gen, T104 Machine host, T105 Event + blob store, T106 Variants + profiles, T107 JSON-RPC
 - **Wave 4:** T108 Extension system, T111 envd core, T116 Kernel protocol, T125 Session machine
 - **Wave 5:** T109 Public SDKs, T110 Component installer, T112 Env provider + local, T113 Sandbox drivers, T118 Canonical model, T121 Auth + credential stores, T122 Identity + tokens, T123 Grants log, T301 Ledger core, T504 Relay + Dialback
-- **Wave 6:** T109b Extension host capabilities, T113b envd paths beneath roots, T114 lem.runtime.bun, T119 anthropic.messages, T120 openai.responses, T124 Egress hooks, T126 Prompt render, T137 Sandbox opt-in, T207 openai.chat, T208 Catalog + probes + roles, T211a Install methods: release index and system, T216 Benchmark env provider, T302 Ledger git store, T401 Decision adapters, T501 SSH provider, T505 Device pairing, T506 GitHub OAuth + OIDC, T509 Cloud model routes, T511 AppContainer sandbox
-- **Wave 7:** T115 lem.exthost.bun, T117 bun-ts kernel, T144 Prompt cache across pauses, T209 Sign in with ChatGPT, T210 Copilot provider, T211b Install methods: script and package, T211c Mirrors and offline bundles, T402 Judgments, T502 Docker provider, T512 Sandbox: copy-on-write home, T601 Egress redaction
-- **Wave 8:** T115b Bun extension host in the host, T127 CodeAct strategy, T201a Values: blobs and output overflow, T503 Materialize/export, T602 fsi interpreter, T603 python + monty, T607 LSP components
+- **Wave 6:** T109b Extension host capabilities, T113b envd paths beneath roots, T114 lem.runtime.bun, T119 anthropic.messages, T120 openai.responses, T124 Egress hooks, T126 Prompt render, T137 Sandbox opt-in, T207 openai.chat, T208 Catalog + probes + roles, T211a Install methods: release index and system, T216b envd on other machines, T302 Ledger git store, T401 Decision adapters, T505 Device pairing, T506 GitHub OAuth + OIDC, T509 Cloud model routes, T511 AppContainer sandbox
+- **Wave 7:** T115 lem.exthost.bun, T117 bun-ts kernel, T144 Prompt cache across pauses, T209 Sign in with ChatGPT, T210 Copilot provider, T211b Install methods: script and package, T211c Mirrors and offline bundles, T216c Docker provider core, T216d Components on other machines, T402 Judgments, T512 Sandbox: copy-on-write home, T601 Egress redaction
+- **Wave 8:** T115b Bun extension host in the host, T127 CodeAct strategy, T201a Values: blobs and output overflow, T216 Benchmark env provider, T501 SSH provider, T502 Docker provider, T503 Materialize/export, T602 fsi interpreter, T603 python + monty, T607 LSP components
 - **Wave 9:** T115c Extension packages in the CLI host, T127b CodeAct grants, T128 Crash recovery, T131 Record + replay, T135 CodeAct: a kernel that stays, T150 Refusals end the turn, T201b Values: handles and history, T203a Readable results, T205a Step snapshots and per-cell diffs, T206 Steering + compaction, T510 First cloud env (E2B), T604 Memory, T605 MCP bridge
 - **Wave 10:** T129a Host composition + headless run, T138 Environments: chosen variables, T139 Cells: large arguments, T141 Cells: outcomes that say why, T143 Background jobs, T151 File bindings without a sandbox, T201c Values: context pins, T203b Smart previews, T204a Anchored edits, T205b Activity and two-phase undo, T212a Run machine, T213 Agents, T217 Eval harness
 - **Wave 11:** T129b Client protocol + `lem serve`, T140 Cells: text without escaping, T142 Shell results with structure, T145 Jobs: notices for ends nobody saw, T155 A turn's time budget, T202 Repo search, T212b Run host, T213b Agent runs after a host restart, T216a Harbor baseline, T218 Terminal-Bench 4 + 4.1, T219 Capability tests, T220 Public dashboard, T608 Agent teams
@@ -171,6 +171,9 @@ flowchart LR
     T215c["T215c Runs in the sidebar"]
     T216a["T216a Harbor baseline"]
     T216["T216 Benchmark env provider"]
+    T216b["T216b envd on other machines"]
+    T216c["T216c Docker provider core"]
+    T216d["T216d Components on other machines"]
     T217["T217 Eval harness"]
     T218["T218 Terminal-Bench 4 + 4.1"]
     T219["T219 Capability tests"]
@@ -456,8 +459,13 @@ flowchart LR
   T215 --> T215b
   T215 --> T215c
   T129a --> T216a
-  T010b --> T216
-  T112 --> T216
+  T216c --> T216
+  T216d --> T216
+  T010b --> T216b
+  T112 --> T216b
+  T216b --> T216c
+  T216b --> T216d
+  T110 --> T216d
   T106 --> T217
   T131 --> T217
   T216 --> T217
@@ -524,10 +532,12 @@ flowchart LR
   T403b --> T407c
   T407c --> T407d
   T407 --> T407d
-  T010b --> T501
+  T216b --> T501
+  T216d --> T501
   T110 --> T501
   T112 --> T501
-  T216 --> T502
+  T216c --> T502
+  T216d --> T502
   T112 --> T503
   T211c --> T503
   T107 --> T504
@@ -561,6 +571,7 @@ flowchart LR
   classDef inprogress fill:#fff3c4,stroke:#f9a825
   classDef blocked fill:#ffcdd2,stroke:#c62828
   class T001,T002,T003,T004,T005,T006,T007,T008,T009,T010,T010b,T101,T101b,T102,T103,T104,T105,T106,T107,T108,T109,T109b,T110,T111,T112,T113,T113b,T114,T115,T115b,T115c,T116,T117,T118,T119,T120,T121,T122,T123,T124,T125,T126,T127,T127b,T128,T129a,T129b,T129c,T130,T131,T132a,T132,T133a,T133d,T133c,T133b,T133e,T133f,T133g,T133h,T133i,T133j,T134,T134b,T135,T137,T138,T139,T140,T141,T142,T143,T144,T145,T146a,T146b,T146c,T148,T147,T149,T150,T151,T152,T153,T154,T155,T201a,T201b,T201c,T202,T203a,T203b,T204a,T204b,T205a,T206,T211a,T211b,T212a,T212b,T212c,T213,T213b,T213c,T214,T215,T215c,T216a,T304a,T304b,T304c,T304d,T304g,T304h,T304f,T304e,T305a,T305c,T305b,T306a,T403,T403b,T405,T406,T408,T408b,T407,T407b,T407c done
+  class T216b inprogress
 ```
 
 <!-- /tasks:generated -->
@@ -698,7 +709,10 @@ flowchart LR
 | T215b | Runs panel: more controls | T215 | §19.3 | todo | From the runs panel: attach to a step's session, fork and relaunch a run, raise its budget (a `budget.raise` grant, as `run/extendBudget`); the timeline projection (`RunTimeline`) shared with other clients (Fable, the web UI). |
 | T215c | Runs in the sidebar | T215 | §19.3 | done | The TUI's sidebar shows the workspace's workflows and goals (active ones live, this session's first, what one waits on; the last three that ended), the footer a summary without it; `run/list` gives each run's status, spend and what it waits on, and runs record their workspace and starting session. |
 | T216a | Harbor baseline | T129a | §15 | done | Closed without the full baseline: SWE-bench Verified and Terminal-Bench 2.0 no longer give the model comparisons we need; later evals run newer suites (Terminal-Bench 4, 4.1). lem as a Harbor agent (`evals/harbor`: the published binary uploaded into each task's container, `lem run -p` headless with yolo approvals, the data directory kept with the trial, tokens and cost from the event store); fixed stratified subsets; a 20-task pilot with measured cost per task, then a first baseline of the current defaults on Claude Opus 5.5 (TB2 in full, SWE-bench Verified on the 50-task dev subset or in full), next to other harnesses' published numbers for the same model. Plan: `docs/plans/t216a-harbor-baseline.md`. |
-| T216 | Benchmark env provider | T010b, T112 | §15 | todo | Docker-based benchmark-task environment provider for Terminal-Bench containers. |
+| T216 | Benchmark env provider | T216c, T216d | §15 | todo | Benchmark-task environments for Terminal-Bench on the Docker provider: task images, their working directory, and the task's checks run in the container. |
+| T216b | envd on other machines | T010b, T112 | §9.2 | in-progress | The host finds an envd for a machine's target (for Linux the static build: the host's own when it is one, else next to the binary, in the data directory, or where config says) and the bootstrap uploads it with the provider's `Upload` (a versioned path in the machine's data directory) and starts it with `Exec`, so an environment on a machine that is not the host's reaches Ready over the piped transport; checked with a provider whose machine is not the host's. |
+| T216c | Docker provider core | T216b | §9 | todo | `lem.env.docker`: a container per environment from an image (idling, or envd as its main process for images without a shell), `Platform` from the image, `Upload` with `docker cp`, `Exec` with `docker exec -i`, `Destroy`, `List` by label; the provider conformance suite against Docker with `DOCKER_TESTS=1` ([spike](docs/spikes/envd-bootstrap.md)). |
+| T216d | Components on other machines | T216b, T110 | §6.1, §9.2 | todo | Environments on machines that are not the host's get their lockfile's components (the bun-ts kernel's Bun): the installer served over the environment protocol, or host-push, with install scripts in the environment's sandbox; agents then work in containers and on remote hosts. |
 | T217 | Eval harness | T106, T131, T216 | §15 | todo | Suite runner over profile matrices, metrics as folds over logs, `lem eval`, `lem test`, eval profiles restricted to API-key routes. |
 | T218 | Terminal-Bench 4 + 4.1 | T217 | §15 | todo | Terminal-Bench 4 and 4.1 suites wired up; baseline runs for both action surfaces, next to other harnesses' published numbers for the same model. (Was SWE-bench Verified and Terminal-Bench 2.0: they no longer give the model comparisons we need, see T216a.) |
 | T219 | Capability tests | T217 | §15 | todo | NOOA-style capability/stress tests for harness features (pass-by-reference, finish validation, previews, …). |
@@ -749,8 +763,8 @@ flowchart LR
 
 | ID | Task | Depends on | Spec | Status | Done when |
 |---|---|---|---|---|---|
-| T501 | SSH provider | T010b, T110, T112 | §9 | todo | `lem.env.ssh` with envd bootstrap over SSH; values that live as blobs in kernels (`value/encode` giving `Value.Blob`, kept by reference) and host-call arguments as blobs, so content stays in the remote environment (from T201a); `recall` keeps data that holds references (`Value.Data`, from T213: today such a value is lost when a kernel restarts). |
-| T502 | Docker provider | T216 | §9 | todo | `lem.env.docker` general-purpose provider. |
+| T501 | SSH provider | T216b, T216d, T110, T112 | §9 | todo | `lem.env.ssh` with envd bootstrap over SSH; values that live as blobs in kernels (`value/encode` giving `Value.Blob`, kept by reference) and host-call arguments as blobs, so content stays in the remote environment (from T201a); `recall` keeps data that holds references (`Value.Data`, from T213: today such a value is lost when a kernel restarts). |
+| T502 | Docker provider | T216c, T216d | §9 | todo | `lem.env.docker` beyond the core (T216c): volumes and bind mounts, networks, resource limits, devcontainer images. |
 | T503 | Materialize/export | T112, T211c | §9.3, §6.1 | todo | Workspace materialize (`existing|mount|git|upload|snapshot`) and export (`patch|branch|pr|download`); `host-push`/`prebaked` component placement. |
 | T504 | Relay + Dialback | T107, T111 | §3, §17 | todo | Relay service, Dialback transport, Noise end-to-end encryption. |
 | T505 | Device pairing | T122 | §11.2 | todo | `lem.identity.device-pairing` (QR / one-time code, per-device keys). |
