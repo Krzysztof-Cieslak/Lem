@@ -10,6 +10,7 @@
     <Compile Include="BeneathConformance.fs" />
     <Compile Include="SnapshotsConformance.fs" />
     <Compile Include="LiveTests.fs" />
+    <Compile Include="DockerTests.fs" />
   </ItemGroup>
 
   <ItemGroup>

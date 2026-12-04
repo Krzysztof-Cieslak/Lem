@@ -221,6 +221,10 @@ let conformance =
 
             for reach in reaches do
                 yield! suites reach
+
+            // In a container (T010) with DOCKER_TESTS=1; DockerTests fails if it cannot run.
+            if Docker.required && (Docker.unavailable.Force()).IsNone then
+                yield! suites Reach.Docker
         ]
 
 let private script (posix: string) (pwsh: string) : Program = Script(if windows then pwsh else posix)
