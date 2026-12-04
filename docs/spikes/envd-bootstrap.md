@@ -23,8 +23,8 @@ protocol had to change. Evidence:
 **The binary that is uploaded is the real question, and the answer is a fully static Linux build.**
 The release binaries are dynamically linked and do not run in many common images (below). A fully
 static musl build (`StaticExecutable`, OpenSSL linked in, libc bound at link time) passes the same
-105 tests and runs in every image tried, including ones with no C library at all. Making it a
-release artifact is T010b.
+105 tests and runs in every image tried, including ones with no C library at all. T010b made it a
+build option (`-p:LemStaticLinux=true`) and a CI artifact.
 
 ## What was built
 
@@ -33,8 +33,8 @@ release artifact is T010b.
 | `tests/Lem.Envd.Live.Tests/Harness.fs` | `Docker`: finds a native binary (`ENVD_LINUX_BINARY`, else the linux-x64 publish), uploads it (`docker cp`), starts containers and removes them at exit; `Reach.Docker` starts envd in a shared container with `docker exec -i` |
 | `tests/Lem.Envd.Live.Tests/DockerTests.fs` | The container-specific tests |
 | `tests/Lem.Envd.Live.Tests/LiveTests.fs` | The capability suites also run with `Reach.Docker` when `DOCKER_TESTS=1` |
-| `.github/workflows/ci.yml` | The Linux job runs them against the binary it just published |
-| `docs/spikes/envd-bootstrap/Static.targets` | The libc entry points bound at link time in a static build |
+| `.github/workflows/ci.yml` | The Linux job runs them against the binary it just published; the `static` job (T010b) against the static build |
+| `native/static/Static.targets` | `LemStaticLinux=true`: the fully static build (T010b; the spike passed its settings by hand) |
 
 Running them: `dotnet publish src/Lem.Cli -c Release -r linux-x64`, then
 `DOCKER_TESTS=1 dotnet test --project tests/Lem.Envd.Live.Tests`. `DOCKER_TEST_IMAGE` picks the image
@@ -96,12 +96,12 @@ asked for `initialize` (and, for the last column, the four container tests: blob
 ### The fully static build
 
 In the Alpine SDK image CI uses for musl (`ALPINE_SDK_IMAGE`), with `openssl-libs-static`, `cmake`,
-`make` and `linux-headers` installed:
+`make` and `linux-headers` installed (the spike passed these settings by hand; T010b made them one
+property, `native/static/Static.targets`):
 
 ```sh
-dotnet publish src/Lem.Cli -c Release -r linux-musl-x64 \
-  -p:StaticExecutable=true -p:StaticOpenSslLinking=true \
-  -p:CustomAfterMicrosoftCommonTargets=$PWD/docs/spikes/envd-bootstrap/Static.targets
+dotnet publish src/Lem.Cli -c Release -r linux-musl-x64 -p:LemStaticLinux=true
+# artifacts/publish/Lem.Cli/static_release_linux-musl-x64/lem
 ```
 
 - `StaticExecutable` links `-static-pie`: no loader, no shared libraries (`file`: *static-pie
@@ -110,10 +110,14 @@ dotnet publish src/Lem.Cli -c Release -r linux-musl-x64 \
   shim from source for it, hence `cmake`.
 - **P/Invokes to `libc` must be bound at link time** (`DirectPInvoke`): a static binary cannot
   `dlopen`, so without it every call into `libc` fails with `DllNotFoundException` (files beneath
-  roots, terminals). A blanket `DirectPInvoke Include="libc"` fails to link: the code also declares
-  macOS's `$INODE64` entry points, which only resolve there. `Static.targets` lists the 39 Linux entry
-  points one by one (`libc!openat`, …) of `Lem.Envd.Live`, `Lem.Pty`, `Lem.Keyring` and `Lem.Tui.Live`;
-  a new import must be added there (T010b: generate or check the list).
+  roots, terminals). In the spike a blanket `DirectPInvoke Include="libc"` failed to link, because
+  the code also declared macOS's `$INODE64` entry points under `libc`, and the spike listed the 39
+  Linux entry points one by one. T010b gave those three imports macOS's own library name
+  (`MacLibc`, `/usr/lib/libSystem.B.dylib`), so the blanket entry links and covers imports added
+  later.
+- The static build has its own artifacts directories (`ArtifactsPivots`): the native link does not
+  rerun when only how it links changes, so sharing them with the dynamic musl build would publish
+  whichever linked last.
 - SQLite is linked into the binary already (`native/sqlite`, `DirectPInvoke`).
 
 With it, the 101 capability tests and the 4 container tests pass in `buildpack-deps:bookworm-scm`, and
@@ -138,21 +142,24 @@ starts as fast as the dynamic ones. A whole bootstrap (create, upload, exec, han
 
 ## Risks
 
-- **The static build's `DirectPInvoke` list** goes stale silently: a missing entry is a
-  `DllNotFoundException` at run time, only in that build. CI must build it and run the suites with it
-  (T010b).
+- **libc imports in the static build**: a P/Invoke into `libc` is bound at link time, so an entry
+  point musl lacks fails the static link (CI's `static` job, full tier), not a run.
 - **musl** differs from glibc where envd might notice: no NSS (user and host lookups use files only),
   and a slower `malloc` (the GC allocates most memory itself). envd's suites pass; heavier workloads (kernels, the component installer's downloads) are untested.
-- **arm64** was not tried (no arm64 Docker host here); the same recipe applies to
-  `linux-musl-arm64`.
+- **arm64** was not tried here (no arm64 Docker host); CI's `static` job builds and tests
+  `linux-musl-arm64` on an arm64 runner.
+- **TLS in the static build** is untested: OpenSSL built on Alpine looks for CA certificates where
+  Alpine keeps them (`/etc/ssl`); .NET also reads `SSL_CERT_FILE`/`SSL_CERT_DIR`. Distributions
+  that keep them elsewhere (`/etc/pki` on Red Hat) need checking once envd downloads anything.
 - Docker's `exec` API through the CLI; a provider could use the Engine API directly (hijacked
   streams) to avoid a process per environment. Not needed for correctness.
 
 ## Recommendations
 
-- **T010b**: publish fully static Linux builds (x64, arm64) as the envd that providers upload to
-  other machines; CI builds them in the Alpine SDK image and runs `DOCKER_TESTS=1` with them in a
-  few images (one without OpenSSL, one with an old glibc, Alpine).
+- **T010b** (done): fully static Linux builds (x64, arm64) are the envd that providers upload to
+  other machines (`-p:LemStaticLinux=true`); CI's `static` job builds them in the Alpine SDK image,
+  runs `DOCKER_TESTS=1` with them in `buildpack-deps`, `debian:bookworm-slim`, `ubuntu:20.04` and
+  Alpine, and keeps them as artifacts.
 - **T502 / T216 (Docker providers)**:
   - `Platform`: Linux and the architecture from `docker image inspect --format {{.Architecture}}`;
     with a static build there is no C library to detect, and nothing to run in the container first.
