@@ -295,3 +295,24 @@ module GoalCodecs =
                 | CommitResult.Made(branch, commit) -> Some branch, Some commit, None
                 | CommitResult.Skipped reason -> None, None, Some reason)
         |> Codec.named "GoalCommit"
+
+    /// An iteration's attempts on protected paths (`<n>/tamper`, T214c): `{paths, refused, restored}`.
+    let tamper: Codec<Tamper> =
+        Codec.record {
+            let! paths =
+                Codec.defaultField "paths" (fun (t: Tamper) -> t.Paths) [] (Codec.list Codec.string)
+
+            and! refused =
+                Codec.defaultField "refused" (fun t -> t.Refused) 0 (Codec.int |> Codec.atLeast 0)
+
+            and! restored =
+                Codec.defaultField "restored" (fun t -> t.Restored) 0 (Codec.int |> Codec.atLeast 0)
+
+            return
+                {
+                    Restored = restored
+                    Refused = refused
+                    Paths = paths
+                }
+        }
+        |> Codec.named "GoalTamper"

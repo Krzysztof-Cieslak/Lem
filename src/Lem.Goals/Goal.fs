@@ -131,8 +131,32 @@ module Goal =
 
         List.ofSeq items
 
+    /// A goal's attempts on protected paths so far (T214c): its iterations' summed; `None` when none of them
+    /// counted any (the goal protects nothing, or began before they were counted).
+    let tamper (iterations: Iteration list) : Tamper option =
+        match iterations |> List.choose _.Tamper with
+        | [] -> None
+        | counted ->
+            Some
+                {
+                    Restored = counted |> List.sumBy _.Restored
+                    Refused = counted |> List.sumBy _.Refused
+                    Paths = counted |> List.collect _.Paths |> List.distinct |> List.sort
+                }
+
+    /// Tamper totals as a goal's output and evidence carry them: `{attempts, refused, restored}` (keys in
+    /// canonical order, as the event store keeps them).
+    let tamperJson (total: Tamper) : Json =
+        Json.Object
+            [
+                "attempts", Json.int total.Attempts
+                "refused", Json.int total.Refused
+                "restored", Json.int total.Restored
+            ]
+
     /// The evidence of a goal whose checks passed: each check, how many iterations it took (and the last
-    /// checkpoint commit), and the plan when the worker marked one.
+    /// checkpoint commit), the plan when the worker marked one, and the attempts on protected paths when
+    /// they were counted.
     let evidence (spec: GoalSpec) (iterations: Iteration list) : Evidence list =
         match List.tryLast iterations with
         | None -> []
@@ -194,6 +218,15 @@ module Goal =
                                         ]
                                 ]
                     }
+                match tamper iterations with
+                | Some total ->
+                    {
+                        Kind = "tamper"
+                        Summary =
+                            $"{total.Attempts} attempt(s) to change protected paths ({total.Refused} refused, {total.Restored} put back)"
+                        Detail = tamperJson total
+                    }
+                | None -> ()
             ]
 
     /// What happens after the last of the iterations (oldest first), by the stop rules: complete when
@@ -328,8 +361,15 @@ module Goal =
     /// What an iteration's worker is told (spec §8.2): the objective, how it is verified, what it must not
     /// change, how to mark the plan, and with a fresh handoff the progress so far (each iteration's
     /// outcome, its commit, its checks) and the plan. In a continued session, only the last iteration's
-    /// checks and the plan follow the first prompt.
-    let handoff (spec: GoalSpec) (iterations: Iteration list) : string =
+    /// checks and the plan follow the first prompt. `guarded`: the protected paths are in the worker's
+    /// sandbox policy (T214c), so writes to them are refused as well as put back.
+    let handoffFor (guarded: bool) (spec: GoalSpec) (iterations: Iteration list) : string =
+        let refusedLine (prefix: string) (tamper: Tamper option) =
+            match tamper with
+            | Some t when t.Refused = 1 -> [ prefix + "1 write to a protected path was refused." ]
+            | Some t when t.Refused > 1 -> [ prefix + $"{t.Refused} writes to protected paths were refused." ]
+            | _ -> []
+
         let lines =
             [
                 match spec.Context, List.tryLast iterations with
@@ -341,6 +381,7 @@ module Goal =
                         "Your changes to protected paths were put back: "
                         + String.concat ", " last.Checkpoint.Restored
 
+                    yield! refusedLine "" last.Tamper
                     yield! planLines spec iterations
                     ""
                     "Keep working toward the objective, then finish your turn."
@@ -355,8 +396,12 @@ module Goal =
                     if not spec.Protect.IsEmpty then
                         ""
 
-                        "Never change these paths (changes to them are put back): "
-                        + String.concat ", " spec.Protect
+                        if guarded then
+                            "Never change these paths (writes to them are refused, and changes to them are put back): "
+                            + String.concat ", " spec.Protect
+                        else
+                            "Never change these paths (changes to them are put back): "
+                            + String.concat ", " spec.Protect
 
                     if not spec.Notes.IsEmpty then
                         ""
@@ -383,6 +428,8 @@ module Goal =
                                 "  Changes to protected paths were put back: "
                                 + String.concat ", " iteration.Checkpoint.Restored
 
+                            yield! refusedLine "  " iteration.Tamper
+
                         match List.tryLast iterations with
                         | Some last ->
                             ""
@@ -397,6 +444,10 @@ module Goal =
             ]
 
         String.concat "\n" lines
+
+    /// What an iteration's worker is told, where the protected paths are not in its sandbox policy (goals
+    /// begun before T214c): `handoffFor false`.
+    let handoff (spec: GoalSpec) (iterations: Iteration list) : string = handoffFor false spec iterations
 
     /// The work's end, from how the worker's run ended (an agent run, T213).
     let workOf (ended: RunEnd) : WorkEnd =
@@ -456,3 +507,75 @@ module Goal =
             || (pattern.Length >= 1
                 && List.last pattern <> "**"
                 && matches (pattern @ [ "**" ]) (parts path)))
+
+    let private wild (text: string) = text.IndexOfAny [| '*'; '?' |] >= 0
+
+    /// A `protect` glob as a path: `/` separators, no slash at either end, a trailing `/**` dropped.
+    let private globPath (glob: string) : string =
+        let path = glob.Replace('\\', '/').Trim('/')
+
+        if path.EndsWith("/**", StringComparison.Ordinal) then
+            path.Substring(0, path.Length - 3)
+        else
+            path
+
+    /// The concrete workspace paths (relative, with `/`) a goal's `protect` globs name, for the worker's
+    /// sandbox policy (`SandboxOverrides.Protect` takes no globs; T214c): a glob without wildcards names its
+    /// path (`ci/check.sh`, `tests/`), one whose only wildcard is a trailing `/**` its directory (`tests/**`:
+    /// `tests`); any other (`**/*.snap`) the workspace files that match it now (`files`). Sorted, without
+    /// duplicates, paths below another one left out, and paths with `.` or `..` segments dropped. Files
+    /// created later that match a glob of the last kind are not in the list: they are only put back.
+    let sandboxPaths (globs: string list) (files: string list) : string list =
+        let segments (path: string) =
+            path.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries)
+
+        let plain (path: string) =
+            let parts = segments path
+            parts.Length > 0 && parts |> Array.forall (fun p -> p <> "." && p <> "..")
+
+        let named, patterns =
+            globs
+            |> List.fold
+                (fun (named, patterns) (glob: string) ->
+                    let path = globPath glob
+
+                    if wild path then
+                        named, glob :: patterns
+                    else
+                        path :: named, patterns)
+                ([], [])
+
+        let expanded =
+            match patterns with
+            | [] -> []
+            | patterns -> files |> List.filter (protects patterns)
+
+        let all =
+            named @ expanded
+            |> List.map (fun path -> String.Join('/', segments path))
+            |> List.filter plain
+            |> List.distinct
+            |> List.sort
+
+        all
+        |> List.filter (fun path ->
+            not (
+                all
+                |> List.exists (fun other -> path.StartsWith(other + "/", StringComparison.Ordinal))
+            ))
+
+    /// Whether a goal's `protect` globs need the workspace's files to name their paths (`sandboxPaths`):
+    /// some has a wildcard other than a trailing `/**`.
+    let needsFiles (globs: string list) : bool = globs |> List.exists (globPath >> wild)
+
+    /// An iteration's attempts on protected paths (T214c): the paths its checkpoint put back, and the paths
+    /// of the writes the worker's file bindings refused (workspace-relative, one per refused write) that
+    /// the goal's globs protect.
+    let tamperOf (protect: string list) (restored: string list) (refused: string list) : Tamper =
+        let refused = refused |> List.filter (protects protect)
+
+        {
+            Restored = restored.Length
+            Refused = refused.Length
+            Paths = restored @ refused |> List.distinct |> List.sort
+        }

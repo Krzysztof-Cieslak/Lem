@@ -32,6 +32,10 @@ type GoalServices =
         /// The marks a worker's run recorded on the plan (`lem.goal.mark`, T214b), by the run's id, in order;
         /// none for a run that is not known.
         Marks: string -> Eff<HostEnv, Json list>
+        /// The workspace paths (relative, with `/`) of the writes a worker's file bindings were refused by
+        /// its sandbox policy (T214c), by the worker run's id, one per refused path; none for a run that is
+        /// not known.
+        Refused: string -> Eff<HostEnv, string list>
     }
 
     override _.ToString() = "goal services"
@@ -199,7 +203,29 @@ module HostGoals =
                     return Ok(GoalCodecs.checkResult.Encode result)
         }
 
-    /// An agent's invocation by the goal (no calling session): what the agent program reads.
+    /// The workspace's files (relative, with `/`), as its snapshots see them: hidden ones too, what
+    /// `.gitignore` ignores left out (`.git` is never walked); none when the workspace is not available.
+    let private workspaceFiles (services: GoalServices) : Eff<HostEnv, string list> =
+        eff {
+            match! services.Workspace with
+            | Error _ -> return []
+            | Ok handle ->
+                let! token = Eff.cancellation
+
+                let query =
+                    { SearchQuery.files handle.Layout.Workspace with
+                        Ignores = true
+                        Hidden = true
+                        MaxResults = 200000
+                    }
+
+                match! Eff.ofTask (fun () -> handle.Client.FsOps.Search query token) with
+                | Ok found -> return found.Files
+                | Error _ -> return []
+        }
+
+    /// An agent's invocation by the goal (no calling session): what the agent program reads. `protect`:
+    /// workspace paths its sandbox keeps read-only besides its agent's own (a worker's, T214c).
     let private invocation
         (catalog: Catalog)
         (environment: string option)
@@ -207,11 +233,17 @@ module HostGoals =
         (agent: string)
         (session: string)
         (goal: GoalLink option)
+        (protect: string list)
         (input: Json)
         =
         match Catalog.tryFind agent catalog with
         | None -> Error $"no agent {agent}"
         | Some def ->
+            let sandbox =
+                { def.Sandbox with
+                    Protect = def.Sandbox.Protect @ protect |> List.distinct
+                }
+
             Ok(
                 Invocation.codec.Encode
                     {
@@ -220,7 +252,7 @@ module HostGoals =
                         Session = session
                         Context = "fresh"
                         Input = input
-                        Attenuation = Capabilities.attenuate Capabilities.all def.Capabilities def.Sandbox
+                        Attenuation = Capabilities.attenuate Capabilities.all def.Capabilities sandbox
                         Environment = environment
                         OutputType = None
                         Outputs = None
@@ -243,6 +275,52 @@ module HostGoals =
             | _ -> None)
         |> List.sortBy fst
         |> List.map snd
+
+    /// The paths of the writes a worker's file bindings were refused (`refused/<k>` steps of kind `refused`
+    /// of its run, each `{paths}`, T214c), in order.
+    let refusedOf (state: RunState) : string list =
+        let order (id: string) =
+            match Int32.TryParse(id.Substring(id.IndexOf '/' + 1)) with
+            | true, k -> k
+            | _ -> Int32.MaxValue
+
+        state.Steps
+        |> List.filter (fun s -> s.Kind = "refused" && s.Id.StartsWith("refused/", StringComparison.Ordinal))
+        |> List.choose (fun s ->
+            match RunProgram.recorded s with
+            | Some(Ok json) -> Some(order s.Id, json)
+            | _ -> None)
+        |> List.sortBy fst
+        |> List.collect (fun (_, json) ->
+            match Json.tryField "paths" json with
+            | Some(Json.Array paths) ->
+                paths
+                |> List.choose (fun path ->
+                    match path with
+                    | Json.String path -> Some path
+                    | _ -> None)
+            | _ -> [])
+
+    /// The workspace paths (relative, with `/`) a host call writes that the policy does not let it change:
+    /// what a worker's refused call tried (T214c). Paths outside the workspace are left out.
+    let refusedPaths
+        (policy: Lem.Sdk.SandboxPolicy)
+        (workspace: string)
+        (os: Lem.Sdk.Os)
+        (call: Lem.Kernel.HostCall)
+        : string list =
+        Lem.CodeAct.SandboxGuard.paths workspace os call
+        |> List.filter (fun (path, needed) ->
+            needed = Lem.Sdk.PathAccess.ReadWrite
+            && Lem.Sdk.SandboxPolicy.access policy path <> Lem.Sdk.PathAccess.ReadWrite)
+        |> List.choose (fun (path, _) ->
+            let root = Lem.Sdk.SandboxPath.trim workspace
+
+            if Lem.Sdk.SandboxPath.isUnder root path && path.Length > root.Length then
+                Some(path.Substring(root.Length).Replace('\\', '/').TrimStart('/'))
+            else
+                None)
+        |> List.distinct
 
     // Variables that would point git at another repository or index than the workspace's.
     let private gitClean: (string * string option) list =
@@ -603,7 +681,7 @@ module HostGoals =
                             "intent", Json.String(spec.Objective + "\n\nJudge it against: " + rubric)
                         ]
 
-                match invocation services.Agents services.Environment context.Run.Id agent child None input with
+                match invocation services.Agents services.Environment context.Run.Id agent child None [] input with
                 | Error reason -> return result false reason
                 | Ok input ->
                     let! ended =
@@ -674,6 +752,50 @@ module HostGoals =
                             | Ok json -> decode GoalCodecs.checkpoint "checkpoint" json
                             | Error _ -> emptyCheckpoint
 
+                        // Protected paths go into the worker's sandbox policy too (T214c): read-only where a
+                        // driver confines, refused to its file bindings either way. The globs are made concrete
+                        // once, in a step, so a resumed or replayed goal gives its workers the same policy. A goal
+                        // begun before this step existed (an iteration ran, no `protect` step) goes on without it,
+                        // so its replay asks the same steps.
+                        let tracked =
+                            not spec.Protect.IsEmpty
+                            && (context.Run.Steps |> List.exists (fun s -> s.Id = "protect")
+                                || not (context.Run.Steps |> List.exists (fun s -> s.Id = "1/work")))
+
+                        let! protectedPaths =
+                            if not tracked then
+                                Eff.ret []
+                            else
+                                context.Step
+                                    (step
+                                        "protect"
+                                        "protect"
+                                        "the protected paths the workers' sandbox keeps read-only")
+                                    (fun _ ->
+                                        eff {
+                                            let! files =
+                                                if Goal.needsFiles spec.Protect then
+                                                    workspaceFiles services
+                                                else
+                                                    Eff.ret []
+
+                                            return
+                                                Ok(
+                                                    Json.Array(
+                                                        Goal.sandboxPaths spec.Protect files |> List.map Json.String
+                                                    )
+                                                )
+                                        })
+                                |> Eff.map (fun recorded ->
+                                    match recorded with
+                                    | Ok(Json.Array paths) ->
+                                        paths
+                                        |> List.choose (fun path ->
+                                            match path with
+                                            | Json.String path -> Some path
+                                            | _ -> None)
+                                    | _ -> [])
+
                         let iterations = ResizeArray<Iteration>()
                         let mutable ended = None
                         let mutable n = 0
@@ -688,7 +810,7 @@ module HostGoals =
                                 | GoalContext.FreshHandoff -> child
                                 | GoalContext.Continue -> $"agent-{run}-session"
 
-                            let task = Json.Object [ "task", Json.String(Goal.handoff spec done') ]
+                            let task = Json.Object [ "task", Json.String(Goal.handoffFor tracked spec done') ]
 
                             let link: GoalLink =
                                 {
@@ -705,6 +827,7 @@ module HostGoals =
                                         spec.Agent
                                         session
                                         (Some link)
+                                        protectedPaths
                                         task
                                 with
                                 | Error reason -> Eff.ret (WorkEnd.Failed reason)
@@ -759,6 +882,27 @@ module HostGoals =
                                 | Ok json -> decode GoalCodecs.checkpoint "checkpoint" json
                                 | Error _ -> emptyCheckpoint
 
+                            // The iteration's attempts on protected paths (T214c): what the checkpoint put back,
+                            // and the writes the worker's file bindings were refused (read from its run).
+                            let! tampered =
+                                if not tracked then
+                                    Eff.ret None
+                                else
+                                    context.Step
+                                        (step $"{n}/tamper" "tamper" $"attempts on protected paths in iteration {n}")
+                                        (fun _ ->
+                                            services.Refused child
+                                            |> Eff.map (fun refused ->
+                                                Ok(
+                                                    GoalCodecs.tamper.Encode(
+                                                        Goal.tamperOf spec.Protect now.Restored refused
+                                                    )
+                                                )))
+                                    |> Eff.map (fun recorded ->
+                                        match recorded with
+                                        | Ok json -> Some(decode GoalCodecs.tamper "tamper" json)
+                                        | Error _ -> Some(Goal.tamperOf spec.Protect now.Restored []))
+
                             let results = ResizeArray<CheckResult>()
 
                             for index, c in List.indexed spec.Verify do
@@ -786,6 +930,7 @@ module HostGoals =
                                     Checks = List.ofSeq results
                                     Marks = marks
                                     Commit = committed
+                                    Tamper = tampered
                                 }
 
                             iterations.Add iteration
@@ -820,6 +965,9 @@ module HostGoals =
                                             | Some(CommitResult.Made(_, made)) -> "commit", Json.String made
                                             | _ -> ()
                                             "iterations", Json.int n
+                                            match Goal.tamper (List.ofSeq iterations) with
+                                            | Some total -> "tamper", Goal.tamperJson total
+                                            | None -> ()
                                         ]
 
                                 ended <- Some(ProgramEnd.Complete(output, evidence))
