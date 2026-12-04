@@ -28,12 +28,12 @@ Earliest wave in which each task can start (longest dependency chain). Tasks in 
 - **Wave 5:** T109 Public SDKs, T110 Component installer, T112 Env provider + local, T113 Sandbox drivers, T118 Canonical model, T121 Auth + credential stores, T122 Identity + tokens, T123 Grants log, T301 Ledger core, T504 Relay + Dialback
 - **Wave 6:** T109b Extension host capabilities, T113b envd paths beneath roots, T114 lem.runtime.bun, T119 anthropic.messages, T120 openai.responses, T124 Egress hooks, T126 Prompt render, T137 Sandbox opt-in, T207 openai.chat, T208 Catalog + probes + roles, T211a Install methods: release index and system, T216b envd on other machines, T302 Ledger git store, T401 Decision adapters, T505 Device pairing, T506 GitHub OAuth + OIDC, T509 Cloud model routes, T511 AppContainer sandbox
 - **Wave 7:** T115 lem.exthost.bun, T117 bun-ts kernel, T144 Prompt cache across pauses, T209 Sign in with ChatGPT, T210 Copilot provider, T211b Install methods: script and package, T211c Mirrors and offline bundles, T216c Docker provider core, T216d Components on other machines, T402 Judgments, T512 Sandbox: copy-on-write home, T601 Egress redaction
-- **Wave 8:** T115b Bun extension host in the host, T127 CodeAct strategy, T201a Values: blobs and output overflow, T216 Benchmark env provider, T501 SSH provider, T502 Docker provider, T503 Materialize/export, T602 fsi interpreter, T603 python + monty, T607 LSP components
+- **Wave 8:** T115b Bun extension host in the host, T127 CodeAct strategy, T201a Values: blobs and output overflow, T501 SSH provider, T502 Docker provider, T503 Materialize/export, T602 fsi interpreter, T603 python + monty, T607 LSP components
 - **Wave 9:** T115c Extension packages in the CLI host, T127b CodeAct grants, T128 Crash recovery, T131 Record + replay, T135 CodeAct: a kernel that stays, T150 Refusals end the turn, T201b Values: handles and history, T203a Readable results, T205a Step snapshots and per-cell diffs, T206 Steering + compaction, T510 First cloud env (E2B), T604 Memory, T605 MCP bridge
-- **Wave 10:** T129a Host composition + headless run, T138 Environments: chosen variables, T139 Cells: large arguments, T141 Cells: outcomes that say why, T143 Background jobs, T151 File bindings without a sandbox, T201c Values: context pins, T203b Smart previews, T204a Anchored edits, T205b Activity and two-phase undo, T212a Run machine, T213 Agents, T217 Eval harness
-- **Wave 11:** T129b Client protocol + `lem serve`, T140 Cells: text without escaping, T142 Shell results with structure, T145 Jobs: notices for ends nobody saw, T155 A turn's time budget, T202 Repo search, T212b Run host, T213b Agent runs after a host restart, T216a Harbor baseline, T218 Terminal-Bench 4 + 4.1, T219 Capability tests, T220 Public dashboard, T608 Agent teams
-- **Wave 12:** T129c Client protocol: session/context under load, T130 Minimal TUI, T132a Headless approvals, T146b Retyped-text hint, T153 Cells: slips caught before they run, T204b Edit guard, T212c `run/*` protocol, T214 Goals, T507 Multi-client + inbox, T606 ACP adapter
-- **Wave 13:** T132 Milestone: lem builds lem, T133a TUI: ask once, T133d TUI: colours and themes, T134 Approval modes, T146a Kernel-first prompting, T147 A cell's working directory, T152 Edit guard: text the model typed, T154 Retyped-text hint: not for an edit's old text, T214b Goals: progress plan and commits, T214c Goals: protected paths in the sandbox, T215 Runs panel (timeline), T303 Decisions panel, T304a Workflow IR + executor, T508 Web client
+- **Wave 10:** T129a Host composition + headless run, T138 Environments: chosen variables, T139 Cells: large arguments, T141 Cells: outcomes that say why, T143 Background jobs, T151 File bindings without a sandbox, T201c Values: context pins, T203b Smart previews, T204a Anchored edits, T205b Activity and two-phase undo, T212a Run machine, T213 Agents, T221 Replay: partial, forks, full-host
+- **Wave 11:** T129b Client protocol + `lem serve`, T140 Cells: text without escaping, T142 Shell results with structure, T145 Jobs: notices for ends nobody saw, T155 A turn's time budget, T202 Repo search, T212b Run host, T213b Agent runs after a host restart, T216a Harbor baseline, T608 Agent teams
+- **Wave 12:** T129c Client protocol: session/context under load, T130 Minimal TUI, T132a Headless approvals, T146b Retyped-text hint, T153 Cells: slips caught before they run, T204b Edit guard, T212c `run/*` protocol, T214 Goals, T217 Evals on Harbor, T507 Multi-client + inbox, T606 ACP adapter
+- **Wave 13:** T132 Milestone: lem builds lem, T133a TUI: ask once, T133d TUI: colours and themes, T134 Approval modes, T146a Kernel-first prompting, T147 A cell's working directory, T152 Edit guard: text the model typed, T154 Retyped-text hint: not for an edit's old text, T214b Goals: progress plan and commits, T214c Goals: protected paths in the sandbox, T215 Runs panel (timeline), T218 Terminal-Bench 4 + 4.1, T219 Capability tests, T220 Public dashboard, T303 Decisions panel, T304a Workflow IR + executor, T508 Web client
 - **Wave 14:** T133c TUI: Markdown, T134b Yolo approvals, T146c Prompting: values by name, T215b Runs panel: more controls, T215c Runs in the sidebar, T304b Workflow control flow, T304c Workflow extension points, T304h Workflow host tests on Windows, T304e Workflow types, T305a Workflow catalog and runs from the TUI, T306a Wait gates: approval and timer, T307 Runs panel (graph), T403 TS workflow worker, T404 Triggers, T405 Safe outputs, T609 Desktop
 - **Wave 15:** T133b TUI: transcript layout, T148 Command output whole in the kernel, T213c Agents: child sessions ask for their caller, T304d Workflow isolation: worktrees and merge, T305c Workflow inputs in the TUI, T305b Markdown workflows, T306b Wait gates: choice, T403b TypeScript workflow builder, T407 F# workflows (`.fsx`, typed, CE)
 - **Wave 16:** T133e TUI: usage and sidebar, T133f TUI: commands, T133h TUI: scrolling, T133i TUI: full width, T133j TUI: expand one item, T149 Bindings: where the model points, T304g Workspace-copy providers: lane, T304f Workflow nodes' environments, T406 Templates, T407b F# workflows: a pinned .NET SDK, T407c Script nodes
@@ -170,14 +170,14 @@ flowchart LR
     T215b["T215b Runs panel: more controls"]
     T215c["T215c Runs in the sidebar"]
     T216a["T216a Harbor baseline"]
-    T216["T216 Benchmark env provider"]
     T216b["T216b envd on other machines"]
     T216c["T216c Docker provider core"]
     T216d["T216d Components on other machines"]
-    T217["T217 Eval harness"]
+    T217["T217 Evals on Harbor"]
     T218["T218 Terminal-Bench 4 + 4.1"]
     T219["T219 Capability tests"]
     T220["T220 Public dashboard"]
+    T221["T221 Replay: partial, forks, full-host"]
   end
   subgraph P3["Phase 3 — Decision ledger & workflows"]
     T301["T301 Ledger core"]
@@ -459,19 +459,18 @@ flowchart LR
   T215 --> T215b
   T215 --> T215c
   T129a --> T216a
-  T216c --> T216
-  T216d --> T216
   T010b --> T216b
   T112 --> T216b
   T216b --> T216c
   T216b --> T216d
   T110 --> T216d
+  T216a --> T217
   T106 --> T217
   T131 --> T217
-  T216 --> T217
   T217 --> T218
   T217 --> T219
   T217 --> T220
+  T131 --> T221
   T105 --> T301
   T125 --> T301
   T301 --> T302
@@ -708,14 +707,14 @@ flowchart LR
 | T215b | Runs panel: more controls | T215 | §19.3 | todo | From the runs panel: attach to a step's session, fork and relaunch a run, raise its budget (a `budget.raise` grant, as `run/extendBudget`); the timeline projection (`RunTimeline`) shared with other clients (Fable, the web UI). |
 | T215c | Runs in the sidebar | T215 | §19.3 | done | The TUI's sidebar shows the workspace's workflows and goals (active ones live, this session's first, what one waits on; the last three that ended), the footer a summary without it; `run/list` gives each run's status, spend and what it waits on, and runs record their workspace and starting session. |
 | T216a | Harbor baseline | T129a | §15 | done | Closed without the full baseline: SWE-bench Verified and Terminal-Bench 2.0 no longer give the model comparisons we need; later evals run newer suites (Terminal-Bench 4, 4.1). lem as a Harbor agent (`evals/harbor`: the published binary uploaded into each task's container, `lem run -p` headless with yolo approvals, the data directory kept with the trial, tokens and cost from the event store); fixed stratified subsets; a 20-task pilot with measured cost per task, then a first baseline of the current defaults on Claude Opus 5.5 (TB2 in full, SWE-bench Verified on the 50-task dev subset or in full), next to other harnesses' published numbers for the same model. Plan: `docs/plans/t216a-harbor-baseline.md`. |
-| T216 | Benchmark env provider | T216c, T216d | §15 | todo | Benchmark-task environments for Terminal-Bench on the Docker provider: task images, their working directory, and the task's checks run in the container. |
 | T216b | envd on other machines | T010b, T112 | §9.2 | done | The host finds an envd for a machine's target (for Linux the static build: the host's own when it is one, else next to the binary, in the data directory, or where config says) and the bootstrap uploads it with the provider's `Upload` (a versioned path in the machine's data directory) and starts it with `Exec`, so an environment on a machine that is not the host's reaches Ready over the piped transport; checked with a provider whose machine is not the host's. |
 | T216c | Docker provider core | T216b | §9 | done | `lem.env.docker` (`extensions/Lem.Ext.EnvDocker`, a built-in): a container per environment from the spec's image, idling (`sleep infinity`, configurable) with the workspace the image's (`existing`) or a host directory mounted at its path (`mount`); `Platform` from the image (architecture, C library), `Upload` with `docker cp` and a rename, `Exec` with `docker exec -i`, `Destroy`, `List` by label; the provider conformance suite against real containers with `DOCKER_TESTS=1` (CI's `static` job). Images without a shell moved to T502. |
 | T216d | Components on other machines | T216b, T110 | §6.1, §9.2 | done | Environments on machines that are not the host's get their lockfile's components (the bun-ts kernel's Bun): envd's own installer on that machine, served over the environment protocol (`components/ensure`, `RemoteComponents.over`), planned for its target by the host, first installs approved by the host's grants (envd answers `NeedsApproval`, the host asks and calls again); an agent's turn runs its kernel in a Docker container (CI's `static` job). Install scripts there are refused (no sandbox driver in envd's installer yet). |
-| T217 | Eval harness | T106, T131, T216 | §15 | todo | Suite runner over profile matrices, metrics as folds over logs, `lem eval`, `lem test`, eval profiles restricted to API-key routes. |
-| T218 | Terminal-Bench 4 + 4.1 | T217 | §15 | todo | Terminal-Bench 4 and 4.1 suites wired up; baseline runs for both action surfaces, next to other harnesses' published numbers for the same model. (Was SWE-bench Verified and Terminal-Bench 2.0: they no longer give the model comparisons we need, see T216a.) |
-| T219 | Capability tests | T217 | §15 | todo | NOOA-style capability/stress tests for harness features (pass-by-reference, finish validation, previews, …). |
-| T220 | Public dashboard | T217 | §15 | todo | Continuous publishing of scores, profiles and cost for every eval run. |
+| T217 | Evals on Harbor | T216a, T106, T131 | §15 | todo | Evals run on Harbor (`evals/harbor`); lem has no task runner of its own (the benchmark-task environment provider, T216, was dropped: Harbor runs the tasks, their containers and their verifiers). Profile matrices: one Harbor job per combination of variant selections (`--ak variants=…`), API-key routes only, every trial's profile id in the archive's `trials` table and results keyed by it; metrics as folds over the archived sessions' logs (spec §15) next to Harbor's reward; a difference counts only beyond the spread of repeats. |
+| T218 | Terminal-Bench 4 + 4.1 | T217 | §15 | todo | Terminal-Bench 4 and 4.1 on Harbor (`terminal-bench/terminal-bench@4.1.0`, and the CPU-only `terminal-bench/terminal-bench-cpu@4.1.0` where tasks need GPUs we lack): fixed subsets, baseline runs for both action surfaces, next to other harnesses' published numbers for the same model. (Was SWE-bench Verified and Terminal-Bench 2.0: they no longer give the model comparisons we need, see T216a.) |
+| T219 | Capability tests | T217 | §15 | todo | NOOA-style capability/stress tests for harness features (pass-by-reference, finish validation, previews, …), written as Harbor-format tasks and run like the suites. |
+| T220 | Public dashboard | T217 | §15 | todo | Continuous publishing of scores, profiles and cost for every eval run, from the eval archive. |
+| T221 | Replay: partial, forks, full-host | T131 | §15 | todo | Partial replay (replay up to a turn or step, then go live), counterfactual forks (replay up to a point, then change a variant or an input) and full-host replay (the session machine re-run with its inputs re-delivered), over recorded sessions, eval trials included; `lem replay`. Split from T217 when the eval harness was dropped for Harbor. |
 
 ### Phase 3 — Decision ledger & workflows
 

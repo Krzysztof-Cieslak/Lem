@@ -80,7 +80,7 @@ when extensions change.
 | `Host` (1) | the host's config file, `variants` member | the host (T129), from the user's config directory |
 | `Project` (2) | the project's config file, `variants` member | the host, **only once the project is trusted** (spec §18) |
 | `Session` (3) | overrides made in a session (a TUI command such as `/model`) | the session (T125) |
-| `Explicit` (4) | an eval profile, then command-line flags (`--variant slot=value`) | the CLI and the eval harness (T217) |
+| `Explicit` (4) | an eval profile, then command-line flags (`--variant slot=value`) | the CLI, and eval runs on Harbor (T217) |
 | `Policy` | pins and forbids, on top of all layers | the host, from policy files or policy extensions |
 
 - A `Source` is a layer and a human-readable origin (`host (~/.lem/config.json)`, `explicit (--variant)`). It
@@ -204,8 +204,8 @@ type Profile =
 
 ## Recording on every record
 
-The contract the session machine (T125), record and replay (T131), the run kernel (T212) and the eval
-harness (T217) follow. It keeps the profile out of the event envelope: a profile belongs to the actor's run,
+The contract the session machine (T125), record and replay (T131), the run kernel (T212) and evals on
+Harbor (T217) follow. It keeps the profile out of the event envelope: a profile belongs to the actor's run,
 not to each command, and every event of a stream would otherwise repeat the same 71 characters.
 
 1. **Every stream that runs under a profile binds it.** The first event of every session, run and eval-case

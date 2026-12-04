@@ -289,7 +289,7 @@ standard output (`--json`: `ReplayCommand.reportCodec`). A data directory with n
 
 ## Partial replay and counterfactual forks (design)
 
-Not built yet (T217); the journal supports both:
+Not built yet (T221); the journal supports both:
 
 - **Partial replay**: replay up to a turn or a step, then go live. A replay interpreter that answers from
   the journal until its lane's entries are used and then calls a live one (`Replay.orLive`), and a
@@ -330,7 +330,7 @@ reflection.
 
 | What | Task |
 |---|---|
-| Partial replay, counterfactual forks, eval runs over recorded sessions | T217 |
-| Re-running the session machine with its inputs re-delivered (full-host replay) | T217 |
+| Partial replay, counterfactual forks, eval runs over recorded sessions | T221 |
+| Re-running the session machine with its inputs re-delivered (full-host replay) | T221 |
 | Recording terminals and watches | when sessions use them |
 | Replaying a run (goals, workflows) from its journal | T212 |

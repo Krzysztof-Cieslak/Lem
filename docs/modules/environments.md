@@ -341,7 +341,6 @@ reconciles, destroy; piped runs the scenarios program's own `envd --stdio` mode)
 | `lem.env.ssh`, `Direct` over WebSocket | T501 |
 | `Dialback` through a relay; reconnecting transports | T504 |
 | Materialize `mount`, `git`, `upload`, `snapshot`; export after diff review; `host-push` and `prebaked` placement | T503 |
-| Benchmark containers (Terminal-Bench) | T216 |
 | Docker beyond the core: images without a shell, mounts from Windows hosts, volumes, networks, resource limits; suspend, fork and provider snapshots | T502 |
 | Providers in extension processes and on Bun (a remote form of the contribution type) | T510 |
 | Policy: idle suspend, TTL, budgets; cost tracking | with the run kernel's budgets (T212) |
