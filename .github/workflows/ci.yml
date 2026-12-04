@@ -279,6 +279,13 @@ jobs:
         if: ${{ !cancelled() && steps.smoke.outcome == 'success' }}
         shell: bash
         run: bash .github/scripts/aot-smoke.sh envd "$RID"
+      # envd uploaded into Docker containers and reached through `docker exec` (T010): the binary
+      # published above, the dedicated tests and the capability suites (Lem.Envd.Live.Tests).
+      - name: envd in a Docker container (Linux)
+        if: ${{ !cancelled() && steps.smoke.outcome == 'success' && runner.os == 'Linux' }}
+        env:
+          DOCKER_TESTS: "1"
+        run: dotnet test --project tests/Lem.Envd.Live.Tests --no-build --configuration Release
       - name: Smoke test the embedded host
         if: ${{ !cancelled() && steps.smoke.outcome == 'success' }}
         shell: bash

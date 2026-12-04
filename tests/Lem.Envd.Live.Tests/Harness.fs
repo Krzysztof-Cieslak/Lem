@@ -1,5 +1,6 @@
-/// envd built from the live interpreters, reached in process (embedded mode) or as `lem envd --stdio`
-/// in a child process (the binary next to these tests).
+/// envd built from the live interpreters, reached in process (embedded mode), as `lem envd --stdio`
+/// in a child process (the binary next to these tests), or as a native binary uploaded into a Docker
+/// container (T010).
 module Lem.Envd.Live.Tests.Harness
 
 open System
@@ -46,6 +47,157 @@ module Scratch =
         Directory.CreateDirectory dir |> ignore
         dir
 
+/// envd uploaded into a Docker container (T010). `DOCKER_TESTS=1` (CI's Linux job) requires Docker
+/// and a native linux binary: `ENVD_LINUX_BINARY`, else the linux-x64 publish under `artifacts/`
+/// (`dotnet publish src/Lem.Cli -c Release -r linux-x64`); the JIT build next to these tests needs a
+/// .NET runtime that containers do not have. `DOCKER_TEST_IMAGE` picks the image (git for snapshots).
+module Docker =
+    let required = Environment.GetEnvironmentVariable "DOCKER_TESTS" = "1"
+
+    let image =
+        match Environment.GetEnvironmentVariable "DOCKER_TEST_IMAGE" with
+        | null
+        | "" -> "buildpack-deps:bookworm-scm"
+        | name -> name
+
+    /// Where tests upload the binary in a container: outside every workspace, as a provider would.
+    let uploaded = "/opt/lem/" + Product.binaryName
+
+    let private repositoryRoot () =
+        let rec up (dir: DirectoryInfo | null) =
+            match dir with
+            | null -> None
+            | dir when File.Exists(Path.Combine(dir.FullName, "Lem.slnx")) -> Some dir.FullName
+            | dir -> up dir.Parent
+
+        up (DirectoryInfo AppContext.BaseDirectory)
+
+    /// The native linux binary to upload, if there is one.
+    let nativeBinary () : string option =
+        match Environment.GetEnvironmentVariable "ENVD_LINUX_BINARY" with
+        | null
+        | "" ->
+            repositoryRoot ()
+            |> Option.map (fun root ->
+                Path.Combine(root, "artifacts", "publish", "Lem.Cli", "release_linux-x64", Product.binaryName))
+            |> Option.filter File.Exists
+        | path when File.Exists path -> Some path
+        | _ -> None
+
+    /// Runs `docker` with arguments, standard input optional; its exit code and outputs.
+    let run (args: string list) (input: string option) : int * string * string =
+        let info =
+            ProcessStartInfo(
+                "docker",
+                args,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false
+            )
+
+        try
+            match Process.Start info with
+            | null -> -1, "", "docker did not start"
+            | docker ->
+                use docker = docker
+                let stdout = docker.StandardOutput.ReadToEndAsync()
+                let stderr = docker.StandardError.ReadToEndAsync()
+
+                match input with
+                | Some text -> docker.StandardInput.Write text
+                | None -> ()
+
+                docker.StandardInput.Close()
+                docker.WaitForExit()
+                docker.ExitCode, stdout.Result, stderr.Result
+        with e ->
+            -1, "", e.Message
+
+    /// `docker` that must succeed; its standard output, trimmed.
+    let ok (args: string list) : string =
+        match run args None with
+        | 0, stdout, _ -> stdout.Trim()
+        | code, _, stderr ->
+            let command = String.concat " " args
+            failtest $"docker {command} failed ({code}): {stderr}"
+
+    /// Why the Docker tests cannot run here, if they cannot.
+    let unavailable: Lazy<string option> =
+        lazy
+            (if not (OperatingSystem.IsLinux()) then
+                 Some "the Docker tests run on Linux"
+             else
+                 match nativeBinary () with
+                 | None -> Some "no native linux-x64 binary (publish src/Lem.Cli, or set ENVD_LINUX_BINARY)"
+                 | Some _ ->
+                     match run [ "version"; "--format"; "{{.Server.Os}}" ] None with
+                     | 0, stdout, _ when stdout.Trim() = "linux" -> None
+                     | _, _, stderr -> Some $"no Docker daemon for linux containers: {stderr.Trim()}")
+
+    /// Containers this test run started, removed when it exits.
+    let private started = ConcurrentBag<string>()
+
+    do
+        AppDomain.CurrentDomain.ProcessExit.Add(fun _ ->
+            for container in started do
+                run [ "rm"; "--force"; container ] None |> ignore)
+
+    /// Uploads the binary into a container (created or running), as `docker cp` copies a host file.
+    /// `docker cp` makes no missing parents (busybox has no /opt), so the directories come with the
+    /// copy: a tree holding only `opt/lem/<binary>`, copied into `/`.
+    let upload (container: string) =
+        match nativeBinary () with
+        | Some path ->
+            let staging =
+                Path.Combine(Path.GetTempPath(), "envd-upload-" + Guid.NewGuid().ToString("N"))
+
+            Directory.CreateDirectory staging |> ignore
+
+            try
+                let target = Path.Combine(staging, "opt", "lem")
+                Directory.CreateDirectory target |> ignore
+                File.Copy(path, Path.Combine(target, Product.binaryName))
+                ok [ "cp"; staging + "/."; $"{container}:/" ] |> ignore
+            finally
+                Directory.Delete(staging, true)
+        | None -> failtest "no native binary"
+
+    /// Starts a container that idles, with the binary uploaded; `extra` goes before the image.
+    let start (extra: string list) : string =
+        let container =
+            ok ([ "run"; "--detach"; "--rm" ] @ extra @ [ image; "sleep"; "infinity" ])
+
+        started.Add container
+        upload container
+        container
+
+    /// Removes a container now.
+    let remove (container: string) =
+        run [ "rm"; "--force"; container ] None |> ignore
+
+    /// The container the conformance suites share: the host's temporary directory, where the suites
+    /// make theirs, is mounted at the same path, so their host-made directories are the environment's; it runs as this user, so the files
+    /// it makes can be deleted. The binary is still uploaded, not mounted.
+    let shared: Lazy<string> =
+        lazy
+            (Directory.CreateDirectory Scratch.root |> ignore
+
+             let id (flag: string) =
+                 let info = ProcessStartInfo("id", [ flag ], RedirectStandardOutput = true)
+
+                 match Process.Start info with
+                 | null -> failtest "id did not start"
+                 | child ->
+                     use child = child
+                     let text = child.StandardOutput.ReadToEnd().Trim()
+                     child.WaitForExit()
+                     text
+
+             let user = id "-u" + ":" + id "-g"
+             let temp = Path.TrimEndingDirectorySeparator(Path.GetTempPath())
+             start [ "--user"; user; "--env"; "HOME=/tmp"; "--volume"; $"{temp}:{temp}" ])
+
 /// How a test reaches envd.
 [<RequireQualifiedAccess>]
 type Reach =
@@ -53,11 +205,14 @@ type Reach =
     | InProcess
     /// `lem envd --stdio` as a child process.
     | Stdio
+    /// The native binary uploaded into a Docker container, through `docker exec -i` (T010).
+    | Docker
 
     override this.ToString() =
         match this with
         | InProcess -> "in process"
         | Stdio -> "stdio child"
+        | Docker -> "in a Docker container"
 
 /// A connection to envd for a workspace.
 type Session =
@@ -83,7 +238,7 @@ let connectionEnv () : ConnectionEnv =
 let binary =
     Path.Combine(AppContext.BaseDirectory, Product.binaryName + (if windows then ".exe" else ""))
 
-let private connect (transport: Transport) : EnvClient =
+let connect (transport: Transport) : EnvClient =
     match wait (Eff.run (connectionEnv ()) (EnvClient.connect transport)) with
     | Ok client -> client
     | Error e -> failtest $"connect failed: {e}"
@@ -109,12 +264,18 @@ let attachInProcess (instance: EnvdInstance) : EnvClient * (unit -> unit) =
         client.Abort()
         server.Abort()
 
-/// Starts `lem envd --stdio` for a workspace.
-let startChild (workspace: string) (state: string) (retain: int) : Process =
+/// Starts `<program> <prefix…> envd --stdio` for a workspace.
+let private startChildWith
+    (program: string, prefix: string list)
+    (workspace: string)
+    (state: string)
+    (retain: int)
+    : Process =
     let info =
         ProcessStartInfo(
-            binary,
-            [
+            program,
+            prefix
+            @ [
                 "envd"
                 "--stdio"
                 "--workspace"
@@ -132,6 +293,15 @@ let startChild (workspace: string) (state: string) (retain: int) : Process =
     match Process.Start info with
     | null -> failtest "envd did not start"
     | child -> child
+
+/// Starts `lem envd --stdio` for a workspace.
+let startChild (workspace: string) (state: string) (retain: int) : Process =
+    startChildWith (binary, []) workspace state retain
+
+/// Starts envd for a workspace in the shared container (`docker exec -i`).
+let startInContainer (workspace: string) (state: string) (retain: int) : Process =
+    let container = Docker.shared.Force()
+    startChildWith ("docker", [ "exec"; "-i"; container; Docker.uploaded ]) workspace state retain
 
 let private openWith (reach: Reach) (workspace: string) (options: EnvdOptions -> EnvdOptions) : Session =
     let state = Scratch.directory ()
@@ -159,8 +329,15 @@ let private openWith (reach: Reach) (workspace: string) (options: EnvdOptions ->
                     wait (EnvClient.close client) |> ignore
                     (instance.Dispose()).Wait(TimeSpan.FromSeconds 30.0) |> ignore
         }
-    | Reach.Stdio ->
-        let child = startChild workspace state (options EnvdOptions.defaults).Retain
+    | Reach.Stdio
+    | Reach.Docker ->
+        let start =
+            if reach = Reach.Docker then
+                startInContainer
+            else
+                startChild
+
+        let child = start workspace state (options EnvdOptions.defaults).Retain
 
         let transport =
             StreamTransport.create
