@@ -66,6 +66,7 @@
     <ProjectReference Include="..\Lem.Tui\Lem.Tui.fsproj" />
     <!-- The built-ins: a static list (spec §16.4), never loaded from assemblies. -->
     <ProjectReference Include="..\..\extensions\Lem.Ext.EnvLocal\Lem.Ext.EnvLocal.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.EnvDocker\Lem.Ext.EnvDocker.fsproj" />
     <ProjectReference Include="..\..\extensions\Lem.Ext.SandboxBubblewrap\Lem.Ext.SandboxBubblewrap.fsproj" />
     <ProjectReference Include="..\..\extensions\Lem.Ext.SandboxSeatbelt\Lem.Ext.SandboxSeatbelt.fsproj" />
     <ProjectReference Include="..\..\extensions\Lem.Ext.SandboxNone\Lem.Ext.SandboxNone.fsproj" />

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The bundled lem.env.docker package (spec §9, T216c): environments in Docker containers, envd
+    uploaded into each and reached through `docker exec -i`. A native extension contributing one
+    EnvProvider. Like every package under extensions/, it references the public SDK (src/Lem.Sdk) and
+    nothing else; the architecture tests check the compiled assembly. See README.md.
+  -->
+  <ItemGroup>
+    <Compile Include="EnvDocker.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="README.md" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Lem.Sdk\Lem.Sdk.fsproj" />
+  </ItemGroup>
+</Project>

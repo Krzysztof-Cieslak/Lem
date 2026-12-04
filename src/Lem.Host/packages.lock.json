@@ -141,6 +141,13 @@
           "Lem.Sdk": "[0.0.0, )"
         }
       },
+      "lem.ext.envdocker": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Sdk": "[0.0.0, )"
+        }
+      },
       "lem.ext.envlocal": {
         "type": "Project",
         "dependencies": {
