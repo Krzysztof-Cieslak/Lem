@@ -233,8 +233,10 @@ type CellRecord =
         Result: Result<CellResult, KernelFailure>
         /// The result `finish` accepted in this cell, if it did.
         Finished: TurnResult option
-        /// The files the cell read through the bridge.
+        /// The files the cell read through the bridge, and those the kernel reported reading (T205c).
         Reads: Reads
+        /// What the cell did, in words for people (T205c): the first `Receipt.MaxActivity`, in order.
+        Activity: ActivityLine list
         /// What the cell's host calls returned, in order: its receipt shows a value the cell ends with
         /// as its binding's result when it is one of them (T203a).
         Returned: Returned list
@@ -315,6 +317,19 @@ type private RunningCell(id: string, timeoutMs: int option) =
     member val Spent = TimeSpan.Zero with get, set
     /// Its host calls in the guard: numbered as they enter.
     member val Guarded: (int * HostCall) list = [] with get, set
+    /// What it did, in words for people (T205c), numbered in the order its host calls and the kernel's
+    /// reports came: concurrent calls end in timing order, which replay must not see.
+    member val Activity: (int * ActivityLine) list = [] with get, set
+    member val private Order = 0 with get, set
+
+    /// The next place in the order of what the cell does.
+    member this.Next() : int =
+        this.Order <- this.Order + 1
+        this.Order
+
+    /// Notes an activity line at a place.
+    member this.Act(order: int, line: ActivityLine) =
+        this.Activity <- this.Activity @ [ order, line ]
 
     /// A host call enters the guard; its number.
     member this.Enter(call: HostCall) : int =
@@ -551,11 +566,17 @@ type SessionKernel<'K
         : HostCall -> Eff<'K, Result<Value, HostCallError>> =
         fun call ->
             eff {
-                let cell, entered =
+                let cell, entered, order =
                     lock gate (fun () ->
                         match running with
-                        | Some cell when call.CellId = Some cell.Id -> Some cell, Some(cell.Enter call)
-                        | _ -> None, None)
+                        | Some cell when call.CellId = Some cell.Id -> Some cell, Some(cell.Enter call), cell.Next()
+                        | _ -> None, None, 0)
+
+                // What the call did, in words for people (T205c), at its place in the cell's order.
+                let act (result: Result<Value, HostCallError>) =
+                    match cell, Activities.ofHostCall call result with
+                    | Some cell, Some line -> lock gate (fun () -> cell.Act(order, line))
+                    | _ -> ()
 
                 let here = lock gate (fun () -> dir)
                 let os = lock gate (fun () -> settings |> Option.map _.Os)
@@ -583,8 +604,12 @@ type SessionKernel<'K
                     | _ -> None
 
                 match allowed, budget with
-                | Error e, _ -> return Error e
-                | Ok _, Some(_, timeoutMs, None) -> return Error(CellCommands.usedUp timeoutMs)
+                | Error e, _ ->
+                    act (Error e)
+                    return Error e
+                | Ok _, Some(_, timeoutMs, None) ->
+                    act (Error(CellCommands.usedUp timeoutMs))
+                    return Error(CellCommands.usedUp timeoutMs)
                 | Ok approvals, _ ->
                     let call =
                         match budget with
@@ -609,6 +634,7 @@ type SessionKernel<'K
                     | None -> ()
 
                     record call result
+                    act result
 
                     let shown =
                         match os with
@@ -699,7 +725,21 @@ type SessionKernel<'K
                                     current call)
                             Finish = finishing.Validate
                             Output = watch.Output
-                            Activity = fun _ -> Eff.unit
+                            Activity =
+                                fun notice ->
+                                    // What the kernel reported (T205c): a line, and the files a `read`
+                                    // names become the cell's sources. Reports after the cell ended
+                                    // belong to no receipt.
+                                    lock gate (fun () ->
+                                        match running with
+                                        | Some cell when not notice.Late && notice.CellId = Some cell.Id ->
+                                            cell.Act(cell.Next(), Activities.ofKernel notice.Activity)
+
+                                            for path in Activities.readPaths notice.Activity do
+                                                cell.Reads <- Reads.add path cell.Reads
+                                        | _ -> ())
+
+                                    Eff.unit
                         }
 
                     let start: StartKernel<'K> =
@@ -823,6 +863,11 @@ type SessionKernel<'K
                                 Result = answered
                                 Finished = state.Finished
                                 Reads = state.Reads
+                                Activity =
+                                    state.Activity
+                                    |> List.sortBy fst
+                                    |> List.map snd
+                                    |> List.truncate Receipt.MaxActivity
                                 Returned = state.Returned
                                 Ended = ended'
                                 Waiting = state.Guarded |> List.map snd
