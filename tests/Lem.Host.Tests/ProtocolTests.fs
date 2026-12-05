@@ -2066,6 +2066,175 @@ let tests =
 
 
             testCase
+                "session/changes and session/undo: what the agent changed in a turn, previewed, then put back unless the workspace moved"
+            <| fun () ->
+                match waitFor 600.0 (Lem.Kernel.Tests.PinnedBun.executable ()) with
+                | Ok _ -> ()
+                | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
+                    failtest $"Bun is not available: {reason}"
+                | Error reason -> skiptest $"Bun is not available: {reason}"
+
+                let p = place "protocol-undo"
+                p.Write("a.txt", "one\n")
+                p.Write("mine.txt", "mine\n")
+                let model = Model()
+
+                model.AddAll
+                    [
+                        $"// intent: change a, add b\nawait {g}.fs.write(\"a.txt\", \"two\\n\")\nawait {g}.fs.write(\"b.txt\", \"new\\n\")\nawait {g}.finish({{ kind: \"done\", summary: \"changed\" }})"
+                    ]
+
+                let h = start (options p model [ "model.role.main", Json.String modelId ])
+
+                try
+                    let c = embedded h
+
+                    let creating =
+                        Task.Run(fun () -> c.Try(ClientProtocol.create, { Session = Some "s1"; Title = None }))
+
+                    let deadline = DateTime.UtcNow.AddSeconds 120.0
+                    let mutable answered = false
+
+                    while not answered && not creating.IsCompleted do
+                        match (c.Call(GrantsProtocol.pending, ())).Requests with
+                        | request :: _ ->
+                            c.Call(
+                                GrantsProtocol.answer,
+                                {
+                                    Request = request.Id
+                                    Answer =
+                                        {
+                                            Effect = GrantEffect.Allow
+                                            Scope = ScopeChoice.Host
+                                            Resource = None
+                                            Expires = None
+                                            Reason = None
+                                        }
+                                }
+                            )
+                            |> ignore
+
+                            answered <- true
+                        | [] when DateTime.UtcNow > deadline -> failtest "no grant request"
+                        | [] -> Thread.Sleep 20
+
+                    match waitFor 300.0 creating with
+                    | Ok entry -> Expect.equal entry.Session "s1" "created"
+                    | other -> failtest $"{other}"
+
+                    c.Subscribe("s1", 0L)
+
+                    c.Call(
+                        ClientProtocol.prompt,
+                        {
+                            Session = "s1"
+                            Key = "p1"
+                            Text = "Change the files"
+                            Mode = PromptMode.Steer
+                        }
+                    )
+                    |> ignore
+
+                    c.WaitFor isTurnEnded |> ignore
+
+                    let kinds (files: Lem.Envd.FileChange list) =
+                        files |> List.map (fun f -> f.Path, f.Kind)
+
+                    let changes =
+                        c.Call(
+                            ClientProtocol.changes,
+                            {
+                                Session = "s1"
+                                Turn = Some 1
+                                Expect = None
+                            }
+                        )
+
+                    Expect.equal
+                        (kinds changes.Files)
+                        [ "a.txt", Lem.Envd.ChangeKind.Modified; "b.txt", Lem.Envd.ChangeKind.Added ]
+                        "the agent's files"
+
+                    Expect.equal (changes.Added, changes.Removed) (2, 1) "two lines added, one removed"
+                    Expect.stringContains changes.Patch "+two" "the patch"
+
+                    // A person changes the workspace after the turn: not the agent's, and kept.
+                    p.Write("mine.txt", "still mine\n")
+
+                    let preview =
+                        c.Call(
+                            ClientProtocol.undo,
+                            {
+                                Session = "s1"
+                                Turn = Some 1
+                                Expect = None
+                            }
+                        )
+
+                    Expect.isFalse preview.Applied "a preview"
+                    Expect.equal (kinds preview.Revert) (kinds changes.Files) "the agent's files go back"
+                    Expect.equal (p.Read "a.txt") "two\n" "nothing changed yet"
+
+                    // The workspace moves after the preview: refused.
+                    p.Write("other.txt", "other\n")
+
+                    match
+                        c.Try(
+                            ClientProtocol.undo,
+                            {
+                                Session = "s1"
+                                Turn = Some 1
+                                Expect = Some preview.Tree
+                            }
+                        )
+                    with
+                    | Error(CallError.Failed(ClientError.Rejected("moved", _))) -> ()
+                    | other -> failtest $"moved: {other}"
+
+                    let again =
+                        c.Call(
+                            ClientProtocol.undo,
+                            {
+                                Session = "s1"
+                                Turn = Some 1
+                                Expect = None
+                            }
+                        )
+
+                    let undone =
+                        c.Call(
+                            ClientProtocol.undo,
+                            {
+                                Session = "s1"
+                                Turn = Some 1
+                                Expect = Some again.Tree
+                            }
+                        )
+
+                    Expect.isTrue undone.Applied "undone"
+                    Expect.equal (p.Read "a.txt") "one\n" "a.txt as before the turn"
+                    Expect.isFalse (File.Exists(p.File "b.txt")) "b.txt is gone"
+                    Expect.equal (p.Read "mine.txt") "still mine\n" "the person's change stays"
+                    Expect.equal (p.Read "other.txt") "other\n" "and the other file"
+
+                    match
+                        c.Try(
+                            ClientProtocol.undo,
+                            {
+                                Session = "s1"
+                                Turn = Some 1
+                                Expect = None
+                            }
+                        )
+                    with
+                    | Error(CallError.Failed(ClientError.Rejected("nothing", _))) -> ()
+                    | other -> failtest $"nothing left: {other}"
+
+                    c.Close()
+                finally
+                    stop h
+
+            testCase
                 "agents: a cell invokes the explorer; it works in a child session under an agent run and hands back typed output"
             <| fun () ->
                 match waitFor 600.0 (Lem.Kernel.Tests.PinnedBun.executable ()) with
