@@ -33,6 +33,12 @@ open Lem.Variants.Fakes
 open Lem.Models.Fakes
 open Lem.CodeAct
 
+/// JSON without process ids: fake commands number their processes for the whole process, so a scenario
+/// that runs again (or beside others) would print others (T205d's command reports carry them).
+let private withoutPids (json: string) : string =
+    System.Text.RegularExpressions.Regex.Replace(json, "\"pid\":[0-9]+", "\"pid\":0")
+
+
 type private HostEnv =
     {
         Clock: Clock
@@ -651,7 +657,9 @@ let private recovery () : Task<string list> =
         match first, second with
         | Some first, Some second ->
             lines.Add(
-                kv $"decision {first.Request.Id} ({first.Request.Kind})" (Json.serializeCanonical first.Request.Payload)
+                kv
+                    $"decision {first.Request.Id} ({first.Request.Kind})"
+                    (withoutPids (Json.serializeCanonical first.Request.Payload))
             )
 
             lines.Add $"recovered again: the same request {first.Seq = second.Seq}"
@@ -692,7 +700,11 @@ let private recovery () : Task<string list> =
         for recorded in
             store.Events(StepJournal.stream "s1")
             |> List.map (EventLog.decode StepJournal.schema) do
-            lines.Add(kv $"journal {recorded.Seq}" (Json.serializeCanonical (StepCodecs.event.Encode recorded.Event)))
+            lines.Add(
+                kv
+                    $"journal {recorded.Seq}"
+                    (withoutPids (Json.serializeCanonical (StepCodecs.event.Encode recorded.Event)))
+            )
 
         let context =
             store.Events(ContextLog.stream "s1")
