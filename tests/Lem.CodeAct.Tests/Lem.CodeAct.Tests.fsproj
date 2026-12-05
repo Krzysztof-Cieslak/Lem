@@ -23,6 +23,7 @@
     <Compile Include="CrashTests.fs" />
     <Compile Include="JobTests.fs" />
     <Compile Include="ChangedFilesTests.fs" />
+    <Compile Include="DiffTests.fs" />
     <Compile Include="AgentTests.fs" />
     <Compile Include="ReplayTests.fs" />
     <Compile Include="ProviderTests.fs" />

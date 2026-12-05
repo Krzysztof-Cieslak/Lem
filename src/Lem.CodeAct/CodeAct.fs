@@ -145,6 +145,15 @@ type CodeAct<'R, 'K
 
     let agents = ConcurrentDictionary<string, SessionAgents<'K>>(StringComparer.Ordinal)
 
+    /// A session's workspace snapshots as the hands of its turn give them (T205b: `lem.diff`).
+    let snapshotsAt =
+        ConcurrentDictionary<string, Snapshots option>(StringComparer.Ordinal)
+
+    let snapshotsOf (session: string) () : Snapshots option =
+        match snapshotsAt.TryGetValue session with
+        | true, snapshots -> snapshots
+        | _ -> None
+
     /// A session's agents as the hands of its turn give them (T213).
     let agentsOf (session: string) : SessionAgents<'K> =
         agents.GetOrAdd(session, (fun _ -> SessionAgents<'K>()))
@@ -308,6 +317,7 @@ type CodeAct<'R, 'K
                     fun settings ->
                         [
                             Recall.binding (journalOf id) config.Blobs
+                            DiffBindings.diff (snapshotsOf id) (journalOf id) settings.Exclusions
                             HistoryBindings.compact (asksOf id)
                             HistoryBindings.list (transcriptOf id) settings.Exclusions
                             HistoryBindings.read
@@ -1874,6 +1884,7 @@ type CodeAct<'R, 'K
 
                 envs[start.Session] <- hands.Env
                 (jobsOf start.Session).Hands <- hands.Jobs
+                snapshotsAt[start.Session] <- hands.Snapshots
                 (agentsOf start.Session).Hands <- hands.Agents
                 (agentsOf start.Session).Begin()
                 kernel.Allowed <- hands.Agents.Allowed
@@ -1947,6 +1958,7 @@ type CodeAct<'R, 'K
                         let kernel = kernelOf session
                         envs[session] <- hands.Env
                         (jobsOf session).Hands <- hands.Jobs
+                        snapshotsAt[session] <- hands.Snapshots
                         (agentsOf session).Hands <- hands.Agents
                         (agentsOf session).Begin()
                         kernel.Allowed <- hands.Agents.Allowed
