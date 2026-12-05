@@ -163,6 +163,16 @@ let tests =
                                         "only the third cell's own changes"
                                 | other -> failtest $"receipts: {other}"
 
+                                // The workspace after each call that changed it (T205b).
+                                let changed =
+                                    journal f "s1"
+                                    |> List.choose (fun r ->
+                                        match r.Event with
+                                        | StepEvent.CallChanged c -> Some(c.Call.Step, c.Call.Index)
+                                        | _ -> None)
+
+                                Expect.equal changed [ 1, 1; 3, 1 ] "the first and third cells changed the workspace"
+
                                 do! expectReplays f "s1"
                             })
                         ()

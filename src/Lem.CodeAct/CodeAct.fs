@@ -1035,6 +1035,27 @@ type CodeAct<'R, 'K
             | _ -> return before, None
         }
 
+    /// Journals the workspace after a call that changed it (T205b), before the call's receipt: with
+    /// the snapshot before it, what the agent changed, for diffs and undo.
+    let journalChanged
+        (kernel: SessionKernel<'K>)
+        (prefix: string)
+        (call: CallRef)
+        (before: SnapshotRef option)
+        (after: SnapshotRef option)
+        : Eff<'R, unit> =
+        eff {
+            match before, after with
+            | Some before, Some after when after.Tree <> before.Tree ->
+                do!
+                    (writerOf kernel.Session)
+                        .Append(
+                            $"{prefix}/step/{call.Step}/call/{call.Index}/attempt/{call.Attempt}/changed",
+                            StepEvent.CallChanged { Call = call; Snapshot = after }
+                        )
+            | _ -> ()
+        }
+
     let turn
         (context: TurnContext<'R>)
         (hands: Hands<'K>)
@@ -1193,7 +1214,7 @@ type CodeAct<'R, 'K
                                             snapshot
 
                                     // The files the call changed this time (T205a).
-                                    let! _, changed =
+                                    let! after, changed =
                                         changesAfter
                                             hands
                                             settings
@@ -1201,6 +1222,8 @@ type CodeAct<'R, 'K
                                             action
                                             snapshot
                                             $"{prefix} step {call.Step} again, after"
+
+                                    do! journalChanged kernel prefix again snapshot after
 
                                     let executed = ChangedFiles.attach changed executed
 
@@ -1618,6 +1641,23 @@ type CodeAct<'R, 'K
                                                         (snapshot |> Option.flatten)
                                                         $"{prefix} step {step} call {index + 1}"
                                                 | _ -> Eff.ret (snapshot |> Option.flatten, None)
+
+                                            match decoded with
+                                            | Some(Ok _) ->
+                                                do!
+                                                    journalChanged
+                                                        kernel
+                                                        prefix
+                                                        {
+                                                            Turn = start.Turn
+                                                            Step = step
+                                                            Index = index + 1
+                                                            Id = toolCall.Id
+                                                            Attempt = 1
+                                                        }
+                                                        (snapshot |> Option.flatten)
+                                                        after
+                                            | _ -> ()
 
                                             match decoded with
                                             | Some(Ok _) -> snapshot <- Some after
