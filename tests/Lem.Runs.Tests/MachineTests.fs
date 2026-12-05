@@ -582,6 +582,19 @@ let tests =
                     Rejections.Invalid
                     "a running step"
 
+                // Marked done, but its child run still goes: not over.
+                let liveChild =
+                    { stepOf "fix" (bounded |> startChild "fix" "r2" Budget.unlimited) with
+                        Status = StepStatus.Ended(StepOutcome.Done Json.Null)
+                    }
+
+                Expect.equal
+                    (fresh
+                     |> send alice (Command.CreateFrom(spec "r9" Budget.unlimited, origin, [ liveChild ]))
+                     |> rejected)
+                    Rejections.Invalid
+                    "a step whose child run still goes"
+
                 Expect.equal
                     (fresh
                      |> send alice (Command.CreateFrom(spec "r1" Budget.unlimited, origin, []))

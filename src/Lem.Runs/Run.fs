@@ -480,11 +480,13 @@ module Run =
             | Some problem -> reject Rejections.Invalid problem
             | None -> draft |> emit (Event.Created(spec, by, at)) |> finish
         | RunStatus.New, Command.CreateFrom(spec, origin, recorded) ->
+            // A copied step is over: done or skipped, and its child run (if it has one) ended too.
             let over (step: Step) =
-                match step.Status with
-                | StepStatus.Ended(StepOutcome.Done _)
-                | StepStatus.Ended(StepOutcome.Skipped _) -> true
-                | _ -> false
+                step.Child |> Option.forall _.End.IsSome
+                && match step.Status with
+                   | StepStatus.Ended(StepOutcome.Done _)
+                   | StepStatus.Ended(StepOutcome.Skipped _) -> true
+                   | _ -> false
 
             match invalidSpec spec with
             | Some problem -> reject Rejections.Invalid problem
@@ -492,7 +494,7 @@ module Run =
             | None when blank origin.Run || origin.Run = spec.Id ->
                 reject Rejections.Invalid "A run is made from another run."
             | None when not (recorded |> List.forall over) ->
-                reject Rejections.Invalid "Only steps that are done or skipped are copied."
+                reject Rejections.Invalid "Only steps that are done or skipped, and whose child runs ended, are copied."
             | None when (recorded |> List.map _.Id |> List.distinct).Length <> recorded.Length ->
                 reject Rejections.Invalid "Copied steps have ids of their own."
             | None ->
