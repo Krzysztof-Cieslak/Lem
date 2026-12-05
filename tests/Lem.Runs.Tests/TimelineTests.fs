@@ -167,6 +167,23 @@ let tests =
                     (RunControl.Answer("r1", "gate"))
                     "a gate to answer"
 
+                Expect.equal (row "gate" |> Option.bind _.Approval) (Some "Ship it?") "its question, from its reason"
+
+                let timer =
+                    gated
+                    |> start "later"
+                    |> send system (Command.WaitStep("later", "until tomorrow"))
+
+                Expect.isFalse
+                    (RunTimeline.controls
+                        timer.State
+                        (RunTimeline.rows (fun _ -> None) Set.empty timer.State
+                         |> List.tryFind (fun r -> r.Step = "later"))
+                     |> List.exists (function
+                         | RunControl.Answer _ -> true
+                         | _ -> false))
+                    "a step that waits for something else is not answered"
+
                 let paused = gated |> send alice (Command.Pause "lunch")
 
                 Expect.equal
@@ -196,6 +213,12 @@ let tests =
                     (RunTimeline.controls childRun (row "logs"))
                     [ RunControl.Pause; RunControl.Cancel; RunControl.ExtendBudget ]
                     "a child run is relaunched through its root"
+
+                for kind in [ "agent"; "adhoc" ] do
+                    Expect.equal
+                        (RunTimeline.controls { over.State with Kind = kind } (row "logs"))
+                        []
+                        $"a root {kind} run is neither relaunched nor forked"
 
                 Expect.equal (RunTimeline.controls Run.initial None) [] "nothing before it is created"
             }
