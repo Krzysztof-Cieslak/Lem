@@ -524,8 +524,11 @@ module ClientServer =
         }
 
     /// Makes a root run from another (`run/relaunch`, `run/fork`, T215b): its kind, title and input, its
-    /// limits as they stand unless a budget is given, and the steps a fork keeps. The new run's id follows
-    /// from the client's key, so asking again with it makes nothing new.
+    /// limits as they stand unless a budget is given, and the steps a fork keeps. Only root runs of a kind
+    /// that runs again (`RunTimeline.derivableKinds`: workflows and goals) are relaunched or forked. The new run's id
+    /// follows from the client's key and the whole request (the method, the run, the step, the budget), so
+    /// asking again with it makes nothing new, and a key reused for another request never answers with
+    /// the run made for the first; a run already made under that id for another origin is refused.
     let private derive
         (host: Host)
         (client: ClientState)
@@ -551,6 +554,16 @@ module ClientServer =
                             ]
                     )
             | None, Lem.Runs.RunStatus.New -> return! EffResult.error (ClientError.UnknownRun run)
+            | None, _ when not (List.contains state.Kind Lem.Runs.RunTimeline.derivableKinds) ->
+                let kinds = String.Join(" and ", Lem.Runs.RunTimeline.derivableKinds)
+
+                return!
+                    EffResult.error (
+                        ClientError.Invalid
+                            [
+                                $"run {run} is a {state.Kind} run: only {kinds} runs are relaunched or forked"
+                            ]
+                    )
             | None, _ ->
                 let! recorded =
                     match step with
@@ -567,7 +580,20 @@ module ClientServer =
 
                     let hash =
                         System.Security.Cryptography.SHA256.HashData(
-                            System.Text.Encoding.UTF8.GetBytes(text + "#" + methodName)
+                            System.Text.Encoding.UTF8.GetBytes(
+                                String.Join(
+                                    "#",
+                                    [
+                                        text
+                                        methodName
+                                        run
+                                        step |> Option.defaultValue ""
+                                        budget
+                                        |> Option.map (Lem.Runs.Codecs.budget.Encode >> Json.serializeCanonical)
+                                        |> Option.defaultValue ""
+                                    ]
+                                )
+                            )
                         )
 
                     state.Kind
@@ -586,17 +612,30 @@ module ClientServer =
                         MaxDepth = state.MaxDepth
                     }
 
-                let original = HostRuns.entries host |> List.tryFind (fun e -> e.Run = run)
+                let origin: Lem.Runs.RunOrigin = { Run = run; Step = step }
+                let! existing = RunHost.state host.Runs id |> Eff.map Ok
 
-                let! outcome =
-                    HostRuns.createFrom host original key by spec { Run = run; Step = step } recorded
-                    |> Eff.map Ok
+                let made () : Eff<HostEnv, Result<RunEntry, ClientError>> =
+                    match HostRuns.entries host |> List.tryFind (fun e -> e.Run = id) with
+                    | Some entry -> Eff.ret (Ok entry)
+                    | None -> EffResult.error (ClientError.UnknownRun id)
 
-                let! _ = runAppended outcome
+                // Asked again: the run made then, untouched; an id taken by a run of another origin is refused.
+                match existing.State.Status with
+                | Lem.Runs.RunStatus.New ->
+                    let original = HostRuns.entries host |> List.tryFind (fun e -> e.Run = run)
 
-                match HostRuns.entries host |> List.tryFind (fun e -> e.Run = id) with
-                | Some entry -> return entry
-                | None -> return! EffResult.error (ClientError.UnknownRun id)
+                    let! outcome =
+                        HostRuns.createFrom host original key by spec origin recorded |> Eff.map Ok
+
+                    let! _ = runAppended outcome
+                    return! made ()
+                | _ when existing.State.Origin = Some origin -> return! made ()
+                | _ ->
+                    return!
+                        EffResult.error (
+                            ClientError.Invalid [ $"key {key.Value} was used for another request than {origin}" ]
+                        )
         }
 
     let private runHandlers (host: Host) (client: ClientState) : Handler<HostEnv> list =
