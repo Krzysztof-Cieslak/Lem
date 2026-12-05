@@ -3,10 +3,10 @@ id: 01M8D15NWTCXZ7YE5CFXWS876Y
 anchor: '@file'
 created: 2026-11-26T22:56:12Z
 norm: '1'
-sig: 918e4a8de87248e2
-body_hash: 6cd5f4db12d351cf
-raw_hash: b9e9d700fb79a9c6
-vouched: 2026-12-02T00:59:01Z
+sig: 83a2d795dc0a4a38
+body_hash: ce88a603fb7e03c3
+raw_hash: 654f7c76980ff59a
+vouched: 2026-12-05T14:53:04Z
 lines: 1-1315
 ---
 
