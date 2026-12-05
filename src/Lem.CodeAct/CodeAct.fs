@@ -936,7 +936,7 @@ type CodeAct<'R, 'K
                                 Jobs = []
                                 JobsEnded = []
                                 Changed = None
-                                Activity = []
+                                Activity = record.Activity
                             },
                             record.Finished
                     | Error failure ->
@@ -951,7 +951,7 @@ type CodeAct<'R, 'K
                                 Jobs = []
                                 JobsEnded = []
                                 Changed = None
-                                Activity = []
+                                Activity = record.Activity
                             },
                             None
         }
