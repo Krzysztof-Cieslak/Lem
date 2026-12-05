@@ -234,6 +234,13 @@ module TuiClient =
                 ()
         }
 
+    /// A file a turn changed, as the TUI shows it.
+    let private changedFile (change: Lem.Envd.FileChange) : ChangedFile =
+        {
+            Kind = string change.Kind
+            Path = change.Path
+        }
+
     let private sent (inbox: Inbox<Msg>) (what: string) (result: Result<'T, CallError<ClientError>>) =
         match result with
         | Ok _ -> inbox.Post(Msg.Sent(what, Ok()))
@@ -518,6 +525,62 @@ module TuiClient =
                 | Error(CallError.Failed(ClientError.Invalid reasons)) ->
                     inbox.Post(Msg.Sent("approvals", Error(String.concat "; " reasons)))
                 | Error e -> inbox.Post(Msg.Sent("approvals", Error(string e)))
+            | Cmd.Changes(session, turn) ->
+                match!
+                    Rpc.call
+                        peer
+                        ClientProtocol.changes
+                        {
+                            Session = session
+                            Turn = Some turn
+                            Expect = None
+                        }
+                with
+                | Ok changes ->
+                    inbox.Post(
+                        Msg.Changes
+                            {
+                                Turn = turn
+                                Files = changes.Files |> List.map changedFile
+                                Added = changes.Added
+                                Removed = changes.Removed
+                                Patch = changes.Patch
+                                Truncated = changes.Truncated
+                            }
+                    )
+                // A host or workspace without snapshots has no changes to show.
+                | Error _ -> ()
+            | Cmd.PreviewUndo(session, turn)
+            | Cmd.Undo(session, turn, _) as command ->
+                let expect =
+                    match command with
+                    | Cmd.Undo(_, _, tree) -> Some tree
+                    | _ -> None
+
+                match!
+                    Rpc.call
+                        peer
+                        ClientProtocol.undo
+                        {
+                            Session = session
+                            Turn = Some turn
+                            Expect = expect
+                        }
+                with
+                | Ok undo when undo.Applied -> inbox.Post(Msg.Undone(turn, undo.Revert.Length))
+                | Ok undo ->
+                    inbox.Post(
+                        Msg.UndoPreview
+                            {
+                                Turn = turn
+                                Tree = undo.Tree
+                                Revert = undo.Revert |> List.map changedFile
+                                Kept = undo.Kept |> List.map changedFile
+                            }
+                    )
+                | Error(CallError.Failed(ClientError.Rejected(code, message))) ->
+                    inbox.Post(Msg.UndoFailed(turn, code, message))
+                | Error e -> inbox.Post(Msg.UndoFailed(turn, "failed", string e))
             // Switching sessions is the loop's (`run`).
             | Cmd.NewSession
             | Cmd.OpenSession _

@@ -148,7 +148,7 @@ lem · …/src/billing · session …00000000    Enter send · Alt+Enter newline
   steering delivered at a step (`↳`), a compaction (`◇ Compact`: the earlier
   conversation is summarized; the summary in verbose), requests asked and settled, and the
   result card from the turn's `TurnEnd` (`✓ Done` with evidence and how to verify; `? Needs input`;
-  `… Waiting`; `⏹ Interrupted`; `✗ Failed`; `✗ Abandoned`). The code of the cells not expanded is
+  `… Waiting`; `⏹ Interrupted`; `✗ Failed`; `✗ Abandoned`), with what its agent changed (below). The code of the cells not expanded is
   folded into one line (`▸ N cells (M lines)`, with the keys that show it where they fit).
 - **Markdown**: what the model wrote, questions, and a result card's summary, evidence and check
   are Markdown (`Markdown.render`): headings, paragraphs, **strong**, *emphasis*, ~~strike~~
@@ -158,6 +158,18 @@ lem · …/src/billing · session …00000000    Enter send · Alt+Enter newline
   does not follow shows as the text it is; an unclosed fence (a reply still streaming) runs to the
   end. Words wrap at spaces, across styles; a word longer than a row is cut; code is cut, never
   wrapped at spaces.
+- **Changes** (spec §19.2, T205b): when a turn ends, the TUI asks the host what its agent changed
+  (`session/changes` for that turn) and keeps it in the model by turn (`Model.Changes`). A turn that
+  changed files shows a row under its result card, `Changes   14 files +41 −37` with `[d]iff  [u]ndo`
+  at the right; one that changed none (or a host without snapshots) shows nothing. With the result card
+  selected (`Shift+↑`):
+  - `d` shows the turn's patch under the row (added lines green, removed red, hunks accented; a patch
+    the host cut says so), and `d` again hides it.
+  - `u` asks what undoing the turn would do (`session/undo` without `expect`) and shows it: the files
+    it puts back and those it keeps because they changed since. `y` undoes it on the workspace's tree
+    the preview showed (`expect`); any other key, `Esc` too, cancels. Done, the status line says
+    `Undone: N files` and the turn's changes are asked again. When the workspace changed since the
+    preview (`moved`) it says so and to press `u` again; other refusals show as notices.
 - **A question shows once**, where the agent asked it. The agent's question (`agent.question`)
   shows as its text, never its request's title; when it repeats what the reply just before it said
   (CodeAct asks with a reply's text), the reply is all that shows. `? Needs input` and the question
@@ -269,6 +281,7 @@ The info line names the variables a person chose for the environment's commands 
 | `Ctrl+O` | cycles the detail (quiet, normal, verbose) |
 | `Shift+↑` (or `Ctrl+↑`, `Alt+↑`) | selects the transcript's newest item |
 | While selecting: `↑` `↓`, `Enter` `Space`, `→` `←`, `Home` `End`, `Esc` | moves (past the newest, ends), expands or collapses the item, expands it, collapses it, goes to the oldest and the newest, ends selecting |
+| On a selected result card with a `Changes` row: `d`, `u` | shows or hides the turn's patch; previews undoing the turn (`y` undoes, any other key cancels) |
 | `Ctrl+L` | draws everything again |
 | `Ctrl+P` | opens the command palette (`Esc` or `Ctrl+P` closes it) |
 | `/` at the start of the prompt | the commands it may name show above the prompt; `Tab` completes the first, `Enter` runs it |
@@ -460,7 +473,7 @@ terminal check's P/Invoke without a terminal).
 
 | What | Task |
 |---|---|
-| Changes and `[d]iff [u]ndo [r]eview` on the result card, activity lines from cells' host calls (`Refs`, `Read` inside cells) | T205b |
+| Activity lines from cells' host calls (`Refs`, `Read` inside cells) | T205c |
 | More `/` commands (`/compact`, `/env`, `/goal`; `/context` came with T201c), a model picker from the catalog, the environment picker | T215, later |
 | The grants view (active grants, revoke) and the decisions panel | T303 |
 | Reconnecting `lem attach` after the listener restarts; notifications outside the terminal | T507 |
