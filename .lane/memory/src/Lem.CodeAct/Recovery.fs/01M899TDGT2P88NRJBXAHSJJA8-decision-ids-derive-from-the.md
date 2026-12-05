@@ -3,9 +3,10 @@ id: 01M899TDGT2P88NRJBXAHSJJA8
 anchor: '@file'
 created: 2026-11-25T12:10:22Z
 norm: '1'
-sig: 4edb65de7bd06175
-body_hash: 89ff19673597b597
-raw_hash: f7453332c6d0a3e9
+sig: 652f623c99bf49d7
+body_hash: 5132bcb20c360505
+raw_hash: 2847afda6984c7b8
+vouched: 2026-12-05T21:01:53Z
 lines: 1-623
 ---
 
