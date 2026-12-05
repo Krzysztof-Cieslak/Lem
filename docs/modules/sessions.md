@@ -247,7 +247,7 @@ type TurnRunner<'R> =
 | What | Task |
 |---|---|
 | Epoch-fenced takeover (each method's least role is the host's: [host.md](host.md)) | T507 |
-| The strategy behind `TurnRunner` and `TurnResult` validation (`Ensure`) are the CodeAct strategy's ([codeact.md](codeact.md)); richer `Evidence` | T201, T205b |
+| The strategy behind `TurnRunner` and `TurnResult` validation (`Ensure`) are the CodeAct strategy's ([codeact.md](codeact.md)); richer `Evidence` | T201, T205c |
 | Decision cards, grant requests, gates, auth flows, installs as request kinds | T301, T123, T306, T121, T110 |
 | Attachments (blob references) in prompts | when the TUI sends files |
 | Whether queued prompts run one per turn or together, and whether a session holds after an interrupt, as variants | when evals or users ask |

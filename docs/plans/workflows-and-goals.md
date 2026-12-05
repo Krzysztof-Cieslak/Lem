@@ -18,7 +18,7 @@ outputs.
    - A goal's `NeedInput` makes it `Blocked` with a session-scoped question rather than a ledger
      decision; it moves to decisions with T301.
 3. **T205 is split** so goals wait only for what they use: **T205a** step snapshots and per-cell diffs
-   (a goal's checkpoints, the empty-diff stop rule, the files a step changed); **T205b** activity events
+   (a goal's checkpoints, the empty-diff stop rule, the files a step changed); **T205c** activity events
    and two-phase undo, with the TUI's diff/undo, later and off the path.
 4. **Everything is an extension point, and the bundled implementations use only the public SDK.**
    GitHub safe outputs, the Markdown format, goal checks and node kinds are contributions of
@@ -139,7 +139,7 @@ outside stays as narrow as its declared kinds.
   files".
 - Goals (T214) build on the same `Snapshots` capability: an iteration's checkpoint is a snapshot, and
   "empty diff" is two equal trees (`SnapshotRef.Tree`).
-- Left to T205b: `lem.diff` for the model, retention (nothing prunes the shadow repository yet), undo.
+- Done in T205b: `lem.diff` for the model, retention (generations in the shadow repository), two-phase undo.
 
 ## Done when
 

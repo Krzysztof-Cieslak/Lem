@@ -225,7 +225,7 @@ let render cfg (s: SessionState) =
   - **Append-only:** providers check that what came before a reasoning block is unchanged, and caches hit only on an unchanged prefix. So the prefix is recorded once per conversation (`Framed`) and later changes are stated as updates at the end of the history; the suffix a call showed is recorded with the model's reply and stays before it, so every request is a prefix of the next. Views show only what changed since they last showed it.
   - Collapses, a new frame and content excluded after it was recorded are the documented rewrite boundaries: replies after one lose their reasoning. Details: `docs/modules/prompt.md`.
 - **Compaction:** `Collapsed(range, summary)` with originals addressable; cache-sharing summary request; background preparation; model-driven via `lem.context.*` / `lem.history.*`. The CodeAct strategy compacts (when the prompt nears the model's window, on overflow, when the model asks), with the render's pure cuts and summary requests; it moves to the bundled `lem.compaction` (§16.4) once strategies are extension contributions. Details: `docs/modules/codeact.md`, `docs/modules/prompt.md`.
-- **Snapshots:** `SnapshotRef` per step; two-phase undo reverting only agent-attributed changes.
+- **Snapshots:** `SnapshotRef` per step and after every call that changed the workspace; two-phase undo (a preview, then the undo only if the workspace is still as previewed) reverting only agent-attributed changes, files changed again since left alone; `lem.diff` for the model; retention by generations of snapshots. Details: `docs/modules/codeact.md` (Diffs and undo), `docs/modules/envd.md`.
 
 ---
 
@@ -308,7 +308,7 @@ and InterpreterCaps =
 
 ### 6.5 Kernel behaviour (all interpreters)
 
-- **Host bridge:** generated `lem` module. Env-side: `lem.shell`, `lem.fs`, `lem.jobs`, `lem.repo`, `lem.blobs`. Host-side (brokered): `lem.ledger`, `lem.grants` (request only), `lem.llm`, `lem.judge`, `lem.agents`, `lem.runs`, `lem.workflow`, `lem.goal`, `lem.ask`, `lem.context`, `lem.history`, `lem.envs`, `lem.recall`.
+- **Host bridge:** generated `lem` module. Env-side: `lem.shell`, `lem.fs`, `lem.jobs`, `lem.repo`, `lem.blobs`, `lem.diff`. Host-side (brokered): `lem.ledger`, `lem.grants` (request only), `lem.llm`, `lem.judge`, `lem.agents`, `lem.runs`, `lem.workflow`, `lem.goal`, `lem.ask`, `lem.context`, `lem.history`, `lem.envs`, `lem.recall`.
 - **Every model-bound payload passes the model-egress hooks.**
 - **Finishing:** validated by codecs + `Ensure`; evidence from values, never retyped.
 - **Activity:** semantic events (Read, Refs, Edit, Run, Test, Review, Agent, Applies D-n), best-effort wrappers, per-cell diff, content exclusions.

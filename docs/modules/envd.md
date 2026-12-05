@@ -238,14 +238,17 @@ the connection ends; after a reconnect the host starts them again and rescans.
 
 **Limits.** The first snapshot of a large workspace hashes every file that is not ignored (git's
 speed: seconds for tens of thousands of files); later ones are incremental through the shadow index.
-Large binaries are stored whole in the shadow repository, which is never pruned yet (nothing deletes
-old snapshots; T205b decides retention with undo). Restoring paths that are in neither the snapshot nor the
-workspace fails (`GitFailed`). Needs git ≥ 2.26 (`restore --pathspec-from-file`). Two-phase undo of
-agent-attributed changes (spec §5) builds on `Restore` with paths (T205b). CodeAct snapshots the
+Large binaries are stored whole in the shadow repository. **Retention** (T205b): snapshots are kept in
+generations of `GitSnapshotsOptions.Keep` (envd: `GitSnapshots.DefaultKeep`, 5000). Once the current
+generation is full, its latest commit moves to `refs/<product>/snapshots-previous`, the next snapshot
+starts a new chain, and `git gc --prune=now` drops what only the generation before reached: between
+`Keep` and twice as many of the latest snapshots stay, and the count goes on after envd restarts
+(`rev-list --count`). Undo and diffs reach only what is kept; a pruned snapshot fails (`GitFailed`).
+Restoring paths that are in neither the snapshot nor the workspace fails (`GitFailed`). Needs git ≥ 2.26
+(`restore --pathspec-from-file`). Two-phase undo of agent-attributed changes (spec §5) builds on
+`Restore` with paths (T205b, codeact.md "Diffs and undo"). CodeAct snapshots the
 workspace before each step and after each action but `read`, and receipts name the files an action
 changed (T205a, codeact.md "Changed files").
-
-## envd's composition root
 
 `lem envd --stdio [--workspace <dir>] [--state <dir>] [--shell pwsh|powershell|sh] [--retain <bytes>]`
 (`EnvdMain`):
@@ -293,7 +296,7 @@ changed (T205a, codeact.md "Changed files").
 - **T131** (done, [replay.md](replay.md)): capability calls journaled (process output as `Read`
   results). Recording terminals, and a deterministic `ScriptedTerminal` fake, come when sessions use them.
 - **T202** (done): ripgrep's defaults for search (ignore files, hidden entries, counts); **T204a**:
-  anchored edits on `FsOps.ApplyPatch`; **T205b**:
+  anchored edits on `FsOps.ApplyPatch`; **T205b** (done):
   per-step snapshots, retention and two-phase undo.
 - Signals other than kill and Ctrl+C (typed into a terminal), and starting pipe processes with default
   signal dispositions (pty.md, 8).
