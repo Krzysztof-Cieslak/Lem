@@ -627,6 +627,8 @@ module StepJournal =
             "jobs.status"
             "jobs.output"
             "jobs.wait"
+            // Takes a snapshot of the workspace, which changes nothing in it (T205b).
+            "diff"
         ]
 
     /// The last kernel launch a journal records (0: none), and how it ended if the journal says.

@@ -22,7 +22,7 @@ module Capabilities =
     /// The capabilities and the bindings each lets cells call.
     let vocabulary: (string * string list * string) list =
         [
-            "fs.read", [ "fs.read"; "fs.list"; "fs.stat" ], "Read files."
+            "fs.read", [ "fs.read"; "fs.list"; "fs.stat"; "diff" ], "Read files."
             "fs.write", [ "fs.write"; "fs.patch"; "fs.edit"; "fs.editRange" ], "Write and edit files."
             "repo", [ "repo.*" ], "Search the repository."
             "shell", [ "shell.*" ], "Run commands."
