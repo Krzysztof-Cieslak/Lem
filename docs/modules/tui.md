@@ -334,9 +334,14 @@ workflow with no inputs starts at once. It has the keyboard until `Esc` closes i
   `◻` waiting, `?` in doubt), the label, why it waits, failed or was skipped (else its kind), its cost
   and its time. A step with a child run (an agent, a goal, a sub workflow) has `▸`: `Enter` or `→` shows
   the child's steps under it (following its log), `←` hides them.
-- **Controls**: `p` pauses, `r` resumes, `c` cancels the run (`run/pause`, `run/resume`, `run/cancel`);
-  on a step waiting for approval, `y` approves and `n` refuses (`run/answer`). `Esc` goes back to the
-  list.
+- **Controls**: a key acts only when `RunTimeline.controls` offers it for the run and the selected row
+  (T215b). The footer lists them: the row's controls first, then the run's.
+  - `p` pauses, `r` resumes and `c` cancels the run (`run/pause`, `run/resume`, `run/cancel`).
+  - On a step waiting for approval, `y` approves and `n` refuses (`run/answer`).
+  - `b` raises the budget. It asks on the panel's last line for dollars, then optionally steps (`5`, `$2.50 10`); `Enter` sends `run/extendBudget`, and the host asks for and answers its `budget.raise` grant as the person. `Esc` cancels.
+  - `f` forks the run at the selected step (`run/fork`), and `R` relaunches it (`run/relaunch`). The new run opens in the panel and is followed, and its header says where it came from.
+  - `a` attaches to the session the selected step works in: it leaves the session shown and opens that one, as the session picker does.
+  - `Esc` goes back to the list.
 - A workflow started here (the form, `/workflow <name> key=value…`, `/<name>`) opens in the panel on its
   timeline once `workflow/start` answers, instead of notices for its steps and end (T305c): the runs
   followed (`FollowedRun`: started here, opened here, the workspace's active ones) make no notices.
