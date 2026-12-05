@@ -164,3 +164,38 @@ let tests (name: string) (directory: unit -> string) (create: string -> Snapshot
                 Expect.equal (File.ReadAllText(at [ "a.txt" ])) "a" "restored"
                 Expect.equal (File.ReadAllText(at [ "b.txt" ])) "b, changed" "left alone")
         ]
+
+/// Retention of `GitSnapshots` (T205b): generations of `keep` snapshots, the current and the previous one
+/// kept, the one before pruned; the count goes on in a new instance on the same shadow repository (envd
+/// restarted). `create workspace gitDir keep` makes the snapshots.
+let retention (directory: unit -> string) (create: string -> string -> int -> Snapshots) : Test =
+    testCase "GitSnapshots keeps the current and the previous generation of snapshots" (fun () ->
+        let workspace = directory ()
+        let gitDir = Path.Combine(directory (), "shadow.git")
+        let file = Path.Combine(workspace, "a.txt")
+
+        let takeWith (s: Snapshots) (text: string) =
+            File.WriteAllText(file, text)
+            ok (wait (s.Take text none))
+
+        let restores (s: Snapshots) (snapshot: SnapshotRef) =
+            match wait (s.Restore snapshot None none) with
+            | Ok() -> Some(File.ReadAllText file)
+            | Error _ -> None
+
+        let s = create workspace gitDir 2
+        let first = takeWith s "1"
+        let _second = takeWith s "2"
+        let third = takeWith s "3"
+        Expect.equal (restores s first) (Some "1") "the previous generation is kept"
+        let _fourth = takeWith s "4"
+        Expect.isNone (restores s first) "the generation before the previous one is pruned"
+        Expect.equal (restores s third) (Some "3") "the previous generation is kept"
+
+        // envd restarts: a new instance counts the current generation from the shadow repository.
+        let fifth = takeWith (create workspace gitDir 2) "5"
+        let s = create workspace gitDir 2
+        let _sixth = takeWith s "6"
+        let _seventh = takeWith s "7"
+        Expect.isNone (restores s third) "pruned once the generation after a restart was full"
+        Expect.equal (restores s fifth) (Some "5") "the generation of the restart is kept")

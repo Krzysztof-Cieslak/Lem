@@ -582,6 +582,7 @@ let localHands
                         GitDir = Path.Combine(root, "shadow.git")
                         WorkTree = workspace
                         Exclude = []
+                        Keep = 0
                     }
             )
         Sandbox = None
