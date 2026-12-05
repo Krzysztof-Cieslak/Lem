@@ -23,6 +23,8 @@ type Executed =
         JobsEnded: string list
         /// The workspace's files it changed (`Receipt.Changed`, T205a).
         Changed: Changed option
+        /// What it did, in words for people (`Receipt.Activity`, T205c).
+        Activity: ActivityLine list
     }
 
     override this.ToString() =
@@ -44,6 +46,7 @@ module Hybrid =
             Jobs = []
             JobsEnded = []
             Changed = None
+            Activity = []
         }
 
     /// A refused or failed host call, as the model reads it.
@@ -86,6 +89,7 @@ module Hybrid =
                         Jobs = []
                         JobsEnded = []
                         Changed = None
+                        Activity = []
                     }
         }
 
@@ -142,6 +146,7 @@ module Hybrid =
                             Jobs = []
                             JobsEnded = []
                             Changed = None
+                            Activity = []
                         }
         }
 
@@ -182,5 +187,6 @@ module Hybrid =
                             Jobs = []
                             JobsEnded = []
                             Changed = None
+                            Activity = []
                         }
         }

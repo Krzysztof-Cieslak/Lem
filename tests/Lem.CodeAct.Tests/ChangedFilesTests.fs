@@ -88,6 +88,7 @@ let private units =
                                     Files = [ file "a.txt" ChangedKind.Modified ]
                                     Total = 1
                                 }
+                        Activity = [ { Kind = "edit"; Title = "a.txt" } ]
                     }
 
                 let json = ContextCodecs.receipt.Encode receipt

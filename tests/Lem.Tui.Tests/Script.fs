@@ -157,6 +157,7 @@ type Session(id: string) =
                     Jobs = defaultArg jobs []
                     JobsEnded = []
                     Changed = None
+                    Activity = []
                 }
         )
 

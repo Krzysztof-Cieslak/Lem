@@ -810,6 +810,7 @@ let tests =
                                 Jobs = []
                                 JobsEnded = []
                                 Changed = None
+                                Activity = []
                             }
 
                     let append (n: int) =
