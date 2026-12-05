@@ -91,6 +91,20 @@ let private decide (card: Lem.CodeAct.OutcomeUnknown) : Task<Lem.CodeAct.Outcome
                     for line in card.Evidence.Output.Split('\n') |> Array.rev |> Array.truncate 8 |> Array.rev do
                         stderr.WriteLine $"    {line}"
 
+                // The commands it was running, with what they printed before the host stopped (T205d).
+                for call in card.Evidence.HostCalls do
+                    if call.Ended.IsNone && (call.Pid.IsSome || call.Output <> "") then
+                        let pid =
+                            call.Pid
+                            |> Option.map (fun pid -> $" (process {pid})")
+                            |> Option.defaultValue ""
+
+                        stderr.WriteLine $"  Running: {call.Binding} {call.Args}{pid}"
+
+                        for line in call.Output.TrimEnd().Split('\n') |> Array.rev |> Array.truncate 8 |> Array.rev do
+                            if line <> "" then
+                                stderr.WriteLine $"    {line}"
+
                 for option in card.Options do
                     stderr.WriteLine $"  [{option.Id}] {option.Label}: {option.Detail}"
 

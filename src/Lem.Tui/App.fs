@@ -873,7 +873,37 @@ module App =
 
             let output =
                 match Json.tryField "evidence" payload with
-                | Some evidence -> field "output" evidence
+                | Some evidence ->
+                    // The commands it was running, with what they printed before the host stopped (T205d).
+                    let running =
+                        match Json.tryField "hostCalls" evidence with
+                        | Some(Json.Array calls) ->
+                            calls
+                            |> List.filter (fun call -> (Json.tryField "ended" call).IsNone)
+                            |> List.choose (fun call ->
+                                let printed = field "output" call
+
+                                let pid =
+                                    match Json.tryField "pid" call with
+                                    | Some(Json.Number n) -> " (process " + n.Text + ")"
+                                    | _ -> ""
+
+                                if printed = "" && pid = "" then
+                                    None
+                                else
+                                    Some(
+                                        "running "
+                                        + field "binding" call
+                                        + " "
+                                        + field "args" call
+                                        + pid
+                                        + (if printed = "" then "" else "\n" + printed.TrimEnd())
+                                    ))
+                        | _ -> []
+
+                    [ field "output" evidence ] @ running
+                    |> List.filter (fun s -> s <> "")
+                    |> String.concat "\n"
                 | None -> ""
 
             Some(Card.Decision(request, field "question" payload, action, output, options))
