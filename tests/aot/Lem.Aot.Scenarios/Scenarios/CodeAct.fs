@@ -984,6 +984,7 @@ let private retyped () : string list =
                 Jobs = []
                 JobsEnded = []
                 Changed = None
+                Activity = []
             }
 
     let transcript =

@@ -171,6 +171,7 @@ let private protocol () : string list =
                                 Jobs = []
                                 JobsEnded = []
                                 Changed = None
+                                Activity = []
                             }
                     Meta =
                         {

@@ -129,6 +129,17 @@ type Changed =
 
     override this.ToString() = $"changed {this.Total} files"
 
+/// What an action did, in words for people (T205c, spec §6.5 Activity): its kind (`read`, `refs`,
+/// `edit`, `run`, `test`, `agent`, or another word a kernel chose) and one line. The host derives it
+/// from the action's host calls; kernels may report more (`cell/activity`). Never shown to the model.
+type ActivityLine =
+    {
+        Kind: string
+        Title: string
+    }
+
+    override this.ToString() = $"{this.Kind}: {this.Title}"
+
 /// A stable receipt: the result of a tool call or cell, as the model will see it from now on (NOOA).
 /// It is recorded once, bounded, with large values by reference, so later events never change it.
 type Receipt =
@@ -157,7 +168,13 @@ type Receipt =
         /// The workspace's files the action changed, from snapshots around it (T205a; absent when it
         /// changed none, when snapshots are off, or in receipts recorded before they were kept).
         Changed: Changed option
+        /// What the action did, in words for people, in the order its host calls began (T205c; the
+        /// first `Receipt.MaxActivity`; empty in receipts recorded before it was kept). Not rendered.
+        Activity: ActivityLine list
     }
+
+    /// The most activity lines a receipt keeps.
+    static member MaxActivity = 32
 
     /// The most approvals a receipt keeps (a cell may run many commands; the step journal has each).
     static member MaxApprovals = 16
@@ -422,6 +439,14 @@ module ContextCodecs =
                 ChangedKind.Deleted, "deleted"
             ]
 
+    let activityLineCodec: Codec<ActivityLine> =
+        Codec.record {
+            let! kind = Codec.field "kind" (fun (a: ActivityLine) -> a.Kind) Codec.string
+            and! title = Codec.field "title" (fun a -> a.Title) Codec.string
+            return { Kind = kind; Title = title }
+        }
+        |> Codec.named "ActivityLine"
+
     let changedCodec: Codec<Changed> =
         let file: Codec<ChangedFile> =
             Codec.record {
@@ -475,6 +500,17 @@ module ContextCodecs =
             and! changed =
                 Codec.optionalField "changed" (fun (r: Receipt) -> r.Changed) changedCodec
 
+            // Added with activity (T205c): absent when none, so earlier receipts re-encode the same.
+            and! activity =
+                Codec.optionalField
+                    "activity"
+                    (fun (r: Receipt) ->
+                        match r.Activity with
+                        | [] -> None
+                        | lines -> Some lines)
+                    (Codec.list activityLineCodec
+                     |> Codec.describe "What the action did, in words for people, in the order its host calls began.")
+
             return
                 {
                     Turn = turn
@@ -488,6 +524,7 @@ module ContextCodecs =
                     Jobs = jobs |> Option.defaultValue []
                     JobsEnded = jobsEnded |> Option.defaultValue []
                     Changed = changed
+                    Activity = activity |> Option.defaultValue []
                 }
         }
         |> Codec.named "Receipt"

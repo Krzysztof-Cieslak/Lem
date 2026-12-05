@@ -284,6 +284,7 @@ let returnsSeeing (callId: string) (pieces: Piece list) (jobsEnded: string list)
                 Jobs = []
                 JobsEnded = jobsEnded
                 Changed = None
+                Activity = []
             })
         sim
 

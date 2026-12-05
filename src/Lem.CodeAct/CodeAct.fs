@@ -786,6 +786,7 @@ type CodeAct<'R, 'K
                             Jobs = []
                             JobsEnded = []
                             Changed = None
+                            Activity = []
                         },
                         None
                 | Ok(_, note), Error reason ->
@@ -798,6 +799,7 @@ type CodeAct<'R, 'K
                             Jobs = []
                             JobsEnded = []
                             Changed = None
+                            Activity = []
                         },
                         None
                 | Ok(running, note), Ok() ->
@@ -934,6 +936,7 @@ type CodeAct<'R, 'K
                                 Jobs = []
                                 JobsEnded = []
                                 Changed = None
+                                Activity = []
                             },
                             record.Finished
                     | Error failure ->
@@ -948,6 +951,7 @@ type CodeAct<'R, 'K
                                 Jobs = []
                                 JobsEnded = []
                                 Changed = None
+                                Activity = []
                             },
                             None
         }
@@ -1202,6 +1206,7 @@ type CodeAct<'R, 'K
                                         Jobs = []
                                         JobsEnded = []
                                         Changed = None
+                                        Activity = []
                                     },
                                     None
                                 )
@@ -1271,6 +1276,7 @@ type CodeAct<'R, 'K
                                     Jobs = []
                                     JobsEnded = []
                                     Changed = None
+                                    Activity = []
                                 },
                                 None
                             )
@@ -1291,6 +1297,7 @@ type CodeAct<'R, 'K
                                     Jobs = executed.Jobs
                                     JobsEnded = executed.JobsEnded
                                     Changed = executed.Changed
+                                    Activity = executed.Activity
                                 })
 
                     match finished with
@@ -1318,6 +1325,7 @@ type CodeAct<'R, 'K
                                         Jobs = []
                                         JobsEnded = []
                                         Changed = None
+                                        Activity = []
                                     })
 
                     state.Step <- halted.Step
@@ -1600,6 +1608,7 @@ type CodeAct<'R, 'K
                                                             Jobs = []
                                                             JobsEnded = []
                                                             Changed = None
+                                                            Activity = []
                                                         },
                                                         None
                                                     )
@@ -1613,6 +1622,7 @@ type CodeAct<'R, 'K
                                                             Jobs = []
                                                             JobsEnded = []
                                                             Changed = None
+                                                            Activity = []
                                                         },
                                                         None
                                                     )
@@ -1709,6 +1719,7 @@ type CodeAct<'R, 'K
                                                             Jobs = executed.Jobs
                                                             JobsEnded = executed.JobsEnded
                                                             Changed = executed.Changed
+                                                            Activity = executed.Activity
                                                         })
 
                                             // What the cell asked to pin or unpin, after its receipt (T201c).

@@ -287,6 +287,7 @@ let tests =
                                         Jobs = []
                                         JobsEnded = []
                                         Changed = None
+                                        Activity = []
                                     }
                             )
                             Lem.Prompt.LogItem.Context(
@@ -304,6 +305,7 @@ let tests =
                                         Jobs = []
                                         JobsEnded = []
                                         Changed = None
+                                        Activity = []
                                     }
                             )
                         ]
