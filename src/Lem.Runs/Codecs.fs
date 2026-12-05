@@ -326,6 +326,15 @@ module Codecs =
         |> Codec.describe "The step of another run that a child run does the work of."
         |> Codec.named "ParentRef"
 
+    let origin: Codec<RunOrigin> =
+        Codec.record {
+            let! run = Codec.field "run" (fun (o: RunOrigin) -> o.Run) text
+            and! step = Codec.optionalField "step" (fun o -> o.Step) text
+            return { Run = run; Step = step }
+        }
+        |> Codec.describe "The run a run was relaunched from, or forked from at a step."
+        |> Codec.named "RunOrigin"
+
     let spec: Codec<RunSpec> =
         Codec.record {
             let! id = Codec.field "id" (fun (s: RunSpec) -> s.Id) text
@@ -357,6 +366,14 @@ module Codecs =
     let command: Codec<Command> =
         Codec.union "kind" {
             let! create = Codec.case1 "create" Command.Create (Field.required "run" spec)
+
+            and! createFrom =
+                Codec.case3
+                    "createFrom"
+                    (fun run origin recorded -> Command.CreateFrom(run, origin, recorded))
+                    (Field.required "run" spec)
+                    (Field.required "origin" origin)
+                    (Field.withDefault "recorded" [] (Codec.list step))
 
             and! startStep =
                 Codec.case1 "startStep" Command.StartStep (Field.required "step" stepStart)
@@ -440,6 +457,7 @@ module Codecs =
                 fun value ->
                     match value with
                     | Command.Create value -> create value
+                    | Command.CreateFrom(run, origin, recorded) -> createFrom run origin recorded
                     | Command.StartStep value -> startStep value
                     | Command.StartChild(step, child) -> startChild step child
                     | Command.Charge(step, amount) -> charge step amount
@@ -471,6 +489,13 @@ module Codecs =
                     (Field.required "run" spec)
                     (Field.required "by" attribution)
                     (Field.required "at" time)
+
+            and! derived =
+                Codec.case2
+                    "derived"
+                    (fun origin recorded -> Event.Derived(origin, recorded))
+                    (Field.required "origin" origin)
+                    (Field.withDefault "recorded" [] (Codec.list step))
 
             and! stepStarted =
                 Codec.case3
@@ -567,6 +592,7 @@ module Codecs =
                 fun value ->
                     match value with
                     | Event.Created(run, by, at) -> created run by at
+                    | Event.Derived(origin, recorded) -> derived origin recorded
                     | Event.StepStarted(step, attempt, at) -> stepStarted step attempt at
                     | Event.ChildCarved(step, child, allotment) -> childCarved step child allotment
                     | Event.Charged(step, amount) -> charged step amount
@@ -602,6 +628,7 @@ module Codecs =
             and! steps = Codec.field "steps" (fun s -> s.Steps) (Codec.list step)
             and! createdAt = Codec.field "createdAt" (fun s -> s.CreatedAt) time
             and! endedAt = Codec.optionalField "endedAt" (fun s -> s.EndedAt) time
+            and! origin = Codec.optionalField "origin" (fun s -> s.Origin) origin
 
             return
                 {
@@ -618,6 +645,7 @@ module Codecs =
                     Steps = steps
                     CreatedAt = createdAt
                     EndedAt = endedAt
+                    Origin = origin
                 }
         }
         |> Codec.describe "A run's state: the fold of its log."

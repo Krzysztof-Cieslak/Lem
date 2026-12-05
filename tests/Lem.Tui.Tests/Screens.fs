@@ -492,6 +492,7 @@ let runStates (now: int64) : Lem.Runs.RunState * Lem.Runs.RunState =
             Steps = steps
             CreatedAt = created
             EndedAt = None
+            Origin = None
         }
 
     let start = now - 62L * 60L * second

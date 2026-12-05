@@ -498,4 +498,102 @@ let tests =
                     Rejections.Invalid
                     "an id"
             }
+            test "a run made from another starts with the steps done there, recorded (T215b)" {
+                let original =
+                    bounded
+                    |> start "plan"
+                    |> charge "plan" 1m 10L
+                    |> finish "plan" (Json.String "the plan")
+                    |> startChild "fix" "r2" (budget (Some 1m) None None None)
+                    |> send
+                        system
+                        (Command.ChildEnded("fix", "r2", RunEnd.Complete(Json.String "fixed", []), Spend.zero))
+                    |> start "verify"
+
+                let copied = [ stepOf "plan" original; stepOf "fix" original ]
+                let origin = { Run = "r1"; Step = Some "verify" }
+
+                let fork =
+                    fresh
+                    |> send
+                        alice
+                        (Command.CreateFrom(
+                            { spec "r9" Budget.unlimited with
+                                Title = "again"
+                            },
+                            origin,
+                            copied
+                        ))
+
+                Expect.equal
+                    (appended fork)
+                    [
+                        "created workflow r9 \"again\" by user:alice"
+                        "forked from r1 at verify with 2 steps recorded"
+                    ]
+                    "created, then derived"
+
+                Expect.equal fork.State.Origin (Some origin) "where it came from"
+                Expect.equal (fork.State.Steps |> List.map _.Id) [ "plan"; "fix" ] "the steps, in order"
+                Expect.equal (Run.output "plan" fork.State) (Some(Json.String "the plan")) "their outputs answer"
+
+                Expect.equal
+                    ((stepOf "fix" fork).Child |> Option.bind _.End)
+                    (Some(RunEnd.Complete(Json.String "fixed", [])))
+                    "a child's end too"
+
+                Expect.equal fork.State.Budget.Spent Spend.zero "they cost it nothing"
+                Expect.equal (stepOf "plan" fork).Spent Spend.zero "nor their steps"
+                Expect.equal fork.LastIntents [ Intent.Drive { Run = "r9"; Recovering = [] } ] "its program is driven"
+                Expect.equal (fork |> start "plan" |> rejected) Rejections.StepDone "a copied step never runs again"
+
+                Expect.equal
+                    (fork |> start "verify" |> appended)
+                    [ "started verify (run) \"step verify\" #1" ]
+                    "the fork's step runs"
+
+                let relaunch =
+                    fresh
+                    |> send alice (Command.CreateFrom(spec "r8" Budget.unlimited, { Run = "r1"; Step = None }, []))
+
+                Expect.equal relaunch.State.Origin (Some { Run = "r1"; Step = None }) "relaunched"
+                Expect.isEmpty relaunch.State.Steps "from the start"
+            }
+
+            test "only root runs are made from others, of steps that are over" {
+                let origin = { Run = "r1"; Step = None }
+                let running = bounded |> start "a"
+
+                let child =
+                    { spec "r9" Budget.unlimited with
+                        Parent = Some { Run = "r1"; Step = "x" }
+                        Depth = 1
+                    }
+
+                Expect.equal
+                    (fresh |> send alice (Command.CreateFrom(child, origin, [])) |> rejected)
+                    Rejections.Invalid
+                    "a child"
+
+                Expect.equal
+                    (fresh
+                     |> send alice (Command.CreateFrom(spec "r9" Budget.unlimited, origin, [ stepOf "a" running ]))
+                     |> rejected)
+                    Rejections.Invalid
+                    "a running step"
+
+                Expect.equal
+                    (fresh
+                     |> send alice (Command.CreateFrom(spec "r1" Budget.unlimited, origin, []))
+                     |> rejected)
+                    Rejections.Invalid
+                    "from itself"
+
+                Expect.equal
+                    (bounded
+                     |> send alice (Command.CreateFrom(spec "r1" Budget.unlimited, { Run = "r0"; Step = None }, []))
+                     |> rejected)
+                    Rejections.Created
+                    "created already"
+            }
         ]

@@ -86,4 +86,117 @@ let tests =
 
                 Expect.isTrue expanded.Head.Expanded "marked expanded"
             }
+            test "a step's session: from its child run's input, known or as asked (T215b)" {
+                let agentChild: ChildSpec =
+                    { child "a1" Budget.unlimited with
+                        Kind = "agent"
+                        Input = Json.Object [ "agent", Json.String "reviewer"; "session", Json.String "agent-s1" ]
+                    }
+
+                let parent =
+                    created Budget.unlimited
+                    |> send system (Command.StartChild({ step "review" with Kind = "agent" }, agentChild))
+                    |> start "plain"
+
+                let rows = RunTimeline.rows (fun _ -> None) Set.empty parent.State
+                Expect.equal (rows |> List.map _.Session) [ Some "agent-s1"; None ] "as the step asked"
+
+                let childState =
+                    { (created Budget.unlimited).State with
+                        Id = "a1"
+                        Kind = "agent"
+                        Input = Json.Object [ "session", Json.String "agent-s2" ]
+                        Steps = []
+                    }
+
+                let known =
+                    RunTimeline.rows (fun run -> if run = "a1" then Some childState else None) Set.empty parent.State
+
+                Expect.equal known.Head.Session (Some "agent-s2") "as the child run has it"
+
+                let agentRun =
+                    { (created Budget.unlimited
+                       |> send system (Command.StartStep { step "session" with Kind = "agent" }))
+                          .State with
+                        Kind = "agent"
+                        Input = Json.Object [ "session", Json.String "agent-s3" ]
+                    }
+
+                Expect.equal
+                    (RunTimeline.rows (fun _ -> None) Set.empty agentRun |> List.map _.Session)
+                    [ Some "agent-s3" ]
+                    "an agent run's own step"
+            }
+
+            test "the controls a run offers, by its status and the row selected (T215b)" {
+                let gated =
+                    bounded
+                    |> start "logs"
+                    |> finish "logs" Json.Null
+                    |> start "gate"
+                    |> send system (Command.WaitStep("gate", "approval: Ship it?"))
+
+                let rows = RunTimeline.rows (fun _ -> None) Set.empty gated.State
+
+                let row id =
+                    rows |> List.tryFind (fun r -> r.Step = id)
+
+                Expect.equal
+                    (RunTimeline.controls gated.State None)
+                    [
+                        RunControl.Pause
+                        RunControl.Cancel
+                        RunControl.ExtendBudget
+                        RunControl.Relaunch
+                    ]
+                    "an active run"
+
+                Expect.equal
+                    (RunTimeline.controls gated.State (row "logs"))
+                    [
+                        RunControl.Pause
+                        RunControl.Cancel
+                        RunControl.ExtendBudget
+                        RunControl.Fork "logs"
+                        RunControl.Relaunch
+                    ]
+                    "a step to fork at"
+
+                Expect.contains
+                    (RunTimeline.controls gated.State (row "gate"))
+                    (RunControl.Answer("r1", "gate"))
+                    "a gate to answer"
+
+                let paused = gated |> send alice (Command.Pause "lunch")
+
+                Expect.equal
+                    (RunTimeline.controls paused.State None)
+                    [
+                        RunControl.Resume
+                        RunControl.Cancel
+                        RunControl.ExtendBudget
+                        RunControl.Relaunch
+                    ]
+                    "a paused run resumes"
+
+                let over = gated |> send alice (Command.Cancel "no")
+
+                Expect.equal
+                    (RunTimeline.controls over.State (row "logs"))
+                    [ RunControl.Fork "logs"; RunControl.Relaunch ]
+                    "an ended run is forked or relaunched"
+
+                let childRun =
+                    { gated.State with
+                        Parent = Some { Run = "r0"; Step = "x" }
+                        Depth = 1
+                    }
+
+                Expect.equal
+                    (RunTimeline.controls childRun (row "logs"))
+                    [ RunControl.Pause; RunControl.Cancel; RunControl.ExtendBudget ]
+                    "a child run is relaunched through its root"
+
+                Expect.equal (RunTimeline.controls Run.initial None) [] "nothing before it is created"
+            }
         ]

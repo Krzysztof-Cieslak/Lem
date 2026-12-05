@@ -411,6 +411,19 @@ type ParentRef =
 
     override this.ToString() = this.Run + "/" + this.Step
 
+/// The run a run was made from (T215b): relaunched (`Step = None`: the same work again from the start),
+/// or forked at a step (the steps done before it copied as recorded, that step and what follows run again).
+type RunOrigin =
+    {
+        Run: string
+        Step: string option
+    }
+
+    override this.ToString() =
+        match this.Step with
+        | Some step -> "forked from " + this.Run + " at " + step
+        | None -> "relaunched from " + this.Run
+
 /// A run as it is created.
 type RunSpec =
     {
@@ -435,6 +448,9 @@ type RunSpec =
 [<RequireQualifiedAccess>]
 type Command =
     | Create of RunSpec
+    /// Creates a root run made from another (T215b): relaunched, or forked with the steps done before the
+    /// fork's step recorded as they were (`Ended` done or skipped), so its program replays them.
+    | CreateFrom of RunSpec * origin: RunOrigin * recorded: Step list
     | StartStep of StepStart
     /// Starts a step whose work is a child run, carving its budget out of this run's.
     | StartChild of StepStart * ChildSpec
@@ -463,6 +479,7 @@ type Command =
     override this.ToString() =
         match this with
         | Create spec -> "create " + string spec
+        | CreateFrom(spec, origin, _) -> "create " + string spec + " " + string origin
         | StartStep step -> "start " + string step
         | StartChild(step, child) -> "start " + string step + " as " + string child
         | Charge(step, spend) -> "charge " + step + " " + string spend
@@ -498,6 +515,9 @@ type RunCommand =
 [<RequireQualifiedAccess>]
 type Event =
     | Created of RunSpec * by: Attribution * at: int64
+    /// Right after `Created` (T215b): the run was made from another, with these steps recorded as they were
+    /// there (they cost this run nothing).
+    | Derived of RunOrigin * recorded: Step list
     /// A step started (or started again): `attempt` counts from 1; `reserved` includes its one step.
     | StepStarted of StepStart * attempt: int * at: int64
     /// The step's work is a child run, with this allotment reserved for it.
@@ -521,6 +541,7 @@ type Event =
     override this.ToString() =
         match this with
         | Created(spec, by, _) -> "created " + string spec + " by " + by.Principal
+        | Derived(origin, recorded) -> string origin + " with " + string recorded.Length + " steps recorded"
         | StepStarted(step, attempt, _) -> "started " + string step + " #" + string attempt
         | ChildCarved(step, child, allotment) -> "carved " + string allotment + " for " + child.Run + " of " + step
         | Charged(step, spend) -> "charged " + step + " " + string spend
@@ -556,6 +577,8 @@ type RunState =
         Steps: Step list
         CreatedAt: int64
         EndedAt: int64 option
+        /// The run it was relaunched or forked from, if it was (T215b).
+        Origin: RunOrigin option
     }
 
     override this.ToString() =

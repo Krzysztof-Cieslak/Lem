@@ -92,6 +92,7 @@ module Run =
             Steps = []
             CreatedAt = 0L
             EndedAt = None
+            Origin = None
         }
 
     let tryStep (id: string) (state: RunState) : Step option =
@@ -158,6 +159,21 @@ module Run =
                 Depth = spec.Depth
                 MaxDepth = spec.MaxDepth
                 CreatedAt = at
+            }
+        | Event.Derived(origin, recorded) ->
+            // Copied as recorded: they answer the program as they did there, and cost this run nothing.
+            let copied =
+                recorded
+                |> List.map (fun step ->
+                    { step with
+                        Spent = Spend.zero
+                        Reserved = Spend.zero
+                        Seq = state.Seq + 1L
+                    })
+
+            { state with
+                Origin = Some origin
+                Steps = state.Steps @ copied
             }
         | Event.StepStarted(start, attempt, at) ->
             let started (spent: Spend) : Step =
@@ -446,20 +462,47 @@ module Run =
         let at = sent.At
         let draft = { State = state; Events = [] }
 
+        let invalidSpec (spec: RunSpec) : string option =
+            if blank spec.Id || blank spec.Kind then
+                Some "A run needs an id and a kind."
+            elif not (Budget.isValid spec.Budget) then
+                Some "A budget cannot be negative."
+            elif spec.Depth < 0 || spec.MaxDepth < spec.Depth then
+                Some "A run's depth is between 0 and its max depth."
+            elif (spec.Depth = 0) <> spec.Parent.IsNone then
+                Some "A run has a parent exactly when its depth is more than 0."
+            else
+                None
+
         match state.Status, sent.Command with
         | RunStatus.New, Command.Create spec ->
-            if blank spec.Id || blank spec.Kind then
-                reject Rejections.Invalid "A run needs an id and a kind."
-            elif not (Budget.isValid spec.Budget) then
-                reject Rejections.Invalid "A budget cannot be negative."
-            elif spec.Depth < 0 || spec.MaxDepth < spec.Depth then
-                reject Rejections.Invalid "A run's depth is between 0 and its max depth."
-            elif (spec.Depth = 0) <> spec.Parent.IsNone then
-                reject Rejections.Invalid "A run has a parent exactly when its depth is more than 0."
-            else
-                draft |> emit (Event.Created(spec, by, at)) |> finish
+            match invalidSpec spec with
+            | Some problem -> reject Rejections.Invalid problem
+            | None -> draft |> emit (Event.Created(spec, by, at)) |> finish
+        | RunStatus.New, Command.CreateFrom(spec, origin, recorded) ->
+            let over (step: Step) =
+                match step.Status with
+                | StepStatus.Ended(StepOutcome.Done _)
+                | StepStatus.Ended(StepOutcome.Skipped _) -> true
+                | _ -> false
+
+            match invalidSpec spec with
+            | Some problem -> reject Rejections.Invalid problem
+            | None when spec.Parent.IsSome -> reject Rejections.Invalid "Only a root run is made from another."
+            | None when blank origin.Run || origin.Run = spec.Id ->
+                reject Rejections.Invalid "A run is made from another run."
+            | None when not (recorded |> List.forall over) ->
+                reject Rejections.Invalid "Only steps that are done or skipped are copied."
+            | None when (recorded |> List.map _.Id |> List.distinct).Length <> recorded.Length ->
+                reject Rejections.Invalid "Copied steps have ids of their own."
+            | None ->
+                draft
+                |> emit (Event.Created(spec, by, at))
+                |> emit (Event.Derived(origin, recorded))
+                |> finish
         | RunStatus.New, _ -> reject Rejections.New "The run has not been created."
-        | _, Command.Create _ -> reject Rejections.Created "The run has been created already."
+        | _, Command.Create _
+        | _, Command.CreateFrom _ -> reject Rejections.Created "The run has been created already."
         | _, Command.Charge(id, spend) ->
             if not (Spend.isValid spend) then
                 reject Rejections.Invalid "A charge cannot be negative."
