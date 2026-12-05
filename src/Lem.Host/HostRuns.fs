@@ -73,6 +73,56 @@ module HostRuns =
             return! RunHost.createRun host.Runs key by spec
         }
 
+    /// The steps a fork at `step` keeps (T215b): those that started before it, are over (done or skipped)
+    /// and are not steps it is part of; `None` if the run has no such step.
+    let forkedSteps (state: RunState) (step: string) : Step list option =
+        match state.Steps |> List.tryFindIndex (fun s -> s.Id = step) with
+        | None -> None
+        | Some index ->
+            let rec ancestors (id: string) (found: Set<string>) =
+                match Run.tryStep id state |> Option.bind _.Parent with
+                | Some parent when not (found.Contains parent) -> ancestors parent (found.Add parent)
+                | _ -> found
+
+            let enclosing = ancestors step Set.empty
+
+            state.Steps
+            |> List.take index
+            |> List.filter (fun s ->
+                not (enclosing.Contains s.Id)
+                && (s.Child |> Option.forall _.End.IsSome)
+                && (match s.Status with
+                    | StepStatus.Ended(StepOutcome.Done _)
+                    | StepStatus.Ended(StepOutcome.Skipped _) -> true
+                    | _ -> false))
+            |> Some
+
+    /// Creates a root run made from another (T215b: relaunched or forked), indexed as the original is (its
+    /// session's), and its program starts at once. Creating it again with the same key changes nothing.
+    let createFrom
+        (host: Host)
+        (original: RunEntry option)
+        (key: IdempotencyKey)
+        (by: Attribution)
+        (spec: RunSpec)
+        (origin: RunOrigin)
+        (recorded: Step list)
+        : Eff<HostEnv, Outcome> =
+        eff {
+            let entry =
+                {
+                    Run = spec.Id
+                    Kind = spec.Kind
+                    Title = spec.Title
+                    Workspace = Some host.Options.Workspace
+                    Session = original |> Option.bind _.Session
+                }
+
+            do! RunIndex.add host.RunIndex by entry
+            host.RunEntries[spec.Id] <- entry
+            return! RunHost.send host.Runs spec.Id key by (Command.CreateFrom(spec, origin, recorded))
+        }
+
     /// Creates a root run no session started.
     let create (host: Host) (key: IdempotencyKey) (by: Attribution) (spec: RunSpec) : Eff<HostEnv, Outcome> =
         createFor host None key by spec

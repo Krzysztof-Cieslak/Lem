@@ -523,6 +523,82 @@ module ClientServer =
             | other -> return! EffResult.error (ClientError.Rejected("run.not-granted", string other))
         }
 
+    /// Makes a root run from another (`run/relaunch`, `run/fork`, T215b): its kind, title and input, its
+    /// limits as they stand unless a budget is given, and the steps a fork keeps. The new run's id follows
+    /// from the client's key, so asking again with it makes nothing new.
+    let private derive
+        (host: Host)
+        (client: ClientState)
+        (methodName: string)
+        (run: string)
+        (key: string)
+        (step: string option)
+        (budget: Lem.Runs.Budget option)
+        : Eff<HostEnv, Result<RunEntry, ClientError>> =
+        effResult {
+            let! by = caller host client methodName
+            do! knownRun host run
+            let! snapshot = RunHost.state host.Runs run |> Eff.map Ok
+            let state = snapshot.State
+
+            match state.Parent, state.Status with
+            | Some parent, _ ->
+                return!
+                    EffResult.error (
+                        ClientError.Invalid
+                            [
+                                $"run {run} is a child run of {parent.Run}: relaunch or fork its root run instead"
+                            ]
+                    )
+            | None, Lem.Runs.RunStatus.New -> return! EffResult.error (ClientError.UnknownRun run)
+            | None, _ ->
+                let! recorded =
+                    match step with
+                    | None -> Ok []
+                    | Some id ->
+                        match HostRuns.forkedSteps state id with
+                        | Some steps -> Ok steps
+                        | None -> Error(ClientError.Invalid [ $"run {run} has no step {id} to fork at" ])
+
+                let key = clientKey by key
+
+                let id =
+                    let (IdempotencyKey text) = key
+
+                    let hash =
+                        System.Security.Cryptography.SHA256.HashData(
+                            System.Text.Encoding.UTF8.GetBytes(text + "#" + methodName)
+                        )
+
+                    state.Kind
+                    + "-"
+                    + (Convert.ToHexString hash).Substring(0, 20).ToLowerInvariant()
+
+                let spec: Lem.Runs.RunSpec =
+                    {
+                        Id = id
+                        Kind = state.Kind
+                        Title = state.Title
+                        Input = state.Input
+                        Budget = budget |> Option.defaultValue state.Budget.Limits
+                        Parent = None
+                        Depth = 0
+                        MaxDepth = state.MaxDepth
+                    }
+
+                let original = HostRuns.entries host |> List.tryFind (fun e -> e.Run = run)
+
+                let! outcome =
+                    HostRuns.createFrom host original key by spec { Run = run; Step = step } recorded
+                    |> Eff.map Ok
+
+                let! _ = runAppended outcome
+
+                match HostRuns.entries host |> List.tryFind (fun e -> e.Run = id) with
+                | Some entry -> return entry
+                | None -> return! EffResult.error (ClientError.UnknownRun id)
+        }
+
     let private runHandlers (host: Host) (client: ClientState) : Handler<HostEnv> list =
         [
             Handler.request ClientProtocol.agentList (fun _ p ->
@@ -813,6 +889,16 @@ module ClientServer =
                 })
         ]
 
+    /// `run/relaunch` and `run/fork` (T215b).
+    let private deriveHandlers (host: Host) (client: ClientState) : Handler<HostEnv> list =
+        [
+            Handler.request ClientProtocol.runRelaunch (fun _ p ->
+                derive host client ClientProtocol.runRelaunch.Name p.Run p.Key None p.Budget)
+
+            Handler.request ClientProtocol.runFork (fun _ p ->
+                derive host client ClientProtocol.runFork.Name p.Run p.Key (Some p.Step) None)
+        ]
+
     /// Every handler of the protocol for one connection.
     let handlers (host: Host) (client: ClientState) : Handler<HostEnv> list =
         let person (_: RequestContext) : Result<Attribution, GrantError> =
@@ -824,6 +910,7 @@ module ClientServer =
         @ envHandlers host client
         @ extHandlers host client
         @ runHandlers host client
+        @ deriveHandlers host client
         @ GrantsProtocol.handlers host.Grants person
 
     /// The capabilities a client offered (`answers`), if it said.
