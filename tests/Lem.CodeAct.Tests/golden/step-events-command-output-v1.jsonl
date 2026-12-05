@@ -1,0 +1,2 @@
+{"call":{"attempt":1,"id":"call-3","index":1,"step":2,"turn":1},"index":2,"kind":"commandOutput","pid":4242,"text":""}
+{"call":{"attempt":1,"id":"call-3","index":1,"step":2,"turn":1},"index":2,"kind":"commandOutput","text":"step 1 of 3\n"}

@@ -1393,13 +1393,19 @@ module CoreBindings =
             $"printed ({stdout.Length} + {stderr.Length} bytes)"
 
     /// Reads a process's output until both streams end, then waits for its exit code.
-    let private readToEnd<'R when 'R :> IScope> (proc: Proc) (printed: Printed) : Eff<'R, int> =
+    let private readToEnd<'R when 'R :> IScope>
+        (proc: Proc)
+        (printed: Printed)
+        (report: OutputChunk -> Eff<'R, unit>)
+        : Eff<'R, int> =
         eff {
             let mutable reading = true
 
             while reading do
                 match! Shell.read proc with
-                | Some chunk -> printed.Add chunk
+                | Some chunk ->
+                    printed.Add chunk
+                    do! report chunk
                 | None -> reading <- false
 
             return! Shell.wait proc
@@ -1415,13 +1421,14 @@ module CoreBindings =
         (stdin: byte array)
         (timeoutMs: int option)
         (printed: Printed)
+        (report: OutputChunk -> Eff<'R, unit>)
         : Eff<'R, int option> =
         let settled = ref false
 
         let stop: Eff<'R, unit> =
             eff {
                 do! Shell.kill proc
-                let! _ = Eff.timeout killGrace (readToEnd proc printed)
+                let! _ = Eff.timeout killGrace (readToEnd proc printed report)
                 return ()
             }
 
@@ -1431,7 +1438,7 @@ module CoreBindings =
                     do! Shell.write proc stdin
 
                 do! Shell.closeStdin proc
-                return! readToEnd proc printed
+                return! readToEnd proc printed report
             }
 
         Eff.bracket (Eff.ret ()) (fun () -> if settled.Value then Eff.ret () else stop) (fun () ->
@@ -1540,11 +1547,72 @@ module CoreBindings =
                         return []
         }
 
+    /// What a running command reports as it runs (T205d), for the step journal: its process once spawned,
+    /// then what it printed, every so often (`reporter`), so a host that stops while it runs leaves the
+    /// decision about it its partial output.
+    [<NoEquality; NoComparison>]
+    type CommandProgress<'R> =
+        {
+            /// The process started, with its id on its machine.
+            Spawned: int -> Eff<'R, unit>
+            /// What it printed since the last report (both streams, as they came; the tail of it when long).
+            Printed: string -> Eff<'R, unit>
+        }
+
+    /// The most characters of one progress report: the tail of what was printed since the last one.
+    [<Literal>]
+    let ProgressChars = 2000
+
+    /// Reports what a command prints: the first chunk at once, then at most every `interval`, which
+    /// starts at a second and doubles every 16 reports up to a minute, so a long command's journal
+    /// grows slowly yet keeps its latest output; a report holds the tail of what came since the last.
+    let private reporter<'R when 'R :> IClock> (progress: CommandProgress<'R>) : OutputChunk -> Eff<'R, unit> =
+        let pending = Text.StringBuilder()
+        let mutable last: Instant option = None
+        let mutable reports = 0
+
+        fun chunk ->
+            eff {
+                let bytes =
+                    match chunk with
+                    | Stdout bytes
+                    | Stderr bytes -> bytes
+
+                pending.Append(utf8.GetString bytes) |> ignore
+
+                if pending.Length > ProgressChars * 4 then
+                    pending.Remove(0, pending.Length - ProgressChars) |> ignore
+
+                let! now = Clock.now
+                let interval = TimeSpan.FromSeconds(min 60.0 (Math.Pow(2.0, float (reports / 16))))
+
+                let due =
+                    match last with
+                    | None -> true
+                    | Some at -> now - at >= interval
+
+                if due && pending.Length > 0 then
+                    let text = pending.ToString()
+
+                    let text =
+                        if text.Length > ProgressChars then
+                            text.Substring(text.Length - ProgressChars)
+                        else
+                            text
+
+                    pending.Clear() |> ignore
+                    last <- Some now
+                    reports <- reports + 1
+                    do! progress.Printed text
+            }
+
     /// `shell.run(command, options?)`: runs a command line with the environment's shell (`/bin/sh`;
     /// PowerShell 7 on Windows) in the workspace. Past `options.timeoutMs` the command is killed with
-    /// its children and keeps what it printed; a plain search also gets its `matches`.
-    let shellRun<'R when 'R :> IShell and 'R :> IFsOps and 'R :> IBlobs and 'R :> IClock and 'R :> IScopeWith<'R>>
+    /// its children and keeps what it printed; a plain search also gets its `matches`. With `progress`
+    /// (the step journal's, T205d) it reports its process and what it prints as it runs.
+    let shellRunWith<'R when 'R :> IShell and 'R :> IFsOps and 'R :> IBlobs and 'R :> IClock and 'R :> IScopeWith<'R>>
         (settings: CoreSettings)
+        (progress: CommandProgress<'R> option)
         : HostBinding<'R> =
         HostBinding.create2
             "shell.run"
@@ -1580,7 +1648,18 @@ module CoreBindings =
                     | Ok proc ->
                         let printed = Printed()
                         let stdin = options.Stdin |> Option.map utf8.GetBytes |> Option.defaultValue [||]
-                        let! exitCode = runFor proc stdin options.TimeoutMs printed
+
+                        let report =
+                            match progress with
+                            | None -> fun _ -> Eff.unit
+                            | Some progress -> reporter progress
+
+                        do!
+                            match progress with
+                            | Some progress -> progress.Spawned proc.Pid
+                            | None -> Eff.unit
+
+                        let! exitCode = runFor proc stdin options.TimeoutMs printed report
                         // The result keeps far more than the model is shown (T148): cells process it.
                         let keep = max settings.OutputChars settings.KeepChars
                         let! stdout, outOverflow = boundStored settings keep printed.Stdout
@@ -1610,6 +1689,12 @@ module CoreBindings =
                                     Matches = matches
                                 }
                 })
+
+    /// `shell.run` without progress reports.
+    let shellRun<'R when 'R :> IShell and 'R :> IFsOps and 'R :> IBlobs and 'R :> IClock and 'R :> IScopeWith<'R>>
+        (settings: CoreSettings)
+        : HostBinding<'R> =
+        shellRunWith settings None
 
     /// `fs.read(path, options?)`: a text file, whole (up to `ReadBytes`), or the lines `options.lines`
     /// names; `excluded` for a file content exclusions keep from models (nothing of it is read).

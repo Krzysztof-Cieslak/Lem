@@ -27,6 +27,10 @@ type HostCallSeen =
         Args: string
         /// How it ended; `None`: it was running when the host stopped.
         Ended: string option
+        /// The process of the command it ran (`shell.run`, T205d), on its machine.
+        Pid: int option
+        /// What that command printed before the host stopped, as the journal kept it (its end, bounded).
+        Output: string
     }
 
     override this.ToString() =
@@ -151,6 +155,10 @@ module Recovery =
     [<Literal>]
     let OutputChars = 4000
 
+    /// The most characters of a command's partial output a card shows, per host call (T205d).
+    [<Literal>]
+    let CommandChars = 2000
+
     /// The most characters of a call's code or arguments a card shows.
     [<Literal>]
     let ActionChars = 4000
@@ -181,12 +189,17 @@ module Recovery =
 
             and! args = Codec.defaultField "args" (fun h -> h.Args) "" Codec.string
             and! ended = Codec.optionalField "ended" (fun h -> h.Ended) Codec.string
+            // Added with commands in doubt (T205d): absent in earlier cards.
+            and! pid = Codec.optionalField "pid" (fun h -> h.Pid) Codec.int
+            and! output = Codec.defaultField "output" (fun h -> h.Output) "" Codec.string
 
             return
                 {
                     Binding = binding
                     Args = args
                     Ended = ended
+                    Pid = pid
+                    Output = output
                 }
         }
         |> Codec.named "HostCallSeen"
@@ -433,16 +446,28 @@ module Recovery =
                 | _ -> None)
             |> Map.ofList
 
+        // What the commands of its host calls printed as they ran, and their processes (T205d).
+        let reports =
+            journal
+            |> List.choose (fun recorded ->
+                match recorded.Event with
+                | StepEvent.CommandOutput o when o.Call = call -> Some o
+                | _ -> None)
+
         let calls =
             journal
             |> List.choose (fun recorded ->
                 match recorded.Event with
                 | StepEvent.HostCallStarted s when s.Call = call ->
+                    let mine = reports |> List.filter (fun o -> o.Index = s.Index)
+
                     Some
                         {
                             Binding = s.Binding
                             Args = s.Args
                             Ended = ended |> Map.tryFind s.Index
+                            Pid = mine |> List.tryPick (fun o -> o.Pid)
+                            Output = mine |> List.map (fun o -> o.Text) |> String.concat "" |> tail CommandChars
                         }
                 | _ -> None)
 
@@ -562,6 +587,16 @@ module Recovery =
             for call in evidence.HostCalls do
                 let ended = call.Ended |> Option.defaultValue "no result (it was running)"
                 lines.Add $"- {call.Binding} {call.Args} → {ended}"
+
+                match call.Pid with
+                | Some pid when call.Ended.IsNone -> lines.Add $"  Its process was {pid}; it may still run."
+                | _ -> ()
+
+                if call.Output <> "" then
+                    lines.Add "  What it printed before the host stopped:"
+
+                    for line in call.Output.TrimEnd().Replace("\r\n", "\n").Split('\n') do
+                        lines.Add("    " + line)
 
         match evidence.Changes with
         | Some [] -> lines.Add "No file of the workspace changed since the step began."

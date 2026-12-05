@@ -356,6 +356,44 @@ let tests =
                 Expect.equal written kept "and writes the same"
             }
 
+            test "the step journal's command-output events read back as they were first written" {
+                let outputs =
+                    [
+                        StepEvent.CommandOutput
+                            {
+                                Call = ref' 1 2 1 "call-3" 1
+                                Index = 2
+                                Pid = Some 4242
+                                Text = ""
+                            }
+                        StepEvent.CommandOutput
+                            {
+                                Call = ref' 1 2 1 "call-3" 1
+                                Index = 2
+                                Pid = None
+                                Text = "step 1 of 3\n"
+                            }
+                    ]
+
+                let written =
+                    outputs
+                    |> List.map (fun e -> Json.serializeCanonical (StepCodecs.event.Encode e) + "\n")
+                    |> String.concat ""
+
+                let kept = Golden.kept "step-events-command-output-v1.jsonl" written
+
+                let read =
+                    kept.Split('\n', System.StringSplitOptions.RemoveEmptyEntries)
+                    |> Array.map (fun line ->
+                        match Codec.decodeText StepCodecs.event line with
+                        | Ok event -> event
+                        | Error issues -> failtest (Issue.render issues))
+                    |> List.ofArray
+
+                Expect.equal read outputs "every command-output event reads back"
+                Expect.equal written kept "and writes the same"
+            }
+
             test "a kernel's end in words: signals, exit codes, its standard error" {
                 Expect.equal
                     (KernelEnds.describe Lem.Sdk.Os.Linux (KernelEnd.Exited(Some 137, "")))
@@ -446,6 +484,8 @@ let tests =
                                 Binding = "shell.run"
                                 Args = """["make migrate"]"""
                                 Ended = None
+                                Pid = Some 4242
+                                Output = "step 1 of 3\n"
                             }
                         ]
 
@@ -461,6 +501,11 @@ let tests =
                 let info = RequestKind.info Recovery.kind
                 let payload = Recovery.payload.Encode decision
                 Expect.isEmpty (info.CheckPayload payload) "the payload checks"
+
+                Expect.equal
+                    (Recovery.payload.Decode payload |> Result.map (fun d -> d.Evidence.HostCalls))
+                    (Ok decision.Evidence.HostCalls)
+                    "the command's process and partial output travel in the card (T205d)"
 
                 Expect.isEmpty
                     (info.CheckAnswer payload (RequestKind.answer Recovery.kind { Option = "rerun"; Note = None }))
@@ -499,6 +544,8 @@ let tests =
                                 Binding = "shell.run"
                                 Args = """["make migrate"]"""
                                 Ended = Some "exit 0"
+                                Pid = None
+                                Output = ""
                             }
                         ]
 

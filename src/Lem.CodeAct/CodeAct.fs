@@ -265,6 +265,21 @@ type CodeAct<'R, 'K
                                 }
                         )
                     | None -> Eff.unit
+            Progress =
+                fun token pid text ->
+                    match writer.HostCallOf token with
+                    | Some(action, index) ->
+                        writer.Append(
+                            $"{action.Key}/host/{index}/output/{action.NextReport index}",
+                            StepEvent.CommandOutput
+                                {
+                                    Call = action.Call
+                                    Index = index
+                                    Pid = pid
+                                    Text = text
+                                }
+                        )
+                    | None -> Eff.unit
             Output =
                 fun output ->
                     match writer.Running with
