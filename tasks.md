@@ -575,6 +575,7 @@ flowchart LR
   classDef inprogress fill:#fff3c4,stroke:#f9a825
   classDef blocked fill:#ffcdd2,stroke:#c62828
   class T001,T002,T003,T004,T005,T006,T007,T008,T009,T010,T010b,T101,T101b,T102,T103,T104,T105,T106,T107,T108,T109,T109b,T110,T111,T112,T113,T113b,T114,T115,T115b,T115c,T116,T117,T118,T119,T120,T121,T122,T123,T124,T125,T126,T127,T127b,T128,T129a,T129b,T129c,T130,T131,T132a,T132,T133a,T133d,T133c,T133b,T133e,T133f,T133g,T133h,T133i,T133j,T134,T134b,T135,T137,T138,T139,T140,T141,T142,T143,T144,T145,T146a,T146b,T146c,T148,T147,T149,T150,T151,T152,T153,T154,T155,T201a,T201b,T201c,T202,T203a,T203b,T204a,T204b,T205a,T205b,T206,T211a,T211b,T212a,T212b,T212c,T213,T213b,T213c,T214,T214b,T214c,T215,T215b,T215c,T216a,T216b,T216c,T216d,T304a,T304b,T304c,T304d,T304g,T304h,T304f,T304e,T305a,T305c,T305b,T306a,T403,T403b,T405,T406,T408,T408b,T407,T407b,T407c done
+  class T205c inprogress
 ```
 
 <!-- /tasks:generated -->
@@ -691,7 +692,7 @@ flowchart LR
 | T204b | Edit guard | T201b, T202, T126, T204a | §6.8 | done | Edit guard over `SeenRanges` with off/warn/require modes; `lem.repo` matches as anchors. |
 | T205a | Step snapshots and per-cell diffs | T111, T127 | §5, §6.5 | done | A snapshot before each step and after each action but `read` (`codeact.journal.snapshots`); each receipt keeps the files its action changed (`Receipt.Changed`, excluded files neither named nor counted) and ends with a line the model reads; replayed; codeact.md "Changed files". Plan: [docs/plans/workflows-and-goals.md](docs/plans/workflows-and-goals.md). |
 | T205b | Diffs and two-phase undo | T205a | §5, §19.2 | done | `lem.diff` for the model (a step's, an action's or the turn's changes, from the snapshots); two-phase undo of agent-attributed changes (preview, then `Restore` with paths, only files the agent changed and nobody changed since); snapshot retention (the shadow repository pruned past what undo can reach); `[d]iff [u]ndo [r]eview` on the TUI's result card. |
-| T205c | Activity events | T205a | §6.5, §19.2 | todo | Semantic activity events (kernel-side wrappers around bindings: Read, Refs, Edit, Run, Test, Agent); `Read` activity as provenance for content exclusions; activity lines in the TUI's turn view. |
+| T205c | Activity events | T205a | §6.5, §19.2 | in-progress | Semantic activity events (kernel-side wrappers around bindings: Read, Refs, Edit, Run, Test, Agent); `Read` activity as provenance for content exclusions; activity lines in the TUI's turn view. |
 | T205d | Partial output of commands in doubt | T205a, T142 | §5, §6.5 | todo | Commands in doubt after a restart (`shell.run`, `bash` as envd processes): journal the process, resume its output log by byte offset, and give the decision the partial output. |
 | T206 | Steering + compaction | T126, T127 | §5 | done | Steer vs queue at step boundaries; `Collapsed` compaction with cache-sharing summaries, background preparation, model-callable APIs. |
 | T207 | openai.chat | T118 | §10.1 | todo | Chat Completions adapter for local models and gateways; passes wire conformance. |
