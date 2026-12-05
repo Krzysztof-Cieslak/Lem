@@ -29,6 +29,40 @@ type private Gate() =
     member val Started = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
     member _.Runs = lock gate (fun () -> runs)
 
+    /// The first run's process: it prints a line (T205d: journaled as it runs), then hangs until killed.
+    member this.Hanging() : Proc =
+        let killed =
+            TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+
+        let mutable sent = false
+
+        {
+            Pid = 4242
+            Write = fun _ _ -> Task.FromResult()
+            CloseStdin = fun () -> Task.FromResult()
+            Read =
+                fun token ->
+                    task {
+                        if not sent then
+                            sent <- true
+                            this.Started.TrySetResult() |> ignore
+                            return Some(Stdout(Text.Encoding.UTF8.GetBytes "step 1 of 3\n"))
+                        else
+                            do! killed.Task.WaitAsync(token)
+                            return None
+                    }
+            Wait =
+                fun token ->
+                    task {
+                        do! killed.Task.WaitAsync(token)
+                        return 137
+                    }
+            Kill =
+                fun () ->
+                    killed.TrySetResult() |> ignore
+                    Task.FromResult()
+        }
+
     member this.Wrap(shell: Shell) : Shell =
         let deploy (_: Lem.Effects.Command) (token: CancellationToken) =
             task {
@@ -55,7 +89,18 @@ type private Gate() =
                 fun spec token ->
                     match spec.Program with
                     | Program.Script "deploy" ->
-                        Task.FromResult(Ok(Lem.Aot.Scenarios.Kernel.ScriptProc.command deploy spec))
+                        let first =
+                            lock gate (fun () ->
+                                runs <- runs + 1
+                                runs = 1)
+
+                        if first then
+                            Task.FromResult(Ok(this.Hanging()))
+                        else
+                            let done' (_: Lem.Effects.Command) (_: CancellationToken) =
+                                Task.FromResult(Ok(Lem.Effects.Fakes.ScriptedShell.output 0 "deployed\n" ""))
+
+                            Task.FromResult(Ok(Lem.Aot.Scenarios.Kernel.ScriptProc.command done' spec))
                     | _ -> shell.Spawn spec token
         }
 
@@ -120,12 +165,19 @@ let private crash (f: Fixture) (gate: Gate) : Task<PendingRequest> =
         do! gate.Started.Task.WaitAsync(TimeSpan.FromSeconds 60.0)
 
         do!
-            until "the cell's output is journaled" (fun () ->
-                journal f "s1"
-                |> List.exists (fun r ->
-                    match r.Event with
+            until "the cell's output and the command's are journaled" (fun () ->
+                let events = journal f "s1" |> List.map (fun r -> r.Event)
+
+                events
+                |> List.exists (fun e ->
+                    match e with
                     | StepEvent.Printed _ -> true
-                    | _ -> false))
+                    | _ -> false)
+                && events
+                   |> List.exists (fun e ->
+                       match e with
+                       | StepEvent.CommandOutput o -> o.Text <> ""
+                       | _ -> false))
 
         do! restart f
         // The session's actor starts on first use: recovery runs then.
@@ -171,6 +223,16 @@ let tests =
                                 (card.Evidence.HostCalls |> List.map (fun h -> h.Binding, h.Ended.IsSome))
                                 [ "fs.write", true; "shell.run", false ]
                                 "its host calls: one ended, one was running"
+
+                            let command =
+                                card.Evidence.HostCalls |> List.find (fun h -> h.Binding = "shell.run")
+
+                            Expect.equal command.Pid (Some 4242) "the command's process (T205d)"
+
+                            Expect.stringContains
+                                command.Output
+                                "step 1 of 3"
+                                "what it printed before the host stopped"
 
                             Expect.equal
                                 (card.Evidence.Changes |> Option.map (List.map (fun c -> string c.Kind, c.Path)))

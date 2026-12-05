@@ -64,6 +64,22 @@ type CallChanged =
     override this.ToString() =
         $"{this.Call} changed the workspace ({this.Snapshot})"
 
+/// A command a journaled host call runs (`shell.run`, T205d), as it runs: its process once spawned (`Pid`,
+/// empty `Text`), then what it printed every so often (the tail of what came since the last report). A
+/// host that stops while it runs leaves the decision about the call its partial output.
+type CommandOutput =
+    {
+        Call: CallRef
+        /// The host call's place among the action's journaled host calls.
+        Index: int
+        /// The process's id on its machine, in the report of its start.
+        Pid: int option
+        Text: string
+    }
+
+    override this.ToString() =
+        $"{this.Call} host call {this.Index} printed {this.Text.Length} chars"
+
 /// A host call of the running action, journaled before it runs (bindings that only read are not).
 type HostCallStarted =
     {
@@ -251,6 +267,8 @@ type StepEvent =
     | JobEnded of JobEnded
     /// A call changed the workspace (T205b): the snapshot after it.
     | CallChanged of CallChanged
+    /// A command a host call runs, as it runs (T205d).
+    | CommandOutput of CommandOutput
 
     override this.ToString() =
         match this with
@@ -265,6 +283,7 @@ type StepEvent =
         | JobStarted started -> string started
         | JobEnded ended -> string ended
         | CallChanged changed -> string changed
+        | CommandOutput output -> string output
 
 /// The JSON of the step journal: version 1 of what `steps/<session>` keeps (never change an old
 /// event's JSON without a new version and an upcaster; `tests/Lem.CodeAct.Tests/golden/step-events-v1.jsonl`
@@ -517,6 +536,23 @@ module StepCodecs =
         }
         |> Codec.named "CallChanged"
 
+    let commandOutput: Codec<CommandOutput> =
+        Codec.record {
+            let! call = Codec.field "call" (fun (c: CommandOutput) -> c.Call) callRef
+            and! index = Codec.field "index" (fun c -> c.Index) (count 1)
+            and! pid = Codec.optionalField "pid" (fun c -> c.Pid) Codec.int
+            and! text = Codec.defaultField "text" (fun c -> c.Text) "" Codec.string
+
+            return
+                {
+                    Call = call
+                    Index = index
+                    Pid = pid
+                    Text = text
+                }
+        }
+        |> Codec.named "CommandOutput"
+
     let event: Codec<StepEvent> =
         Codec.union "kind" {
             let! launched =
@@ -536,6 +572,8 @@ module StepCodecs =
             and! jobFinished = Codec.caseOf "jobEnded" StepEvent.JobEnded jobEnded
             // Added with undo (T205b): earlier journals have none.
             and! changed = Codec.caseOf "callChanged" StepEvent.CallChanged callChanged
+            // Added with commands in doubt (T205d): earlier journals have none.
+            and! commandOut = Codec.caseOf "commandOutput" StepEvent.CommandOutput commandOutput
 
             return
                 fun e ->
@@ -551,6 +589,7 @@ module StepCodecs =
                     | StepEvent.JobStarted j -> jobBegan j
                     | StepEvent.JobEnded j -> jobFinished j
                     | StepEvent.CallChanged c -> changed c
+                    | StepEvent.CommandOutput c -> commandOut c
         }
         |> Codec.describe
             "What a session's step journal records: kernel launches and how kernels ended, calls before they run, their host calls and output, cells' values for recall, background jobs' starts and ends, and the workspace after calls that changed it."
@@ -650,6 +689,7 @@ module StepJournal =
 type RunningAction(call: CallRef, key: string, cell: string option) =
     let gate = obj ()
     let mutable hostCalls = 0
+    let reports = Collections.Generic.Dictionary<int, int>()
     let approvals = ResizeArray<Lem.Prompt.Approval>()
     let jobs = ResizeArray<Lem.Prompt.StartedJob>()
     let jobsEnded = ResizeArray<string>()
@@ -696,6 +736,17 @@ type RunningAction(call: CallRef, key: string, cell: string option) =
         lock gate (fun () ->
             let all = jobsEnded |> Seq.sortBy (fun id -> id.Length, id) |> List.ofSeq
             all |> List.skip (max 0 (all.Length - Lem.Prompt.Receipt.MaxJobs)))
+
+    /// The number of a host call's next command report (T205d), from 1.
+    member _.NextReport(index: int) : int =
+        lock gate (fun () ->
+            let n =
+                match reports.TryGetValue index with
+                | true, n -> n + 1
+                | _ -> 1
+
+            reports[index] <- n
+            n)
 
     /// The number of its next host call, from 1.
     member _.NextHostCall() =
@@ -749,6 +800,13 @@ type JournalWriter(log: EventLog<StepEvent>, session: string) =
             tokens <- tokens + 1
             pending[tokens] <- (action, index)
             tokens, index)
+
+    /// The action and number of a host call `BeginHostCall` took, while it runs.
+    member _.HostCallOf(token: int) : (RunningAction * int) option =
+        lock gate (fun () ->
+            match pending.TryGetValue token with
+            | true, taken -> Some taken
+            | _ -> None)
 
     /// The action and number of a host call `BeginHostCall` took.
     member _.EndHostCall(token: int) : (RunningAction * int) option =

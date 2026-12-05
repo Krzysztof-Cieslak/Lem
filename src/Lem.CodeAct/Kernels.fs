@@ -92,6 +92,9 @@ type Watch<'K> =
         Calling: HostCall -> Approval list -> Eff<'K, int option>
         Called: int -> Result<Value, HostCallError> -> Eff<'K, unit>
         Output: CellOutput -> Eff<'K, unit>
+        /// A journaled host call's command as it runs (T205d): its process id once spawned, then what it
+        /// printed.
+        Progress: int -> int option -> string -> Eff<'K, unit>
     }
 
     override _.ToString() = "watch"
@@ -122,6 +125,7 @@ module Watch =
             Calling = fun _ _ -> Eff.ret None
             Called = fun _ _ -> Eff.unit
             Output = fun _ -> Eff.unit
+            Progress = fun _ _ _ -> Eff.unit
         }
 
 [<RequireQualifiedAccess>]
@@ -617,7 +621,30 @@ type SessionKernel<'K
                         | _ -> call
 
                     let! journaled = watch.Calling call approvals
-                    let dispatch = HostBinding.dispatch (bindings (current ())) call
+
+                    // A journaled command reports its process and output as it runs (T205d), so a
+                    // host that stops meanwhile leaves the decision about it its partial output.
+                    let available =
+                        let core = current ()
+                        let all = bindings core
+
+                        match journaled with
+                        | Some token when call.Binding = "shell.run" ->
+                            let progress: CoreBindings.CommandProgress<'K> =
+                                {
+                                    Spawned = fun pid -> watch.Progress token (Some pid) ""
+                                    Printed = fun text -> watch.Progress token None text
+                                }
+
+                            all
+                            |> List.map (fun binding ->
+                                if binding.Decl.Path = "shell.run" then
+                                    CoreBindings.shellRunWith core (Some progress)
+                                else
+                                    binding)
+                        | _ -> all
+
+                    let dispatch = HostBinding.dispatch available call
 
                     let! result =
                         match budget with
