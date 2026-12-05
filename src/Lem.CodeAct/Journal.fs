@@ -52,6 +52,18 @@ type CallStarted =
         let cell = this.Cell |> Option.defaultValue "-"
         $"started {this.Call} {this.Tool} {cell}"
 
+/// The workspace after a call that changed it (T205b), journaled before the call's receipt: with the call's
+/// `CallStarted.Snapshot`, what the agent changed (undo reverts only that) and what it left.
+type CallChanged =
+    {
+        Call: CallRef
+        /// The workspace after the call.
+        Snapshot: SnapshotRef
+    }
+
+    override this.ToString() =
+        $"{this.Call} changed the workspace ({this.Snapshot})"
+
 /// A host call of the running action, journaled before it runs (bindings that only read are not).
 type HostCallStarted =
     {
@@ -237,6 +249,8 @@ type StepEvent =
     /// A background job ended, journaled when the strategy learns it: a cell saw it, its notice reached
     /// a turn, or the host restarted while it ran.
     | JobEnded of JobEnded
+    /// A call changed the workspace (T205b): the snapshot after it.
+    | CallChanged of CallChanged
 
     override this.ToString() =
         match this with
@@ -250,6 +264,7 @@ type StepEvent =
         | KernelEnded ended -> string ended
         | JobStarted started -> string started
         | JobEnded ended -> string ended
+        | CallChanged changed -> string changed
 
 /// The JSON of the step journal: version 1 of what `steps/<session>` keeps (never change an old
 /// event's JSON without a new version and an upcaster; `tests/Lem.CodeAct.Tests/golden/step-events-v1.jsonl`
@@ -494,6 +509,14 @@ module StepCodecs =
         }
         |> Codec.named "JobEnded"
 
+    let callChanged: Codec<CallChanged> =
+        Codec.record {
+            let! call = Codec.field "call" (fun (c: CallChanged) -> c.Call) callRef
+            and! snapshot = Codec.field "snapshot" (fun c -> c.Snapshot) EnvCodecs.snapshotRef
+            return { Call = call; Snapshot = snapshot }
+        }
+        |> Codec.named "CallChanged"
+
     let event: Codec<StepEvent> =
         Codec.union "kind" {
             let! launched =
@@ -511,6 +534,8 @@ module StepCodecs =
             and! ended = Codec.caseOf "kernelEnded" StepEvent.KernelEnded kernelEnded
             and! jobBegan = Codec.caseOf "jobStarted" StepEvent.JobStarted jobStarted
             and! jobFinished = Codec.caseOf "jobEnded" StepEvent.JobEnded jobEnded
+            // Added with undo (T205b): earlier journals have none.
+            and! changed = Codec.caseOf "callChanged" StepEvent.CallChanged callChanged
 
             return
                 fun e ->
@@ -525,9 +550,10 @@ module StepCodecs =
                     | StepEvent.KernelEnded e -> ended e
                     | StepEvent.JobStarted j -> jobBegan j
                     | StepEvent.JobEnded j -> jobFinished j
+                    | StepEvent.CallChanged c -> changed c
         }
         |> Codec.describe
-            "What a session's step journal records: kernel launches and how kernels ended, calls before they run, their host calls and output, cells' values for recall, and background jobs' starts and ends."
+            "What a session's step journal records: kernel launches and how kernels ended, calls before they run, their host calls and output, cells' values for recall, background jobs' starts and ends, and the workspace after calls that changed it."
         |> Codec.named "StepEvent"
 
 /// Where the strategy journals the steps of a session's turns (spec §5, crash recovery;

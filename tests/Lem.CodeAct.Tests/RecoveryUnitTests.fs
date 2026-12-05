@@ -313,6 +313,48 @@ let tests =
                 Expect.equal written kept "and writes the same"
             }
 
+            test "the step journal's changed-workspace events read back as they were first written" {
+                let changed =
+                    [
+                        StepEvent.CallChanged
+                            {
+                                Call = ref' 2 3 1 "call-7" 1
+                                Snapshot =
+                                    {
+                                        Commit = "5d41402abc4b2a76b9719d911017c592ae0e2c3b"
+                                        Tree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+                                    }
+                            }
+                        StepEvent.CallChanged
+                            {
+                                Call = ref' 2 4 2 "call-9" 2
+                                Snapshot =
+                                    {
+                                        Commit = "aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d"
+                                        Tree = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+                                    }
+                            }
+                    ]
+
+                let written =
+                    changed
+                    |> List.map (fun e -> Json.serializeCanonical (StepCodecs.event.Encode e) + "\n")
+                    |> String.concat ""
+
+                let kept = Golden.kept "step-events-changed-v1.jsonl" written
+
+                let read =
+                    kept.Split('\n', System.StringSplitOptions.RemoveEmptyEntries)
+                    |> Array.map (fun line ->
+                        match Codec.decodeText StepCodecs.event line with
+                        | Ok event -> event
+                        | Error issues -> failtest (Issue.render issues))
+                    |> List.ofArray
+
+                Expect.equal read changed "every changed-workspace event reads back"
+                Expect.equal written kept "and writes the same"
+            }
+
             test "a kernel's end in words: signals, exit codes, its standard error" {
                 Expect.equal
                     (KernelEnds.describe Lem.Sdk.Os.Linux (KernelEnd.Exited(Some 137, "")))
