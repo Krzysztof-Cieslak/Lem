@@ -1811,6 +1811,28 @@ let tests =
 
                     Expect.contains (c.Call(ClientProtocol.runList, ()) |> List.map _.Entry.Run) relaunched.Run "listed"
 
+                    // A key used again for another request makes its own run, never answers with the first's.
+                    let elsewhere =
+                        c.Call(
+                            ClientProtocol.runFork,
+                            {
+                                Run = entry.Run
+                                Key = "f1"
+                                Step = "first"
+                            }
+                        )
+
+                    Expect.notEqual elsewhere.Run forked.Run "another step, another run"
+                    let other = settle c elsewhere.Run
+                    Expect.equal other.Origin (Some { Run = entry.Run; Step = Some "first" }) "forked where asked"
+
+                    Expect.equal
+                        (c.Call(ClientProtocol.runList, ())
+                         |> List.map _.Entry
+                         |> List.filter (fun e -> e.Run = forked.Run))
+                        [ forked ]
+                        "the first fork's entry is untouched"
+
                     match
                         c.Try(
                             ClientProtocol.runFork,
@@ -1837,7 +1859,7 @@ let tests =
                     | Error(CallError.Failed(ClientError.UnknownRun "nope")) -> ()
                     | other -> failtest $"no such run: {other}"
 
-                    // A child run is relaunched through its root.
+                    // Only workflows and goals run again: other kinds are refused.
                     let alice = Lem.Machines.Attribution.create "user:alice" "test"
 
                     let root: Lem.Runs.RunSpec =
@@ -1862,6 +1884,33 @@ let tests =
                     )
                     |> ignore
 
+                    for derive in
+                        [
+                            (fun () ->
+                                c.Try(
+                                    ClientProtocol.runRelaunch,
+                                    {
+                                        Run = "derived-root"
+                                        Key = "r4"
+                                        Budget = None
+                                    }
+                                ))
+                            (fun () ->
+                                c.Try(
+                                    ClientProtocol.runFork,
+                                    {
+                                        Run = "derived-root"
+                                        Key = "f4"
+                                        Step = "x"
+                                    }
+                                ))
+                        ] do
+                        match derive () with
+                        | Error(CallError.Failed(ClientError.Invalid [ reason ])) ->
+                            Expect.stringContains reason "only workflow and goal runs" "why"
+                        | other -> failtest $"an adhoc run: {other}"
+
+                    // A child run is relaunched through its root.
                     let child: Lem.Runs.ChildSpec =
                         {
                             Run = "derived-child"
@@ -1906,6 +1955,115 @@ let tests =
                     c.Close()
                 finally
                     stop h
+
+            testCase
+                "run/relaunch and run/fork of a goal: new runs in sessions of their own; a fork keeps the iterations before its step"
+            <| fun () ->
+                match waitFor 600.0 (Lem.Kernel.Tests.PinnedBun.executable ()) with
+                | Ok _ -> ()
+                | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
+                    failtest $"Bun is not available: {reason}"
+                | Error reason -> skiptest $"Bun is not available: {reason}"
+
+                let p = place "protocol-goals-derived"
+                let model = Model()
+
+                model.AddAll
+                    [
+                        // The goal: iteration 1 changes nothing, iteration 2 makes the check pass.
+                        $"// intent: look\nawait {g}.finish({{ kind: \"done\", summary: \"looked\" }})"
+                        $"// intent: make the check pass\nawait {g}.fs.write(\"done.txt\", \"yes\\n\")\nawait {g}.finish({{ kind: \"done\", summary: \"made done.txt\" }})"
+                        // The relaunch's iteration 1, then the fork's iteration 2: the check passes already.
+                        $"// intent: check\nawait {g}.finish({{ kind: \"done\", summary: \"relaunched\" }})"
+                        $"// intent: check\nawait {g}.finish({{ kind: \"done\", summary: \"forked\" }})"
+                    ]
+
+                let h = start (options p model [ "model.role.main", Json.String modelId ])
+
+                try
+                    let c = embedded h
+
+                    let goal =
+                        match
+                            Json.parse
+                                """{"objective":"Create done.txt","verify":[{"kind":"command","name":"done","run":"test -f done.txt"}]}"""
+                            |> Result.mapError string
+                            |> Result.bind (fun json -> Lem.Goals.GoalCodecs.spec.Decode json |> Result.mapError string)
+                        with
+                        | Ok goal -> goal
+                        | Error e -> failtest e
+
+                    let iterations (state: Lem.Runs.RunState) =
+                        match state.Status with
+                        | Lem.Runs.RunStatus.Ended(Lem.Runs.RunEnd.Complete(output, _)) ->
+                            Json.tryField "iterations" output
+                        | other -> failtest $"{state.Id}: {other}"
+
+                    let entry =
+                        c.Call(
+                            ClientProtocol.goalStart,
+                            {
+                                Key = "g-derived"
+                                Goal = goal
+                                Session = None
+                            }
+                        )
+
+                    let original = settle c entry.Run
+                    Expect.equal (iterations original) (Some(Json.int 2)) "two iterations"
+
+                    let relaunched =
+                        c.Call(
+                            ClientProtocol.runRelaunch,
+                            {
+                                Run = entry.Run
+                                Key = "r1"
+                                Budget = None
+                            }
+                        )
+
+                    let relaunch = settle c relaunched.Run
+                    Expect.equal (iterations relaunch) (Some(Json.int 1)) "run again from the start: done at once"
+                    Expect.equal relaunch.Origin (Some { Run = entry.Run; Step = None }) "relaunched"
+
+                    Expect.isSome
+                        (HostSessions.tryFind h $"agent-{relaunched.Run}-1")
+                        "its worker works in a session of its own"
+
+                    goalReplays h relaunched.Run
+
+                    let forked =
+                        c.Call(
+                            ClientProtocol.runFork,
+                            {
+                                Run = entry.Run
+                                Key = "f1"
+                                Step = "2/work"
+                            }
+                        )
+
+                    let fork = settle c forked.Run
+                    Expect.equal (iterations fork) (Some(Json.int 2)) "iteration 1 kept, iteration 2 run again"
+
+                    Expect.equal
+                        (fork.Steps
+                         |> List.tryFind (fun s -> s.Id = "1/work")
+                         |> Option.bind _.Child
+                         |> Option.map _.Run)
+                        (Some $"agent-{entry.Run}-1")
+                        "iteration 1 as the goal recorded it"
+
+                    Expect.isNone (HostSessions.tryFind h $"agent-{forked.Run}-1") "iteration 1 did not run again"
+
+                    Expect.isSome
+                        (HostSessions.tryFind h $"agent-{forked.Run}-2")
+                        "iteration 2 works in a session of the fork's"
+
+                    goalReplays h forked.Run
+                    c.Close()
+                finally
+                    stop h
+
 
             testCase
                 "agents: a cell invokes the explorer; it works in a child session under an agent run and hands back typed output"

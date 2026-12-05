@@ -308,7 +308,7 @@ type ExtendRun =
     override this.ToString() =
         $"{this.Run} +{this.Increase} [{this.Key}]"
 
-/// `run/relaunch` params (T215b): the client's key (relaunching again with it starts nothing new), and a
+/// `run/relaunch` params (T215b): the client's key (relaunching the run again with it starts nothing new), and a
 /// budget for the new run (the run's limits as they stand, if none).
 type RelaunchRun =
     {
@@ -1298,13 +1298,15 @@ module ClientProtocol =
         Method.define "run/extendBudget" extendRun budgetRaised
         |> Method.withErrors clientError
 
-    /// Runs a root run again from the start as a new root run (T215b): the same kind, title and input, its
-    /// limits as they stand or the budget given. The new run's id follows from the client's key.
+    /// Runs a root workflow or goal run again from the start as a new root run (T215b): the same kind,
+    /// title and input, its limits as they stand or the budget given. Other kinds (an agent run, whose input
+    /// names the session it works in) are refused. The new run's id follows from the client's key and the
+    /// request, so the same request with the same key makes nothing new.
     let runRelaunch =
         Method.define "run/relaunch" relaunchRun runEntry
         |> Method.withErrors clientError
 
-    /// Forks a root run at a step as a new root run (T215b): the steps done before it (in the order they
+    /// Forks a root workflow or goal run at a step as a new root run (T215b; other kinds are refused): the steps done before it (in the order they
     /// started, but not the steps it is part of) are copied as recorded, so its program replays them and
     /// runs on from the step. Child runs are not copied: a copied step answers with its child's end.
     let runFork =
