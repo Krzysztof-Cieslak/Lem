@@ -841,6 +841,19 @@ T205c. What a cell did, in words for people (spec §6.5), kept in its receipt as
 - Not in scope of a decision: calls that never started (they did not run) and model calls (they have no
   side effects); both end as above.
 
+#### Commands in doubt (T205d)
+
+A command a journaled host call runs (`shell.run`, and so the hybrid `bash`) reports as it runs: the
+kernel gives the binding a `CommandProgress` (`CoreBindings.shellRunWith`), which journals
+`StepEvent.CommandOutput` under the host call's key: the process's id once spawned, then what it printed,
+the first chunk at once and then at most every second, an interval that doubles every 16 reports up to a
+minute (each report the tail, at most `CoreBindings.ProgressChars`, of what came since the last). So a
+long command's journal grows slowly yet keeps its latest output, and a host that stops while it runs
+loses at most an interval of it. The decision about the call in doubt shows, per host call, the process
+(`HostCallSeen.Pid`: "it may still run") and the end of what it printed (`HostCallSeen.Output`, at most
+`Recovery.CommandChars`); the TUI's card and `lem run`'s prompt show the commands that were running.
+The process itself is not re-attached: no environment keeps processes past the host today (Left for later).
+
 ### Overflow (spec §6.6, T201a)
 
 What is cut is stored, not lost. `shell.run` stores a cut stream (interpreters.md); CodeAct asks
@@ -1183,7 +1196,7 @@ fake clock, auto approvals and their decision), on all eight targets.
 | What | Task |
 |---|---|
 | The decision ledger takes over `decision.outcomeUnknown` (its cards as Session-scope decisions, anchors) | T301 |
-| Partial output of commands in doubt (`shell.run`, `bash`): they run as envd processes (spawned since T142); after a restart, resume their output logs by byte offset, and journal the process | T205d |
+| Reattaching to a command in doubt after a restart and resuming its output by byte offset: no environment keeps processes past the host today (embedded envd dies with it; piped and remote envd stop with their connection, and a new envd deletes the old spill files). Its process and partial output are journaled as it runs (T205d) | when envd outlives hosts (T501, T504) |
 | Background jobs that survive a host restart: reattach to envd's processes and resume their output by byte offset (today a restart loses them, reported `lost`) | later |
 | Kernels with snapshots (`snapshot`/`restore`) restored instead of kept values | interpreters that have them |
 | Values in envd's blob store (remote environments); `recall` of data that holds references (T213's `Value.Data`) | T501 |
