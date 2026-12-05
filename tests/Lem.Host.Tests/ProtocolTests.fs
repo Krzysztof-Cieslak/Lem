@@ -947,6 +947,14 @@ let tests =
                     | Error(CallError.Failed(ClientError.Forbidden _)) -> ()
                     | other -> failtest $"identity/sessions: {other}"
 
+                    match viewer.Try(ClientProtocol.runRelaunch, { Run = "r"; Key = "k"; Budget = None }) with
+                    | Error(CallError.Failed(ClientError.Forbidden _)) -> ()
+                    | other -> failtest $"run/relaunch: {other}"
+
+                    match viewer.Try(ClientProtocol.runFork, { Run = "r"; Key = "k"; Step = "s" }) with
+                    | Error(CallError.Failed(ClientError.Forbidden _)) -> ()
+                    | other -> failtest $"run/fork: {other}"
+
                     let ask: GrantAsk =
                         {
                             Key = "tests/1"
@@ -1692,6 +1700,209 @@ let tests =
                         |> List.ofSeq
 
                     Expect.equal seqs [ 1L .. int64 seqs.Length ] "replayed from the first event, in order, once each"
+                    c.Close()
+                finally
+                    stop h
+
+            testCase
+                "run/relaunch and run/fork: a new root run from a finished workflow; a fork replays the steps before its step"
+            <| fun () ->
+                let p, h = host "runs-derived" []
+
+                try
+                    let c = embedded h
+
+                    let workflow =
+                        match
+                            Json.parse (
+                                portable
+                                    """{"name":"twice","nodes":{"first":{"run":__FIRST__},"second":{"run":__SECOND__,"needs":"first"}}}"""
+                                    [
+                                        "__FIRST__", "echo first >> log.txt", "Add-Content log.txt first"
+                                        "__SECOND__", "echo second >> log.txt", "Add-Content log.txt second"
+                                    ]
+                            )
+                        with
+                        | Ok json -> json
+                        | Error e -> failtest $"{e}"
+
+                    let times (word: string) =
+                        p.Read "log.txt"
+                        |> fun text -> text.Split([| '\r'; '\n' |], StringSplitOptions.RemoveEmptyEntries)
+                        |> Array.filter (fun line -> line.Trim() = word)
+                        |> Array.length
+
+                    let entry =
+                        c.Call(
+                            ClientProtocol.workflowStart,
+                            {
+                                Key = "w1"
+                                Workflow = workflow
+                                Inputs = Json.Object []
+                                Session = None
+                            }
+                        )
+
+                    let original = settle c entry.Run
+
+                    match original.Status with
+                    | Lem.Runs.RunStatus.Ended(Lem.Runs.RunEnd.Complete _) -> ()
+                    | other -> failtest $"{other}"
+
+                    Expect.equal (times "first", times "second") (1, 1) "each node ran once"
+
+                    let second =
+                        match original.Steps |> List.tryFind (fun s -> s.Id = "second") with
+                        | Some step -> step.Id
+                        | None -> failtest $"steps: {original.Steps |> List.map _.Id}"
+
+                    let forked =
+                        c.Call(
+                            ClientProtocol.runFork,
+                            {
+                                Run = entry.Run
+                                Key = "f1"
+                                Step = second
+                            }
+                        )
+
+                    Expect.notEqual forked.Run entry.Run "a new run"
+                    Expect.equal (forked.Kind, forked.Title) (entry.Kind, entry.Title) "of the same kind and title"
+
+                    let again =
+                        c.Call(
+                            ClientProtocol.runFork,
+                            {
+                                Run = entry.Run
+                                Key = "f1"
+                                Step = second
+                            }
+                        )
+
+                    Expect.equal again.Run forked.Run "the same key forks nothing new"
+                    let fork = settle c forked.Run
+
+                    match fork.Status with
+                    | Lem.Runs.RunStatus.Ended(Lem.Runs.RunEnd.Complete _) -> ()
+                    | other -> failtest $"{other}"
+
+                    Expect.equal fork.Origin (Some { Run = entry.Run; Step = Some second }) "it says where it came from"
+
+                    Expect.equal (times "first", times "second") (1, 2) "the step before the fork was not run again"
+
+                    let relaunched =
+                        c.Call(
+                            ClientProtocol.runRelaunch,
+                            {
+                                Run = entry.Run
+                                Key = "r1"
+                                Budget = None
+                            }
+                        )
+
+                    let relaunch = settle c relaunched.Run
+
+                    match relaunch.Status with
+                    | Lem.Runs.RunStatus.Ended(Lem.Runs.RunEnd.Complete _) -> ()
+                    | other -> failtest $"{other}"
+
+                    Expect.equal relaunch.Origin (Some { Run = entry.Run; Step = None }) "relaunched"
+                    Expect.equal (times "first", times "second") (2, 3) "all of it ran again"
+
+                    Expect.contains (c.Call(ClientProtocol.runList, ()) |> List.map _.Entry.Run) relaunched.Run "listed"
+
+                    match
+                        c.Try(
+                            ClientProtocol.runFork,
+                            {
+                                Run = entry.Run
+                                Key = "f2"
+                                Step = "nope"
+                            }
+                        )
+                    with
+                    | Error(CallError.Failed(ClientError.Invalid _)) -> ()
+                    | other -> failtest $"no such step: {other}"
+
+                    match
+                        c.Try(
+                            ClientProtocol.runRelaunch,
+                            {
+                                Run = "nope"
+                                Key = "r2"
+                                Budget = None
+                            }
+                        )
+                    with
+                    | Error(CallError.Failed(ClientError.UnknownRun "nope")) -> ()
+                    | other -> failtest $"no such run: {other}"
+
+                    // A child run is relaunched through its root.
+                    let alice = Lem.Machines.Attribution.create "user:alice" "test"
+
+                    let root: Lem.Runs.RunSpec =
+                        {
+                            Id = "derived-root"
+                            Kind = "adhoc"
+                            Title = "a root"
+                            Input = Json.Null
+                            Budget = Lem.Runs.Budget.unlimited
+                            Parent = None
+                            Depth = 0
+                            MaxDepth = Lem.Runs.Run.DefaultMaxDepth
+                        }
+
+                    wait (
+                        HostRuns.createTask
+                            h
+                            (Lem.Machines.IdempotencyKey "derived-root")
+                            alice
+                            root
+                            CancellationToken.None
+                    )
+                    |> ignore
+
+                    let child: Lem.Runs.ChildSpec =
+                        {
+                            Run = "derived-child"
+                            Kind = "adhoc"
+                            Title = "a child"
+                            Input = Json.Null
+                            Budget = Lem.Runs.Budget.unlimited
+                        }
+
+                    waitFor
+                        60.0
+                        (Eff.run
+                            (Host.within h CancellationToken.None)
+                            (Lem.Runs.Host.RunHost.send
+                                h.Runs
+                                "derived-root"
+                                (Lem.Machines.IdempotencyKey "derived-root/child")
+                                alice
+                                (Lem.Runs.Command.StartChild(
+                                    Lem.Runs.Host.RunProgram.step "x" "sub" "a child" "",
+                                    child
+                                ))))
+                    |> ignore
+
+                    until "the child run is created" (fun () ->
+                        c.Try(ClientProtocol.runGet, { Run = "derived-child" }) |> Result.isOk)
+
+                    match
+                        c.Try(
+                            ClientProtocol.runRelaunch,
+                            {
+                                Run = "derived-child"
+                                Key = "r3"
+                                Budget = None
+                            }
+                        )
+                    with
+                    | Error(CallError.Failed(ClientError.Invalid [ reason ])) ->
+                        Expect.stringContains reason "its root run" "why"
+                    | other -> failtest $"a child run: {other}"
+
                     c.Close()
                 finally
                     stop h
@@ -6796,6 +7007,8 @@ export function graph(w: any) {
                         ClientProtocol.runPause.Name
                         ClientProtocol.runResume.Name
                         ClientProtocol.runCancel.Name
+                        ClientProtocol.runRelaunch.Name
+                        ClientProtocol.runFork.Name
                         ClientProtocol.extName "x" "y"
                     ] do
                     Expect.equal (ClientProtocol.leastRole name) Role.Collaborator name

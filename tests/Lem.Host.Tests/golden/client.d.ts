@@ -344,6 +344,19 @@ export interface Fork {
   status: ForkStatus;
 }
 
+/** A root run to fork at one of its steps: the steps done before it are kept as recorded, it and what follows run again. */
+export interface ForkRun {
+  /**
+   * A run's id.
+   * Non-empty.
+   */
+  run: string;
+  /** Non-empty. */
+  key: string;
+  /** Non-empty. */
+  step: string;
+}
+
 export interface ForkSession {
   /** From 1 to 128 characters. */
   session: string;
@@ -806,6 +819,18 @@ export interface Reference {
   preview: Preview;
 }
 
+/** A root run to run again from the start, as a new run, with its budget or this one. */
+export interface RelaunchRun {
+  /**
+   * A run's id.
+   * Non-empty.
+   */
+  run: string;
+  /** Non-empty. */
+  key: string;
+  budget?: Budget;
+}
+
 /** toOpener: the opener waits for it in the log; asInput: it becomes an input for the agent. */
 export type Reply = "toOpener" | "asInput";
 
@@ -887,6 +912,12 @@ export type RunEvent =
        * Integer.
        */
       at: number;
+    }
+  | {
+      kind: "derived";
+      origin: RunOrigin;
+      /** @default [] */
+      recorded?: RunStep[];
     }
   | {
       kind: "stepStarted";
@@ -1051,6 +1082,14 @@ export interface RunNotice {
   item: RunFeed;
 }
 
+/** The run a run was relaunched from, or forked from at a step. */
+export interface RunOrigin {
+  /** Non-empty. */
+  run: string;
+  /** Non-empty. */
+  step?: string;
+}
+
 export interface RunRef {
   /**
    * A run's id.
@@ -1113,6 +1152,7 @@ export interface RunState {
    * Integer.
    */
   endedAt?: number;
+  origin?: RunOrigin;
 }
 
 /** Where a run is (spec §19.3). */
