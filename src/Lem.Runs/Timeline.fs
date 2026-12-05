@@ -45,6 +45,9 @@ type TimelineRow =
         /// The session its work is done in, when one is (T215b): an agent's, read from the `session` field
         /// of its child run's input (or, for an agent run's own step, of the run's input).
         Session: string option
+        /// The question it waits on, when it waits at an approval gate: from its waiting reason, not from
+        /// `Detail`.
+        Approval: string option
     }
 
     /// What identifies the row: its run and step.
@@ -118,6 +121,13 @@ module RunTimeline =
         | StepStatus.Running
         | StepStatus.Ended(StepOutcome.Done _) -> ""
 
+    /// The question a step waits on at an approval gate (a workflow's `approval` wait, whose waiting
+    /// reason is `approval: ` and the question), if it waits at one.
+    let approval (status: StepStatus) : string option =
+        match status with
+        | StepStatus.Waiting reason when reason.StartsWith "approval: " -> Some(reason.Substring "approval: ".Length)
+        | _ -> None
+
     /// The `session` field of a run's input, if it has one (an agent's invocation).
     let private sessionIn (input: Lem.Contracts.Json) : string option =
         match input with
@@ -190,6 +200,7 @@ module RunTimeline =
                                 |> Option.orElse (sessionIn run.Spec.Input)
                             | None when state.Kind = "agent" && step.Kind = "agent" -> sessionIn state.Input
                             | None -> None
+                        Approval = approval step.Status
                     }
 
                 let ofChild =
@@ -226,10 +237,16 @@ module RunTimeline =
         | RunStatus.Ended(RunEnd.Cancelled _) -> "cancelled"
         | RunStatus.Ended(RunEnd.Impossible _) -> "impossible"
 
+    /// The kinds of root run that can be relaunched or forked (T215b): those whose programs run again from
+    /// their input and recorded steps alone, in sessions named after the new run. An agent run's input
+    /// names the session it works in, so running it again would re-prompt that session: not offered.
+    let derivableKinds: string list = [ "workflow"; "goal" ]
+
     /// What a client may offer on a run now (T215b), for the row selected in its timeline, if any: pause
     /// while it is active, resume when paused, stuck or blocked, cancel and raise its budget until it
-    /// ends, relaunch a root run, fork a root run at one of its own steps, attach to the session a step
-    /// works in, answer a step waiting at an approval gate. Clients key their controls on this list.
+    /// ends, relaunch a root run of a kind that runs again (`derivableKinds`) and fork it at one of its
+    /// own steps, attach to the session a step works in, answer a step waiting at an approval gate.
+    /// Clients key their controls on this list.
     let controls (state: RunState) (row: TimelineRow option) : RunControl list =
         let created = state.Status <> RunStatus.New
 
@@ -238,7 +255,7 @@ module RunTimeline =
             | RunStatus.Ended _ -> true
             | _ -> false
 
-        let root = state.Parent.IsNone && created
+        let root = state.Parent.IsNone && created && List.contains state.Kind derivableKinds
 
         [
             match state.Status with
@@ -259,11 +276,6 @@ module RunTimeline =
             | Some session -> RunControl.Attach session
             | None -> ()
             match row with
-            | Some row when
-                row.Mark = TimelineMark.Waiting
-                && row.Detail.Length >= 9
-                && row.Detail.Substring(0, 9) = "approval:"
-                ->
-                RunControl.Answer(row.Run, row.Step)
+            | Some row when row.Approval.IsSome -> RunControl.Answer(row.Run, row.Step)
             | _ -> ()
         ]
