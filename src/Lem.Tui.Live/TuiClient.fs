@@ -385,6 +385,49 @@ module TuiClient =
                         }
 
                 sent inbox "run/answer" (result |> Result.map ignore)
+            | Cmd.ExtendRun(run, key, usd, steps) ->
+                let! result =
+                    Rpc.call
+                        peer
+                        ClientProtocol.runExtendBudget
+                        {
+                            Run = run
+                            Key = key
+                            Increase =
+                                { Lem.Runs.Budget.unlimited with
+                                    Usd = usd
+                                    Steps = steps
+                                }
+                            Reason = None
+                        }
+
+                sent inbox "run/extendBudget" (result |> Result.map ignore)
+            | Cmd.RelaunchRun(run, key)
+            | Cmd.ForkRun(run, _, key) as command ->
+                let! result =
+                    match command with
+                    | Cmd.ForkRun(_, step, _) ->
+                        Rpc.call peer ClientProtocol.runFork { Run = run; Key = key; Step = step }
+                    | _ -> Rpc.call peer ClientProtocol.runRelaunch { Run = run; Key = key; Budget = None }
+
+                match result with
+                | Error e -> inbox.Post(Msg.Sent("run " + run, Error(string e)))
+                | Ok entry ->
+                    // The new run opens in the runs panel and is followed, as a workflow started here is.
+                    inbox.Post(Msg.RunStarted(entry.Run, entry.Title))
+
+                    let follow =
+                        Rpc.call peer ClientProtocol.runSubscribe { Run = entry.Run; After = 0L }
+                        |> Eff.ignore
+
+                    do!
+                        fun env ->
+                            let running = follow env
+
+                            running.ContinueWith(fun (t: Threading.Tasks.Task) -> t.Exception |> ignore)
+                            |> ignore
+
+                            Threading.Tasks.Task.FromResult()
             | Cmd.ListWorkflows ->
                 match! Rpc.call peer ClientProtocol.workflowList () with
                 | Ok catalog ->

@@ -7,7 +7,7 @@
     ✗   iter 1          3 failing: dotnet test                     $0.70  4m53s
     ⠴   iter 2          iteration                                 $1.10  56m59s
   ◻   approve         approval: Open PR with this fix?                    1h01m
- ↑↓ select · enter expand · p pause · r resume · c cancel · y/n answer · esc
+ enter expand · f fork · p pause · c cancel · b budget · R relaunch · ↑↓ · esc
 
 
 

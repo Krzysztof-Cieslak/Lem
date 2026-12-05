@@ -578,7 +578,7 @@ let runStates (now: int64) : Lem.Runs.RunState * Lem.Runs.RunState =
 
     root, goal
 
-let private runsOpened (width: int) (height: int) (opened: bool) : Model =
+let private runsOpened (width: int) (height: int) (opened: bool) (more: Msg list) : Model =
     let s, msgs = finishedTurn ()
     let root, goal = runStates s.Now
 
@@ -606,7 +606,7 @@ let private runsOpened (width: int) (height: int) (opened: bool) : Model =
         else
             [ reset root ]
 
-    ready s width height (msgs @ typing "/runs" @ [ key KeyCode.Enter; list ] @ opening)
+    ready s width height (msgs @ typing "/runs" @ [ key KeyCode.Enter; list ] @ opening @ more)
 
 /// The workspace's runs (T215c) as `run/list` gives them: a waiting workflow and a running goal of this
 /// workspace, one that ended, and runs the sidebar leaves out (another workspace's, an agent's).
@@ -659,11 +659,15 @@ let runsSidebar (width: int) (height: int) : Model =
     ready s width height (msgs @ [ Msg.RunList(hostRuns s.Now) ])
 
 /// The runs panel (T215): the host's runs, newest first.
-let runs (width: int) (height: int) : Model = runsOpened width height false
+let runs (width: int) (height: int) : Model = runsOpened width height false []
 
 /// A run's timeline in the runs panel (T215): steps, a skipped one, a goal's run shown under its step, a
 /// gate waiting for approval.
-let run (width: int) (height: int) : Model = runsOpened width height true
+let run (width: int) (height: int) : Model = runsOpened width height true []
+
+/// Raising a run's budget in the runs panel (T215b): `b`, then the raise written on the panel's last line.
+let runRaise (width: int) (height: int) : Model =
+    runsOpened width height true ([ key (KeyCode.Char "b") ] @ typing "5 20")
 
 /// A `/` prompt being typed: the commands it may name.
 let slash (width: int) (height: int) : Model =
@@ -835,6 +839,7 @@ let all: (string * (int -> int -> Model)) list =
         "fresh-palette", freshPalette
         "runs", runs
         "run", run
+        "run-raise", runRaise
     ]
 
 /// A frame as text, with the cursor's place.

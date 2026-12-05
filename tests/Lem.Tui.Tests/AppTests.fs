@@ -1787,6 +1787,129 @@ let tests =
                 Expect.isNone model.RunsPanel "Esc again: closed"
             }
 
+            test "the runs panel's more controls (T215b): fork, relaunch, raise, attach, only when the run offers them" {
+                let _, model = ready ()
+                let model, _ = play model (typing "/runs" @ [ key KeyCode.Enter ])
+
+                let model, _ =
+                    play model [ Msg.RunList [ RunListItem.create "wf-1" "workflow" "fix-ci" ] ]
+
+                let model, _ = play model [ key KeyCode.Enter ]
+                let root, _ = Screens.runStates model.Now
+
+                // The goal under `fix` works in a session.
+                let root =
+                    { root with
+                        Id = "wf-1"
+                        Steps =
+                            root.Steps
+                            |> List.map (fun s ->
+                                if s.Id = "fix" then
+                                    { s with
+                                        Child =
+                                            s.Child
+                                            |> Option.map (fun c ->
+                                                { c with
+                                                    Spec =
+                                                        { c.Spec with
+                                                            Input = Json.Object [ "session", Json.String "agent-s9" ]
+                                                        }
+                                                })
+                                    }
+                                else
+                                    s)
+                    }
+
+                let reset (state: Lem.Runs.RunState) =
+                    Msg.Run("wf-1", Lem.Store.Feed.Reset { Seq = 1L; State = state })
+
+                let model, _ = play model [ reset root ]
+                let screen = Frame.text (View.view model)
+
+                for hint in [ "p pause"; "c cancel"; "b budget"; "f fork"; "R relaunch" ] do
+                    Expect.stringContains screen hint "the footer lists what the run offers"
+
+                Expect.isFalse (screen.Contains "r resume") "not what it does not"
+                Expect.isFalse (screen.Contains "a attach") "logs has no session"
+
+                let _, cmds = play model [ key (KeyCode.Char "f") ]
+
+                Expect.exists
+                    cmds
+                    (fun c ->
+                        match c with
+                        | Cmd.ForkRun("wf-1", "logs", _) -> true
+                        | _ -> false)
+                    "f forks at the selected step"
+
+                let _, cmds = play model [ key (KeyCode.Char "R") ]
+
+                Expect.exists
+                    cmds
+                    (fun c ->
+                        match c with
+                        | Cmd.RelaunchRun("wf-1", _) -> true
+                        | _ -> false)
+                    "R relaunches"
+
+                Expect.isEmpty (snd (play model [ key (KeyCode.Char "r") ])) "an active run does not resume"
+                Expect.isEmpty (snd (play model [ key (KeyCode.Char "a") ])) "no session to attach to"
+
+                let raising, _ = play model [ key (KeyCode.Char "b") ]
+                Expect.isSome raising.RunsPanel.Value.Raise "b asks for the raise"
+                Expect.stringContains (Frame.text (View.view raising)) "raise the budget by $" "on the panel"
+                let raised, cmds = play raising (typing "2.5 10" @ [ key KeyCode.Enter ])
+
+                Expect.exists
+                    cmds
+                    (fun c ->
+                        match c with
+                        | Cmd.ExtendRun("wf-1", key, Some 2.5m, Some 10) -> key.Contains "/run-raise/"
+                        | _ -> false)
+                    "Enter raises it by dollars and steps"
+
+                Expect.isNone raised.RunsPanel.Value.Raise "and closes the raise"
+
+                let wrong, cmds = play raising (typing "lots" @ [ key KeyCode.Enter ])
+                Expect.isEmpty cmds "not an amount"
+                Expect.isSome wrong.RunsPanel.Value.Raise "still open"
+                let closed, _ = play wrong [ key KeyCode.Escape ]
+                Expect.isNone closed.RunsPanel.Value.Raise "Esc closes it"
+                Expect.equal (closed.RunsPanel |> Option.bind _.Open) (Some "wf-1") "the run stays open"
+
+                // `fix` (two rows down) works in a session: a attaches to it.
+                let onFix, _ = play model [ key KeyCode.Down; key KeyCode.Down ]
+                Expect.stringContains (Frame.text (View.view onFix)) "a attach" "offered"
+                let attached, cmds = play onFix [ key (KeyCode.Char "a") ]
+                Expect.contains cmds (Cmd.OpenSession "agent-s9") "opens the step's session"
+                Expect.isNone attached.RunsPanel "the panel closes"
+
+                // A relaunched or forked run opens in the panel.
+                let started, _ = play model [ Msg.RunStarted("wf-2", "fix-ci") ]
+                Expect.equal (started.RunsPanel |> Option.bind _.Open) (Some "wf-2") "the new run is shown"
+                Expect.isTrue (started.Runs.ContainsKey "wf-2") "and followed"
+
+                // An ended run is only forked or relaunched.
+                let ended, _ =
+                    play
+                        model
+                        [
+                            reset
+                                { root with
+                                    Status = Lem.Runs.RunStatus.Ended(Lem.Runs.RunEnd.Cancelled "no")
+                                }
+                        ]
+
+                for letter in [ "p"; "r"; "c"; "b" ] do
+                    let after, cmds = play ended [ key (KeyCode.Char letter) ]
+                    Expect.isEmpty cmds $"{letter} does nothing"
+                    Expect.isNone after.RunsPanel.Value.Raise $"{letter} asks nothing"
+
+                Expect.isNonEmpty (snd (play ended [ key (KeyCode.Char "R") ])) "R still relaunches"
+                Expect.isFalse ((Frame.text (View.view ended)).Contains "p pause") "the footer says so"
+            }
+
+
             test
                 "sidebar runs: the workspace's workflows and goals, active ones followed quietly, a summary when narrow" {
                 let _, model = ready ()

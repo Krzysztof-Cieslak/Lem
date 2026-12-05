@@ -1503,6 +1503,9 @@ module View =
                         [
                             s (Style.withBold t.Text) (" ▸ " + fst title)
                             s t.Muted (" (" + snd title + ")")
+                            match state |> Option.bind _.Origin with
+                            | Some origin -> s t.Muted (" " + string origin)
+                            | None -> ()
                         ]
                         summary
 
@@ -1553,10 +1556,62 @@ module View =
                                 ]
                                 [ s t.Muted (cost + took + " ") ])
 
+                // What the run offers for the selected row (`RunTimeline.controls`, T215b), or the raise being written.
                 let hint =
-                    [
-                        s t.Muted " ↑↓ select · enter expand · p pause · r resume · c cancel · y/n answer · esc"
-                    ]
+                    match panel.Raise with
+                    | Some editor ->
+                        [
+                            s t.Text " raise the budget by $"
+                            s t.Selected (editor.Text + " ")
+                            s t.Muted "  dollars [steps] · enter raise · esc cancel"
+                        ]
+                    | None ->
+                        let controls = App.runControls model
+                        let has (control: Lem.Runs.RunControl) = List.contains control controls
+
+                        let any (pick: Lem.Runs.RunControl -> bool) = List.exists pick controls
+
+                        let expandable =
+                            List.tryItem panel.Selected rows |> Option.exists (fun row -> row.Child.IsSome)
+
+                        // The selected row's controls first, then the run's: a narrow footer cuts the end.
+                        let parts =
+                            [
+                                if
+                                    any (function
+                                        | Lem.Runs.RunControl.Attach _ -> true
+                                        | _ -> false)
+                                then
+                                    "a attach"
+                                if
+                                    any (function
+                                        | Lem.Runs.RunControl.Answer _ -> true
+                                        | _ -> false)
+                                then
+                                    "y/n answer"
+                                if expandable then
+                                    "enter expand"
+                                if
+                                    any (function
+                                        | Lem.Runs.RunControl.Fork _ -> true
+                                        | _ -> false)
+                                then
+                                    "f fork"
+                                if has Lem.Runs.RunControl.Pause then
+                                    "p pause"
+                                if has Lem.Runs.RunControl.Resume then
+                                    "r resume"
+                                if has Lem.Runs.RunControl.Cancel then
+                                    "c cancel"
+                                if has Lem.Runs.RunControl.ExtendBudget then
+                                    "b budget"
+                                if has Lem.Runs.RunControl.Relaunch then
+                                    "R relaunch"
+                                "↑↓"
+                                "esc"
+                            ]
+
+                        [ s t.Muted (" " + String.concat " · " parts) ]
 
                 header :: rule :: window panel.Selected (room - 3) body @ [ hint ]
 
