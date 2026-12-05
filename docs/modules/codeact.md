@@ -761,6 +761,31 @@ with the hands' (replay answers them), so sessions recorded before T205a replay 
 the first action (re-record them).
 - Bounded: arguments and results 400 characters, output as above, values as below. Events stay small.
 
+### Diffs and undo
+
+T205b. Each call that changed the workspace journals the snapshot after it
+(`StepEvent.CallChanged`, before its receipt); with its `CallStarted.Snapshot` that is what the agent
+changed, so changes a person made between calls and turns are never the agent's (`AgentChanges.spans`).
+`AgentChanges.files` gives each file the agent changed, from the snapshot before its first change to the
+one after its last, with what that did to it; files it changed back are left out.
+
+- **`lem.diff(options?)`** (`DiffBindings`, `Diffs.fs`): what changed in the workspace since the running
+  turn's first recorded call (`since: "session"`: the session's), by anyone: a fresh snapshot against
+  that one, `{ since, files, patch }`. Files content exclusions cover are neither named nor in the patch;
+  `paths` narrows it (relative to the workspace). Read-only for the journal; allowed by the `fs.read`
+  capability.
+- **Two-phase undo** (`Undo`, spec §5): `Undo.preview` takes a snapshot and splits the agent's files of a
+  turn (or of every turn) into those that go back (unchanged since the agent's last change) and those
+  kept (changed again since, by a person or a later turn); files already as they were are left out, so a
+  second undo finds nothing. `Undo.apply` previews again and goes on only if the workspace is still the
+  tree the person previewed (`UndoError.Moved` otherwise), then restores each file as it was before the
+  agent's first change of it (`Restore` with paths), and snapshots the result.
+- The host serves both to clients: `session/changes` (the files, lines added and removed, the patch) and
+  `session/undo` (without `expect` a preview, with the preview's tree the undo; `rejected` `moved` or
+  `nothing`); the TUI's result card shows them (tui.md). The model is not told of an undo yet (Left for
+  later).
+- Snapshots are pruned by generation (envd.md, Limits): undo reaches only the kept ones.
+
 ### Recovering a turn
 
 `CodeAct.Runner.Recover` (`Recovery.find` over the context log and the journal, pure):
@@ -1138,7 +1163,7 @@ fake clock, auto approvals and their decision), on all eight targets.
 | What | Task |
 |---|---|
 | The decision ledger takes over `decision.outcomeUnknown` (its cards as Session-scope decisions, anchors) | T301 |
-| Partial output of commands in doubt (`shell.run`, `bash`): they run as envd processes (spawned since T142); after a restart, resume their output logs by byte offset, and journal the process | T205b |
+| Partial output of commands in doubt (`shell.run`, `bash`): they run as envd processes (spawned since T142); after a restart, resume their output logs by byte offset, and journal the process | T205d |
 | Background jobs that survive a host restart: reattach to envd's processes and resume their output by byte offset (today a restart loses them, reported `lost`) | later |
 | Kernels with snapshots (`snapshot`/`restore`) restored instead of kept values | interpreters that have them |
 | Values in envd's blob store (remote environments); `recall` of data that holds references (T213's `Value.Data`) | T501 |
@@ -1146,7 +1171,8 @@ fake clock, auto approvals and their decision), on all eight targets.
 | Following symbolic links for workspace checks; commands in `sh -c`/`pwsh -c` strings split too | the sandbox is off by default (T137), so nothing catches them there |
 | Withdrawing grant requests a crash left pending (the call in doubt never ran; recovery knows its keys) | when recovery holds `IGrants` |
 | Exact replay of model streams and variant reads from a journal | done: T131, [replay.md](replay.md) (`Recording.codeact`) |
-| Activity events; `Read` activity as provenance; `lem.diff` and undo of an action's changes | T205b |
+| Activity events; `Read` activity as provenance | T205c |
+| Telling the model that a person undid its changes (a session notice before its next turn) | later |
 | A person's compaction (a session command, the TUI's `/compact`) beside the model's `lem.history.compact` | when clients ask (T130's successors) |
 | Compaction as the bundled extension `lem.compaction` (spec §16.4), a summarizer contributed by extensions | with a strategy contribution type (below) |
 | Brokered bindings (`lem.ask` for the model's own questions, `lem.llm`, agents) | T213 and their tasks |

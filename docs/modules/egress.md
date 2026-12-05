@@ -68,7 +68,7 @@ from: `TextPart`, `MediaPart` and `ToolResult` carry `Sources: ContentSource lis
 | Producer | Sources it sets | Task |
 |---|---|---|
 | Prompt render (`Lem.Prompt`): every text part and tool result made from pieces that show a file (`Piece.File`: sections, pinned files, receipts, summaries, views) | each file and its lines (`Piece.sources`) | T126 (done), T203a, T203b |
-| The CodeAct loop: a cell's result as a tool result or message | every file the cell read through the bridge (`fs.read` calls of its cell), as a `Piece.Quote` | T127 (done), T205b |
+| The CodeAct loop: a cell's result as a tool result or message | every file the cell read through the bridge (`fs.read` calls of its cell), as a `Piece.Quote` | T127 (done), T205c |
 | Hybrid tools (`read`, `edit` diffs) | the file read or edited (`Piece.File`) | T127 (done) |
 | Per-cell diffs shown to the model | the files changed (`Receipt.Changed`: excluded files neither named nor counted) | T205a (done) |
 | Summaries (compaction): the collapse's summary as a `Piece.Quote` | every file the summary request quoted, whole (`Compaction.sources`) | T206 (done) |
@@ -91,7 +91,7 @@ from: `TextPart`, `MediaPart` and `ToolResult` carry `Sources: ContentSource lis
 ## The matcher (`Lem.Models.Exclusions`)
 
 One pure module for every place that keeps content from models: the egress hooks, the prompt render
-(`Lem.Prompt.Withhold`), the host bindings, activity and diffs (T205b). Lem.Models is under every one of
+(`Lem.Prompt.Withhold`), the host bindings, activity (T205c) and diffs (T205b). Lem.Models is under every one of
 them and exposed by the SDK.
 
 T126 had a matcher of its own in `Lem.Prompt`; when the two were stacked they were merged here, keeping
@@ -239,7 +239,7 @@ policies). Session overrides of these slots do not reach it: an extension's slot
   same `Exclusions` value the hooks compile (`ContentExclusions.compile settings`), so render and egress
   exclude the same files. Every part it makes from pieces that show files carries their `Sources`;
   `Render.cacheKey` hashes the parts without them.
-- **Activity and per-cell diffs** (T205b, T205a) skip excluded files and attribute the rest.
+- **Activity and per-cell diffs** (T205c, T205a; `lem.diff`, T205b) skip excluded files and attribute the rest.
 
 ## Native AOT
 
@@ -252,7 +252,7 @@ what reaches each provider; the deny action; invalid settings), on all eight tar
 
 | What | Task |
 |---|---|
-| `Sources` from a cell's `Read` activity (kernel-side reads the bridge does not see) | T205b |
+| `Sources` from a cell's `Read` activity (kernel-side reads the bridge does not see) | T205c |
 | Copilot organisation exclusions as a provider's own egress hooks | T210 |
 | Secret redaction by content | T601 |
 | Fingerprints of excluded files, to catch their content where provenance is unknown | later |

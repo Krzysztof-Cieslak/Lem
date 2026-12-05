@@ -147,7 +147,7 @@ module Clock =
 | `IInterpreter` (kernels are started and driven with `Kernel` and `Interpreter`, [interpreters.md](interpreters.md); a capability for strategies comes with them) | T127 |
 | `IGrants` | T123 |
 | `IContext` (the prompt render itself is pure: [prompt.md](prompt.md)); pins needed none: they are context events the CodeAct strategy records (T201c, [codeact.md](codeact.md)) | when a second strategy needs one |
-| `ISnapshots`: retention, two-phase undo (per-step and per-action snapshots are T205a's, done) (the capability and `GitSnapshots` are in `src/Lem.Envd`, [envd.md](envd.md)) | T205b |
+| `ISnapshots`: retention and two-phase undo are done (T205b, codeact.md "Diffs and undo"); per-step and per-action snapshots are T205a's, done (the capability and `GitSnapshots` are in `src/Lem.Envd`, [envd.md](envd.md)) | done |
 | `ITerminal`: a deterministic fake and journaling (the shape and the local interpreter are in `src/Lem.Pty`, the conformance suite in `tests/Lem.Pty.Tests`, the proxy in `src/Lem.Envd`) | when sessions use terminals ([replay.md](replay.md)) |
 | `IRepo` | T202 |
 | `IRuns` | T212 |
