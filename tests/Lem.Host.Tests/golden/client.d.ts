@@ -1,5 +1,10 @@
 // Generated from F# codecs by Lem.Contracts.TypeScript. Do not edit: change the codecs and regenerate.
 
+export interface ActivityLine {
+  kind: string;
+  title: string;
+}
+
 /** An agent a session may invoke: mention it as @name in a prompt. */
 export interface AgentEntry {
   name: string;
@@ -205,6 +210,8 @@ export type ContextEvent =
       /** The background jobs whose end the action's host calls showed, by id. */
       jobsEnded?: string[];
       changed?: Changed;
+      /** What the action did, in words for people, in the order its host calls began. */
+      activity?: ActivityLine[];
     }
   | {
       kind: "pinned";

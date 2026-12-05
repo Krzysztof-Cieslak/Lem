@@ -749,6 +749,63 @@ let collapsed (width: int) (height: int) : Model =
              key KeyCode.Escape
          ])
 
+/// What a cell did, in words (T205c): its receipt's activity lines, one row each under its line.
+let activity (width: int) (height: int) : Model =
+    let s = Session "01JD2W7Z9Q000000000000000K"
+
+    let msgs =
+        [
+            yield! s.Start None
+            yield! s.Prompt "replace Http.retry with RetryPolicy in billing"
+            yield! s.Boundary 1
+            s.Advance 1.0
+
+            yield
+                s.Reply(
+                    1,
+                    [
+                        cell
+                            "toolu_1"
+                            "// intent: migrate the call sites and run the tests\nconst refs = await lem.repo.grep(\"Http.retry\")"
+                    ]
+                )
+            s.Advance 4.0
+
+            yield
+                s.Receipt(
+                    1,
+                    "toolu_1",
+                    "cell",
+                    "214 passed",
+                    activity =
+                        [
+                            {
+                                Kind = "refs"
+                                Title = "Http.retry → 37 matches in 14 files"
+                            }
+                            {
+                                Kind = "read"
+                                Title = "src/Billing/Client.fs:1-80"
+                            }
+                            {
+                                Kind = "edit"
+                                Title = "src/Billing/Client.fs"
+                            }
+                            {
+                                Kind = "test"
+                                Title = "dotnet test tests/Billing  ✓ exit 0"
+                            }
+                            {
+                                Kind = "review"
+                                Title = "the migration"
+                            }
+                        ]
+                )
+            yield! s.End(TurnResult.Done("Migrated 37 call sites to RetryPolicy.", [], None))
+        ]
+
+    ready s width height msgs
+
 /// Background jobs (T143): a cell starts one and its turn ends waiting for it; the job's end starts
 /// the next turn, which reads its notice.
 let jobs (width: int) (height: int) : Model =
@@ -826,6 +883,7 @@ let all: (string * (int -> int -> Model)) list =
         "approvals", approvals
         "approvals-sandboxed", approvalsSandboxed
         "jobs", jobs
+        "activity", activity
         "markdown", markdown
         "usage", usage
         "palette", palette

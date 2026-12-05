@@ -68,7 +68,7 @@ from: `TextPart`, `MediaPart` and `ToolResult` carry `Sources: ContentSource lis
 | Producer | Sources it sets | Task |
 |---|---|---|
 | Prompt render (`Lem.Prompt`): every text part and tool result made from pieces that show a file (`Piece.File`: sections, pinned files, receipts, summaries, views) | each file and its lines (`Piece.sources`) | T126 (done), T203a, T203b |
-| The CodeAct loop: a cell's result as a tool result or message | every file the cell read through the bridge (`fs.read` calls of its cell), as a `Piece.Quote` | T127 (done), T205c |
+| The CodeAct loop: a cell's result as a tool result or message | every file the cell read through the bridge (`fs.read` calls of its cell), as a `Piece.Quote` | T127 (done); with the paths of a kernel's `read` activity (T205c, done) |
 | Hybrid tools (`read`, `edit` diffs) | the file read or edited (`Piece.File`) | T127 (done) |
 | Per-cell diffs shown to the model | the files changed (`Receipt.Changed`: excluded files neither named nor counted) | T205a (done) |
 | Summaries (compaction): the collapse's summary as a `Piece.Quote` | every file the summary request quoted, whole (`Compaction.sources`) | T206 (done) |
@@ -239,7 +239,8 @@ policies). Session overrides of these slots do not reach it: an extension's slot
   same `Exclusions` value the hooks compile (`ContentExclusions.compile settings`), so render and egress
   exclude the same files. Every part it makes from pieces that show files carries their `Sources`;
   `Render.cacheKey` hashes the parts without them.
-- **Activity and per-cell diffs** (T205c, T205a; `lem.diff`, T205b) skip excluded files and attribute the rest.
+- **Activity and per-cell diffs** (T205c, T205a; `lem.diff`, T205b; done) skip excluded files and attribute the rest;
+  a kernel's `read` activity with a `path` or `paths` detail adds those files to its receipt's sources.
 
 ## Native AOT
 
@@ -252,7 +253,6 @@ what reaches each provider; the deny action; invalid settings), on all eight tar
 
 | What | Task |
 |---|---|
-| `Sources` from a cell's `Read` activity (kernel-side reads the bridge does not see) | T205c |
 | Copilot organisation exclusions as a provider's own egress hooks | T210 |
 | Secret redaction by content | T601 |
 | Fingerprints of excluded files, to catch their content where provenance is unknown | later |

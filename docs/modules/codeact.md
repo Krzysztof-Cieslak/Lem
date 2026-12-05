@@ -786,6 +786,26 @@ one after its last, with what that did to it; files it changed back are left out
   later).
 - Snapshots are pruned by generation (envd.md, Limits): undo reaches only the kept ones.
 
+### Activity
+
+T205c. What a cell did, in words for people (spec §6.5), kept in its receipt as `Receipt.Activity`
+(`ActivityLine`: a `kind` and a one-line `title`) and never rendered to the model; clients show it
+(tui.md; `lem run`'s lines, `Activity.ofReceipt`).
+
+- **Derived host-side** from every host call of the cell (`Activities.ofHostCall`), so bindings need no
+  kernel-side wrappers: `fs.read` and `diff` give `read`; `repo.grep` gives `refs` (the pattern, its
+  matches and files); `fs.write`, `fs.edit`, `fs.editRange` and `fs.patch` give `edit`; `shell.run` and
+  `jobs.start` give `run`, or `test` for commands that run tests (with the exit, or `✗` and why);
+  `agents.<name>` gives `agent` (its summary, or why it could not run). Other calls, and failed reads
+  and edits, give none.
+- **Reported by kernels** with `cell/activity` (`Activities.ofKernel`): any kind word (`review`,
+  `applies`, …), lower-cased. Reports that come after the cell's result (late) are dropped.
+- **Order**: by the order the calls began and reports came, not by when calls ended, so concurrent
+  calls give the same lines in replay. At most `Receipt.MaxActivity` (32) lines are kept.
+- **Sources**: a kernel's `read` activity with a `path` or `paths` detail (`Activities.readPaths`) adds
+  those files to the receipt's sources, so content exclusions cover reads the bridge does not see
+  (egress.md).
+
 ### Recovering a turn
 
 `CodeAct.Runner.Recover` (`Recovery.find` over the context log and the journal, pure):
@@ -1171,7 +1191,6 @@ fake clock, auto approvals and their decision), on all eight targets.
 | Following symbolic links for workspace checks; commands in `sh -c`/`pwsh -c` strings split too | the sandbox is off by default (T137), so nothing catches them there |
 | Withdrawing grant requests a crash left pending (the call in doubt never ran; recovery knows its keys) | when recovery holds `IGrants` |
 | Exact replay of model streams and variant reads from a journal | done: T131, [replay.md](replay.md) (`Recording.codeact`) |
-| Activity events; `Read` activity as provenance | T205c |
 | Telling the model that a person undid its changes (a session notice before its next turn) | later |
 | A person's compaction (a session command, the TUI's `/compact`) beside the model's `lem.history.compact` | when clients ask (T130's successors) |
 | Compaction as the bundled extension `lem.compaction` (spec §16.4), a summarizer contributed by extensions | with a strategy contribution type (below) |

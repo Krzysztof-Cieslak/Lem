@@ -69,6 +69,8 @@ type CallView =
         Approvals: Approval list
         /// The background jobs it started (T143).
         Jobs: StartedJob list
+        /// What it did, in words (T205c): the receipt's activity lines, in the order its calls began.
+        Activity: ActivityLine list
     }
 
     override this.ToString() = $"{this.Label} {this.Detail}"
@@ -321,6 +323,7 @@ module Timeline =
             Restarted = None
             Approvals = []
             Jobs = []
+            Activity = []
         }
 
     let private atOf (meta: EventMeta) = meta.At.UnixMicroseconds
@@ -527,6 +530,7 @@ module Timeline =
                             Restarted = receipt.Restarted
                             Approvals = receipt.Approvals
                             Jobs = receipt.Jobs
+                            Activity = receipt.Activity
                         }
 
                     match current, receipt.Call with
