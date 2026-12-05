@@ -337,9 +337,9 @@ workflow with no inputs starts at once. It has the keyboard until `Esc` closes i
 - **Controls**: a key acts only when `RunTimeline.controls` offers it for the run and the selected row
   (T215b). The footer lists them: the row's controls first, then the run's.
   - `p` pauses, `r` resumes and `c` cancels the run (`run/pause`, `run/resume`, `run/cancel`).
-  - On a step waiting for approval, `y` approves and `n` refuses (`run/answer`).
+  - On a step waiting at an approval gate (its waiting reason, `TimelineRow.Approval`), `y` approves and `n` refuses (`run/answer`).
   - `b` raises the budget. It asks on the panel's last line for dollars, then optionally steps (`5`, `$2.50 10`); `Enter` sends `run/extendBudget`, and the host asks for and answers its `budget.raise` grant as the person. `Esc` cancels.
-  - `f` forks the run at the selected step (`run/fork`), and `R` relaunches it (`run/relaunch`). The new run opens in the panel and is followed, and its header says where it came from.
+  - `f` forks the run at the selected step (`run/fork`), and `R` relaunches it (`run/relaunch`): root workflow and goal runs only. The new run opens in the panel and is followed, and its header says where it came from.
   - `a` attaches to the session the selected step works in: it leaves the session shown and opens that one, as the session picker does.
   - `Esc` goes back to the list.
 - A workflow started here (the form, `/workflow <name> key=value…`, `/<name>`) opens in the panel on its
