@@ -38,7 +38,7 @@ a Bun from `PATH`. Keep the files flat, without dependencies (only `node:*` and 
 | `src/main.ts` | The process: arguments (`--bindings=<dir>`, `--check-dir=<dir>`), stdio, output capture |
 
 - `Out[cellId]` holds each cell's completion value; `recall` restores entries after a restart.
-- Cells can report activity with `<global>.activity(kind, title, detail?)`; wrappers that report it for
-  the bindings are T205b's.
+- The host derives the activity of the bindings from their host calls; cells report more with
+  `<global>.activity(kind, title, detail?)` (T205c).
 - Content exclusions are the host's: `fs.read` refuses excluded files (docs/modules/egress.md).
 - Not here yet: packages, snapshots (interpreters.md, "Left to later tasks").

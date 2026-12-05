@@ -1,0 +1,23 @@
+────────────────────────────────────────
+
+┃ replace Http.retry with RetryPolicy
+┃ in billing
+
+  ◇ Cell     migrate the call si… ✓ 4.0s
+    ◇ Refs     Http.retry → 37 matches …
+    ◇ Read     src/Billing/Client.fs:1-…
+    ◆ Edit     src/Billing/Client.fs
+    ◇ Test     dotnet test tests/Billin…
+    ◇ Review   the migration
+  ▸ 1 cell (2 lines)     [Ctrl+O expand]
+
+  ✓ Done  Migrated 37 call sites to
+          RetryPolicy.
+  ▣ lem · anthropic/claude-sonnet-5-5 ·…
+
+
+┃ ›
+┃ anthropic/claude-sonnet-5-5 · env: de…
+lem · …/src/billing:main · sessi… ● idle
+────────────────────────────────────────
+cursor 17,4

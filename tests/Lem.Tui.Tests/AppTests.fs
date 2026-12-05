@@ -545,6 +545,30 @@ let tests =
                         Expect.isFalse ((screen model).Contains "› ◇ Cell") "nothing marked"
                     }
 
+                    test "a cell's activity lines show under it at every detail, quiet too (T205c)" {
+                        let model = Screens.activity 80 24
+
+                        let rows (model: Model) =
+                            (screen model).Split('\n')
+                            |> Array.map (fun line -> line.TrimEnd())
+                            |> Array.filter (fun line -> line.Contains "Http.retry →" || line.Contains "◆ Edit")
+                            |> List.ofArray
+
+                        let shown = rows model
+                        Expect.equal shown.Length 2 "the refs and the edit rows"
+                        Expect.stringContains shown[0] "◇ Refs     Http.retry → 37 matches in 14 files" "refs"
+                        Expect.stringContains shown[1] "◆ Edit     src/Billing/Client.fs" "edit"
+                        Expect.stringContains (screen model) "◇ Review   the migration" "a kernel's word, capitalized"
+
+                        let quiet, _ = play model [ ctrl 'o'; ctrl 'o' ]
+                        Expect.equal quiet.Verbosity Verbosity.Quiet "quiet"
+                        Expect.equal (rows quiet) shown "quiet shows them too"
+
+                        let verbose, _ = play model [ ctrl 'o' ]
+                        Expect.equal verbose.Verbosity Verbosity.Verbose "verbose"
+                        Expect.equal (rows verbose) shown "and verbose"
+                    }
+
                     test "a reply collapses to its first row; quiet hides replies unless one was chosen" {
                         let model = Screens.markdown 80 24
                         let reply = ItemId.Reply(1, 0)

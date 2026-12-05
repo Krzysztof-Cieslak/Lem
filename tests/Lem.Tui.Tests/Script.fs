@@ -134,7 +134,8 @@ type Session(id: string) =
             ?error: bool,
             ?restarted: KernelRestart,
             ?approvals: Approval list,
-            ?jobs: StartedJob list
+            ?jobs: StartedJob list,
+            ?activity: ActivityLine list
         ) =
         this.Context(
             ContextEvent.Returned
@@ -157,7 +158,7 @@ type Session(id: string) =
                     Jobs = defaultArg jobs []
                     JobsEnded = []
                     Changed = None
-                    Activity = []
+                    Activity = defaultArg activity []
                 }
         )
 

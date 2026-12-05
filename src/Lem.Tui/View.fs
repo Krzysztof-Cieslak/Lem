@@ -492,6 +492,33 @@ module View =
                     t.Muted
                     (Text.truncate (max 1 (width - 6)) (Text.firstLine $"▸ job {job.Id} started  {what}")))
 
+        // What it did, in words (T205c): one row per activity line, at every detail.
+        let activity =
+            call.Activity
+            |> List.map (fun activity ->
+                let marker =
+                    if activity.Kind = "edit" then
+                        s t.Warning "◆"
+                    else
+                        s t.Accent "◇"
+
+                let kind =
+                    if activity.Kind = "" then
+                        activity.Kind
+                    else
+                        activity.Kind.Substring(0, 1).ToUpperInvariant() + activity.Kind.Substring 1
+
+                Row.fit
+                    width
+                    [
+                        indent 4
+                        marker
+                        p " "
+                        s (bold t) (Text.pad 8 kind)
+                        p " "
+                        p (Text.firstLine activity.Title)
+                    ])
+
         let error =
             if call.IsError && verbosity <> Verbosity.Quiet then
                 lines width 6 t.Error (Text.truncate (max 1 (width - 6)) (Text.firstLine call.Output))
@@ -529,7 +556,7 @@ module View =
             else
                 []
 
-        line :: restart @ jobs @ error @ detail
+        line :: restart @ activity @ jobs @ error @ detail
 
     /// The requests a turn ended needing that it did not ask in its items (their ids: nothing else is
     /// known of them).

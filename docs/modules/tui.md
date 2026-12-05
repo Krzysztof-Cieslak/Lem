@@ -143,7 +143,11 @@ lem · …/src/billing · session …00000000    Enter send · Alt+Enter newline
   error under a failed one, `auto` before the status of an action whose commands ran on auto approvals
   and `asked` before one a person allowed (the receipt's `approvals`; verbose lists each, with who let
   it run), the background jobs an action started (`▸ job j1 started  CI: gh pr checks --watch`, from
-  the receipt's `jobs`, in every verbosity; T143), a job's end where the session delivered its notice
+  the receipt's `jobs`, in every verbosity; T143), what an action did in words under its line (one row
+  per line of the receipt's `activity`, `◆` for `Edit`, `◇` otherwise, the kind as a label padded like
+  the actions' (`Read`, `Refs`, `Edit`, `Run`, `Test`, `Agent`, or a kernel's own word capitalized:
+  `Review`) and its title: `◇ Refs     Http.retry → 4 matches in 2 files`; in every verbosity, quiet
+  too; T205c), a job's end where the session delivered its notice
   (`▸ job j1 ended: <the notice's first line>`, as a steer or as the input of the turn it started),
   steering delivered at a step (`↳`), a compaction (`◇ Compact`: the earlier
   conversation is summarized; the summary in verbose), requests asked and settled, and the
@@ -473,7 +477,6 @@ terminal check's P/Invoke without a terminal).
 
 | What | Task |
 |---|---|
-| Activity lines from cells' host calls (`Refs`, `Read` inside cells) | T205c |
 | More `/` commands (`/compact`, `/env`, `/goal`; `/context` came with T201c), a model picker from the catalog, the environment picker | T215, later |
 | The grants view (active grants, revoke) and the decisions panel | T303 |
 | Reconnecting `lem attach` after the listener restarts; notifications outside the terminal | T507 |

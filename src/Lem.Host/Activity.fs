@@ -61,8 +61,28 @@ module Activity =
             | Part.Text text when not (String.IsNullOrWhiteSpace text.Text) -> Some("  " + firstLine 120 text.Text)
             | _ -> None)
 
-    /// A new kernel, and a failed action's first line (after the note of a new kernel, which the
-    /// receipt starts with: `Receipt.Restarted`).
+    /// A kind of activity as a label: its first letter capitalized (`read` → `Read`).
+    let kindLabel (kind: string) : string =
+        if kind = "" then
+            kind
+        else
+            kind.Substring(0, 1).ToUpperInvariant() + kind.Substring 1
+
+    /// One activity line of an action (T205c), as in spec §19.2: `◆` for edits, `◇` otherwise, the kind
+    /// as a label and its title.
+    let activityLine (activity: ActivityLine) : string =
+        let marker = if activity.Kind = "edit" then "◆" else "◇"
+
+        "  "
+        + marker
+        + " "
+        + (kindLabel activity.Kind).PadRight 8
+        + " "
+        + firstLine 160 activity.Title
+
+    /// A new kernel, the approvals and jobs of an action, what it did (its activity lines), and a
+    /// failed action's first line (after the note of a new kernel, which the receipt starts with:
+    /// `Receipt.Restarted`).
     let ofReceipt (receipt: Receipt) : string list =
         let pieces =
             match receipt.Restarted, receipt.Pieces with
@@ -91,6 +111,9 @@ module Activity =
             // Background jobs it started (T143): they run on after it.
             for job in receipt.Jobs do
                 "  ▸ job " + job.Id + " started  " + firstLine 160 job.Command
+            // What it did, in words (T205c): its activity lines.
+            for activity in receipt.Activity do
+                activityLine activity
             if receipt.IsError then
                 let text = Piece.join pieces
                 "  ✗ " + firstLine 120 text

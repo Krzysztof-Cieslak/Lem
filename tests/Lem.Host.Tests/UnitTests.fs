@@ -501,6 +501,50 @@ let tests =
                             "a turn that waits"
                     }
 
+                    test "a cell's activity lines follow its line, one each, before its error (T205c)" {
+                        let receipt =
+                            ContextEvent.Returned
+                                {
+                                    Turn = 1
+                                    Step = 1
+                                    Call = Some "call-1"
+                                    Name = "cell"
+                                    Pieces = [ Piece.Text "Error: tests failed" ]
+                                    IsError = true
+                                    Restarted = None
+                                    Approvals = []
+                                    Jobs = []
+                                    JobsEnded = []
+                                    Changed = None
+                                    Activity =
+                                        [
+                                            { Kind = "read"; Title = "a.txt:1-80" }
+                                            {
+                                                Kind = "refs"
+                                                Title = "Http.retry → 4 matches in 2 files"
+                                            }
+                                            { Kind = "edit"; Title = "a.txt" }
+                                            {
+                                                Kind = "test"
+                                                Title = "dotnet test tests/Billing  ✗ exit 1"
+                                            }
+                                            { Kind = "review"; Title = "the diff" }
+                                        ]
+                                }
+
+                        Expect.equal
+                            (Activity.ofContext receipt)
+                            [
+                                "  ◇ Read     a.txt:1-80"
+                                "  ◇ Refs     Http.retry → 4 matches in 2 files"
+                                "  ◆ Edit     a.txt"
+                                "  ◇ Test     dotnet test tests/Billing  ✗ exit 1"
+                                "  ◇ Review   the diff"
+                                "  ✗ Error: tests failed"
+                            ]
+                            "the activity, then the error"
+                    }
+
                     test "the ending reads like a result card" {
                         Expect.equal
                             (Activity.ending
