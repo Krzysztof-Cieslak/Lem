@@ -1043,7 +1043,7 @@ Pinned hashes; nothing project-local before trust; policy extensions unremovable
 ## 17. Protocols and connectivity
 
 - **Client protocol:** JSON-RPC 2.0 over WebSocket with binary frames; `initialize` carries identity + capability negotiation → session token; `_meta` / `_`-prefixed methods for extensions.
-- **Method groups:** `session/*`; creation `goal/set`, `workflow/validate|run`, `agent/invoke`; `run/*` (get, subscribe, pause, resume, cancel, extendBudget, answer, attach, fork, relaunch); `trigger/*`; `ledger/*`; `grants/*`; `judgment/*`; `env/*`; `components/*`; `models/*`; `auth/*`; `blobs/*`; `pty/*`; `ext/<id>/*`; `eval/*`.
+- **Method groups:** `session/*`; creation `goal/set`, `workflow/validate|run`, `agent/invoke`; `run/*` (get, subscribe, pause, resume, cancel, extendBudget, answer, attach, fork, relaunch; **as built (T215b):** `run/fork {run, key, step}` and `run/relaunch {run, key, budget?}` make a new root run and answer its entry, and attach is a client opening the session a step works in, which the run's timeline names); `trigger/*`; `ledger/*`; `grants/*`; `judgment/*`; `env/*`; `components/*`; `models/*`; `auth/*`; `blobs/*`; `pty/*`; `ext/<id>/*`; `eval/*`.
 - **Events:** `session.*`, `run.*`, `step.*`, `decision.*`, `grant.*`, …
 - **Fallbacks:** HTTP/SSE offset-read mirror; ACP adapter.
 - **Environment protocol:** multiplexed streams with credit backpressure, sequenced output, blobs, installer operations, lease survival, transports `Piped | Direct | Dialback`. Output is numbered by byte offset per stream and resumable from any offset (processes outlive connections; overflow spills to a greppable file); apply-patch takes a structured edit list (line ranges plus the file's digest), the base of anchored edits (§6.8). Module spec: `docs/modules/envd.md`.
@@ -1134,6 +1134,7 @@ and RunStatus =
 ```
 
 - Timeline and Graph layouts (`Tab`); controls on any run/step: pause, resume, cancel, extend budget (grant), attach, answer, fork, relaunch.
+- **As built (T215b):** what a client offers comes from `RunTimeline.controls state row` in `Lem.Runs` (pure, shared with the web client). Pause applies while the run is active and resume when it is paused, stuck or blocked. Cancel and extend budget apply until it ends. Relaunch applies to a root run, fork to one of a root run's own steps, attach to a row with a session (`TimelineRow.Session`, the `session` field of its child run's input), and answer to a step waiting for approval. A fork or relaunch is a new root run created with `CreateFrom` (events `Created` and `Derived`). A fork copies the steps done before its step, so its program replays them, and its state records `origin`. A relaunch takes the run's limits as they stand now, raises included.
 - `/goal` (assisted spec card; FreshHandoff by default), `/workflow` (a picked workflow's inputs as a form: a field per input, typed, defaults filled in, checked as typed; the run it starts opens in the runs panel), `/runs`, status-line run summary.
 
 ### 19.4 Decisions panel vs grants view

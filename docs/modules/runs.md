@@ -171,12 +171,19 @@ those with work in flight when it starts (children still going too).
 | `run/subscribe` | viewer | the run's log after `after`, then live, as `run/event` (`{ run, item }`, `RunLog.feed`), until cancelled |
 | `run/pause`, `run/resume` | collaborator | `Pause` (with the reason) and `Resume`, keyed by the client's key |
 | `run/cancel` | collaborator | `Cancel` on the control path |
+| `run/relaunch` | collaborator | a new root run with the same kind, title and input, and the run's limits as they stand (or `budget`). It answers the new run's `RunEntry`; the id derives from the client's key, so asking again makes nothing new. A child run is refused: relaunch its root |
+| `run/fork` | collaborator | as `run/relaunch`, but at `step`. The steps done or skipped before it are copied as recorded: those that started earlier and are not steps it is part of, with any child already ended. The program replays them, and the step and what follows run again. Children are not copied: a copied step answers with its child's end. An unknown step is `invalid` |
 | `run/extendBudget` | owner | the raise is a grant: a `budget.raise` request for `<run>/budget` (scope once) that the caller answers, then `ExtendBudget(increase, grant)`; answers `{ grant, after, count }` |
 
 - A run that does not exist is `unknownRun`; a run's refusal is `rejected` with its code (`run.paused`, …).
 - Keys are the client's (`client/<client>/<key>`), so a retried call gets its first outcome.
 - Programs: the host registers none yet; goals (T214) and workflows (T304) bring theirs, and until then runs
   are driven from outside.
+
+## Runs made from others and the shared timeline (T215b)
+
+- `Command.CreateFrom(spec, origin, recorded)` creates a root run from another one. It appends `Created`, then `Derived(origin, recorded)`, in one decision, so the drive `Created` asks for already finds the copied steps. The copied steps cost the new run nothing: their spent and reserved amounts are zero. `RunState.Origin` (`{ run, step? }`) says where the run came from; `step` is absent for a relaunch.
+- `RunTimeline` (`Timeline.fs`) is the projection every client draws, the TUI now and the web UI later. It is pure and Fable-compatible. `rows` gives each step a `Session` when its work runs in a session: the `session` field of its child run's input (from the child's state if known, else the step's child spec), or of an agent run's own input. `controls state row` lists the `RunControl`s a client may offer now: `Pause`, `Resume`, `Cancel`, `ExtendBudget`, `Fork step`, `Relaunch`, `Attach session`, `Answer(run, gate)`.
 
 ## Testing
 
@@ -193,7 +200,6 @@ state on the JIT and as a native binary on every target.
 | What | Task |
 |---|---|
 | Runs started from sessions (`IRuns` in strategies) | later (agents: T213, goals: T214 and workflows: T304a are done: [goals.md](goals.md), [workflows.md](workflows.md)) |
-| `run/answer`, `attach`, `fork`, `relaunch` | T306, T213, later |
-| `attach`, `fork`, `relaunch` and raising a budget from the runs panel; a status-line run summary; the timeline shared with other clients | T215b |
+| A status-line run summary; the graph layout | T307, later |
 | Workflows' extension nodes, isolation and types (T304a's and T304b's nodes are done: [workflows.md](workflows.md)) | T304c-e |
 | Spending a child reports beyond its allotment (it cannot, unless charges were late) is charged as is; whether a parent's raise flows to its children | when goals need it |
