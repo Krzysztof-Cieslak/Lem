@@ -261,6 +261,20 @@ module ClientServer =
                     return last
                 })
 
+            Handler.request ClientProtocol.changes (fun _ p ->
+                effResult {
+                    let! _ = caller host client ClientProtocol.changes.Name
+                    do! known host p.Session
+                    return! HostChanges.changes host p.Session p.Turn
+                })
+
+            Handler.request ClientProtocol.undo (fun _ p ->
+                effResult {
+                    let! _ = caller host client ClientProtocol.undo.Name
+                    do! known host p.Session
+                    return! HostChanges.undo host p.Session p.Turn p.Expect
+                })
+
             Handler.request ClientProtocol.context (fun context p ->
                 effResult {
                     let! _ = caller host client ClientProtocol.context.Name

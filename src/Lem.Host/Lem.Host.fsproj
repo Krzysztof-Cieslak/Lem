@@ -40,6 +40,7 @@
     <Compile Include="WorkflowTesting.fs" />
     <Compile Include="GitHead.fs" />
     <Compile Include="ClientProtocol.fs" />
+    <Compile Include="HostChanges.fs" />
     <Compile Include="ClientServer.fs" />
     <Compile Include="Clients.fs" />
     <Compile Include="Live.fs" />

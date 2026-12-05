@@ -319,6 +319,52 @@ type RelaunchRun =
 
     override this.ToString() = $"relaunch {this.Run} [{this.Key}]"
 
+/// `session/changes` and `session/undo` params (T205b): a session's turn (every turn's when absent); for
+/// `session/undo`, the tree its preview showed (`expect`) to undo, none to preview.
+type SessionChanges =
+    {
+        Session: string
+        Turn: int option
+        Expect: string option
+    }
+
+    override this.ToString() =
+        let turn = this.Turn |> Option.map string |> Option.defaultValue "every turn"
+
+        $"changes of {this.Session} ({turn})"
+
+/// What the agent changed in a session's turn (or every turn): the files, the lines its patch adds and
+/// removes, and the patch (cut at `ClientProtocol.MaxPatchChars`).
+type TurnChanges =
+    {
+        Turn: int option
+        Files: Lem.Envd.FileChange list
+        Added: int
+        Removed: int
+        Patch: string
+        Truncated: bool
+    }
+
+    override this.ToString() =
+        $"{this.Files.Length} files +{this.Added} -{this.Removed}"
+
+/// What `session/undo` previewed (`Applied` false) or did: the workspace's tree it applies to, the
+/// files it puts back, the files it leaves (changed again since) and its patch.
+type UndoResult =
+    {
+        Turn: int option
+        Tree: string
+        Revert: Lem.Envd.FileChange list
+        Kept: Lem.Envd.FileChange list
+        Patch: string
+        Truncated: bool
+        Applied: bool
+    }
+
+    override this.ToString() =
+        let what = if this.Applied then "undid" else "would undo"
+        $"{what} {this.Revert.Length} files, kept {this.Kept.Length}"
+
 /// `run/fork` params (T215b): the step to fork at; the steps done before it are kept as recorded, it and
 /// what follows run again.
 type ForkRun =
@@ -1118,6 +1164,92 @@ module ClientProtocol =
             "A root run to fork at one of its steps: the steps done before it are kept as recorded, it and what follows run again."
         |> Codec.named "ForkRun"
 
+    /// The most characters of a patch `session/changes` and `session/undo` answer with.
+    [<Literal>]
+    let MaxPatchChars = 400000
+
+    let sessionChanges: Codec<SessionChanges> =
+        Codec.record {
+            let! session = Codec.field "session" (fun (p: SessionChanges) -> p.Session) sessionId
+
+            and! turn =
+                Codec.optionalField "turn" (fun (p: SessionChanges) -> p.Turn) (Codec.int |> Codec.atLeast 1)
+
+            and! expect =
+                Codec.optionalField "expect" (fun (p: SessionChanges) -> p.Expect) (Codec.string |> Codec.nonEmpty)
+
+            return
+                {
+                    Session = session
+                    Turn = turn
+                    Expect = expect
+                }
+        }
+        |> Codec.describe
+            "A session's turn (every turn's when absent); for session/undo, the workspace's tree its preview showed, to undo (none previews)."
+        |> Codec.named "SessionChanges"
+
+    let turnChanges: Codec<TurnChanges> =
+        Codec.record {
+            let! turn = Codec.optionalField "turn" (fun (c: TurnChanges) -> c.Turn) Codec.int
+
+            and! files =
+                Codec.field "files" (fun c -> c.Files) (Codec.list Lem.Envd.EnvCodecs.fileChange)
+
+            and! added = Codec.field "added" (fun c -> c.Added) Codec.int
+            and! removed = Codec.field "removed" (fun c -> c.Removed) Codec.int
+            and! patch = Codec.field "patch" (fun c -> c.Patch) Codec.string
+
+            and! truncated =
+                Codec.defaultField "truncated" (fun c -> c.Truncated) false Codec.bool
+
+            return
+                {
+                    Turn = turn
+                    Files = files
+                    Added = added
+                    Removed = removed
+                    Patch = patch
+                    Truncated = truncated
+                }
+        }
+        |> Codec.describe
+            "What the agent changed in a turn (or every turn): the files, the lines added and removed, and the patch."
+        |> Codec.named "TurnChanges"
+
+    let undoResult: Codec<UndoResult> =
+        Codec.record {
+            let! turn = Codec.optionalField "turn" (fun (u: UndoResult) -> u.Turn) Codec.int
+            and! tree = Codec.field "tree" (fun u -> u.Tree) Codec.string
+
+            and! revert =
+                Codec.field "revert" (fun u -> u.Revert) (Codec.list Lem.Envd.EnvCodecs.fileChange)
+
+            and! kept =
+                Codec.field "kept" (fun u -> u.Kept) (Codec.list Lem.Envd.EnvCodecs.fileChange)
+
+            and! patch = Codec.field "patch" (fun u -> u.Patch) Codec.string
+
+            and! truncated =
+                Codec.defaultField "truncated" (fun u -> u.Truncated) false Codec.bool
+
+            and! applied = Codec.field "applied" (fun u -> u.Applied) Codec.bool
+
+            return
+                {
+                    Turn = turn
+                    Tree = tree
+                    Revert = revert
+                    Kept = kept
+                    Patch = patch
+                    Truncated = truncated
+                    Applied = applied
+                }
+        }
+        |> Codec.describe
+            "What session/undo previewed or did: the workspace's tree it applies to, the files it puts back, the files it leaves (changed again since) and its patch."
+        |> Codec.named "UndoResult"
+
     let budgetRaised: Codec<BudgetRaised> =
         Codec.record {
             let! grant = Codec.field "grant" (fun (r: BudgetRaised) -> r.Grant) Codec.string
@@ -1228,6 +1360,19 @@ module ClientProtocol =
     /// number sent if it ends.
     let context =
         Method.define "session/context" subscribeSession Codec.int64
+        |> Method.withErrors clientError
+
+    /// What the agent changed in a session's turn, or in every turn (T205b): from the snapshots its step
+    /// journal recorded around each call that changed the workspace.
+    let changes =
+        Method.define "session/changes" sessionChanges turnChanges
+        |> Method.withErrors clientError
+
+    /// Two-phase undo of what the agent changed in a turn, or in every turn (T205b): without `expect`, a
+    /// preview; with the tree a preview showed, puts back the files it named if the workspace is still
+    /// that tree (`rejected` with code `moved` otherwise). Files changed again since are left alone.
+    let undo =
+        Method.define "session/undo" sessionChanges undoResult
         |> Method.withErrors clientError
 
     /// One event of a `session/context` subscription.
@@ -1393,6 +1538,7 @@ module ClientProtocol =
         | "session/approvals"
         | "session/subscribe"
         | "session/context"
+        | "session/changes"
         | "identity/whoami"
         | "identity/signOut"
         | "env/list"
@@ -1446,6 +1592,9 @@ module ClientProtocol =
             extendRun.Schema
             relaunchRun.Schema
             forkRun.Schema
+            sessionChanges.Schema
+            turnChanges.Schema
+            undoResult.Schema
             answerGate.Schema
             budgetRaised.Schema
             subscribeRun.Schema
