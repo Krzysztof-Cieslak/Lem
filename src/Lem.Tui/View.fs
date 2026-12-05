@@ -163,6 +163,9 @@ module View =
             match App.cards model with
             | _ when model.Palette.IsSome -> [ "↑↓ select"; "Enter run"; "Esc close" ]
             | _ when model.Form.IsSome -> [ "Tab next"; "Enter start"; "Esc cancel" ]
+            | _ when model.Undo.IsSome -> [ "y undo"; "any other key cancels" ]
+            | _ when model.Selection.IsSome && (App.selectedChanges model).IsSome ->
+                [ "↑↓ move"; "d diff"; "u undo"; "Esc done" ]
             | _ when model.Selection.IsSome ->
                 match App.selected model with
                 | Some item when Items.isOpen model.Folds item -> [ "↑↓ move"; "Enter collapse"; "Esc done" ]
@@ -577,6 +580,75 @@ module View =
         | TurnEnd.Abandoned reason ->
             paragraph width [ indent 2; s (Style.withBold t.Error) "✗ Abandoned  " ] Style.plain reason
 
+    /// The rows under a result card that say what its turn changed (spec §19.2, T205b): the `Changes`
+    /// row with its keys, the patch once `d` showed it, and what undoing it would do while that is asked.
+    let private changes (t: Theme) (width: int) (model: Model) (turn: int) : Row list =
+        match model.Changes.TryFind turn with
+        | Some c when not c.Files.IsEmpty ->
+            let noun = if c.Files.Length = 1 then "file" else "files"
+
+            let row =
+                Row.spread
+                    width
+                    [
+                        indent 4
+                        s (bold t) "Changes   "
+                        s t.Text $"{c.Files.Length} {noun} "
+                        s t.Success $"+{c.Added}"
+                        s t.Text " "
+                        s t.Error $"−{c.Removed}"
+                    ]
+                    [ s t.Muted "[d]iff  [u]ndo" ]
+
+            let patch =
+                if model.Diffs.Contains turn then
+                    [
+                        for line in (Text.clean c.Patch).TrimEnd().Split('\n') do
+                            let style =
+                                if line.StartsWith "+++" || line.StartsWith "---" then
+                                    bold t
+                                elif line.StartsWith "+" then
+                                    t.Success
+                                elif line.StartsWith "-" then
+                                    t.Error
+                                elif line.StartsWith "@@" then
+                                    t.Accent
+                                else
+                                    t.Muted
+
+                            yield! lines width 6 style (if line = "" then " " else line)
+                        if c.Truncated then
+                            yield Row.fit width [ indent 6; s t.Muted "… the patch is longer than the host sends" ]
+                    ]
+                else
+                    []
+
+            let undo =
+                match model.Undo with
+                | Some u when u.Turn = turn ->
+                    let noun = if u.Revert.Length = 1 then "file" else "files"
+
+                    [
+                        Row.fit
+                            width
+                            [
+                                indent 4
+                                s (Style.withBold t.Warning) $"Undo      puts back {u.Revert.Length} {noun}"
+                            ]
+                        for f in u.Revert do
+                            Row.fit width [ indent 6; s t.Muted (f.Kind + " "); s t.Text f.Path ]
+                        if not u.Kept.IsEmpty then
+                            Row.fit width [ indent 4; s t.Muted "keeps (changed since)" ]
+
+                            for f in u.Kept do
+                                Row.fit width [ indent 6; s t.Muted (f.Kind + " " + f.Path) ]
+                        Row.fit width [ indent 4; s t.Warning "[y] undo · any other key cancels" ]
+                    ]
+                | _ -> []
+
+            row :: patch @ undo
+        | _ -> []
+
     /// Rows of the transcript, and the item they show if they show one.
     type private Piece =
         {
@@ -791,6 +863,11 @@ module View =
                     | Some Fold.Collapsed -> firstRow t width (ending t width turn ended false)
                     | Some Fold.Expanded -> ending t width turn ended true
                     | None -> ending t width turn ended (verbosity = Verbosity.Verbose)
+
+                let rows =
+                    match fold id with
+                    | Some Fold.Collapsed -> rows
+                    | _ -> rows @ changes t width model turn.Turn
 
                 yield item id rows
                 // Who answered, how long the turn took and how fast the model wrote.

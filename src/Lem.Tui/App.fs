@@ -399,6 +399,44 @@ module RunsPanel =
             Raise = None
         }
 
+/// A file a turn changed, or that undoing it puts back: how it changed (`added`, `modified`,
+/// `deleted`) and its path in the workspace.
+type ChangedFile =
+    {
+        Kind: string
+        Path: string
+    }
+
+    override this.ToString() = this.Kind + " " + this.Path
+
+/// What the agent changed in a turn (`session/changes`, T205b): its files, the lines its patch adds
+/// and removes, and the patch (`Truncated`: cut by the host).
+type ChangesInfo =
+    {
+        Turn: int
+        Files: ChangedFile list
+        Added: int
+        Removed: int
+        Patch: string
+        Truncated: bool
+    }
+
+    override this.ToString() =
+        $"turn {this.Turn}: {this.Files.Length} files +{this.Added} -{this.Removed}"
+
+/// What undoing a turn would do (`session/undo`'s preview): the workspace's tree it applies to, the
+/// files it puts back and those it keeps (changed again since).
+type UndoInfo =
+    {
+        Turn: int
+        Tree: string
+        Revert: ChangedFile list
+        Kept: ChangedFile list
+    }
+
+    override this.ToString() =
+        $"undo turn {this.Turn}: {this.Revert.Length} files back, {this.Kept.Length} kept"
+
 /// What arrives in the TUI's loop.
 [<RequireQualifiedAccess>]
 type Msg =
@@ -438,6 +476,14 @@ type Msg =
     | RunList of RunListItem list
     /// A run relaunched or forked from the runs panel (T215b): its id and title (its events follow as `Run`).
     | RunStarted of run: string * title: string
+    /// What the agent changed in a turn (`session/changes`, T205b).
+    | Changes of ChangesInfo
+    /// What undoing a turn would do (`session/undo` without `expect`): the person confirms it.
+    | UndoPreview of UndoInfo
+    /// A turn's changes were undone: the files put back.
+    | Undone of turn: int * files: int
+    /// Undoing a turn was refused or failed: the host's code (`moved`, `nothing`, …) and why.
+    | UndoFailed of turn: int * code: string * reason: string
 
     override this.ToString() =
         match this with
@@ -465,6 +511,10 @@ type Msg =
         | Approvals(info, _) -> string info
         | RunList runs -> $"runs ({runs.Length})"
         | RunStarted(run, title) -> $"run {title} started ({run})"
+        | Changes changes -> string changes
+        | UndoPreview undo -> string undo
+        | Undone(turn, files) -> $"turn {turn} undone ({files} files)"
+        | UndoFailed(turn, code, reason) -> $"undo of turn {turn} failed: {code}: {reason}"
 
 /// What the TUI asks of the host, as data: the shell sends it over the client protocol.
 [<RequireQualifiedAccess>]
@@ -507,6 +557,12 @@ type Cmd =
     | RelaunchRun of run: string * key: string
     /// Fork a root run at a step (`run/fork`), then follow the fork (T215b).
     | ForkRun of run: string * step: string * key: string
+    /// Ask what the agent changed in a turn (`session/changes`): it arrives as `Msg.Changes` (T205b).
+    | Changes of session: string * turn: int
+    /// Ask what undoing a turn would do (`session/undo` without `expect`): it arrives as `Msg.UndoPreview`.
+    | PreviewUndo of session: string * turn: int
+    /// Undo a turn's changes on the workspace's tree its preview showed (`session/undo` with `expect`).
+    | Undo of session: string * turn: int * tree: string
     /// Draw everything again (the screen may have been changed by someone else).
     | Redraw
     | Quit
@@ -534,6 +590,9 @@ type Cmd =
         | ExtendRun(run, key, usd, steps) -> $"raise {run} by {usd} {steps} ({key})"
         | RelaunchRun(run, key) -> $"relaunch {run} ({key})"
         | ForkRun(run, step, key) -> $"fork {run} at {step} ({key})"
+        | Changes(_, turn) -> $"changes of turn {turn}"
+        | PreviewUndo(_, turn) -> $"preview undo of turn {turn}"
+        | Undo(_, turn, tree) -> $"undo turn {turn} on {tree}"
         | Redraw -> "redraw"
         | Quit -> "quit"
 
@@ -695,6 +754,12 @@ type Model =
         HostRuns: RunListItem list
         /// When they were last asked for.
         RunsListedAt: int64
+        /// What the agent changed in each turn that ended, as `session/changes` last gave it (T205b).
+        Changes: Map<int, ChangesInfo>
+        /// The turns whose result cards show their patch (`d`).
+        Diffs: Set<int>
+        /// What undoing a turn would do, while the person is asked to confirm it (`y`).
+        Undo: UndoInfo option
         Quitting: bool
     }
 
@@ -745,6 +810,9 @@ module App =
             RunsPanel = None
             HostRuns = []
             RunsListedAt = 0L
+            Changes = Map.empty
+            Diffs = Set.empty
+            Undo = None
             Quitting = false
             Palette = None
             Form = None
@@ -1011,6 +1079,9 @@ module App =
             Reveal = None
             ItemsAt = Map.empty
             Approvals = None
+            Changes = Map.empty
+            Diffs = Set.empty
+            Undo = None
         }
 
     let private cycleDetail (model: Model) : Model =
@@ -1716,6 +1787,12 @@ module App =
         | KeyCode.Char "l", true, false -> Some(model, [ Cmd.Redraw ])
         | _ -> None
 
+    /// What the agent changed in the turn whose result card is selected, if it changed files.
+    let selectedChanges (model: Model) : ChangesInfo option =
+        match model.Selection with
+        | Some(ItemId.Ending turn) -> model.Changes.TryFind turn |> Option.filter (fun c -> not c.Files.IsEmpty)
+        | _ -> None
+
     /// Keys while the person selects items: `↑` `↓` move (with any modifier), `Enter` or `Space`
     /// expands or collapses, `→` expands and `←` collapses, `Home` `End` go to the oldest and the
     /// newest, `Esc` ends it; scrolling, the detail and redrawing keep it. Any other key ends it
@@ -1731,6 +1808,28 @@ module App =
         | KeyCode.Click(column, row), _, _ -> Some(click column row model, [])
         | KeyCode.Home, false, false -> Some(selectEnd true model, [])
         | KeyCode.End, false, false -> Some(selectEnd false model, [])
+        // On a result card that shows what its turn changed (T205b): its patch, and undoing it.
+        | KeyCode.Char "d", false, false when (selectedChanges model).IsSome ->
+            let turn = (selectedChanges model).Value.Turn
+
+            Some(
+                { model with
+                    Diffs =
+                        if model.Diffs.Contains turn then
+                            model.Diffs.Remove turn
+                        else
+                            model.Diffs.Add turn
+                    Reveal = model.Selection
+                },
+                []
+            )
+        | KeyCode.Char "u", false, false when (selectedChanges model).IsSome && model.Session.IsSome ->
+            let turn = (selectedChanges model).Value.Turn
+
+            Some(
+                notice $"turn {turn}: what undoing it would do…" model,
+                [ Cmd.PreviewUndo(model.Session.Value.Id, turn) ]
+            )
         | KeyCode.Escape, false, false ->
             Some(
                 { model with
@@ -2147,22 +2246,31 @@ module App =
                     | _ -> edit key model
 
     let private onKey (key: Key) (model: Model) : Model * Cmd list =
-        let selection =
-            match model.Palette, model.Selection with
-            | None, Some _ -> selecting key model
-            | _ -> None
+        match model.Undo, model.Session with
+        // An undo's preview asks to confirm it: `y` undoes, any other key cancels.
+        | Some undo, Some session when model.Palette.IsNone ->
+            match key.Code, key.Ctrl, key.Alt with
+            | KeyCode.Char "y", false, false ->
+                notice $"undoing turn {undo.Turn}…" { model with Undo = None },
+                [ Cmd.Undo(session.Id, undo.Turn, undo.Tree) ]
+            | _ -> notice "undo cancelled" { model with Undo = None }, []
+        | _ ->
+            let selection =
+                match model.Palette, model.Selection with
+                | None, Some _ -> selecting key model
+                | _ -> None
 
-        match selection with
-        | Some result -> result
-        | None when model.Selection.IsSome ->
-            // Any other key ends the selection, then does what it does.
-            keyed
-                key
-                { model with
-                    Selection = None
-                    Reveal = None
-                }
-        | None -> keyed key model
+            match selection with
+            | Some result -> result
+            | None when model.Selection.IsSome ->
+                // Any other key ends the selection, then does what it does.
+                keyed
+                    key
+                    { model with
+                        Selection = None
+                        Reveal = None
+                    }
+            | None -> keyed key model
 
     // ---- update ---------------------------------------------------------------------------------
 
@@ -2301,6 +2409,15 @@ module App =
         | Msg.Session item ->
             let timeline = Timeline.session item model.Timeline
 
+            // A turn that ends shows what its agent changed (T205b): ask for it.
+            let changes =
+                match item, model.Session with
+                | Feed.Next recorded, Some session when recorded.Seq > model.Timeline.Seq ->
+                    match recorded.Event with
+                    | Event.TurnEnded(turn, _, _) -> [ Cmd.Changes(session.Id, turn) ]
+                    | _ -> []
+                | _ -> []
+
             let streaming =
                 match model.Streaming, timeline.State.Running with
                 | Some writing, Some running when running.Turn = writing.Turn -> model.Streaming
@@ -2315,7 +2432,7 @@ module App =
                     model.Answering
                     |> Set.filter (fun id -> id.StartsWith "grant/" || open'.Contains id)
             },
-            []
+            changes
         | Msg.Context recorded ->
             let streaming =
                 match recorded.Event with
@@ -2383,6 +2500,27 @@ module App =
                 notice $"approvals: yolo · everything runs unasked, confined by {driver}" model, []
             | true, mode, _ -> notice $"approvals: {mode}" model, []
             | false, _, _ -> model, []
+        | Msg.Changes changes ->
+            { model with
+                Changes = model.Changes.Add(changes.Turn, changes)
+            },
+            []
+        | Msg.UndoPreview undo when undo.Revert.IsEmpty ->
+            notice $"turn {undo.Turn}: nothing to undo" { model with Undo = None }, []
+        | Msg.UndoPreview undo -> { model with Undo = Some undo }, []
+        | Msg.Undone(turn, files) ->
+            let noun = if files = 1 then "file" else "files"
+
+            notice $"Undone: {files} {noun}" { model with Undo = None },
+            (match model.Session with
+             | Some session -> [ Cmd.Changes(session.Id, turn) ]
+             | None -> [])
+        | Msg.UndoFailed(_, "moved", _) ->
+            error "the workspace changed since the preview: press u again" { model with Undo = None }, []
+        | Msg.UndoFailed(turn, "nothing", _) ->
+            notice $"turn {turn}: nothing left to undo" { model with Undo = None }, []
+        | Msg.UndoFailed(turn, code, reason) ->
+            error $"undo of turn {turn}: {code}: {reason}" { model with Undo = None }, []
         | Msg.Sent(_, Ok()) -> model, []
         | Msg.Sent(what, Error reason) -> error $"{what}: {reason}" model, []
         | Msg.AnswerFailed(card, reason) ->

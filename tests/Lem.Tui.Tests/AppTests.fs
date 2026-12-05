@@ -1930,6 +1930,105 @@ let tests =
                 Expect.isFalse (List.contains Cmd.ListRuns cmds) "not at every tick"
             }
 
+            test
+                "a result card shows what its turn changed (T205b): d shows the patch, u previews an undo, y applies it" {
+                let s, msgs = finishedTurn ()
+
+                let info: SessionInfo =
+                    {
+                        Id = s.Id
+                        Title = None
+                        Environment = "env-1"
+                        Workspace = setup.Workspace
+                    }
+
+                let model, cmds =
+                    play (App.init setup 80 40 start) ([ Msg.Started info; Msg.Env env ] @ msgs)
+
+                Expect.contains cmds (Cmd.Changes(s.Id, 1)) "the turn that ended asks what it changed"
+                Expect.isFalse ((screen model).Contains "Changes   ") "nothing shows before the host says"
+
+                let file (kind: string) (path: string) : ChangedFile = { Kind = kind; Path = path }
+
+                let changes: ChangesInfo =
+                    {
+                        Turn = 1
+                        Files = [ file "modified" "src/billing.ts"; file "added" "src/retry.ts" ]
+                        Added = 41
+                        Removed = 37
+                        Patch =
+                            "--- a/src/billing.ts\n+++ b/src/billing.ts\n@@ -1 +1 @@\n-Http.retry(3)\n+RetryPolicy.default\n"
+                        Truncated = false
+                    }
+
+                let none, _ = play model [ Msg.Changes { changes with Files = [] } ]
+                Expect.isFalse ((screen none).Contains "Changes   ") "a turn that changed no files shows nothing"
+
+                let model, _ = play model [ Msg.Changes changes ]
+                let shown = screen model
+                Expect.stringContains shown "Changes   2 files +41 −37" "the Changes row"
+                Expect.stringContains shown "[d]iff  [u]ndo" "and its keys"
+
+                // Shift+↑ selects the newest item: the result card.
+                let model, _ =
+                    play
+                        model
+                        [
+                            Msg.Key
+                                { Keys.key KeyCode.Up with
+                                    Shift = true
+                                }
+                        ]
+
+                Expect.equal model.Selection (Some(ItemId.Ending 1)) "the result card is selected"
+                Expect.stringContains (screen model) "d diff" "the footer says d and u"
+
+                let diffed, cmds = play model [ key (KeyCode.Char "d") ]
+                Expect.isEmpty cmds "d asks nothing of the host"
+                Expect.stringContains (screen diffed) "+RetryPolicy.default" "d shows the patch"
+                Expect.stringContains (screen diffed) "-Http.retry(3)" "both sides"
+                let hidden, _ = play diffed [ key (KeyCode.Char "d") ]
+                Expect.isFalse ((screen hidden).Contains "+RetryPolicy.default") "d again hides it"
+
+                let model, cmds = play model [ key (KeyCode.Char "u") ]
+                Expect.equal cmds [ Cmd.PreviewUndo(s.Id, 1) ] "u asks what undoing the turn would do"
+
+                let preview: UndoInfo =
+                    {
+                        Turn = 1
+                        Tree = "tree-9"
+                        Revert = [ file "modified" "src/billing.ts" ]
+                        Kept = [ file "added" "src/retry.ts" ]
+                    }
+
+                let model, _ = play model [ Msg.UndoPreview preview ]
+                let shown = screen model
+                Expect.stringContains shown "puts back 1 file" "the preview: the files that go back"
+                Expect.stringContains shown "keeps (changed since)" "and those kept"
+                Expect.stringContains shown "[y] undo" "it asks to confirm"
+
+                let cancelled, cmds = play model [ key KeyCode.Escape ]
+                Expect.isEmpty cmds "Esc cancels"
+                Expect.isNone cancelled.Undo "the preview is gone"
+                let cancelled, cmds = play model [ key (KeyCode.Char "n") ]
+                Expect.isEmpty cmds "any other key cancels"
+                Expect.isNone cancelled.Undo "the preview is gone"
+
+                let undoing, cmds = play model [ key (KeyCode.Char "y") ]
+                Expect.equal cmds [ Cmd.Undo(s.Id, 1, "tree-9") ] "y undoes on the preview's tree"
+
+                let moved, _ = play undoing [ Msg.UndoFailed(1, "moved", "the workspace changed") ]
+                Expect.stringContains (string moved.Notice.Value) "press u again" "moved: preview again"
+                Expect.isTrue moved.Notice.Value.IsError "as an error"
+
+                let other, _ = play undoing [ Msg.UndoFailed(1, "snapshots", "no snapshots here") ]
+                Expect.stringContains (string other.Notice.Value) "no snapshots here" "other errors are shown"
+
+                let undone, cmds = play undoing [ Msg.Undone(1, 1) ]
+                Expect.equal (string undone.Notice.Value) "Undone: 1 file" "what was undone"
+                Expect.equal cmds [ Cmd.Changes(s.Id, 1) ] "and the turn's changes are asked again"
+            }
+
             test "sidebar runs: goldens (wide sidebar, narrow footer)" {
                 Golden.expect "runs-sidebar-130x24.txt" (Screens.render (Screens.runsSidebar 130 24))
                 Golden.expect "runs-footer-80x24.txt" (Screens.render (Screens.runsSidebar 80 24))
