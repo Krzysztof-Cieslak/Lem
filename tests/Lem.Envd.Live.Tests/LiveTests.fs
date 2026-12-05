@@ -216,8 +216,21 @@ let conformance =
                             GitDir = Path.Combine(Scratch.directory (), "shadow.git")
                             WorkTree = workspace
                             Exclude = []
+                            Keep = 0
                         })
                 ignore
+
+            SnapshotsConformance.retention Scratch.directory (fun workspace gitDir keep ->
+                GitSnapshots.create
+                    (LocalShell.create (LocalShell.defaultShell ()) workspace)
+                    LocalFs.write
+                    {
+                        Git = "git"
+                        GitDir = gitDir
+                        WorkTree = workspace
+                        Exclude = []
+                        Keep = keep
+                    })
 
             for reach in reaches do
                 yield! suites reach

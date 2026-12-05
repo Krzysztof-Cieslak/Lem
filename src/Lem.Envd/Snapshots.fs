@@ -105,6 +105,10 @@ type GitSnapshotsOptions =
         WorkTree: string
         /// Paths below the workspace (relative, `/`) never to record, e.g. envd's own state.
         Exclude: string list
+        /// Retention (T205b): the snapshots of a generation. Once the current generation has this
+        /// many, it becomes the previous one and the one before it is pruned, so between `Keep` and
+        /// twice as many of the latest snapshots stay. 0 keeps every snapshot.
+        Keep: int
     }
 
     override this.ToString() =
@@ -124,6 +128,14 @@ type GitSnapshotsOptions =
 /// - Commands run one at a time (git's index lock).
 module GitSnapshots =
     let private refName = "refs/" + Lem.Product.Name + "/snapshots"
+
+    /// The previous generation's latest snapshot (retention): what keeps it reachable.
+    let private previousRef = "refs/" + Lem.Product.Name + "/snapshots-previous"
+
+    /// Snapshots kept per generation by default (`GitSnapshotsOptions.Keep`): a few hundred turns'
+    /// worth (a snapshot per step and per action that is not a read).
+    [<Literal>]
+    let DefaultKeep = 5000
 
     /// Variables that would point git elsewhere or make it ask questions.
     let private environment: EnvVars =
@@ -158,6 +170,8 @@ module GitSnapshots =
         let lockObject = new SemaphoreSlim(1, 1)
         let mutable initialized = false
         let mutable head: string option = None
+        /// Snapshots in the current generation (retention).
+        let mutable count = 0
 
         let commandOf (args: string list) (stdin: byte array) : Command =
             {
@@ -256,8 +270,19 @@ module GitSnapshots =
                         | Error e -> return Error(Unavailable(string e))
                         | Ok() ->
                             match! git [ "rev-parse"; "--verify"; "--quiet"; refName ] [||] cancellation with
-                            | Ok commit -> head <- Some(commit.Trim())
-                            | Error _ -> head <- None
+                            | Ok commit ->
+                                head <- Some(commit.Trim())
+
+                                match! git [ "rev-list"; "--count"; refName ] [||] cancellation with
+                                | Ok n ->
+                                    count <-
+                                        match Int32.TryParse(n.Trim()) with
+                                        | true, n -> n
+                                        | _ -> 0
+                                | Error _ -> count <- 0
+                            | Error _ ->
+                                head <- None
+                                count <- 0
 
                             initialized <- true
                             return Ok()
@@ -278,6 +303,23 @@ module GitSnapshots =
 
         let stageAll (cancellation: CancellationToken) =
             git [ "add"; "--all"; "--ignore-errors"; "--"; "." ] [||] cancellation
+
+        /// Retention: the current generation, whose latest snapshot is `commit`, becomes the previous
+        /// one, the next snapshot starts a new chain, and what only the generation before reached is
+        /// pruned. A failure keeps everything (the snapshot taken stands).
+        let rotate (commit: string) (cancellation: CancellationToken) : Task =
+            task {
+                match! git [ "update-ref"; previousRef; commit ] [||] cancellation with
+                | Error _ -> ()
+                | Ok _ ->
+                    match! git [ "update-ref"; "-d"; refName ] [||] cancellation with
+                    | Error _ -> ()
+                    | Ok _ ->
+                        head <- None
+                        count <- 0
+                        let! _ = git [ "gc"; "--prune=now"; "--quiet" ] [||] cancellation
+                        ()
+            }
 
         let take (message: string) (cancellation: CancellationToken) =
             exclusive cancellation (fun () ->
@@ -315,6 +357,11 @@ module GitSnapshots =
                                 | Error e -> return Error e
                                 | Ok _ ->
                                     head <- Some commit
+                                    count <- count + 1
+
+                                    if options.Keep > 0 && count >= options.Keep then
+                                        do! rotate commit cancellation
+
                                     return Ok { Commit = commit; Tree = tree }
                 })
 

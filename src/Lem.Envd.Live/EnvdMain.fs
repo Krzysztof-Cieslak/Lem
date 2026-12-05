@@ -188,6 +188,7 @@ module EnvdMain =
                                     GitDir = Path.Combine(state, "snapshots.git")
                                     WorkTree = workspace
                                     Exclude = inside workspace state |> Option.toList
+                                    Keep = GitSnapshots.DefaultKeep
                                 },
                             [ Feature.Pty; Feature.Watch; Feature.Snapshots; Feature.Components ]
                         | _ ->
