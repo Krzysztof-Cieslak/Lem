@@ -42,6 +42,21 @@ let everything: Drive =
     |> startChild "retry" "r3" Budget.unlimited
     |> send bob (Command.Cancel "superseded")
 
+/// A run forked from `everything` at `verify` (T215b): the steps done before it copied as recorded.
+let forked: Drive =
+    fresh
+    |> send
+        alice
+        (Command.CreateFrom(
+            spec "r4" (budget (Some 10m) None None None),
+            { Run = "r1"; Step = Some "verify" },
+            [
+                stepOf "logs" everything
+                stepOf "fix" everything
+                stepOf "approve" everything
+            ]
+        ))
+
 let private lines (events: Event list) : string =
     events
     |> List.map (fun event -> Json.serializeCanonical (Codecs.event.Encode event) + "\n")
@@ -63,7 +78,7 @@ let tests =
         [
             test "the scenario appends every kind of event, and its commands are accepted" {
                 let seen =
-                    everything.Events
+                    everything.Events @ forked.Events
                     |> List.map (fun event ->
                         match Codecs.event.Encode event with
                         | Json.Object(("kind", Json.String tag) :: _) -> tag
@@ -88,6 +103,26 @@ let tests =
 
                 Expect.equal read everything.Events "the same events"
                 Expect.equal (lines read) kept "written back the same"
+            }
+
+            test "a forked run's events are read as they were written, forever (T215b)" {
+                let kept = Golden.kept "events-v1-derived.jsonl" (lines forked.Events)
+
+                let read =
+                    kept.Split('\n', System.StringSplitOptions.RemoveEmptyEntries)
+                    |> Array.map (fun line ->
+                        match Codec.decodeText Codecs.event line with
+                        | Ok event -> event
+                        | Error issues -> failtest (Issue.render issues))
+                    |> List.ofArray
+
+                Expect.equal read forked.Events "the same events"
+                Expect.equal (lines read) kept "written back the same"
+
+                Expect.equal
+                    (Codec.decodeText Codecs.state (Json.serialize (Codecs.state.Encode forked.State)))
+                    (Ok forked.State)
+                    "its state round-trips, with its origin"
             }
 
             test "the state's JSON" {
@@ -143,6 +178,26 @@ let tests =
                             }
                     ))
                     "a root run, unlimited"
+
+                Expect.equal
+                    (read """{"kind":"createFrom","run":{"id":"r2","kind":"goal"},"origin":{"run":"r1"}}""")
+                    (Ok(
+                        Command.CreateFrom(
+                            {
+                                Id = "r2"
+                                Kind = "goal"
+                                Title = ""
+                                Input = Json.Null
+                                Budget = Budget.unlimited
+                                Parent = None
+                                Depth = 0
+                                MaxDepth = Run.DefaultMaxDepth
+                            },
+                            { Run = "r1"; Step = None },
+                            []
+                        )
+                    ))
+                    "a relaunch copies nothing"
             }
 
             test "intents' JSON" {

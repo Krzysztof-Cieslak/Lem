@@ -42,12 +42,44 @@ type TimelineRow =
         Child: string option
         /// Whether its child run's steps are shown under it.
         Expanded: bool
+        /// The session its work is done in, when one is (T215b): an agent's, read from the `session` field
+        /// of its child run's input (or, for an agent run's own step, of the run's input).
+        Session: string option
     }
 
     /// What identifies the row: its run and step.
     member this.Key = this.Run + "/" + this.Step
 
     override this.ToString() = $"{this.Key} {this.Mark} {this.Label}"
+
+/// What a client may offer on a run now (spec §19.3, T215b), from `RunTimeline.controls`: every client
+/// offers the same.
+[<RequireQualifiedAccess>]
+type RunControl =
+    | Pause
+    | Resume
+    | Cancel
+    /// Raise its budget (a `budget.raise` grant).
+    | ExtendBudget
+    /// Fork it at this step: the steps done before it are kept, it and what follows run again.
+    | Fork of step: string
+    /// Run it again from the start, as a new run.
+    | Relaunch
+    /// Open the session the selected step works in.
+    | Attach of session: string
+    /// Answer the approval gate of a step (of this run or of a child run shown).
+    | Answer of run: string * gate: string
+
+    override this.ToString() =
+        match this with
+        | Pause -> "pause"
+        | Resume -> "resume"
+        | Cancel -> "cancel"
+        | ExtendBudget -> "extend budget"
+        | Fork step -> "fork at " + step
+        | Relaunch -> "relaunch"
+        | Attach session -> "attach " + session
+        | Answer(run, gate) -> "answer " + run + "/" + gate
 
 /// A run's steps as a timeline (spec §19.3): pure, from runs' states, so every client draws the same.
 [<RequireQualifiedAccess>]
@@ -85,6 +117,15 @@ module RunTimeline =
         | StepStatus.Cancelled -> "cancelled"
         | StepStatus.Running
         | StepStatus.Ended(StepOutcome.Done _) -> ""
+
+    /// The `session` field of a run's input, if it has one (an agent's invocation).
+    let private sessionIn (input: Lem.Contracts.Json) : string option =
+        match input with
+        | Lem.Contracts.Json.Object fields ->
+            match fields |> List.tryFind (fun (k, _) -> k = "session") with
+            | Some(_, Lem.Contracts.Json.String session) when session <> "" -> Some session
+            | _ -> None
+        | _ -> None
 
     /// The rows of a run's steps, in the order they first started, children under their parents; a
     /// step's child run is shown under it when its key is in `expanded` and `lookup` has its state.
@@ -141,6 +182,14 @@ module RunTimeline =
                         EndedAt = step.EndedAt
                         Child = child
                         Expanded = isExpanded
+                        Session =
+                            match step.Child with
+                            | Some run ->
+                                lookup run.Run
+                                |> Option.bind (fun childState -> sessionIn childState.Input)
+                                |> Option.orElse (sessionIn run.Spec.Input)
+                            | None when state.Kind = "agent" && step.Kind = "agent" -> sessionIn state.Input
+                            | None -> None
                     }
 
                 let ofChild =
@@ -176,3 +225,45 @@ module RunTimeline =
         | RunStatus.Ended(RunEnd.Failed _) -> "failed"
         | RunStatus.Ended(RunEnd.Cancelled _) -> "cancelled"
         | RunStatus.Ended(RunEnd.Impossible _) -> "impossible"
+
+    /// What a client may offer on a run now (T215b), for the row selected in its timeline, if any: pause
+    /// while it is active, resume when paused, stuck or blocked, cancel and raise its budget until it
+    /// ends, relaunch a root run, fork a root run at one of its own steps, attach to the session a step
+    /// works in, answer a step waiting at an approval gate. Clients key their controls on this list.
+    let controls (state: RunState) (row: TimelineRow option) : RunControl list =
+        let created = state.Status <> RunStatus.New
+
+        let ended =
+            match state.Status with
+            | RunStatus.Ended _ -> true
+            | _ -> false
+
+        let root = state.Parent.IsNone && created
+
+        [
+            match state.Status with
+            | RunStatus.Active -> RunControl.Pause
+            | RunStatus.Paused _
+            | RunStatus.Stuck _
+            | RunStatus.Blocked _ -> RunControl.Resume
+            | _ -> ()
+            if created && not ended then
+                RunControl.Cancel
+                RunControl.ExtendBudget
+            match row with
+            | Some row when root && row.Run = state.Id -> RunControl.Fork row.Step
+            | _ -> ()
+            if root then
+                RunControl.Relaunch
+            match row |> Option.bind _.Session with
+            | Some session -> RunControl.Attach session
+            | None -> ()
+            match row with
+            | Some row when
+                row.Mark = TimelineMark.Waiting
+                && row.Detail.Length >= 9
+                && row.Detail.Substring(0, 9) = "approval:"
+                ->
+                RunControl.Answer(row.Run, row.Step)
+            | _ -> ()
+        ]
