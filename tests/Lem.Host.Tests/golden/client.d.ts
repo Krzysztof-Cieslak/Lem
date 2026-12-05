@@ -1233,6 +1233,16 @@ export interface RunningTurn {
   seq: number;
 }
 
+/** A session's turn (every turn's when absent); for session/undo, the workspace's tree its preview showed, to undo (none previews). */
+export interface SessionChanges {
+  /** From 1 to 128 characters. */
+  session: string;
+  /** Integer, at least 1. */
+  turn?: number;
+  /** Non-empty. */
+  expect?: string;
+}
+
 /** A session the host created, and where it works. */
 export interface SessionEntry {
   session: string;
@@ -1619,6 +1629,20 @@ export type ToolContent =
       sources?: ContentSource[];
     };
 
+/** What the agent changed in a turn (or every turn): the files, the lines added and removed, and the patch. */
+export interface TurnChanges {
+  /** Integer. */
+  turn?: number;
+  files: { path: string; kind: "added" | "modified" | "deleted" }[];
+  /** Integer. */
+  added: number;
+  /** Integer. */
+  removed: number;
+  patch: string;
+  /** @default false */
+  truncated?: boolean;
+}
+
 /** How a turn ended. */
 export type TurnEnd =
   | { kind: "completed"; result: TurnResult }
@@ -1646,6 +1670,19 @@ export type TurnResult =
       jobs: string[];
       note: string;
     };
+
+/** What session/undo previewed or did: the workspace's tree it applies to, the files it puts back, the files it leaves (changed again since) and its patch. */
+export interface UndoResult {
+  /** Integer. */
+  turn?: number;
+  tree: string;
+  revert: { path: string; kind: "added" | "modified" | "deleted" }[];
+  kept: { path: string; kind: "added" | "modified" | "deleted" }[];
+  patch: string;
+  /** @default false */
+  truncated?: boolean;
+  applied: boolean;
+}
 
 /** Tokens used: input (cached included), output (reasoning included), and their parts. */
 export interface Usage {
