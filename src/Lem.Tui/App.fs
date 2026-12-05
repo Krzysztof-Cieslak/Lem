@@ -361,6 +361,8 @@ type RunsPanel =
         Selected: int
         /// Steps whose child runs are shown under them (`<run>/<step>`).
         Expanded: Set<string>
+        /// The raise being written (`b`, T215b): dollars, then optionally steps.
+        Raise: Editor option
     }
 
     override this.ToString() =
@@ -394,6 +396,7 @@ module RunsPanel =
             Open = None
             Selected = 0
             Expanded = Set.empty
+            Raise = None
         }
 
 /// What arrives in the TUI's loop.
@@ -433,6 +436,8 @@ type Msg =
     | Approvals of ApprovalsInfo * switched: bool
     /// The host's runs (`run/list`), for the runs panel (T215).
     | RunList of RunListItem list
+    /// A run relaunched or forked from the runs panel (T215b): its id and title (its events follow as `Run`).
+    | RunStarted of run: string * title: string
 
     override this.ToString() =
         match this with
@@ -459,6 +464,7 @@ type Msg =
         | Run(run, _) -> "run " + run
         | Approvals(info, _) -> string info
         | RunList runs -> $"runs ({runs.Length})"
+        | RunStarted(run, title) -> $"run {title} started ({run})"
 
 /// What the TUI asks of the host, as data: the shell sends it over the client protocol.
 [<RequireQualifiedAccess>]
@@ -495,6 +501,12 @@ type Cmd =
     | ControlRun of run: string * action: string * key: string
     /// Answer a run's approval gate (`run/answer`).
     | AnswerRun of run: string * gate: string option * approve: bool
+    /// Raise a run's budget by dollars and steps (`run/extendBudget`, a `budget.raise` grant; T215b).
+    | ExtendRun of run: string * key: string * usd: decimal option * steps: int option
+    /// Run a root run again as a new run (`run/relaunch`), then follow it (T215b).
+    | RelaunchRun of run: string * key: string
+    /// Fork a root run at a step (`run/fork`), then follow the fork (T215b).
+    | ForkRun of run: string * step: string * key: string
     /// Draw everything again (the screen may have been changed by someone else).
     | Redraw
     | Quit
@@ -519,6 +531,9 @@ type Cmd =
         | FollowRun run -> "follow " + run
         | ControlRun(run, action, key) -> $"{action} {run} ({key})"
         | AnswerRun(run, gate, approve) -> $"answer {run} {gate} {approve}"
+        | ExtendRun(run, key, usd, steps) -> $"raise {run} by {usd} {steps} ({key})"
+        | RelaunchRun(run, key) -> $"relaunch {run} ({key})"
+        | ForkRun(run, step, key) -> $"fork {run} at {step} ({key})"
         | Redraw -> "redraw"
         | Quit -> "quit"
 
@@ -1799,9 +1814,102 @@ module App =
             | Some state -> Lem.Runs.RunTimeline.rows lookup model.RunsPanel.Value.Expanded state
             | None -> []
 
+    /// What the runs panel offers on the run it shows, for the row selected (T215b): the run's
+    /// `RunTimeline.controls`, the same as every client's; nothing until its state arrives.
+    let runControls (model: Model) : Lem.Runs.RunControl list =
+        match model.RunsPanel with
+        | Some({ Open = Some run } as panel) ->
+            match model.Runs.TryFind run |> Option.bind _.State with
+            | Some state -> Lem.Runs.RunTimeline.controls state (List.tryItem panel.Selected (runRows model))
+            | None -> []
+        | _ -> []
+
+    /// A raise as written in the runs panel (T215b): dollars, then optionally steps (`5`, `$2.50`, `5 20`).
+    let raiseOf (text: string) : Result<decimal option * int option, string> =
+        let words =
+            text.Replace("$", " ").Split([| ' '; '\t' |], StringSplitOptions.RemoveEmptyEntries)
+            |> Array.filter (fun word -> word <> "+" && word <> "steps" && word <> "usd")
+            |> List.ofArray
+
+        let usd (word: string) =
+            match
+                Decimal.TryParse(
+                    word.TrimStart '+',
+                    Globalization.NumberStyles.Number,
+                    Globalization.CultureInfo.InvariantCulture
+                )
+            with
+            | true, usd when usd >= 0m -> Ok usd
+            | _ -> Error $"{word} is not an amount of dollars"
+
+        let steps (word: string) =
+            match
+                Int32.TryParse(
+                    word.TrimStart '+',
+                    Globalization.NumberStyles.None,
+                    Globalization.CultureInfo.InvariantCulture
+                )
+            with
+            | true, steps -> Ok steps
+            | _ -> Error $"{word} is not a number of steps"
+
+        match words with
+        | [] -> Error "write the dollars to add, then the steps if any"
+        | [ dollars ] -> usd dollars |> Result.map (fun usd -> Some usd, None)
+        | [ dollars; more ] ->
+            match usd dollars, steps more with
+            | Ok usd, Ok steps -> Ok(Some usd, Some steps)
+            | Error e, _
+            | _, Error e -> Error e
+        | _ -> Error "write the dollars to add, then the steps if any"
+
+    /// The keys of the raise the runs panel asks for (`b`, T215b): it is written on one line; `Enter`
+    /// raises the run's budget (`run/extendBudget`: the host asks for a `budget.raise` grant), `Esc` closes.
+    let private raiseKey
+        (panel: RunsPanel)
+        (editor: Editor)
+        (run: string)
+        (key: Key)
+        (model: Model)
+        : Model * Cmd list =
+        let write (editor: Editor) =
+            { model with
+                RunsPanel = Some { panel with Raise = Some editor }
+            },
+            []
+
+        match key.Code, key.Ctrl, key.Alt with
+        | KeyCode.Escape, _, _ ->
+            { model with
+                RunsPanel = Some { panel with Raise = None }
+            },
+            []
+        | KeyCode.Enter, false, false ->
+            match raiseOf editor.Text with
+            | Ok(usd, steps) ->
+                let count = model.Count + 1
+
+                notice
+                    $"run {run}: raising its budget"
+                    { model with
+                        Count = count
+                        RunsPanel = Some { panel with Raise = None }
+                    },
+                [ Cmd.ExtendRun(run, $"{model.Setup.Keys}/run-raise/{count}", usd, steps) ]
+            | Error problem -> error problem model, []
+        | KeyCode.Paste text, _, _ -> write (Editor.insert (text.Replace('\n', ' ').Replace('\r', ' ')) editor)
+        | KeyCode.Backspace, false, false -> write (Editor.backspace editor)
+        | KeyCode.Delete, false, false -> write (Editor.delete editor)
+        | KeyCode.Left, false, false -> write (Editor.left editor)
+        | KeyCode.Right, false, false -> write (Editor.right editor)
+        | KeyCode.Char text, false, false -> write (Editor.insert text editor)
+        | _ -> model, []
+
     /// The runs panel's keys (T215): in the list, `↑` `↓`, `Enter` opens a run, `Esc` closes; in a run's
     /// timeline, `↑` `↓`, `Enter`/`→` shows a step's child run, `←` hides it, `p` pauses, `r` resumes, `c`
-    /// cancels the run, `y`/`n` answer the selected approval gate, `Esc` goes back to the list.
+    /// cancels the run, `y`/`n` answer the selected approval gate, `Esc` goes back to the list; and (T215b)
+    /// `b` raises its budget, `f` forks it at the selected step, `R` relaunches it, `a` attaches to the
+    /// session the selected step works in. A control acts only when `RunTimeline.controls` offers it.
     let private runsKey (panel: RunsPanel) (key: Key) (model: Model) : Model * Cmd list =
         let set (panel: RunsPanel) = { model with RunsPanel = Some panel }
 
@@ -1844,10 +1952,13 @@ module App =
                         })
             | None -> model, []
         | None, _ -> model, []
+        | Some run, _ when panel.Raise.IsSome -> raiseKey panel panel.Raise.Value run key model
         | Some _, KeyCode.Escape -> set { panel with Open = None; Selected = 0 }, []
         | Some run, _ ->
             let rows = runRows model
             let selected = List.tryItem panel.Selected rows
+            let controls = runControls model
+            let allows (control: Lem.Runs.RunControl) = List.contains control controls
 
             match key.Code with
             | KeyCode.Up ->
@@ -1889,23 +2000,69 @@ module App =
                         },
                     []
                 | _ -> model, []
-            | KeyCode.Char("p" | "r" | "c" as letter) when not key.Ctrl && not key.Alt ->
-                let action =
+            | _ when key.Ctrl || key.Alt -> model, []
+            | KeyCode.Char("p" | "r" | "c" as letter) ->
+                let action, control =
                     match letter with
-                    | "p" -> "pause"
-                    | "r" -> "resume"
-                    | _ -> "cancel"
+                    | "p" -> "pause", Lem.Runs.RunControl.Pause
+                    | "r" -> "resume", Lem.Runs.RunControl.Resume
+                    | _ -> "cancel", Lem.Runs.RunControl.Cancel
 
-                notice $"run {run}: {action}" { model with Count = model.Count + 1 },
-                [ Cmd.ControlRun(run, action, nextKey ("run-" + action)) ]
-            | KeyCode.Char("y" | "n" as letter) when not key.Ctrl && not key.Alt ->
-                match selected with
-                | Some row when row.Mark = Lem.Runs.TimelineMark.Waiting && row.Detail.StartsWith "approval:" ->
+                if allows control then
+                    notice $"run {run}: {action}" { model with Count = model.Count + 1 },
+                    [ Cmd.ControlRun(run, action, nextKey ("run-" + action)) ]
+                else
+                    model, []
+            | KeyCode.Char("y" | "n" as letter) ->
+                let gate =
+                    controls
+                    |> List.tryPick (fun control ->
+                        match control with
+                        | Lem.Runs.RunControl.Answer(run, gate) -> Some(run, gate)
+                        | _ -> None)
+
+                match gate, selected with
+                | Some(gateRun, gate), Some row ->
                     let approve = letter = "y"
                     let word = if approve then "approved" else "refused"
 
-                    notice $"{row.Label}: {word}" model, [ Cmd.AnswerRun(row.Run, Some row.Step, approve) ]
+                    notice $"{row.Label}: {word}" model, [ Cmd.AnswerRun(gateRun, Some gate, approve) ]
                 | _ -> notice "select a step waiting for approval to answer it" model, []
+            | KeyCode.Char "a" ->
+                let session =
+                    controls
+                    |> List.tryPick (fun control ->
+                        match control with
+                        | Lem.Runs.RunControl.Attach session -> Some session
+                        | _ -> None)
+
+                match session with
+                | Some session when model.Session |> Option.exists (fun s -> s.Id = session) ->
+                    { model with RunsPanel = None }, []
+                | Some session ->
+                    { leave ("opening " + session) model with
+                        RunsPanel = None
+                    },
+                    [ Cmd.OpenSession session ]
+                | None -> model, []
+            | KeyCode.Char "f" ->
+                let step =
+                    controls
+                    |> List.tryPick (fun control ->
+                        match control with
+                        | Lem.Runs.RunControl.Fork step -> Some step
+                        | _ -> None)
+
+                match step with
+                | Some step ->
+                    notice $"run {run}: forking at {step}" { model with Count = model.Count + 1 },
+                    [ Cmd.ForkRun(run, step, nextKey "run-fork") ]
+                | None -> model, []
+            | KeyCode.Char "R" when allows Lem.Runs.RunControl.Relaunch ->
+                notice $"run {run}: relaunching" { model with Count = model.Count + 1 },
+                [ Cmd.RelaunchRun(run, nextKey "run-relaunch") ]
+            | KeyCode.Char "b" when allows Lem.Runs.RunControl.ExtendBudget ->
+                set { panel with Raise = Some Editor.empty }, []
             | _ -> model, []
 
     let private keyed (key: Key) (model: Model) : Model * Cmd list =
@@ -2078,7 +2235,8 @@ module App =
             [ Cmd.ListAgents info.Id; Cmd.ListWorkflows; Cmd.ListRuns ]
         | Msg.Agents agents -> { model with Agents = agents }, []
         | Msg.Workflows workflows -> { model with Workflows = workflows }, []
-        | Msg.WorkflowStarted(run, name) ->
+        | Msg.WorkflowStarted(run, name)
+        | Msg.RunStarted(run, name) ->
             // Its run opens in the runs panel (T305c): its steps show there, not as notices.
             let panel = model.RunsPanel |> Option.defaultValue RunsPanel.empty
 
