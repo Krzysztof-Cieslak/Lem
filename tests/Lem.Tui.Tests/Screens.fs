@@ -461,6 +461,7 @@ let runStates (now: int64) : Lem.Runs.RunState * Lem.Runs.RunState =
             StartedAt = started
             EndedAt = ended
             Seq = 1L
+            Note = None
         }
 
     let budget (limit: decimal option) (spent: decimal) : Lem.Runs.BudgetState =
@@ -493,6 +494,7 @@ let runStates (now: int64) : Lem.Runs.RunState * Lem.Runs.RunState =
             CreatedAt = created
             EndedAt = None
             Origin = None
+            Note = None
         }
 
     let start = now - 62L * 60L * second
@@ -625,6 +627,12 @@ let hostRuns (now: int64) : RunListItem list =
             CreatedAt = created
             EndedAt = ended
             Waiting = waiting
+            // A running run's latest progress note (T304j) shows under it.
+            Note =
+                if status = "running" then
+                    Some "halfway: 3 of 5 checks pass"
+                else
+                    None
         }
 
     [

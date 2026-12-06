@@ -542,6 +542,7 @@ module SessionReplay =
                                                         info.Outputs
                                                         info.Workflows
                                                         info.Goal
+                                                        info.Notifies
                                             })
                                 }
                     Catalog = settings.Catalog

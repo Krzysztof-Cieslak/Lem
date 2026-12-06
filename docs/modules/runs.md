@@ -166,7 +166,7 @@ those with work in flight when it starts (children still going too).
 
 | Method | Least role | What |
 |---|---|---|
-| `run/list` | viewer | the runs the host created (`RunEntry`: run, kind, title); children are in their parent's state |
+| `run/list` | viewer | the runs the host created (`RunEntry`: run, kind, title, workspace, the session that started it), with status, spend, what one waits on and its latest note (`RunListed`); children are in their parent's state |
 | `run/get` | viewer | `{ seq, state }` |
 | `run/subscribe` | viewer | the run's log after `after`, then live, as `run/event` (`{ run, item }`, `RunLog.feed`), until cancelled |
 | `run/pause`, `run/resume` | collaborator | `Pause` (with the reason) and `Resume`, keyed by the client's key |

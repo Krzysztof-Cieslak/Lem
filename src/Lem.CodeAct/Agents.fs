@@ -119,6 +119,11 @@ type Agents<'K> =
         /// Records a mark on the goal's plan (`{item, done, checks}`) in the worker's run: a receipt, or why
         /// not.
         Mark: Json -> Eff<'K, Result<Json, string>>
+        /// Whether the session works for a run (an agent's invocation, T304j): its cells get `notify`.
+        Notifies: bool
+        /// Posts a progress note on the run the session works for (`lem.notify`, T304j): the person and the
+        /// session the run acts for see it while the run goes on. What was recorded, or why not.
+        Notify: string -> Eff<'K, Result<Json, string>>
     }
 
     override this.ToString() = $"agents ({this.List.Length})"
@@ -137,6 +142,8 @@ module Agents =
             Workflows = false
             Goal = None
             Mark = fun _ -> EffResult.error "this session works for no goal"
+            Notifies = false
+            Notify = fun _ -> EffResult.error "this session works for no run: there is no run to notify"
         }
 
     /// Whether a binding's path is allowed (exact paths, or `group.*`).
@@ -727,6 +734,22 @@ module AgentBindings =
                         | Ok other -> Ok(Json.serialize other)
                         | Error reason -> Error(HostCallError.Failed("markRefused", reason, None))))
 
+    /// `lem.notify(text)` (T304j): posts a progress note on the run the session works for (an agent's
+    /// invocation). The person sees it in the run's timeline, and the session the run acts for gets it at its
+    /// next step: it never starts a turn there. Declared only in sessions that work for a run.
+    let notify<'K> (agents: SessionAgents<'K>) : HostBinding<'K> =
+        HostBinding.create1
+            "notify"
+            "Posts a short progress note on the run you work for: the person sees it as the run goes on, and the session that started the run reads it at its next step (it never interrupts or starts a turn there). For milestones and findings worth knowing before you finish; your result still goes in finish."
+            (Arg.required "text" "The note: a line or a few, plain text." (Codec.string |> Codec.nonEmpty))
+            Codec.json
+            (fun text ->
+                if text.Trim() = "" then
+                    EffResult.error (HostCallError.InvalidArguments [ Issue.create "text: empty" ])
+                else
+                    agents.Hands.Notify(text.Trim())
+                    |> Eff.map (Result.mapError (fun reason -> HostCallError.Failed("notifyRefused", reason, None))))
+
     /// The agents bindings of a session, for the agents its hands list now, its safe outputs, and the plan of
     /// the goal it works for.
     let all<'K when 'K :> IIds>
@@ -748,3 +771,4 @@ module AgentBindings =
         @ (match agents.Hands.Goal with
            | Some goal -> [ mark agents goal ]
            | None -> [])
+        @ (if agents.Hands.Notifies then [ notify agents ] else [])

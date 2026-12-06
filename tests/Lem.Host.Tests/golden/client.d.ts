@@ -565,7 +565,7 @@ export interface Input {
   content: InputContent;
 }
 
-/** What an input says: a prompt, a settled request, a finished job. */
+/** What an input says: a prompt, a settled request, a finished job, a run's progress note. */
 export type InputContent =
   | { kind: "text"; text: string }
   | {
@@ -579,6 +579,13 @@ export type InputContent =
       /** Non-empty. */
       job: string;
       note: string;
+    }
+  | {
+      kind: "runNoted";
+      /** Non-empty. */
+      run: string;
+      /** Non-empty. */
+      text: string;
     };
 
 export interface Issue {
@@ -1035,6 +1042,18 @@ export type RunEvent =
        * Integer.
        */
       at: number;
+    }
+  | {
+      kind: "noted";
+      /** Non-empty. */
+      step?: string;
+      /** Non-empty. */
+      text: string;
+      /**
+       * Microseconds since the Unix epoch, UTC.
+       * Integer.
+       */
+      at: number;
     };
 
 /** What a run subscriber receives: the state at a sequence number, replacing what it had, or the next event. */
@@ -1072,7 +1091,7 @@ export type RunFeed =
       cause?: EventRef;
     };
 
-/** A run of the host and where it is now: its status in a word, what it spent, what it waits on. */
+/** A run of the host and where it is now: its status in a word, what it spent, what it waits on, its latest progress note. */
 export interface RunListed {
   entry: RunEntry;
   status: string;
@@ -1082,6 +1101,7 @@ export interface RunListed {
   /** Integer. */
   endedAt?: number;
   waiting?: string;
+  note?: string;
 }
 
 export interface RunNotice {
@@ -1160,6 +1180,8 @@ export interface RunState {
    */
   endedAt?: number;
   origin?: RunOrigin;
+  /** Non-empty. */
+  note?: string;
 }
 
 /** Where a run is (spec §19.3). */
@@ -1212,6 +1234,8 @@ export interface RunStep {
   endedAt?: number;
   /** Integer, at least 1. */
   seq: number;
+  /** Non-empty. */
+  note?: string;
 }
 
 export interface RunView {
@@ -1396,7 +1420,8 @@ export type SessionEvent =
       kind: "archived";
       /** Who sent a command (the principal) and what delivered it. */
       by: Attribution;
-    };
+    }
+  | { kind: "runNoted"; input: Input };
 
 /** What a session subscriber receives: the state at a sequence number, replacing what it had, or the next event. */
 export type SessionFeed =

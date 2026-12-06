@@ -48,6 +48,8 @@ type TimelineRow =
         /// The question it waits on, when it waits at an approval gate: from its waiting reason, not from
         /// `Detail`.
         Approval: string option
+        /// The latest progress note posted for the step (T304j), on its first line.
+        Note: string option
     }
 
     /// What identifies the row: its run and step.
@@ -201,6 +203,11 @@ module RunTimeline =
                             | None when state.Kind = "agent" && step.Kind = "agent" -> sessionIn state.Input
                             | None -> None
                         Approval = approval step.Status
+                        // Its own latest note, else its child run's (an agent's `lem.notify`).
+                        Note =
+                            step.Note
+                            |> Option.orElse (child |> Option.bind lookup |> Option.bind _.Note)
+                            |> Option.map firstLine
                     }
 
                 let ofChild =
@@ -220,6 +227,10 @@ module RunTimeline =
     /// The rows of a run's timeline.
     let rows (lookup: string -> RunState option) (expanded: Set<string>) (state: RunState) : TimelineRow list =
         rowsAt lookup expanded 0 state
+
+    /// The latest progress note posted on a run (T304j), on its first line: what a run list shows beside
+    /// its status.
+    let note (state: RunState) : string option = state.Note |> Option.map firstLine
 
     /// Whether a run has ended, and how, in a word: what a run list shows.
     let status (state: RunState) : string =

@@ -277,7 +277,8 @@ module Headless =
                         | Event.TurnEnded(turn, ending, _) ->
                             result.Value <- Some(turn, ending)
                             Eff.ret false
-                        | Event.JobNotified input ->
+                        | Event.JobNotified input
+                        | Event.RunNoted input ->
                             for line in Activity.ofInput input do
                                 show line
 

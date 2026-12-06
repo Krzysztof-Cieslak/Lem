@@ -179,14 +179,22 @@ module Codecs =
                     (Field.required "job" text)
                     (Field.required "note" Codec.string)
 
+            and! runNoted =
+                Codec.case2
+                    "runNoted"
+                    (fun run text -> InputContent.RunNoted(run, text))
+                    (Field.required "run" text)
+                    (Field.required "text" text)
+
             return
                 fun value ->
                     match value with
                     | InputContent.Text value -> prompt value
                     | InputContent.Resolved(request, resolution) -> resolved request resolution
                     | InputContent.JobFinished(job, note) -> finished job note
+                    | InputContent.RunNoted(run, text) -> runNoted run text
         }
-        |> Codec.describe "What an input says: a prompt, a settled request, a finished job."
+        |> Codec.describe "What an input says: a prompt, a settled request, a finished job, a run's progress note."
         |> Codec.named "InputContent"
 
     let input: Codec<Input> =
@@ -524,6 +532,13 @@ module Codecs =
                     (Field.required "job" text)
                     (Field.required "note" Codec.string)
 
+            and! notifyRun =
+                Codec.case2
+                    "notifyRun"
+                    (fun run text -> Command.NotifyRun(run, text))
+                    (Field.required "run" text)
+                    (Field.required "text" text)
+
             and! selectProfile =
                 Codec.case1 "selectProfile" Command.SelectProfile (Field.required "selection" profileSelection)
 
@@ -588,6 +603,7 @@ module Codecs =
                     | Command.CancelRequest(request, reason) -> cancelRequest request reason
                     | Command.ExpireRequest request -> expireRequest request
                     | Command.NotifyJob(job, note) -> notifyJob job note
+                    | Command.NotifyRun(run, text) -> notifyRun run text
                     | Command.SelectProfile selection -> selectProfile selection
                     | Command.Fork(child, upTo) -> fork child upTo
                     | Command.Close -> close
@@ -732,6 +748,8 @@ module Codecs =
             and! archived =
                 Codec.case1 "archived" Event.Archived (Field.required "by" attribution)
 
+            and! runNoted = Codec.case1 "runNoted" Event.RunNoted (Field.required "input" input)
+
             return
                 fun value ->
                     match value with
@@ -754,6 +772,7 @@ module Codecs =
                     | Event.Closed by -> closed by
                     | Event.Reopened by -> reopened by
                     | Event.Archived by -> archived by
+                    | Event.RunNoted input -> runNoted input
         }
         |> Codec.describe "What happened in a session (spec §5); kept forever."
         |> Codec.named "SessionEvent"

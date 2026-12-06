@@ -99,7 +99,7 @@ export interface Input {
   content: InputContent;
 }
 
-/** What an input says: a prompt, a settled request, a finished job. */
+/** What an input says: a prompt, a settled request, a finished job, a run's progress note. */
 export type InputContent =
   | { kind: "text"; text: string }
   | {
@@ -113,6 +113,13 @@ export type InputContent =
       /** Non-empty. */
       job: string;
       note: string;
+    }
+  | {
+      kind: "runNoted";
+      /** Non-empty. */
+      run: string;
+      /** Non-empty. */
+      text: string;
     };
 
 export interface LastTurn {
@@ -263,6 +270,13 @@ export type SessionCommand =
       /** Non-empty. */
       job: string;
       note: string;
+    }
+  | {
+      kind: "notifyRun";
+      /** Non-empty. */
+      run: string;
+      /** Non-empty. */
+      text: string;
     }
   | { kind: "selectProfile"; selection: ProfileSelection }
   | {
@@ -453,7 +467,8 @@ export type SessionEvent =
       kind: "archived";
       /** Who sent a command (the principal) and what delivered it. */
       by: Attribution;
-    };
+    }
+  | { kind: "runNoted"; input: Input };
 
 /** What a session subscriber receives: the state at a sequence number, replacing what it had, or the next event. */
 export type SessionFeed =

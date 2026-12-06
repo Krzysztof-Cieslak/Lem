@@ -1954,6 +1954,53 @@ let tests =
                 Expect.isFalse (List.contains Cmd.ListRuns cmds) "not at every tick"
             }
 
+            test "runs this session started are followed, and asked for every 2 s while a turn runs (T304j)" {
+                let _, model = ready ()
+                let session = model.Session |> Option.map _.Id
+
+                let mine =
+                    { RunListItem.create "agent-7" "agent" "reviewer for me" with
+                        Session = session
+                        Workspace = Some "/elsewhere"
+                    }
+
+                let ended =
+                    { RunListItem.create "workflow-1" "workflow" "done already" with
+                        Session = session
+                        EndedAt = Some 1L
+                    }
+
+                let _, cmds = App.update (Msg.RunList [ mine; ended ]) model
+                Expect.equal (cmds |> List.map string) [ "follow agent-7" ] "its active runs, whatever their kind"
+
+                let idle, _ = App.update (Msg.Tick(model.Now + 3_000_000L)) model
+                let _, cmds = App.update (Msg.Tick(idle.Now + 3_000_000L)) idle
+                Expect.isFalse (List.contains Cmd.ListRuns cmds) "every 20 s when idle"
+
+                let turning =
+                    { model with
+                        Timeline =
+                            { model.Timeline with
+                                State =
+                                    { model.Timeline.State with
+                                        Running =
+                                            Some
+                                                {
+                                                    Turn = 1
+                                                    Profile = "p"
+                                                    Inputs = []
+                                                    Step = 0
+                                                    At = model.Now
+                                                    Seq = 1L
+                                                }
+                                    }
+                            }
+                    }
+
+                let _, cmds = App.update (Msg.Tick(model.Now + 3_000_000L)) turning
+                Expect.contains cmds Cmd.ListRuns "every 2 s while a turn runs"
+            }
+
             test
                 "a result card shows what its turn changed (T205b): d shows the patch, u previews an undo, y applies it" {
                 let s, msgs = finishedTurn ()

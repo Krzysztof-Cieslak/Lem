@@ -30,6 +30,7 @@ const __inputs: any = """
 const __lem = (() => {
   const host: any = (globalThis as any).__lemhost;
   let count = 0;
+  let notes = 0;
   let ended: string[] = [];
   const used = new Set<string>();
   const call = async (kind: string, spec: unknown, options: any = {}): Promise<any> => {
@@ -67,6 +68,15 @@ const __lem = (() => {
     all: (steps: Promise<any>[]) => Promise.all(steps),
     /** The first step to end. */
     race: (steps: Promise<any>[]) => Promise.race(steps),
+    /** Posts a progress note on the run (T304j): people see it as the run goes on, and the session that
+     *  started the run reads it at its next step. A durable step of its own (`n1`, `n2`, ... unless named),
+     *  recorded once; no other step depends on it. */
+    notify: async (text: string, options: { id?: string } = {}): Promise<void> => {
+      const id = options?.id ?? `n${++notes}`;
+      if (used.has(id)) throw new Error(`step ${id}: two steps have this id`);
+      used.add(id);
+      await host.step("notify", String(text), { id, after: [] });
+    },
   };
 })();
 const __lemrun = async (main: any) => {

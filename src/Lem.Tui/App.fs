@@ -345,6 +345,8 @@ type RunListItem =
         CreatedAt: int64
         EndedAt: int64 option
         Waiting: string option
+        /// Its latest progress note (T304j), on its first line.
+        Note: string option
     }
 
     override this.ToString() =
@@ -385,6 +387,7 @@ module RunListItem =
             CreatedAt = 0L
             EndedAt = None
             Waiting = None
+            Note = None
         }
 
 [<RequireQualifiedAccess>]
@@ -1882,6 +1885,19 @@ module App =
     /// How often the host's runs are asked for again (microseconds).
     let private runsEvery = 20L * 1_000_000L
 
+    /// How often the host's runs are asked for while this session runs a turn (T304j): runs its cells
+    /// start show up within seconds.
+    let private runsEveryInTurn = 2L * 1_000_000L
+
+    /// The runs this session started that have not ended (T304j: a cell's `lem.workflow.run`, the agents it
+    /// invokes, the TUI's `/workflow` and `/goal`): followed, whatever their kind or workspace.
+    let sessionRuns (model: Model) : RunListItem list =
+        match model.Session with
+        | Some session ->
+            model.HostRuns
+            |> List.filter (fun r -> r.Session = Some session.Id && r.EndedAt.IsNone)
+        | None -> []
+
     /// The host's workflows and goals started in this session's workspace (T215c): what the sidebar
     /// and the footer show.
     let workspaceRuns (model: Model) : RunListItem list =
@@ -1909,6 +1925,7 @@ module App =
                         | Lem.Runs.StepStatus.Waiting reason when reason.StartsWith "approval: " -> Some reason
                         | Lem.Runs.StepStatus.Waiting reason -> Some(s.Label + ": " + reason)
                         | _ -> None)
+                Note = Lem.Runs.RunTimeline.note state |> Option.orElse item.Note
             }
         | None -> item
 
@@ -2354,7 +2371,13 @@ module App =
                 | _ -> model
 
             // The host's runs, asked for again now and then: runs other clients start show up (T215c).
-            if model.Session.IsSome && model.Now - model.RunsListedAt > runsEvery then
+            let every =
+                if model.Timeline.State.Running.IsSome then
+                    runsEveryInTurn
+                else
+                    runsEvery
+
+            if model.Session.IsSome && model.Now - model.RunsListedAt > every then
                 { model with RunsListedAt = model.Now }, [ Cmd.ListRuns ]
             else
                 model, []
@@ -2414,9 +2437,11 @@ module App =
                             })
                 }
 
-            // The active runs of this workspace are followed (quietly): the sidebar shows them live.
+            // The active runs of this workspace, and those this session started (T304j), are followed
+            // (quietly): the sidebar shows them live.
             let follow =
-                workspaceRuns model
+                workspaceRuns model @ sessionRuns model
+                |> List.distinctBy _.Run
                 |> List.filter (fun r -> r.EndedAt.IsNone && not (model.Runs.ContainsKey r.Run))
 
             { model with

@@ -120,6 +120,14 @@ session, so the person attached to it (the TUI, a headless run) is asked, and th
 requests name the agent as requester and its own session and cell in their evidence. Before this, a
 child session's requests named the child, which no client showed, and the run waited for an answer forever.
 
+**Progress notes (T304j).** An agent's session (one that works for a run) has `lem.notify(text)`
+(`AgentBindings.notify`, `HostAgents.Notify`): it posts `Note(None, text)` on the agent's run and the host
+tells the session the run acts for (the root run's session, through `ActingFor`) with a passive `RunNoted`
+input: it reads the note at its next step, and no turn starts for it. Sessions that work for no run do not
+declare it (`Agents.Notifies`; called anyway, it answers that there is no run to notify). Invocations from
+a session that is no agent's are root runs indexed with that session (`RunEntry.Session`). Journaled as
+`Runs.Notify`, so replay posts nothing.
+
 **Kernels.** When an invocation's work ends, its session's kernel stops (`AgentServices.Ended` ->
 `CodeAct.Release`, marked in the session's journal as a host stop marks it); a resumed session starts a
 new kernel (values kept by `recall` stay).

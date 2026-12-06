@@ -397,6 +397,8 @@ type Step =
         EndedAt: int64 option
         /// The sequence number of the event that started its latest attempt.
         Seq: int64
+        /// The latest progress note posted for this step (T304j: `lem.notify`), if any.
+        Note: string option
     }
 
     override this.ToString() =
@@ -475,6 +477,9 @@ type Command =
     | Fail of reason: string
     | Impossible of evidence: Evidence list
     | Cancel of reason: string
+    /// Posts a progress note on the run (T304j: `lem.notify`), about one of its steps or none: what
+    /// people and the session the run acts for are told while it runs. Never changes what the run does.
+    | Note of step: string option * text: string
 
     override this.ToString() =
         match this with
@@ -498,6 +503,10 @@ type Command =
         | Fail reason -> "fail: " + reason
         | Impossible _ -> "impossible"
         | Cancel reason -> "cancel: " + reason
+        | Note(step, text) ->
+            "note "
+            + (step |> Option.map (fun step -> step + ": ") |> Option.defaultValue "")
+            + text
 
 /// A command with who sent it and when the host handled it: `Handle` is pure, so the time arrives in
 /// the command.
@@ -537,6 +546,9 @@ type Event =
     | Stuck of signal: string
     | Blocked of decisions: string list
     | Ended of RunEnd * by: Attribution * at: int64
+    /// A progress note was posted (T304j), about a step or the run as a whole: text trimmed, non-empty and
+    /// at most `Run.NoteMaxChars` characters.
+    | Noted of step: string option * text: string * at: int64
 
     override this.ToString() =
         match this with
@@ -558,6 +570,10 @@ type Event =
         | Stuck signal -> "stuck: " + signal
         | Blocked decisions -> "blocked on " + String.concat ", " decisions
         | Ended(ended, by, _) -> "ended " + string ended + " by " + by.Principal
+        | Noted(step, text, _) ->
+            "noted "
+            + (step |> Option.map (fun step -> step + ": ") |> Option.defaultValue "")
+            + text
 
 /// A run's state: the fold of its log. Clients keep the same fold, so it is also their view of the run.
 type RunState =
@@ -579,6 +595,8 @@ type RunState =
         EndedAt: int64 option
         /// The run it was relaunched or forked from, if it was (T215b).
         Origin: RunOrigin option
+        /// The latest progress note posted on the run, for any of its steps or none (T304j).
+        Note: string option
     }
 
     override this.ToString() =

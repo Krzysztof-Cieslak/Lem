@@ -316,6 +316,9 @@ type WorkflowServices =
         ScriptLanguage: string -> bool
         /// Ends a run's script sessions (T407da) when its drive ends.
         ScriptEnd: string -> Eff<HostEnv, unit>
+        /// A run's progress note was recorded (T304j: the run, the `Noted` event's sequence number, the
+        /// text): tells the session the run acts for, once.
+        Noted: string -> int64 -> string -> Eff<HostEnv, unit>
     }
 
     override _.ToString() = "workflow services"
@@ -2353,7 +2356,42 @@ module HostWorkflows =
         : Eff<HostEnv, Result<Json, string>> =
         let types = Json.Object workflow.Types
 
-        let step (kind: string) (spec: Json) (options: Json) : Eff<HostEnv, Result<Json, string>> =
+        // `lem.notify(text)` (T304j): a durable step `<id>` (kind `notify`) whose work posts the note on the
+        // run, keyed by the step: a run driven again answers from the step, and a work run again after a
+        // restart sends the same command (a duplicate), so the note is recorded and told once.
+        let notify (id: string) (text: string) : Eff<HostEnv, Result<Json, string>> =
+            // A long note is cut to the run's limit rather than failing the workflow.
+            let text =
+                match text.Trim() with
+                | long when long.Length > Lem.Runs.Run.NoteMaxChars ->
+                    long.Substring(0, Lem.Runs.Run.NoteMaxChars - 1).TrimEnd() + "…"
+                | text -> text
+
+            let label =
+                match text.IndexOf '\n' with
+                | -1 -> text
+                | i -> text.Substring(0, i).Trim()
+
+            context.Step
+                { RunProgram.step id "notify" label (Json.serializeCanonical (Json.String text)) with
+                    Parent = place.Parent
+                }
+                (fun _ ->
+                    eff {
+                        if text = "" then
+                            return Error "lem.notify: the note is empty"
+                        else
+                            match! context.Send ("note/" + id) (Lem.Runs.Command.Note(None, text)) with
+                            | Accepted appended ->
+                                if appended.Count > 0 then
+                                    do! services.Noted context.Run.Id appended.First text
+
+                                return Ok Json.Null
+                            | Rejected rejection -> return Error $"lem.notify: {rejection.Message}"
+                            | Stopped -> return Error "lem.notify: the run's actor stopped"
+                    })
+
+        let callStep (kind: string) (spec: Json) (options: Json) : Eff<HostEnv, Result<Json, string>> =
             eff {
                 let id =
                     match Json.tryField "id" options with
@@ -2445,6 +2483,15 @@ module HostWorkflows =
                         | Some reason -> return Error reason
                         | None -> return Ok(ended.Scope.TryFind id |> Option.defaultValue Json.Null)
             }
+
+        let step (kind: string) (spec: Json) (options: Json) : Eff<HostEnv, Result<Json, string>> =
+            match kind, Json.tryField "id" options with
+            | "notify", Some(Json.String id) ->
+                match spec with
+                | Json.String text -> notify id text
+                | other -> notify id (Json.serialize other)
+            | "notify", _ -> EffResult.error "lem.notify: a note needs a step id"
+            | _ -> callStep kind spec options
 
         services.Worker
             {

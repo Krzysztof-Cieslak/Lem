@@ -96,12 +96,16 @@ type InputContent =
     | Resolved of request: string * resolution: Resolution
     /// A background job finished.
     | JobFinished of job: string * note: string
+    /// A run the session started (or one of its steps or agents) posted a progress note (T304j). Passive:
+    /// it never starts a turn by itself; it waits for the next step boundary or turn.
+    | RunNoted of run: string * text: string
 
     override this.ToString() =
         match this with
         | Text text -> Json.quote text
         | Resolved(request, resolution) -> request + " " + string resolution
         | JobFinished(job, note) -> "job " + job + " finished: " + note
+        | RunNoted(run, text) -> "run " + run + ": " + text
 
 /// An input for the agent: a prompt, a settled request, a finished job. Its id is the sequence number of
 /// the event that received it, so it is unique in its session and every later event can refer to it.
@@ -419,6 +423,9 @@ type Command =
     | ExpireRequest of request: string
     /// A background job finished.
     | NotifyJob of job: string * note: string
+    /// A run the session started posted a progress note (T304j): kept for the next step boundary or turn,
+    /// never starting one.
+    | NotifyRun of run: string * text: string
     | SelectProfile of ProfileSelection
     /// Forks the session at a sequence number (the head if none) into a new session.
     | Fork of child: string * upTo: int64 option
@@ -449,6 +456,7 @@ type Command =
         | CancelRequest(request, reason) -> "cancel " + request + " (" + reason + ")"
         | ExpireRequest request -> "expire " + request
         | NotifyJob(job, note) -> "job " + job + " finished: " + note
+        | NotifyRun(run, text) -> "run " + run + ": " + text
         | SelectProfile selection -> "select profile " + string selection
         | Fork(child, Some upTo) -> "fork " + child + " at #" + string upTo
         | Fork(child, None) -> "fork " + child
@@ -513,6 +521,8 @@ type Event =
     | Closed of by: Attribution
     | Reopened of by: Attribution
     | Archived of by: Attribution
+    /// A run's progress note reached the inbox (T304j): `InputContent.RunNoted`.
+    | RunNoted of Input
 
     override this.ToString() =
         let ids (inputs: int64 list) =
@@ -544,6 +554,7 @@ type Event =
         | Closed by -> "closed by " + by.Principal
         | Reopened by -> "reopened by " + by.Principal
         | Archived by -> "archived by " + by.Principal
+        | RunNoted input -> "run note " + string input
 
 /// A turn to run (the boundary to the strategy that runs turns, T127).
 type TurnStart =

@@ -15,7 +15,8 @@ type RunEntry =
         Title: string
         /// The workspace it was started in (absent in entries before T215c).
         Workspace: string option
-        /// The session that started it, if one did (a TUI's `/workflow`, `/goal`).
+        /// The session that started it, if one did (a TUI's `/workflow`, `/goal`; a cell's `lem.workflow.run`,
+        /// an agent a session invoked, T304j): the session its progress notes go to.
         Session: string option
     }
 
@@ -33,6 +34,8 @@ type RunListed =
         EndedAt: int64 option
         /// What it waits on, if a step waits: the step's label and why.
         Waiting: string option
+        /// Its latest progress note (T304j: `lem.notify`), on its first line.
+        Note: string option
     }
 
     override this.ToString() = $"{this.Entry} {this.Status}"

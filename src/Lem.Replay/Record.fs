@@ -163,6 +163,11 @@ module Ops =
     [<Literal>]
     let GoalMark = "Goal.Mark"
 
+    /// A progress note posted on the run an agent's session works for (T304j), journaled with what it
+    /// answered.
+    [<Literal>]
+    let RunNotify = "Runs.Notify"
+
     [<Literal>]
     let ReadFile = "Fs.ReadFile"
 

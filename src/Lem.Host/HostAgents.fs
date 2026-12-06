@@ -97,8 +97,12 @@ type AgentServices =
         StartSession: Attribution -> string -> string option -> string option -> Eff<HostEnv, Result<unit, string>>
         /// Sets a session's variant overrides.
         SetOverrides: string -> string -> (string * Json option) list -> Eff<HostEnv, Result<unit, string>>
-        /// Creates a root run (indexed).
-        CreateRoot: Attribution -> RunSpec -> Eff<HostEnv, Outcome>
+        /// Creates a root run (indexed), for the session that started it if one did (T304j: its notes reach
+        /// that session).
+        CreateRoot: Attribution -> string option -> RunSpec -> Eff<HostEnv, Outcome>
+        /// A run's progress note was recorded (T304j: the run, the `Noted` event's sequence number, the
+        /// text): tells the session the run acts for, once.
+        Noted: string -> int64 -> string -> Eff<HostEnv, unit>
         /// How many invocations a session runs at once.
         Concurrency: int
         /// A safe-output kind by name (T405), as extensions contribute it.
@@ -552,7 +556,7 @@ type HostAgents(services: AgentServices) =
                                             Budget = spec.Budget
                                         }
                                     ))
-                            | None -> services.CreateRoot by spec
+                            | None -> services.CreateRoot by (Some call.Session) spec
 
                         match created with
                         | Rejected rejection -> return Error(string rejection)
@@ -967,6 +971,7 @@ type HostAgents(services: AgentServices) =
                     | _ ->
                         services.CreateRoot
                             by
+                            (Some session)
                             {
                                 Id = run
                                 Kind = "workflow"
@@ -987,11 +992,39 @@ type HostAgents(services: AgentServices) =
                     | other -> return Error $"the workflow {run} ended {other}"
         }
 
+    /// Posts a progress note (`lem.notify`, T304j) on the run an agent's session works for, and tells the
+    /// session the run acts for (at its next step: a note starts no turn). What was recorded, or why not.
+    member _.Notify (session: string) (text: string) : Eff<HostEnv, Result<Json, string>> =
+        eff {
+            match runOfSession.TryGetValue session with
+            | true, run ->
+                let! nonce = Ids.newId
+
+                match!
+                    RunHost.send
+                        (runs ())
+                        run
+                        (IdempotencyKey($"run/{run}/note/{nonce}"))
+                        by
+                        (Lem.Runs.Command.Note(None, text))
+                with
+                | Accepted appended ->
+                    if appended.Count > 0 then
+                        do! services.Noted run appended.First text
+
+                    return Ok(Json.Object [ "run", Json.String run ])
+                | Rejected rejection -> return Error $"the note was not recorded: {rejection.Message}"
+                | Stopped -> return Error "the run's actor stopped"
+            | _ -> return Error "this session works for no run: there is no run to notify"
+        }
+
     /// The hands' agents of a session's turn: whom it may invoke, what its own agent may use, the safe
-    /// outputs its workflow lets it ask for, and the goal whose plan it may mark.
+    /// outputs its workflow lets it ask for, the goal whose plan it may mark, and whether it may post notes
+    /// on the run it works for.
     member this.ForSession (env: HostEnv) (session: string) : Agents<'K> =
         let outputs = this.OutputsOf session
         let goal = this.GoalOf session
+        let notifies = runOfSession.ContainsKey session
 
         {
             List = this.Listed session
@@ -1000,7 +1033,8 @@ type HostAgents(services: AgentServices) =
                 |> Option.map (fun a ->
                     a.Bindings
                     @ (if outputs.IsEmpty then [] else [ "outputs.*" ])
-                    @ (if goal.IsSome then [ "goal.*" ] else []))
+                    @ (if goal.IsSome then [ "goal.*" ] else [])
+                    @ (if notifies then [ "notify" ] else []))
             Invoke = fun call -> fun _ -> Eff.run env (this.Invoke call)
             Outputs = outputs
             Emit = fun kind intent -> fun _ -> Eff.run env (this.Emit session kind intent)
@@ -1008,6 +1042,8 @@ type HostAgents(services: AgentServices) =
             Workflows = true
             Goal = goal
             Mark = fun mark -> fun _ -> Eff.run env (this.Mark session mark)
+            Notifies = notifies
+            Notify = fun text -> fun _ -> Eff.run env (this.Notify session text)
         }
 
     override _.ToString() = "host agents"
