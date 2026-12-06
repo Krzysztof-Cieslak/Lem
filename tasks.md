@@ -34,8 +34,8 @@ Earliest wave in which each task can start (longest dependency chain). Tasks in 
 - **Wave 11:** T129b Client protocol + `lem serve`, T140 Cells: text without escaping, T142 Shell results with structure, T145 Jobs: notices for ends nobody saw, T155 A turn's time budget, T202 Repo search, T212b Run host, T213b Agent runs after a host restart, T216a Harbor baseline, T608 Agent teams
 - **Wave 12:** T129c Client protocol: session/context under load, T130 Minimal TUI, T132a Headless approvals, T146b Retyped-text hint, T153 Cells: slips caught before they run, T204b Edit guard, T205d Partial output of commands in doubt, T212c `run/*` protocol, T214 Goals, T217 Evals on Harbor, T507 Multi-client + inbox, T606 ACP adapter
 - **Wave 13:** T132 Milestone: lem builds lem, T133a TUI: ask once, T133d TUI: colours and themes, T134 Approval modes, T146a Kernel-first prompting, T147 A cell's working directory, T152 Edit guard: text the model typed, T154 Retyped-text hint: not for an edit's old text, T214b Goals: progress plan and commits, T214c Goals: protected paths in the sandbox, T215 Runs panel (timeline), T218 Terminal-Bench 4 + 4.1, T219 Capability tests, T220 Public dashboard, T303 Decisions panel, T304a Workflow IR + executor, T508 Web client
-- **Wave 14:** T133c TUI: Markdown, T134b Yolo approvals, T146c Prompting: values by name, T215b Runs panel: more controls, T215c Runs in the sidebar, T304b Workflow control flow, T304c Workflow extension points, T304h Workflow host tests on Windows, T304e Workflow types, T305a Workflow catalog and runs from the TUI, T306a Wait gates: approval and timer, T307 Runs panel (graph), T403 TS workflow worker, T404 Triggers, T405 Safe outputs, T609 Desktop
-- **Wave 15:** T133b TUI: transcript layout, T148 Command output whole in the kernel, T213c Agents: child sessions ask for their caller, T304d Workflow isolation: worktrees and merge, T305c Workflow inputs in the TUI, T305b Markdown workflows, T306b Wait gates: choice, T403b TypeScript workflow builder, T407 F# workflows (`.fsx`, typed, CE)
+- **Wave 14:** T133c TUI: Markdown, T134b Yolo approvals, T146c Prompting: values by name, T215b Runs panel: more controls, T215c Runs in the sidebar, T304b Workflow control flow, T304c Workflow extension points, T304h Workflow host tests on Windows, T304e Workflow types, T304j Workflow progress to the session, T305a Workflow catalog and runs from the TUI, T306a Wait gates: approval and timer, T307 Runs panel (graph), T403 TS workflow worker, T404 Triggers, T405 Safe outputs, T609 Desktop
+- **Wave 15:** T133b TUI: transcript layout, T148 Command output whole in the kernel, T213c Agents: child sessions ask for their caller, T304d Workflow isolation: worktrees and merge, T304i Workflow agents survive an interrupt, T304k Cells: a wall time over host calls, T305c Workflow inputs in the TUI, T305b Markdown workflows, T306b Wait gates: choice, T403b TypeScript workflow builder, T407 F# workflows (`.fsx`, typed, CE)
 - **Wave 16:** T133e TUI: usage and sidebar, T133f TUI: commands, T133h TUI: scrolling, T133i TUI: full width, T133j TUI: expand one item, T149 Bindings: where the model points, T304g Workspace-copy providers: lane, T304f Workflow nodes' environments, T406 Templates, T407b F# workflows: a pinned .NET SDK, T407c Script nodes
 - **Wave 17:** T133g TUI: start screen, T408 `lem test`, T407d F# code in workflow nodes
 - **Wave 18:** T408b `lem test`: agents and outputs
@@ -193,6 +193,9 @@ flowchart LR
     T304h["T304h Workflow host tests on Windows"]
     T304f["T304f Workflow nodes' environments"]
     T304e["T304e Workflow types"]
+    T304i["T304i Workflow agents survive an interrupt"]
+    T304j["T304j Workflow progress to the session"]
+    T304k["T304k Cells: a wall time over host calls"]
     T305a["T305a Workflow catalog and runs from the TUI"]
     T305c["T305c Workflow inputs in the TUI"]
     T305b["T305b Markdown workflows"]
@@ -492,6 +495,14 @@ flowchart LR
   T304a --> T304h
   T304d --> T304f
   T304a --> T304e
+  T304a --> T304i
+  T215b --> T304i
+  T304a --> T304j
+  T143 --> T304j
+  T212c --> T304j
+  T141 --> T304k
+  T155 --> T304k
+  T304j --> T304k
   T304a --> T305a
   T305a --> T305c
   T215 --> T305c
@@ -575,6 +586,7 @@ flowchart LR
   classDef inprogress fill:#fff3c4,stroke:#f9a825
   classDef blocked fill:#ffcdd2,stroke:#c62828
   class T001,T002,T003,T004,T005,T006,T007,T008,T009,T010,T010b,T101,T101b,T102,T103,T104,T105,T106,T107,T108,T109,T109b,T110,T111,T112,T113,T113b,T114,T115,T115b,T115c,T116,T117,T118,T119,T120,T121,T122,T123,T124,T125,T126,T127,T127b,T128,T129a,T129b,T129c,T130,T131,T132a,T132,T133a,T133d,T133c,T133b,T133e,T133f,T133g,T133h,T133i,T133j,T134,T134b,T135,T137,T138,T139,T140,T141,T142,T143,T144,T145,T146a,T146b,T146c,T148,T147,T149,T150,T151,T152,T153,T154,T155,T201a,T201b,T201c,T202,T203a,T203b,T204a,T204b,T205a,T205b,T205c,T205d,T206,T211a,T211b,T212a,T212b,T212c,T213,T213b,T213c,T214,T214b,T214c,T215,T215b,T215c,T216a,T216b,T216c,T216d,T304a,T304b,T304c,T304d,T304g,T304h,T304f,T304e,T305a,T305c,T305b,T306a,T403,T403b,T405,T406,T408,T408b,T407,T407b,T407c,T407d done
+  class T304i inprogress
 ```
 
 <!-- /tasks:generated -->
@@ -738,6 +750,9 @@ flowchart LR
 | T304h | Workflow host tests on Windows | T304a | §8.3, §19 | done | The workflow host tests run their `run` commands in `sh`; on Windows `run` commands go to PowerShell 7, so 14 of them skip there (`posixOnly`). Give them commands per shell (or a POSIX shell choice on Windows, e.g. `shell.windows: bash`), so the engine's Windows behaviour (paths, line endings in copies, restarts) is covered.  Done: the 14 tests run everywhere again: multi-word `echo`s quoted, POSIX-only commands given per shell (`command`, `portable`: `Test-Path`, `$env:`, `Add-Content`, `Start-Sleep`), files read with `\n` line ends. |
 | T304f | Workflow nodes' environments | T304d | §8.3, §9 | done | Per-node environments (`env: "<name>"`, a spec from host or project config): a node's commands, agents and goals run in that environment (a container, a remote machine), its changes brought back like an isolated node's.  Done: `env` on any node (bodies inherit it), an environment made or found again from the named spec by a recorded `<node>/env` step (the workspace's directory unless the spec names one), isolation laid over the named spec; F# `inEnvironment`. Left: copies on another machine (T501, T509). |
 | T304e | Workflow types | T304a | §8.3, §7.3 | done | Custom output types for agent nodes (`output:` a named type the workflow declares, or a schema), so branches test typed fields (`classify.kind == 'flaky'`); declared types checked at load.  Done: `types` (JSON Schemas by name) and `output` (a name or an inline schema) on agent nodes; the invocation carries the type, the agent is told it and its output checked (asked again when it does not fit); F# `agent<'Out>` derives the schema from your record; Markdown frontmatter `types`. |
+| T304i | Workflow agents survive an interrupt | T304a, T215b | §7, §8.3, §19.3 | in-progress | Dogfooding: attaching to a workflow's agent step (runs panel `a`) and interrupting its session failed the agent run, then its node, then the whole workflow, because `HostAgents.work` took every turn end but `Completed` as an error. A person's interrupt is not a failure: when an agent's turn ends `Interrupted`, the invocation waits for the session's next turn, which the person starts by prompting the session, and that turn's result is the step's. Cancelling the step or the run still ends it. |
+| T304j | Workflow progress to the session | T304a, T143, T212c | §6.5, §8.4, §19.3 | todo | Dogfooding: a workflow started from a cell showed nothing until it ended. Fix: runs that a session's cell starts are linked to that session, and the TUI follows them right away instead of after the `run/list` poll. `lem.notify(text)` in workflow code and in an agent's kernel records a progress note on its run (a run event, shown live in the runs panel). Notes and the run's end reach the starting session's inbox as notices, as job notices do: between its steps, or waking a turn that ended `waiting` on the run. |
+| T304k | Cells: a wall time over host calls | T141, T155, T304j | §6.4, §6.5 | todo | Dogfooding: a cell blocked in `lem.workflow.run` or `lem.agents.*` waited forever, because the cell's own clock stops during host calls and nothing bounds those. Fix: a cell's wall time is bounded, host calls included but not waits for a person, by a new slot with a default. The cell tool takes an optional `timeoutMs` to override it, capped by a maximum slot. When the time runs out, the cell is cancelled, and runs it started go on. The receipt names them, and their notices (T304j) reach the session, so the agent notices and keeps going. |
 | T305a | Workflow catalog and runs from the TUI | T304a | §8.4, §19 | done | Workflows by name: a catalog of the host's (`<data>/workflows`) and, in a trusted project, the project's (`.lem/workflows`) workflow files, each read by the format its file extension names (JSON now; Markdown T305b, extensions' T304c), with a name, a description, typed inputs, and problems; `workflow/list`, `workflow/start` by name, `lem workflow run <name>`, `sub` by name (inlined when a run starts); in the TUI `/workflow` (a picker; `/workflow <name> key=value…`, the missing inputs named with their types), `/<name>` for workflows with `command: true`, the run's steps and end as notices until the runs panel (T215). Left: T305c. |
 | T305c | Workflow inputs in the TUI | T305a, T215 | §8.4, §19 | done | A form for a workflow's inputs when it is picked (one field per input, typed: text, numbers, booleans, JSON), defaults filled in, validated as typed; and runs started from the TUI shown in the runs panel instead of notices. |
 | T305b | Markdown workflows | T304c, T305a | §8.4 | done | `.lem/workflows/*.md`: a frontmatter (the IR's members) and a body (the instructions, or nodes written as sections) compiled to the IR, registered as a `workflow-format`; in the catalog like any workflow. Done as the bundled `lem.workflow.markdown` (`extensions/Lem.Ext.WorkflowMarkdown`): `##` sections with members (`key: value` lines or a yaml fence), sh fences as commands, text as agents' inputs and goals' objectives, `###` sections as fan-out and loop bodies, problems with lines; Frontmatter moved to the SDK. |
