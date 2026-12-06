@@ -21,3 +21,6 @@ node_modules/
 # Harbor eval runs (evals/harbor/run.sh)
 evals/harbor/jobs/
 __pycache__/
+
+# Written by lem beside F# workflows (the workflows library); rewritten when lem changes.
+.lem/workflows/lem.fsx
