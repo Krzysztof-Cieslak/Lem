@@ -520,6 +520,10 @@ module Validate =
                     match node.Kind with
                     | NodeKind.Wait _ -> []
                     | NodeKind.Script s ->
+                        if not (catalogs.ScriptLanguage s.Language) then
+                            problems.Add
+                                $"{nat}.script.language: no runtime serves {s.Language} script nodes (typescript, or a workflow format's)"
+
                         // Its input against its declared type: a literal one's value, a whole template's type
                         // (what it reads, where known); other templates are checked when it runs.
                         match s.InputType with
@@ -767,6 +771,7 @@ module Validate =
                 CopyProviderExists = fun _ -> true
                 WorkflowNamed = fun _ -> None
                 ExtNode = fun _ -> Some { Settings = None; Output = None }
+                ScriptLanguage = fun _ -> true
                 EnvExists = fun _ -> true
                 OutputKind = fun _ -> Some(Json.Object [])
             }

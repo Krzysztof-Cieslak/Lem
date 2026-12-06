@@ -297,6 +297,7 @@ let format: WorkflowFormatter =
         Description = "F# workflows: scripts with the workflow { } computation expression, run with dotnet fsi."
         Extensions = [ ".fsx" ]
         Compile = compile
+        Runtime = None
     }
 
 let manifest: Manifest =

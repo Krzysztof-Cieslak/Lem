@@ -74,6 +74,8 @@ let private catalogs: Catalogs =
         EnvExists = fun name -> List.contains name [ "box"; "far" ]
         OutputKind = fun name -> if name = "nope" then None else Some(Json.Object [])
         ExtNode = extNodes
+        // A fake format's runtime serves fsharp (T407da).
+        ScriptLanguage = fun language -> List.contains language [ "typescript"; "fsharp" ]
         AgentOutput =
             fun name ->
                 match name with
@@ -269,6 +271,7 @@ let tests =
                         OutputKind = fun name -> if name = "nope" then None else Some(Json.Object [])
                         EnvExists = fun name -> List.contains name [ "box"; "far" ]
                         ExtNode = extNodes
+                        ScriptLanguage = fun _ -> true
                         AgentOutput =
                             fun name ->
                                 match name with
@@ -611,6 +614,92 @@ let tests =
             }
 
 
+            test
+                "script nodes in another language: a function of a script, typed; a language no runtime serves (T407da)" {
+                let digest = "sha256:" + String.replicate 64 "a"
+
+                let plan =
+                    validate (
+                        """{"name":"x","nodes":{
+                          "logs":{"run":"printf 'a\nb'"},
+                          "parse":{"script":{"language":"fsharp","code":"parse","input":{"type":"string"},"source":{"path":"/w/build.fsx","digest":"DIGEST"}},"input":"${{ logs.stdout }}","output":{"type":"integer"}},
+                          "report":{"run":"echo ${{ parse }}","when":"parse > 1"}}}"""
+                            .Replace("DIGEST", digest)
+                    )
+                    |> ok
+
+                Expect.equal plan.Dependencies["parse"] [ "logs" ] "its input reads logs"
+
+                match (plan.Node "parse").Kind with
+                | NodeKind.Script s ->
+                    Expect.equal s.Language "fsharp" "the language"
+                    Expect.equal s.Code "parse" "the function"
+
+                    Expect.equal
+                        s.Source
+                        (Some
+                            {
+                                Path = "/w/build.fsx"
+                                Digest = digest
+                            })
+                        "its script"
+
+                    Expect.isSome s.InputType "the input's type"
+                | other -> failtest $"{other}"
+
+                Expect.equal
+                    (plan.Node "parse").Output
+                    (Some("parseOutput", json """{"type":"integer"}"""))
+                    "the output type"
+
+                let fsharp (members: string) (rest: string) =
+                    problems (
+                        """{"name":"x","nodes":{"logs":{"run":"true"},"a":{"script":{"language":"fsharp","code":"parse",MEMBERS}REST}}}"""
+                            .Replace("MEMBERS", members)
+                            .Replace("REST", rest)
+                    )
+
+                let source = $""""source":{{"path":"/w/build.fsx","digest":"{digest}"}}"""
+
+                // Typed: its input against its input type, paths into its value against its output type.
+                Expect.exists
+                    (fsharp (source + ""","input":{"type":"string"}""") ""","input":"${{ logs.exitCode }}" """)
+                    (fun p -> p.Contains "nodes.a.input: logs.exitCode is integer, not string")
+                    "the input's type"
+
+                Expect.exists
+                    (problems (
+                        """{"name":"x","nodes":{"a":{"script":{"language":"fsharp","code":"parse",SOURCE},"output":{"type":"integer"}},"b":{"run":"echo ${{ a.lines }}"}}}"""
+                            .Replace("SOURCE", source)
+                    ))
+                    (fun p -> p.Contains "a.lines")
+                    "the output's type"
+
+                Expect.exists
+                    (fsharp """"source":{"path":"/w/build.fsx","digest":"abc"}""" "")
+                    (fun p -> p.Contains "nodes.a.script.source")
+                    "a digest is sha256:<hex>"
+
+                Expect.exists
+                    (fsharp (source + ""","path":"x" """) "")
+                    (fun p -> p.Contains "nodes.a.script: unknown member path")
+                    "unknown members"
+
+                // A language no runtime serves is a load problem.
+                let ps =
+                    problems (
+                        """{"name":"x","nodes":{"a":{"script":{"language":"python","code":"parse",SOURCE}}}}"""
+                            .Replace("SOURCE", source)
+                    )
+
+                Expect.exists
+                    ps
+                    (fun p -> p.Contains "nodes.a.script.language: no runtime serves python script nodes")
+                    "no runtime"
+
+                Expect.isFalse (ps |> List.exists (fun p -> p.Contains "T407d")) "no longer a later task"
+            }
+
             test "script nodes: inline TypeScript, typed input and output, mistakes (T407c)" {
                 let plan =
                     validate
@@ -669,8 +758,8 @@ let tests =
 
                 Expect.exists
                     (problems """{"name":"x","nodes":{"a":{"script":{"language":"fsharp","code":"1"}}}}""")
-                    (fun p -> p.Contains "nodes.a.script.language: fsharp script nodes are not built yet (T407d)")
-                    "other languages are later"
+                    (fun p -> p.Contains "nodes.a.script.source")
+                    "another language names its script"
 
                 Expect.exists
                     (problems

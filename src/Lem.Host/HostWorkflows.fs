@@ -89,6 +89,191 @@ type WorkflowTools =
 
     override _.ToString() = "workflow tools"
 
+/// Script runtimes' sessions (T407da): script nodes in a language other than TypeScript call the runtime
+/// a workflow format contributes for it (`WorkflowFormatter.Runtime`), in a session opened once per run and
+/// script (its path and digest) on the first new step that needs it, and kept until `End` (the run's
+/// drive ended: it ended, failed, was cancelled or suspended) or `CloseAll` (the host stops). Steps that
+/// replay from the log never get here, so they open nothing.
+[<Sealed>]
+type ScriptSessions
+    (
+        formats: Contributed<WorkflowFormatter> list,
+        require: string -> ComponentRef list -> Eff<HostEnv, Result<FormatComponent list, string>>
+    ) =
+    let gate = obj ()
+
+    // By (run, language, path, digest): the format and its session, opened (or opening) once.
+    let sessions =
+        Collections.Generic.Dictionary<
+            string * string * string * string,
+            Contributed<WorkflowFormatter> * WorkflowScriptRuntime * Threading.Tasks.Task<Result<Json, string>>
+         >()
+
+    /// The environment a format's code runs in: its extension's, with the host's files and shell (workflow
+    /// files and their scripts are on the host).
+    static member FormatEnv
+        (require: string -> ComponentRef list -> Eff<HostEnv, Result<FormatComponent list, string>>)
+        (c: Contributed<WorkflowFormatter>)
+        (env: HostEnv)
+        : FormatEnv =
+        {
+            Extension = c.Env
+            FsRead = env.FsRead
+            Fs = env.Fs
+            Shell = env.Shell
+            Require = fun requires _ -> require c.Extension requires env
+        }
+
+    /// The format whose runtime serves a language, and the runtime.
+    member _.Runtime(language: string) =
+        formats
+        |> List.tryPick (fun c ->
+            match c.Value.Runtime with
+            | Some runtime when runtime.Language = language -> Some(c, runtime)
+            | _ -> None)
+
+    /// Whether a runtime serves script nodes of a language.
+    member this.Serves(language: string) = (this.Runtime language).IsSome
+
+    /// Calls a script node's function in its run's session, opening the session first if it has none.
+    member this.Call
+        (run: string)
+        (script: ScriptNode)
+        (input: Json)
+        (timeoutMs: int)
+        : Eff<HostEnv, Result<Json, string>> =
+        fun env ->
+            task {
+                match this.Runtime script.Language, script.Source with
+                | None, _ -> return Error $"no runtime for {script.Language} script nodes"
+                | Some _, None -> return Error $"a {script.Language} script node names no source script"
+                | Some(c, runtime), Some source ->
+                    let key = run, script.Language, source.Path, source.Digest
+                    let formatEnv = ScriptSessions.FormatEnv require c env
+
+                    let opening = Threading.Tasks.TaskCompletionSource<Result<Json, string>>()
+
+                    let session, opener =
+                        lock gate (fun () ->
+                            match sessions.TryGetValue key with
+                            | true, (_, _, session) -> session, false
+                            | _ ->
+                                sessions[key] <- (c, runtime, opening.Task)
+                                opening.Task, true)
+
+                    if opener then
+                        let! opened =
+                            Eff.catch
+                                (Eff.delay (fun () ->
+                                    FormatEnv.within
+                                        formatEnv
+                                        (runtime.Open
+                                            {
+                                                Run = run
+                                                Source =
+                                                    {
+                                                        Path = source.Path
+                                                        Digest = source.Digest
+                                                    }
+                                            })))
+                                env
+
+                        let opened =
+                            match opened with
+                            | Ok result -> result
+                            | Error e -> Error $"{c.Extension}/{c.Id} failed: {e.GetType().Name}"
+
+                        // A session that did not open is forgotten: the next step tries again.
+                        if Result.isError opened then
+                            lock gate (fun () -> sessions.Remove key |> ignore)
+
+                        opening.SetResult opened
+
+                    match! session with
+                    | Error reason -> return Error $"the {script.Language} runtime did not open {source.Path}: {reason}"
+                    | Ok handle ->
+                        use bounded =
+                            Threading.CancellationTokenSource.CreateLinkedTokenSource env.Scope.Cancellation
+
+                        bounded.CancelAfter timeoutMs
+
+                        let callEnv =
+                            { env with
+                                Scope =
+                                    { env.Scope with
+                                        Cancellation = bounded.Token
+                                    }
+                            }
+
+                        try
+                            let call =
+                                Eff.delay
+                                    (fun () ->
+                                        FormatEnv.within
+                                            formatEnv
+                                            (runtime.Call handle { Node = script.Code; Input = input }))
+                                    callEnv
+
+                            return! call.WaitAsync bounded.Token
+                        with
+                        | :? OperationCanceledException when not env.Scope.Cancellation.IsCancellationRequested ->
+                            return Error $"{script.Language} function {script.Code} ran out of time ({timeoutMs} ms)"
+                        | :? OperationCanceledException ->
+                            return raise (OperationCanceledException env.Scope.Cancellation)
+                        | e -> return Error $"{c.Extension}/{c.Id} failed: {e.GetType().Name}"
+            }
+
+    member private _.Close (env: HostEnv) (which: string * string * string * string -> bool) : Threading.Tasks.Task =
+        task {
+            let ending =
+                lock gate (fun () ->
+                    let keys = sessions.Keys |> Seq.filter which |> List.ofSeq
+                    let ending = keys |> List.map (fun k -> sessions[k])
+
+                    for k in keys do
+                        sessions.Remove k |> ignore
+
+                    ending)
+
+            // Closing outlives a cancelled drive: the runtime's process ends either way.
+            let closeEnv =
+                { env with
+                    Scope =
+                        { env.Scope with
+                            Cancellation = Threading.CancellationToken.None
+                        }
+                }
+
+            for c, runtime, session in ending do
+                try
+                    match! session with
+                    | Ok handle ->
+                        do!
+                            (Eff.delay
+                                (fun () ->
+                                    FormatEnv.within
+                                        (ScriptSessions.FormatEnv require c closeEnv)
+                                        (runtime.Close handle))
+                                closeEnv)
+                                .WaitAsync(TimeSpan.FromSeconds 30.0)
+                    | Error _ -> ()
+                with _ ->
+                    ()
+        }
+
+    /// Closes a run's sessions (its drive ended).
+    member this.End(run: string) : Eff<HostEnv, unit> =
+        fun env -> task { do! this.Close env (fun (r, _, _, _) -> r = run) }
+
+    /// Closes every session (the host stops).
+    member this.CloseAll(env: HostEnv) : Threading.Tasks.Task = this.Close env (fun _ -> true)
+
+    /// The sessions open now, by run.
+    member _.Open: (string * string) list =
+        lock gate (fun () -> sessions.Keys |> Seq.map (fun (r, _, p, _) -> r, p) |> List.ofSeq)
+
+    override _.ToString() = "script sessions"
+
 /// What the workflow program needs from the host.
 [<NoEquality; NoComparison>]
 type WorkflowServices =
@@ -127,6 +312,10 @@ type WorkflowServices =
         DestroyEnvironment: string -> Eff<HostEnv, unit>
         /// Runs a script node's code (T407c) in its language's runtime: its value, or why it failed.
         Script: ScriptCall -> Eff<HostEnv, Result<Json, string>>
+        /// Whether a runtime serves script nodes of a language (T407da: `typescript`, or a format's).
+        ScriptLanguage: string -> bool
+        /// Ends a run's script sessions (T407da) when its drive ends.
+        ScriptEnd: string -> Eff<HostEnv, unit>
     }
 
     override _.ToString() = "workflow services"
@@ -239,6 +428,11 @@ module HostWorkflows =
                             Settings = c.Value.Settings
                             Output = c.Value.Output
                         })
+            ScriptLanguage =
+                fun language ->
+                    language = "typescript"
+                    || tools.Formats
+                       |> List.exists (fun c -> c.Value.Runtime |> Option.exists (fun r -> r.Language = language))
         }
 
     /// What validation knows before a run: workspace-copy providers are checked when the run starts.
@@ -2264,123 +2458,139 @@ module HostWorkflows =
             }
 
     /// The program of runs of kind `workflow`.
+    let private drive (services: WorkflowServices) (context: RunContext<HostEnv>) : Eff<HostEnv, ProgramEnd> =
+        eff {
+            let input = context.Run.Input
+
+            // A sub workflow of an isolated node works in the node's worktree (T304d).
+            let environment =
+                match Json.tryField "environment" input with
+                | Some(Json.String id) -> Some id
+                | _ -> None
+
+            let catalogs =
+                catalogsWith
+                    {
+                        Agents = services.Agents
+                        Nodes = services.Nodes
+                        Formats = []
+                        OutputKinds = services.OutputKinds
+                        Worker = Some services.Worker
+                        Require = noComponents
+
+                        Shipped = []
+                    }
+                    (services.Copies >> Option.isSome)
+                    services.EnvExists
+
+            let parsed =
+                match Json.tryField "workflow" input with
+                | Some workflow ->
+                    Validate.json
+                        { catalogs with
+                            ScriptLanguage = services.ScriptLanguage
+                        }
+                        workflow
+                | None -> Error [ "the run's input has no workflow" ]
+
+            match parsed with
+            | Error problems -> return ProgramEnd.Fail("the workflow does not validate: " + String.concat "; " problems)
+            | Ok plan ->
+                match Ir.inputs plan.Workflow (Json.tryField "inputs" input |> Option.defaultValue Json.Null) with
+                | Error problems -> return ProgramEnd.Fail("inputs: " + String.concat "; " problems)
+                | Ok inputs ->
+                    let graph =
+                        {
+                            Nodes = plan.Workflow.Nodes
+                            Dependencies = plan.Dependencies
+                            Waves = plan.Waves
+                            Result = plan.Workflow.Result
+                        }
+
+                    // Safe outputs (T405): where they go and who applies them, before any node runs.
+                    let! resolved =
+                        match plan.Workflow.Outputs with
+                        | [] -> Eff.ret (Ok Json.Null)
+                        // Under a test's fakes (T408), outputs go nowhere.
+                        | _ when services.Fake.IsSome -> Eff.ret (Ok Json.Null)
+                        | _ -> resolveOutputs services context plan.Workflow
+
+                    match resolved with
+                    | Error reason -> return ProgramEnd.Fail("safe outputs: " + reason)
+                    | Ok resolved ->
+
+                        // A plain-code workflow (T403): its code runs in the worker, each `lem.*` call a node.
+                        let! ended, scripted =
+                            match plan.Workflow.Script with
+                            | Some script ->
+                                runScript services context plan.Workflow (top environment) inputs script
+                                |> Eff.map (fun outcome ->
+                                    match outcome with
+                                    | Ok value ->
+                                        {
+                                            Ends = Map.empty
+                                            Scope = Map.empty
+                                            Failed = None
+                                        },
+                                        Some value
+                                    | Error reason ->
+                                        {
+                                            Ends = Map.empty
+                                            Scope = Map.empty
+                                            Failed = Some reason
+                                        },
+                                        None)
+                            | None ->
+                                runGraph
+                                    services
+                                    context
+                                    plan.Workflow
+                                    (top environment)
+                                    graph
+                                    (Map.ofList [ "inputs", inputs ])
+                                |> Eff.map (fun ended -> ended, None)
+
+                        let! applied =
+                            match ended.Failed, plan.Workflow.Outputs with
+                            | Some _, _
+                            | None, [] -> Eff.ret (Ok [])
+                            | None, _ when services.Fake.IsSome -> Eff.ret (Ok [])
+                            | None, _ -> applyOutputs services context plan.Workflow resolved
+
+                        match ended.Failed, applied with
+                        | Some reason, _ -> return ProgramEnd.Fail reason
+                        | None, Error reason -> return ProgramEnd.Fail("safe outputs: " + reason)
+                        | None, Ok outputEvidence ->
+                            // Without a result, every node's value by id (a body's single node gives its own).
+                            let output =
+                                match scripted, plan.Workflow.Result with
+                                | Some value, _ -> value
+                                | None, Some _ -> resultOf graph ended
+                                | None, None ->
+                                    Json.Object(
+                                        plan.Workflow.Nodes
+                                        |> List.choose (fun n ->
+                                            ended.Scope.TryFind n.Id |> Option.map (fun v -> n.Id, v))
+                                    )
+
+                            return
+                                ProgramEnd.Complete(Json.canonicalize output, evidence plan ended.Ends @ outputEvidence)
+        }
+
+    /// The program of runs of kind `workflow`. When a drive ends (the run ended, failed, was cancelled or
+    /// suspended), the run's script sessions (T407da) are closed; a later drive opens them again on its
+    /// first new step that needs one.
     let program (services: WorkflowServices) : RunProgram<HostEnv> =
         RunProgram.create Kind (fun context ->
             eff {
-                let input = context.Run.Input
+                let! ended = Eff.catch (Eff.delay (fun () -> drive services context))
+                do! services.ScriptEnd context.Run.Id
 
-                // A sub workflow of an isolated node works in the node's worktree (T304d).
-                let environment =
-                    match Json.tryField "environment" input with
-                    | Some(Json.String id) -> Some id
-                    | _ -> None
-
-                let parsed =
-                    match Json.tryField "workflow" input with
-                    | Some workflow ->
-                        Validate.json
-                            (catalogsWith
-                                {
-                                    Agents = services.Agents
-                                    Nodes = services.Nodes
-                                    Formats = []
-                                    OutputKinds = services.OutputKinds
-                                    Worker = Some services.Worker
-                                    Require = noComponents
-
-                                    Shipped = []
-                                }
-                                (services.Copies >> Option.isSome)
-                                services.EnvExists)
-                            workflow
-                    | None -> Error [ "the run's input has no workflow" ]
-
-                match parsed with
-                | Error problems ->
-                    return ProgramEnd.Fail("the workflow does not validate: " + String.concat "; " problems)
-                | Ok plan ->
-                    match Ir.inputs plan.Workflow (Json.tryField "inputs" input |> Option.defaultValue Json.Null) with
-                    | Error problems -> return ProgramEnd.Fail("inputs: " + String.concat "; " problems)
-                    | Ok inputs ->
-                        let graph =
-                            {
-                                Nodes = plan.Workflow.Nodes
-                                Dependencies = plan.Dependencies
-                                Waves = plan.Waves
-                                Result = plan.Workflow.Result
-                            }
-
-                        // Safe outputs (T405): where they go and who applies them, before any node runs.
-                        let! resolved =
-                            match plan.Workflow.Outputs with
-                            | [] -> Eff.ret (Ok Json.Null)
-                            // Under a test's fakes (T408), outputs go nowhere.
-                            | _ when services.Fake.IsSome -> Eff.ret (Ok Json.Null)
-                            | _ -> resolveOutputs services context plan.Workflow
-
-                        match resolved with
-                        | Error reason -> return ProgramEnd.Fail("safe outputs: " + reason)
-                        | Ok resolved ->
-
-                            // A plain-code workflow (T403): its code runs in the worker, each `lem.*` call a node.
-                            let! ended, scripted =
-                                match plan.Workflow.Script with
-                                | Some script ->
-                                    runScript services context plan.Workflow (top environment) inputs script
-                                    |> Eff.map (fun outcome ->
-                                        match outcome with
-                                        | Ok value ->
-                                            {
-                                                Ends = Map.empty
-                                                Scope = Map.empty
-                                                Failed = None
-                                            },
-                                            Some value
-                                        | Error reason ->
-                                            {
-                                                Ends = Map.empty
-                                                Scope = Map.empty
-                                                Failed = Some reason
-                                            },
-                                            None)
-                                | None ->
-                                    runGraph
-                                        services
-                                        context
-                                        plan.Workflow
-                                        (top environment)
-                                        graph
-                                        (Map.ofList [ "inputs", inputs ])
-                                    |> Eff.map (fun ended -> ended, None)
-
-                            let! applied =
-                                match ended.Failed, plan.Workflow.Outputs with
-                                | Some _, _
-                                | None, [] -> Eff.ret (Ok [])
-                                | None, _ when services.Fake.IsSome -> Eff.ret (Ok [])
-                                | None, _ -> applyOutputs services context plan.Workflow resolved
-
-                            match ended.Failed, applied with
-                            | Some reason, _ -> return ProgramEnd.Fail reason
-                            | None, Error reason -> return ProgramEnd.Fail("safe outputs: " + reason)
-                            | None, Ok outputEvidence ->
-                                // Without a result, every node's value by id (a body's single node gives its own).
-                                let output =
-                                    match scripted, plan.Workflow.Result with
-                                    | Some value, _ -> value
-                                    | None, Some _ -> resultOf graph ended
-                                    | None, None ->
-                                        Json.Object(
-                                            plan.Workflow.Nodes
-                                            |> List.choose (fun n ->
-                                                ended.Scope.TryFind n.Id |> Option.map (fun v -> n.Id, v))
-                                        )
-
-                                return
-                                    ProgramEnd.Complete(
-                                        Json.canonicalize output,
-                                        evidence plan ended.Ends @ outputEvidence
-                                    )
+                match ended with
+                | Ok ended -> return ended
+                | Error e ->
+                    Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e).Throw()
+                    return ProgramEnd.Suspend
             })
 
     /// The built-in format: a file holding the IR as JSON.
@@ -2423,16 +2633,7 @@ module HostWorkflows =
                     // Workflow files are on the host: a format reads and runs with the host's files and shell.
                     let! formatEnv =
                         fun (env: HostEnv) ->
-                            Threading.Tasks.Task.FromResult(
-                                {
-                                    Extension = c.Env
-                                    FsRead = env.FsRead
-                                    Fs = env.Fs
-                                    Shell = env.Shell
-                                    Require = fun requires _ -> tools.Require c.Extension requires env
-                                }
-                                : FormatEnv
-                            )
+                            Threading.Tasks.Task.FromResult(ScriptSessions.FormatEnv tools.Require c env)
 
                     match! Eff.catch (Eff.delay (fun () -> FormatEnv.within formatEnv (c.Value.Compile source))) with
                     | Ok result -> return result

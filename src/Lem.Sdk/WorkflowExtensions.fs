@@ -133,6 +133,54 @@ module FormatEnv =
     let require (requires: ComponentRef list) : Eff<IFormatEnv, Result<FormatComponent list, string>> =
         fun (env: IFormatEnv) -> env.Require requires env.Scope.Cancellation
 
+/// The script a script node's function is defined in (T407da): its path and the SHA-256 of its text
+/// (`sha256:<hex>`), as the workflow's IR names it.
+type WorkflowScriptSource =
+    {
+        Path: string
+        Digest: string
+    }
+
+    override this.ToString() = $"{this.Path} ({this.Digest})"
+
+/// A script runtime's session to open (T407da): one per run and script, kept for the run.
+type WorkflowScriptOpen =
+    {
+        /// The workflow run's id.
+        Run: string
+        Source: WorkflowScriptSource
+    }
+
+    override this.ToString() = $"{this.Source} for {this.Run}"
+
+/// A script node's call in a session (T407da): the function (the node's `code`, the step id the script
+/// defines) and its input (templates filled in, checked against its input type).
+type WorkflowScriptCall =
+    {
+        Node: string
+        Input: Json
+    }
+
+    override this.ToString() = $"script function {this.Node}"
+
+/// A runtime of script nodes in a language other than TypeScript (T407da), contributed by a workflow format
+/// (the F# format's `fsharp`): the host opens a session per run and script on the first new step that
+/// needs it, calls it once per step (each result journaled, so replay calls nothing), and closes it when
+/// the run ends or the host stops. It runs in the format's environment (the host's files and processes).
+type WorkflowScriptRuntime =
+    {
+        /// The language it serves (a script node's `script.language`).
+        Language: string
+        /// A session for a run's script: a handle the runtime chooses, or why it cannot.
+        Open: WorkflowScriptOpen -> Eff<IFormatEnv, Result<Json, string>>
+        /// Calls a function in a session: its value, or why it failed.
+        Call: Json -> WorkflowScriptCall -> Eff<IFormatEnv, Result<Json, string>>
+        /// Ends a session (its process, if any).
+        Close: Json -> Eff<IFormatEnv, unit>
+    }
+
+    override this.ToString() = $"script runtime {this.Language}"
+
 /// A format of workflow files an extension contributes (`workflow-format`, T304c): files whose name ends
 /// with one of `Extensions` (`.md`, `.yaml`) are compiled to the workflow IR (JSON) and join the catalog.
 type WorkflowFormatter =
@@ -142,6 +190,9 @@ type WorkflowFormatter =
         Extensions: string list
         /// The workflow's IR, or the problems that stop it (each saying where).
         Compile: WorkflowSource -> Eff<IFormatEnv, Result<Json, string list>>
+        /// The runtime of its script nodes in another language (T407da), if it has one: native formats
+        /// only (a format an extension process serves has none).
+        Runtime: WorkflowScriptRuntime option
     }
 
     override this.ToString() =
@@ -317,6 +368,8 @@ module WorkflowFormats =
                                          |> Eff.map (Remote.decodeOutput remote Outcomes.workflow)) (
                                             env :> IExtensionEnv
                                         )
+                                // Script runtimes (T407da) are native formats' only.
+                                Runtime = None
                             })
             Serve =
                 Some(fun format json ->
