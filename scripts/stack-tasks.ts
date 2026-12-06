@@ -5,7 +5,7 @@
 //   bun scripts/stack-tasks.ts finish <unit> <branch> <task|-> <title>  mark the task done, commit the unit
 //   bun scripts/stack-tasks.ts stack <base>                       one branch per unit, linked as a new GitHub stack
 //
-// The workflow runs in a lane (the stack's working branch). Each unit (a task, or a subtask) is built in a
+// The workflow runs on the stack's working branch: a lane's, or, started on the base, a new branch prepare makes. Each unit (a task, or a subtask) is built in a
 // lane of its own and lands on that branch with `lane merge`, so its history is linear: units one after
 // another, each ending with a commit whose trailers name it (`Lem-Unit`, `Lem-Branch`). `stack` puts a
 // branch at each unit's last commit and links them, bottom to top, with `gh stack link`.
@@ -178,11 +178,19 @@ function prepare(base: string) {
   if (sh(["git", "status", "--porcelain"]).out.trim()) fail("The workspace has uncommitted changes: commit or stash them first.");
   const branch = sh(["git", "rev-parse", "--abbrev-ref", "HEAD"]).out.trim();
   if (branch === "HEAD") fail("The workspace is not on a branch: run the workflow in a lane (lane new <stack-name>).");
-  if (branch === base) fail(`The workspace is on ${base}: run the workflow in a lane of its own (lane new <stack-name>), so the stack's work does not land on ${base}.`);
   sh(["git", "fetch", "--quiet", "origin", base]);
-  const ahead = Number(sh(["git", "rev-list", "--count", `origin/${base}..HEAD`]).out.trim());
-  if (ahead > 0) fail(`${branch} has ${ahead} commits that are not on origin/${base}: a new stack starts from ${base}; start a fresh lane.`);
-  console.log(`The stack starts on ${branch} at ${sh(["git", "rev-parse", "--short", "HEAD"]).out.trim()} (origin/${base}).`);
+  if (branch === base) {
+    // Started on the base: the stack gets a working branch of its own, at origin/<base>, so its work does not land on the base.
+    const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 14);
+    const name = `stack-${stamp}`;
+    sh(["git", "switch", "--quiet", "--no-track", "-c", name, `origin/${base}`]);
+    console.log(`The workspace was on ${base}: the stack works on a new branch, ${name}.`);
+  } else {
+    const ahead = Number(sh(["git", "rev-list", "--count", `origin/${base}..HEAD`]).out.trim());
+    if (ahead > 0) fail(`${branch} has ${ahead} commits that are not on origin/${base}: a new stack starts from ${base}; start a fresh lane.`);
+  }
+  const current = sh(["git", "rev-parse", "--abbrev-ref", "HEAD"]).out.trim();
+  console.log(`The stack starts on ${current} at ${sh(["git", "rev-parse", "--short", "HEAD"]).out.trim()} (origin/${base}).`);
 }
 
 function finish(unit: string, branch: string, task: string, title: string) {
