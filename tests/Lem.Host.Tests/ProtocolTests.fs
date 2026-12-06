@@ -339,6 +339,8 @@ let private workflowReplays (h: Host) (run: string) =
             Script = fun _ -> Eff.ret (Error "replay runs no work")
             ScriptLanguage = fun _ -> true
             ScriptEnd = fun _ -> Eff.ret ()
+            // Notes (T304j) replay from the log: a note step is done, so no note is posted again.
+            Noted = fun _ _ _ -> Eff.ret ()
         }
 
     match
@@ -6893,6 +6895,162 @@ export default async (lem: any, inputs: { who: string }) => {
                         |> List.filter (fun r -> r.Entry.Kind = "workflow")
 
                     Expect.equal (workflows |> List.map _.Status) [ "complete"; "complete" ] "two workflow runs"
+                    c.Close()
+                finally
+                    stop h
+
+            testCase
+                "workflows: lem.notify in a cell's workflow notes its run and reaches the session at its next step, without a turn of its own (T304j)"
+            <| fun () ->
+                match waitFor 600.0 (Lem.Kernel.Tests.PinnedBun.executable ()) with
+                | Ok _ -> ()
+                | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
+                    failtest $"Bun is not available: {reason}"
+                | Error reason -> skiptest $"Bun is not available: {reason}"
+
+                let p = place "protocol-workflow-notify"
+                let model = Model()
+
+                model.AddAll
+                    [
+                        $"// intent: run a workflow that reports progress\nconst r = await {g}.workflow.run(\"await lem.notify(\\\"halfway\\\"); return \\\"ok\\\"\")\nconsole.log(r.output)"
+                        $"// intent: finish\nawait {g}.finish({{ kind: \"done\", summary: \"noted\" }})"
+                    ]
+
+                let h = start (options p model [ "model.role.main", Json.String modelId ])
+
+                try
+                    let c = embedded h
+
+                    let answerAll () =
+                        for request in (c.Call(GrantsProtocol.pending, ())).Requests do
+                            let scope =
+                                if List.contains ScopeKind.Host request.Offer then
+                                    ScopeChoice.Host
+                                elif List.contains ScopeKind.Session request.Offer then
+                                    ScopeChoice.Session
+                                else
+                                    ScopeChoice.Once
+
+                            c.Try(
+                                GrantsProtocol.answer,
+                                {
+                                    Request = request.Id
+                                    Answer =
+                                        {
+                                            Effect = GrantEffect.Allow
+                                            Scope = scope
+                                            Resource = None
+                                            Expires = None
+                                            Reason = None
+                                        }
+                                }
+                            )
+                            |> ignore
+
+                    let creating =
+                        Eff.run
+                            (clientEnv CancellationToken.None)
+                            (Rpc.call c.Peer ClientProtocol.create { Session = Some "s1"; Title = None })
+
+                    let deadline = DateTime.UtcNow.AddSeconds 300.0
+
+                    while not creating.IsCompleted && DateTime.UtcNow < deadline do
+                        answerAll ()
+                        Thread.Sleep 20
+
+                    c.Subscribe("s1", 0L)
+
+                    c.Call(
+                        ClientProtocol.prompt,
+                        {
+                            Session = "s1"
+                            Key = "p1"
+                            Text = "Run a workflow"
+                            Mode = PromptMode.Steer
+                        }
+                    )
+                    |> ignore
+
+                    let ended (notice: SessionNotice) =
+                        match notice.Item with
+                        | Feed.Next { Event = Event.TurnEnded(1, _, _) } -> true
+                        | _ -> false
+
+                    let deadline = DateTime.UtcNow.AddSeconds 180.0
+
+                    while not (c.Events |> Seq.exists ended) && DateTime.UtcNow < deadline do
+                        answerAll ()
+                        Thread.Sleep 20
+
+                    match (c.WaitFor ended).Item with
+                    | Feed.Next {
+                                    Event = Event.TurnEnded(_, TurnEnd.Completed(TurnResult.Done(summary, _, _)), _)
+                                } -> Expect.equal summary "noted" "the turn went on to its end"
+                    | other -> failtest $"{other}"
+
+                    // The run: linked to the session, its latest note listed, the note's step in its timeline.
+                    let run =
+                        match
+                            c.Call(ClientProtocol.runList, ())
+                            |> List.filter (fun r -> r.Entry.Kind = "workflow")
+                        with
+                        | [ listed ] ->
+                            Expect.equal listed.Entry.Session (Some "s1") "linked to the session that started it"
+                            Expect.equal listed.Note (Some "halfway") "run/list shows its latest note"
+                            listed.Entry.Run
+                        | other -> failtest $"one workflow run: {other}"
+
+                    let state =
+                        (waitFor
+                            60.0
+                            (Eff.run (Host.within h CancellationToken.None) (Lem.Runs.Host.RunHost.state h.Runs run)))
+                            .State
+
+                    Expect.equal state.Note (Some "halfway") "the run's note"
+
+                    Expect.equal
+                        (Lem.Runs.RunTimeline.rows (fun _ -> None) Set.empty state
+                         |> List.filter (fun r -> r.Kind = "notify")
+                         |> List.map _.Label)
+                        [ "halfway" ]
+                        "a durable step of its own"
+
+                    // The session: told once, as a passive input delivered at the turn's next step.
+                    let noted =
+                        c.Events
+                        |> Seq.choose (fun notice ->
+                            match notice.Item with
+                            | Feed.Next { Event = Event.RunNoted input } -> Some input
+                            | _ -> None)
+                        |> List.ofSeq
+
+                    match noted with
+                    | [ input ] ->
+                        Expect.equal input.Content (InputContent.RunNoted(run, "halfway")) "the note"
+
+                        let delivered =
+                            c.Events
+                            |> Seq.exists (fun notice ->
+                                match notice.Item with
+                                | Feed.Next {
+                                                Event = Event.InputsDelivered(1, _, inputs)
+                                            } -> List.contains input.Id inputs
+                                | _ -> false)
+
+                        Expect.isTrue delivered "delivered at the turn's next step"
+                    | other -> failtest $"told once: {other}"
+
+                    let turns =
+                        c.Events
+                        |> Seq.filter (fun notice ->
+                            match notice.Item with
+                            | Feed.Next { Event = Event.TurnStarted _ } -> true
+                            | _ -> false)
+                        |> Seq.length
+
+                    Expect.equal turns 1 "a note starts no turn"
+                    workflowReplays h run
                     c.Close()
                 finally
                     stop h

@@ -97,6 +97,58 @@ let tests =
                 Expect.equal (stepOf "fix/1" nested).Parent (Some "fix") "steps form a tree"
             }
 
+            test "notes are posted on a run that has not ended, trimmed and bounded (T304j)" {
+                let noted =
+                    bounded
+                    |> start "fix"
+                    |> send system (Command.Note(Some "fix", "  halfway there \n"))
+
+                Expect.equal (appended noted) [ "noted fix: halfway there" ] "trimmed"
+                Expect.equal noted.LastIntents [] "a note asks the host for nothing"
+                Expect.equal (stepOf "fix" noted).Note (Some "halfway there") "the step's latest note"
+                Expect.equal noted.State.Note (Some "halfway there") "the run's latest note"
+
+                let later = noted |> send system (Command.Note(None, "almost done"))
+                Expect.equal later.State.Note (Some "almost done") "the latest wins"
+                Expect.equal (stepOf "fix" later).Note (Some "halfway there") "a run's note leaves the step's"
+
+                let paused = later |> send alice (Command.Pause "lunch")
+
+                Expect.equal
+                    (paused |> send system (Command.Note(None, "still going")) |> appended)
+                    [ "noted still going" ]
+                    "a paused run's work may still report"
+
+                Expect.equal
+                    (noted |> send system (Command.Note(None, "   ")) |> rejected)
+                    Rejections.Invalid
+                    "not blank"
+
+                Expect.equal (noted |> send system (Command.Note(None, "")) |> rejected) Rejections.Invalid "not empty"
+
+                Expect.equal
+                    (noted
+                     |> send system (Command.Note(None, String.replicate (Run.NoteMaxChars + 1) "x"))
+                     |> rejected)
+                    Rejections.Invalid
+                    "bounded"
+
+                Expect.equal
+                    (noted |> send system (Command.Note(Some "nope", "hi")) |> rejected)
+                    Rejections.UnknownStep
+                    "an unknown step"
+
+                Expect.equal (fresh |> send system (Command.Note(None, "hi")) |> rejected) Rejections.New "not created"
+
+                Expect.equal
+                    (noted
+                     |> send alice (Command.Cancel "enough")
+                     |> send system (Command.Note(None, "late"))
+                     |> rejected)
+                    Rejections.Ended
+                    "not once it ended"
+            }
+
             test "steps wait and resume; the run shows waiting when every live step waits" {
                 let waiting =
                     bounded

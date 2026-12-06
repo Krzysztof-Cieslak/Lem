@@ -364,6 +364,72 @@ let tests =
                     "the job's notice starts the next turn"
             }
 
+            test "a run's note never starts a turn: it waits for the next step boundary or turn (T304j)" {
+                let idle = started |> send system (Command.NotifyRun("r1", "halfway"))
+
+                Expect.equal (appended idle) [ "run note #2 system: run r1: halfway" ] "only the note"
+                Expect.isNone idle.State.Running "no turn starts"
+                Expect.equal idle.State.Inbox.Length 1 "it waits in the inbox"
+                Expect.isNone (Session.nextInputs idle.State) "nothing to start"
+
+                let prompted = idle |> queue alice "what now?"
+
+                match prompted.State.Running with
+                | Some running ->
+                    Expect.equal
+                        (running.Inputs |> List.map _.Content)
+                        [ InputContent.RunNoted("r1", "halfway"); InputContent.Text "what now?" ]
+                        "the next turn takes it before the prompt"
+                | None -> failtest "no turn started"
+
+                let delivered =
+                    prompted
+                    |> send system (Command.NotifyRun("r1", "almost"))
+                    |> send system (Command.TakeInputs(1, 1))
+
+                Expect.equal
+                    (appended delivered)
+                    [ "turn 1 step 1 took #5" ]
+                    "a running turn takes it at its next step boundary"
+
+                Expect.isEmpty delivered.State.Inbox "delivered"
+
+                let waitingJobs =
+                    started
+                    |> steer alice "build it"
+                    |> send system (Command.EndTurn(1, TurnResult.Waiting([ "j1" ], "building")))
+                    |> send system (Command.NotifyRun("r1", "halfway"))
+
+                Expect.isNone waitingJobs.State.Running "a note does not end a wait for jobs"
+                Expect.equal waitingJobs.State.AwaitingJobs [ "j1" ] "still waiting"
+
+                let afterJob = waitingJobs |> send system (Command.NotifyJob("j1", "built"))
+
+                match afterJob.State.Running with
+                | Some running ->
+                    Expect.equal
+                        (running.Inputs |> List.map _.Content)
+                        [
+                            InputContent.RunNoted("r1", "halfway")
+                            InputContent.JobFinished("j1", "built")
+                        ]
+                        "the job starts the turn, the note rides along"
+                | None -> failtest "no turn started"
+
+                Expect.equal
+                    (idle |> send system (Command.NotifyRun("r1", " ")) |> rejected)
+                    Rejections.Invalid
+                    "a note says something"
+
+                Expect.equal
+                    (idle
+                     |> send alice Command.Close
+                     |> send system (Command.NotifyRun("r1", "late"))
+                     |> rejected)
+                    Rejections.Closed
+                    "not once closed"
+            }
+
             test "a turn that waits on a job whose notice came while it ended does not wait for ever" {
                 let drive =
                     started

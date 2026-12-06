@@ -57,6 +57,13 @@ let forked: Drive =
             ]
         ))
 
+/// A run whose program posts progress notes (T304j): about a step, and about the run as a whole.
+let noted: Drive =
+    created Budget.unlimited
+    |> start "fix"
+    |> send system (Command.Note(Some "fix", "halfway"))
+    |> send system (Command.Note(None, "the fix is in review"))
+
 let private lines (events: Event list) : string =
     events
     |> List.map (fun event -> Json.serializeCanonical (Codecs.event.Encode event) + "\n")
@@ -78,7 +85,7 @@ let tests =
         [
             test "the scenario appends every kind of event, and its commands are accepted" {
                 let seen =
-                    everything.Events @ forked.Events
+                    everything.Events @ forked.Events @ noted.Events
                     |> List.map (fun event ->
                         match Codecs.event.Encode event with
                         | Json.Object(("kind", Json.String tag) :: _) -> tag
@@ -123,6 +130,33 @@ let tests =
                     (Codec.decodeText Codecs.state (Json.serialize (Codecs.state.Encode forked.State)))
                     (Ok forked.State)
                     "its state round-trips, with its origin"
+            }
+
+            test "a noted run's events are read as they were written, forever (T304j)" {
+                let kept = Golden.kept "events-v1-noted.jsonl" (lines noted.Events)
+
+                let read =
+                    kept.Split('\n', System.StringSplitOptions.RemoveEmptyEntries)
+                    |> Array.map (fun line ->
+                        match Codec.decodeText Codecs.event line with
+                        | Ok event -> event
+                        | Error issues -> failtest (Issue.render issues))
+                    |> List.ofArray
+
+                Expect.equal read noted.Events "the same events"
+                Expect.equal (lines read) kept "written back the same"
+
+                Expect.equal
+                    (Codec.decodeText Codecs.state (Json.serialize (Codecs.state.Encode noted.State)))
+                    (Ok noted.State)
+                    "its state round-trips, with its notes"
+
+                Expect.equal
+                    (Codec.decodeText Codecs.command """{"kind":"note","step":"fix","text":"halfway"}""")
+                    (Ok(Command.Note(Some "fix", "halfway")))
+                    "a note as clients write it"
+
+                Expect.isError (Codec.decodeText Codecs.command """{"kind":"note","text":""}""") "a note says something"
             }
 
             test "the state's JSON" {

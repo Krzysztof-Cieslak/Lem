@@ -80,6 +80,12 @@ FSharp.Core, Lem.Machines and Lem.Contracts (Fable; `ArchitectureTests` reads th
   `system:jobs`, so each job's end is an input once: a running turn takes it at its next boundary, a
   waiting session resumes, an idle one starts a turn with it, a held one keeps it in the inbox. A host
   that starts sends the same notice (`lost: …`) for every job a session waits for.
+- **Runs' notes** (T304j): the host sends `NotifyRun(run, text)` when a run the session started (or one under
+  it) records a progress note (`lem.notify`), keyed `runs/<run>/noted/<seq>` and attributed to
+  `system:runs`; it appends `RunNoted` with an `InputContent.RunNoted` input. Notes are **passive**
+  (`Session.isPassive`): they never start a turn or end a wait. A running turn takes them at its next
+  boundary; otherwise they wait in the inbox and go with the next turn's inputs, before the prompt or notice
+  that starts it. The prompt reads `Run <run>: <text>`.
 - **Held.** After an interrupt, a failure or an abandoned turn the session is held: nothing starts from the
   queue or inbox until someone sends a prompt (spec §5: nothing auto-resumes).
 - Commands about a turn that is not running are refused `session.stale-turn` (a late result after an

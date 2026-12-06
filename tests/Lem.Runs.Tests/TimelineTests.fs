@@ -58,6 +58,25 @@ let tests =
                 Expect.equal (RunTimeline.status drive.State) "running" "the run, in a word"
             }
 
+            test "a step's latest note shows on its row, the run's on the run (T304j)" {
+                let drive =
+                    bounded
+                    |> start "fix"
+                    |> start "probe"
+                    |> send system (Command.Note(Some "fix", "halfway\nsecond line"))
+                    |> send system (Command.Note(None, "the run as a whole"))
+
+                let rows = RunTimeline.rows (fun _ -> None) Set.empty drive.State
+
+                Expect.equal
+                    (rows |> List.map (fun r -> r.Step, r.Note))
+                    [ "fix", Some "halfway"; "probe", None ]
+                    "rows"
+
+                Expect.equal (RunTimeline.note drive.State) (Some "the run as a whole") "the run's latest"
+                Expect.equal (RunTimeline.note bounded.State) None "none yet"
+            }
+
             test "a child run's steps show under its step once expanded and known" {
                 let parent = bounded |> startChild "fix" "r2" (budget (Some 1m) None None None)
 

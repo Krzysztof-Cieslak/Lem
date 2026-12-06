@@ -117,7 +117,8 @@ module Session =
         match event with
         | Event.PromptQueued input
         | Event.PromptSteered input
-        | Event.JobNotified input -> Some input
+        | Event.JobNotified input
+        | Event.RunNoted input -> Some input
         | Event.RequestResolved resolved ->
             resolved.Input
             |> Option.map (fun id ->
@@ -319,10 +320,20 @@ module Session =
             }
         | Event.Reopened _ -> { state with Status = Status.Open }
         | Event.Archived _ -> { state with Status = Status.Archived }
+        | Event.RunNoted input ->
+            { state with
+                Inbox = state.Inbox @ [ input ]
+            }
+
+    /// Whether an input waits for a turn without starting one (T304j): a run's progress note.
+    let isPassive (input: Input) : bool =
+        match input.Content with
+        | InputContent.RunNoted _ -> true
+        | _ -> false
 
     /// The inputs the next turn starts with, if the session would start one now: the inbox if it has
-    /// any, else the oldest queued prompt. None while a turn runs, while the session is held, closed,
-    /// or waits for requests or jobs.
+    /// any input that starts a turn, else the oldest queued prompt (after the passive inputs the inbox
+    /// holds). None while a turn runs, while the session is held, closed, or waits for requests or jobs.
     let nextInputs (state: SessionState) : Input list option =
         if
             state.Status <> Status.Open
@@ -332,11 +343,11 @@ module Session =
             || not state.AwaitingJobs.IsEmpty
         then
             None
-        elif not state.Inbox.IsEmpty then
+        elif state.Inbox |> List.exists (isPassive >> not) then
             Some state.Inbox
         else
             match state.Queue with
-            | first :: _ -> Some [ first ]
+            | first :: _ -> Some(state.Inbox @ [ first ])
             | [] -> None
 
     /// The open requests a client with these capabilities can answer (spec §5: re-offered to capable
@@ -588,6 +599,23 @@ module Session =
                 )
             )
             |> settle at
+            |> finish
+        | Command.NotifyRun(run, _) when run.Trim() = "" -> reject Rejections.Invalid "A run's note names the run."
+        | Command.NotifyRun(_, text) when text.Trim() = "" -> reject Rejections.Invalid "A run's note says something."
+        | Command.NotifyRun(run, text) ->
+            // Passive: it waits in the inbox for the next step boundary or turn, and starts none.
+            draft
+            |> emit (
+                Event.RunNoted(
+                    {
+                        Id = next draft
+                        By = by
+                        At = at
+                        Content = InputContent.RunNoted(run, text)
+                    }
+                    : Input
+                )
+            )
             |> finish
         | Command.SelectProfile selection ->
             let overrides = List.sortBy fst selection.Overrides

@@ -74,6 +74,10 @@ module Run =
     [<Literal>]
     let DefaultMaxDepth = RunDefaults.MaxDepth
 
+    /// How long a progress note may be (T304j), in characters, once trimmed.
+    [<Literal>]
+    let NoteMaxChars = 2000
+
     let stream (id: string) : StreamId = StreamId.create StreamKind id
 
     /// The state of an empty log.
@@ -93,6 +97,7 @@ module Run =
             CreatedAt = 0L
             EndedAt = None
             Origin = None
+            Note = None
         }
 
     let tryStep (id: string) (state: RunState) : Step option =
@@ -176,7 +181,7 @@ module Run =
                 Steps = state.Steps @ copied
             }
         | Event.StepStarted(start, attempt, at) ->
-            let started (spent: Spend) : Step =
+            let started (spent: Spend) (note: string option) : Step =
                 {
                     Id = start.Id
                     Parent = start.Parent
@@ -191,14 +196,19 @@ module Run =
                     StartedAt = at
                     EndedAt = None
                     Seq = state.Seq + 1L
+                    Note = note
                 }
 
             let steps =
                 match tryStep start.Id state with
                 | Some earlier ->
                     state.Steps
-                    |> List.map (fun step -> if step.Id = start.Id then started earlier.Spent else step)
-                | None -> state.Steps @ [ started Spend.zero ]
+                    |> List.map (fun step ->
+                        if step.Id = start.Id then
+                            started earlier.Spent earlier.Note
+                        else
+                            step)
+                | None -> state.Steps @ [ started Spend.zero None ]
 
             { state with Steps = steps }
             |> withBudget (fun budget ->
@@ -315,6 +325,12 @@ module Run =
                 Status = RunStatus.Ended ended
                 EndedAt = Some at
             }
+        | Event.Noted(step, text, _) ->
+            let noted = { state with Note = Some text }
+
+            match step with
+            | Some id -> noted |> updateStep id (fun step -> { step with Note = Some text })
+            | None -> noted
 
     /// Applies one event (pure and total: it accepts every event `handle` ever decided).
     let evolve (state: RunState) (event: Event) : RunState =
@@ -530,6 +546,18 @@ module Run =
                     |> finish
             | _ -> reject Rejections.UnknownChild ("Step " + id + " has no child run " + run + " still going.")
         | RunStatus.Ended _, _ -> reject Rejections.Ended "The run has ended."
+        | _, Command.Note(step, text) ->
+            let text = text.Trim()
+
+            if text = "" then
+                reject Rejections.Invalid "A note says something."
+            elif text.Length > NoteMaxChars then
+                reject Rejections.Invalid ("A note is at most " + string NoteMaxChars + " characters.")
+            else
+                match step with
+                | Some id when (tryStep id state).IsNone ->
+                    reject Rejections.UnknownStep ("The run has no step " + id + ".")
+                | _ -> draft |> emit (Event.Noted(step, text, at)) |> finish
         | _, Command.StartStep start ->
             match canStart state start with
             | Error rejection -> Error rejection

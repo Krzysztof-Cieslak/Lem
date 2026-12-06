@@ -235,6 +235,8 @@ type HandsInfo =
         Workflows: bool
         /// The goal it worked for, whose plan its cells could mark (T214b; absent when none).
         Goal: GoalInfo option
+        /// Whether its cells had `notify`: it worked for a run (T304j; absent when not).
+        Notifies: bool
     }
 
     override this.ToString() =
@@ -332,6 +334,14 @@ module HandsInfo =
             and! goal =
                 Codec.optionalField "goal" (fun (h: HandsInfo) -> h.Goal) AgentCodecs.goal
 
+            // Added with run notes (T304j): absent when false, so earlier journals read the same.
+            and! notifies =
+                Codec.fieldOf
+                    { Field.withDefault "notifies" false Codec.bool with
+                        Encode = fun value -> if value then Some(Json.Bool true) else None
+                    }
+                    (fun (h: HandsInfo) -> h.Notifies)
+
             return
                 {
                     Workspace = workspace
@@ -348,6 +358,7 @@ module HandsInfo =
                     Outputs = outputs
                     Workflows = workflows
                     Goal = goal
+                    Notifies = notifies
                 }
         }
 
@@ -377,6 +388,7 @@ module HandsInfo =
             Outputs = hands.Agents.Outputs
             Workflows = hands.Agents.Workflows
             Goal = hands.Agents.Goal
+            Notifies = hands.Agents.Notifies
         }
 
     /// The variables commands get, by name, with empty values (replay runs no command).
@@ -708,6 +720,17 @@ type RecordedCodeAct<'R, 'K
                                     "mark",
                                     AgentCodecs.emitted.Encode,
                                     fun () -> agents.Mark mark (inner env)
+                                )
+                    Notify =
+                        fun text ->
+                            fun env ->
+                                journal.RunActing(
+                                    lane,
+                                    Ops.RunNotify,
+                                    Inputs.json (Json.String text),
+                                    "notify",
+                                    AgentCodecs.emitted.Encode,
+                                    fun () -> agents.Notify text (inner env)
                                 )
                 }
             Guard =

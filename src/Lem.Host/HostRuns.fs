@@ -38,6 +38,7 @@ module HostRuns =
                     CreatedAt = state.CreatedAt
                     EndedAt = state.EndedAt
                     Waiting = waiting
+                    Note = RunTimeline.note state
                 }))
         |> Eff.all
 

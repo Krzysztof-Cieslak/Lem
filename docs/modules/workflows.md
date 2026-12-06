@@ -361,6 +361,12 @@ export default async (lem, inputs) => {
   outputs behave as in the IR) under its id: `s1`, `s2`, … by call order, or the `id` given (two calls
   with one id fail). A failed node throws in the code (catch it, or the run fails with it); `lem.all` and
   `lem.race` are `Promise.all` and `race`.
+- **Progress notes** (T304j): `lem.notify(text, {id?})` is a durable step of its own (`notify`, ids `n1`,
+  `n2`, … so the other steps keep theirs; no `<id>/call` and no step depends on it) whose work sends the run
+  `Note(None, text)` keyed by the step: a run driven again answers from the step, and work run again after
+  a restart sends a duplicate, so the note is recorded once. The run keeps its latest note (`RunState.Note`,
+  `run/list`'s `note`, the timeline), and the session the run acts for gets it as a passive `RunNoted`
+  input (sessions.md). F# workflows and the IR have no note node.
 - **The graph of what ran**: each call's step `<id>/call` records `{kind, after}`, `after` the steps that
   ended since the call before (sorted): calls side by side share them. T307 draws it; the full graph
   before a run starts is the builder's (below).
@@ -373,7 +379,9 @@ export default async (lem, inputs) => {
   body of `async (lem, inputs) => { ... }`, or a file with `export const workflow`) as a workflow and
   waits for its end: `{ run, output }`. It needs the `workflow.run` grant (once or for the session, as
   the person answers); the run is a child of the session's run when the session is an agent's (its
-  budget carved from the agent's), else a root run; sessions journal the call (`Workflows.Run`).
+  budget carved from the agent's), else a root run indexed with the session that started it (T304j:
+  `RunEntry.Session`, so its notes reach that session and the TUI follows it); sessions journal the call
+  (`Workflows.Run`). The cell waits for the end; what the workflow says meanwhile comes as notes.
 
 ## TypeScript builder workflows (T403b)
 

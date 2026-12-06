@@ -349,6 +349,7 @@ module TuiClient =
                                     CreatedAt = r.CreatedAt
                                     EndedAt = r.EndedAt
                                     Waiting = r.Waiting
+                                    Note = r.Note
                                 }
                                 : RunListItem)
                         )

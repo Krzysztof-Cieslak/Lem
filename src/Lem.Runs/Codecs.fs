@@ -296,6 +296,7 @@ module Codecs =
             and! startedAt = Codec.field "startedAt" (fun s -> s.StartedAt) time
             and! endedAt = Codec.optionalField "endedAt" (fun s -> s.EndedAt) time
             and! seq = Codec.field "seq" (fun s -> s.Seq) (Codec.int64 |> Codec.atLeast 1L)
+            and! note = Codec.optionalField "note" (fun s -> s.Note) text
 
             return
                 {
@@ -312,6 +313,7 @@ module Codecs =
                     StartedAt = startedAt
                     EndedAt = endedAt
                     Seq = seq
+                    Note = note
                 }
         }
         |> Codec.describe "A step of a run."
@@ -453,6 +455,13 @@ module Codecs =
             and! cancel =
                 Codec.case1 "cancel" Command.Cancel (Field.withDefault "reason" "" Codec.string)
 
+            and! note =
+                Codec.case2
+                    "note"
+                    (fun step text -> Command.Note(step, text))
+                    (Field.optional "step" text)
+                    (Field.required "text" text)
+
             return
                 fun value ->
                     match value with
@@ -476,6 +485,7 @@ module Codecs =
                     | Command.Fail reason -> fail reason
                     | Command.Impossible evidence -> impossible evidence
                     | Command.Cancel reason -> cancel reason
+                    | Command.Note(step, text) -> note step text
         }
         |> Codec.describe "What one can tell a run."
         |> Codec.named "RunCommand"
@@ -588,6 +598,14 @@ module Codecs =
                     (Field.required "by" attribution)
                     (Field.required "at" time)
 
+            and! noted =
+                Codec.case3
+                    "noted"
+                    (fun step text at -> Event.Noted(step, text, at))
+                    (Field.optional "step" text)
+                    (Field.required "text" text)
+                    (Field.required "at" time)
+
             return
                 fun value ->
                     match value with
@@ -609,6 +627,7 @@ module Codecs =
                     | Event.Stuck signal -> stuck signal
                     | Event.Blocked decisions -> blocked decisions
                     | Event.Ended(ended, by, at) -> over ended by at
+                    | Event.Noted(step, text, at) -> noted step text at
         }
         |> Codec.describe "What happened to a run (version 1 of the run's event schema)."
         |> Codec.named "RunEvent"
@@ -629,6 +648,7 @@ module Codecs =
             and! createdAt = Codec.field "createdAt" (fun s -> s.CreatedAt) time
             and! endedAt = Codec.optionalField "endedAt" (fun s -> s.EndedAt) time
             and! origin = Codec.optionalField "origin" (fun s -> s.Origin) origin
+            and! note = Codec.optionalField "note" (fun s -> s.Note) text
 
             return
                 {
@@ -646,6 +666,7 @@ module Codecs =
                     CreatedAt = createdAt
                     EndedAt = endedAt
                     Origin = origin
+                    Note = note
                 }
         }
         |> Codec.describe "A run's state: the fold of its log."

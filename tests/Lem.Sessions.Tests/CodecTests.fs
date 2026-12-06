@@ -104,6 +104,14 @@ let everything: Drive =
     |> send bob Command.Reopen
     |> send alice Command.Archive
 
+/// A session told of a run's progress note (T304j), while idle and while a turn runs.
+let noted: Drive =
+    started
+    |> send system (Command.NotifyRun("r1", "halfway"))
+    |> steer alice "go on"
+    |> send system (Command.NotifyRun("r1", "almost"))
+    |> send system (Command.TakeInputs(1, 1))
+
 let private lines (events: Event list) : string =
     events
     |> List.map (fun event -> Json.serializeCanonical (Codecs.event.Encode event) + "\n")
@@ -125,7 +133,7 @@ let tests =
         [
             test "the scenario appends every kind of event, and its commands are accepted" {
                 let seen =
-                    everything.Events
+                    everything.Events @ noted.Events
                     |> List.map (fun event ->
                         match Codecs.event.Encode event with
                         | Json.Object(("kind", Json.String tag) :: _) -> tag
@@ -152,6 +160,26 @@ let tests =
 
                 Expect.equal read everything.Events "the same events"
                 Expect.equal (lines read) kept "written back the same"
+            }
+
+            test "a run's notes are read as they were written, forever (T304j)" {
+                let kept = Golden.kept "events-v1-noted.jsonl" (lines noted.Events)
+
+                let read =
+                    kept.Split('\n', System.StringSplitOptions.RemoveEmptyEntries)
+                    |> Array.map (fun line ->
+                        match Codec.decodeText Codecs.event line with
+                        | Ok event -> event
+                        | Error issues -> failtest (Issue.render issues))
+                    |> List.ofArray
+
+                Expect.equal read noted.Events "the same events"
+                Expect.equal (lines read) kept "written back the same"
+
+                Expect.equal
+                    (Codec.decodeText Codecs.command """{"kind":"notifyRun","run":"r1","text":"halfway"}""")
+                    (Ok(Command.NotifyRun("r1", "halfway")))
+                    "as the host writes it"
             }
 
             test "the state's JSON" {

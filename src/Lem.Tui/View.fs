@@ -402,6 +402,16 @@ module View =
                     s t.Muted (Text.truncate (max 1 (width - 4)) $"job {job} ended: {Text.firstLine note}")
                 ]
             |> List.singleton
+        | InputContent.RunNoted(run, text) ->
+            // A run's progress note (T304j): its first line; the model reads all of it.
+            Row.fit
+                width
+                [
+                    indent 2
+                    s t.Accent "◇ "
+                    s t.Muted (Text.truncate (max 1 (width - 4)) $"run {run}: {Text.firstLine text}")
+                ]
+            |> List.singleton
 
     /// The most lines of what an action returned (and of a compaction's summary) the verbose detail
     /// shows; an item expanded on its own shows them all.
@@ -1648,7 +1658,12 @@ module View =
                             let cost = if row.Usd > 0m then dollars row.Usd + "  " else ""
                             let lead = String(' ', 1 + 2 * row.Depth)
                             let style = if chosen then t.Selected else t.Text
-                            let detail = if row.Detail = "" then row.Kind else row.Detail
+                            // A running step's latest progress note (T304j) says more than its kind.
+                            let detail =
+                                if row.Detail <> "" then
+                                    row.Detail
+                                else
+                                    row.Note |> Option.defaultValue row.Kind
 
                             Row.spread
                                 width
@@ -1888,7 +1903,11 @@ module View =
                     Row.spread inner [ s style (mark + " "); s titleStyle r.Title ] [ s t.Muted right ]
                     match r.Waiting with
                     | Some what when r.EndedAt.IsNone -> Row.fit inner [ s t.Warning ("  ◻ " + what) ]
-                    | _ -> ()
+                    | _ ->
+                        // Its latest progress note (T304j), while it runs.
+                        match r.Note with
+                        | Some note when r.EndedAt.IsNone -> Row.fit inner [ s t.Muted ("  ◇ " + note) ]
+                        | _ -> ()
                 ]
 
             let header =

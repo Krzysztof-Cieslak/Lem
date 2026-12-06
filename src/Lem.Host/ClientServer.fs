@@ -718,7 +718,16 @@ module ClientServer =
 
                         "goal-" + (Convert.ToHexString hash).Substring(0, 20).ToLowerInvariant()
 
-                    match! HostGoals.start (HostRuns.create host key) by id p.Goal |> Eff.map Ok with
+                    // Linked to the session that starts it (T304j): its notes reach that session.
+                    do!
+                        match p.Session with
+                        | Some session -> known host session
+                        | None -> EffResult.ok ()
+
+                    match!
+                        HostGoals.start (HostRuns.createFor host p.Session key) by id p.Goal
+                        |> Eff.map Ok
+                    with
                     | Error reason -> return! EffResult.error (ClientError.Invalid [ reason ])
                     | Ok run ->
                         match HostRuns.entries host |> List.tryFind (fun e -> e.Run = run) with
@@ -750,13 +759,19 @@ module ClientServer =
                             host.Config.ProjectTrusted
                         |> Eff.map Ok
 
+                    // Linked to the session that starts it (T304j): its notes reach that session.
+                    do!
+                        match p.Session with
+                        | Some session -> known host session
+                        | None -> EffResult.ok ()
+
                     match!
                         HostWorkflows.start
                             ((HostWorkflows.tools host.Agents.Catalog host.Extensions
                               |> HostWorkflows.withWorker host.WorkflowWorker
                               |> HostWorkflows.withRequire host.RequireComponents))
                             workflows
-                            (HostRuns.create host key)
+                            (HostRuns.createFor host p.Session key)
                             by
                             id
                             p.Workflow

@@ -910,6 +910,7 @@ module ClientProtocol =
             and! createdAt = Codec.field "createdAt" (fun r -> r.CreatedAt) Codec.int64
             and! endedAt = Codec.optionalField "endedAt" (fun r -> r.EndedAt) Codec.int64
             and! waiting = Codec.optionalField "waiting" (fun r -> r.Waiting) Codec.string
+            and! note = Codec.optionalField "note" (fun r -> r.Note) Codec.string
 
             return
                 {
@@ -919,10 +920,11 @@ module ClientProtocol =
                     CreatedAt = createdAt
                     EndedAt = endedAt
                     Waiting = waiting
+                    Note = note
                 }
         }
         |> Codec.describe
-            "A run of the host and where it is now: its status in a word, what it spent, what it waits on."
+            "A run of the host and where it is now: its status in a word, what it spent, what it waits on, its latest progress note."
         |> Codec.named "RunListed"
 
     let runView: Codec<RunView> =

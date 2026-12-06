@@ -33,6 +33,8 @@ let private fake (calls: ConcurrentQueue<AgentCall>) (allowed: string list optio
         Workflows = false
         Goal = None
         Mark = fun _ -> EffResult.error "no goal here"
+        Notifies = false
+        Notify = fun _ -> EffResult.error "no run here"
         Invoke =
             fun call ->
                 calls.Enqueue call

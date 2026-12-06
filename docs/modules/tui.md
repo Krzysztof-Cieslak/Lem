@@ -366,8 +366,11 @@ workflow with no inputs starts at once. It has the keyboard until `Esc` closes i
   whose workspace is the session's): the active ones, this session's first, with a mark, the title, what
   they spent and for how long, and what one waits on under it (`◻ approval: Open PR?`); then the last
   three that ended (`✓ lint-fix 4m ago`), and `+ more · /runs` when they do not fit. Active ones are
-  followed quietly, so they move live; the list is asked for again every 20 s and when a workflow starts
-  here. Without the sidebar the footer says `● 2 runs · 1 waiting`. Runs record their workspace and the
+  followed quietly, so they move live, with their latest progress note under them (`◇ halfway`, T304j); the
+  list is asked for again every 20 s, every 2 s while the session runs a turn (T304j: runs its cells start
+  show up at once), and when a workflow starts here. Runs this session started (`RunEntry.Session`) are
+  followed too, whatever their kind or workspace, and a note they post shows in the transcript as
+  `◇ run <id>: <text>`. Without the sidebar the footer says `● 2 runs · 1 waiting`. Runs record their workspace and the
   session that started them (`RunEntry`); `run/list` gives each one's status, spend and what it waits on
   (`RunListed`).
 - Attach, fork, relaunch and raising a budget from here: T215b. The graph layout (`Tab`): T307.

@@ -120,10 +120,11 @@ module Activity =
         ]
 
     /// An input a turn did not get from a person: a background job's end (T143), its notice's first
-    /// line.
+    /// line; a run's progress note (T304j), its first line.
     let ofInput (input: Input) : string list =
         match input.Content with
         | InputContent.JobFinished(job, note) -> [ "▸ job " + job + " ended  " + firstLine 160 note ]
+        | InputContent.RunNoted(run, text) -> [ "◇ run " + run + "  " + firstLine 160 text ]
         | _ -> []
 
     /// A compaction: the summary that now stands for the conversation's oldest part.

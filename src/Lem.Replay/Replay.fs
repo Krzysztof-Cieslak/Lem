@@ -595,6 +595,7 @@ module Replay =
         (outputs: Lem.CodeAct.OutputInfo list)
         (workflows: bool)
         (goal: Lem.CodeAct.GoalInfo option)
+        (notifies: bool)
         : Lem.CodeAct.Agents<'K> =
         {
             List = list
@@ -646,6 +647,19 @@ module Replay =
                             Ops.GoalMark
                             (Inputs.json mark)
                             "mark"
+                            Lem.CodeAct.AgentCodecs.emitted
+                            env.Scope.Cancellation
+            // Run notes (T304j): the binding is the recorded session's; notes answer as recorded.
+            Notifies = notifies
+            Notify =
+                fun text ->
+                    fun env ->
+                        answer
+                            segment
+                            lane
+                            Ops.RunNotify
+                            (Inputs.json (Json.String text))
+                            "notify"
                             Lem.CodeAct.AgentCodecs.emitted
                             env.Scope.Cancellation
         }

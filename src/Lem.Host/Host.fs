@@ -1173,6 +1173,50 @@ module Host =
             // children.
             let runsHolder: RunHost<HostEnv> option ref = ref None
 
+            // Run notes (T304j): a run's progress note goes to the session the run acts for: up its parents
+            // to the root run, the session that started it (an agent's session: the one it acts for).
+            // Keyed by the run and the note's event, so the session is told once; it starts no turn there.
+            let notifyRunNote (run: string) (seq: int64) (text: string) : Eff<HostEnv, unit> =
+                eff {
+                    match runsHolder.Value, sessionHost.Value with
+                    | Some runs, Some sessions ->
+                        let mutable root = run
+                        let mutable hops = 0
+                        let mutable found = false
+
+                        while not found && hops < 64 do
+                            let! snapshot = RunHost.state runs root
+
+                            match snapshot.State.Parent with
+                            | Some parent ->
+                                root <- parent.Run
+                                hops <- hops + 1
+                            | None -> found <- true
+
+                        let session =
+                            match runEntries.TryGetValue root with
+                            | true, entry -> entry.Session
+                            | _ -> None
+                            |> Option.map (fun session ->
+                                match hostAgents.Value |> Option.bind (fun agents -> agents.ActingFor session) with
+                                | Some(acting, _) -> acting
+                                | None -> session)
+
+                        match session with
+                        | Some session ->
+                            let! _ =
+                                SessionHost.send
+                                    sessions
+                                    session
+                                    (IdempotencyKey($"runs/{run}/noted/{seq}"))
+                                    (Attribution.system "runs")
+                                    (Lem.Sessions.Command.NotifyRun(run, text))
+
+                            ()
+                        | None -> ()
+                    | _ -> ()
+                }
+
             let! agentCatalog =
                 Eff.provide
                     env
@@ -1244,7 +1288,7 @@ module Host =
                                 | Ok other -> Error(string other)
                                 | Error issues -> Error(String.concat "; " issues))
                     CreateRoot =
-                        fun by spec ->
+                        fun by session spec ->
                             eff {
                                 let entry =
                                     {
@@ -1252,7 +1296,7 @@ module Host =
                                         Kind = spec.Kind
                                         Title = spec.Title
                                         Workspace = Some options.Workspace
-                                        Session = None
+                                        Session = session
                                     }
 
                                 do! RunIndex.add runIndex by entry
@@ -1263,6 +1307,7 @@ module Host =
                                     return! RunHost.createRun runs (IdempotencyKey("create/" + spec.Id)) by spec
                                 | None -> return Lem.Machines.Stopped
                             }
+                    Noted = notifyRunNote
                     Concurrency = 4
                     OutputKind = HostWorkflows.outputKindsOf extensions
                     Ended =
@@ -1467,6 +1512,7 @@ module Host =
                                     ScriptLanguage =
                                         fun language -> language = "typescript" || scriptSessions.Serves language
                                     ScriptEnd = scriptSessions.End
+                                    Noted = notifyRunNote
                                 }
                             HostGoals.program
                                 {
@@ -1474,7 +1520,7 @@ module Host =
                                     Open = openEnvironment
                                     Environment = None
                                     Agents = agentCatalog
-                                    CreateRoot = agentServices.CreateRoot
+                                    CreateRoot = fun by spec -> agentServices.CreateRoot by None spec
                                     Marks =
                                         fun run ->
                                             match runsHolder.Value with
