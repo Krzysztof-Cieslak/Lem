@@ -31,7 +31,7 @@ let private catalogs: Catalogs =
                     None
         EnvExists = fun _ -> true
         OutputKind = fun _ -> Some(Json.Object [])
-        ScriptLanguage = fun language -> language = "typescript"
+        ScriptLanguage = fun language -> language = "typescript" || language = "fsharp"
         ExtNode =
             fun name ->
                 if name = "shout" then
@@ -62,6 +62,13 @@ type Inputs =
     }
 
 type Shout = { Loud: Expr<string> }
+
+type ErrorLine =
+    {
+        Text: string
+        Number: int
+        Tag: string option
+    }
 
 type Classification =
     {
@@ -345,6 +352,153 @@ let tests =
                 Expect.isNone (at [ "nodes"; "review"; "output" ] ir) "the agent's own type: nothing asked"
                 let plan = valid triage
                 Expect.equal plan.Dependencies["rerun"] [ "classify" ] "a typed condition"
+            }
+
+            test "step: an F# function as a node compiles to an fsharp script node; the format names the script (T407d)" {
+                let parsing =
+                    workflow "parsing" {
+                        let! logs = run "logs" "cat build.log"
+
+                        let! errors =
+                            step "t407d-errors" logs.Stdout (fun (text: string) ->
+                                text.Split '\n'
+                                |> Array.filter (fun l -> l.StartsWith "ERROR")
+                                |> Array.mapi (fun i l -> { Text = l; Number = i; Tag = None })
+                                |> List.ofArray)
+
+                        let! count =
+                            step
+                                "t407d-count"
+                                {| items = errors; label = "errors" |}
+                                (fun
+                                    (x:
+                                        {|
+                                            items: ErrorLine list
+                                            label: string
+                                        |}) -> x.items.Length)
+
+                        let! _ = run "report" $"echo {count}"
+
+                        return
+                            {|
+                                count = count
+                                first = Expr.field<_, string> "text" (Expr.item 0 errors)
+                            |}
+                    }
+
+                let ir = parse parsing
+
+                Expect.equal
+                    (at [ "nodes"; "t407d-errors"; "script"; "language" ] ir)
+                    (Some(Json.String "fsharp"))
+                    "an fsharp script node"
+
+                Expect.equal
+                    (at [ "nodes"; "t407d-errors"; "script"; "code" ] ir)
+                    (Some(Json.String "t407d-errors"))
+                    "the function is named by the step's id"
+
+                Expect.equal
+                    (at [ "nodes"; "t407d-errors"; "script"; "input"; "type" ] ir)
+                    (Some(Json.String "string"))
+                    "the input's type from the function's"
+
+                Expect.equal
+                    (at [ "nodes"; "t407d-errors"; "input" ] ir)
+                    (Some(Json.String "${{ logs.stdout }}"))
+                    "its input: a reference"
+
+                Expect.equal
+                    (at [ "nodes"; "t407d-errors"; "output"; "items"; "properties"; "number"; "type" ] ir)
+                    (Some(Json.String "integer"))
+                    "the output's type from the function's result"
+
+                Expect.equal
+                    (at [ "nodes"; "t407d-count"; "input"; "items" ] ir)
+                    (Some(Json.String "${{ t407d-errors }}"))
+                    "another step's value"
+
+                Expect.equal (at [ "nodes"; "report"; "run" ] ir) (Some(Json.String "echo ${{ t407d-count }}")) "used"
+                Expect.isNone (at [ "nodes"; "t407d-errors"; "script"; "source" ] ir) "the library names no script"
+
+                let digest = Lem.Ext.WorkflowFSharp.WorkflowFSharp.digestOf "the text"
+                Expect.stringStarts digest "sha256:" "a digest"
+
+                let stamped =
+                    Lem.Ext.WorkflowFSharp.WorkflowFSharp.withSource "/w/parse.fsx" digest ir
+
+                Expect.equal
+                    (at [ "nodes"; "t407d-count"; "script"; "source" ] stamped)
+                    (Some(Json.Object [ "path", Json.String "/w/parse.fsx"; "digest", Json.String digest ]))
+                    "the format names the script"
+
+                match Validate.json catalogs stamped with
+                | Ok plan ->
+                    Expect.equal
+                        plan.Waves
+                        [ [ "logs" ]; [ "t407d-errors" ]; [ "t407d-count" ]; [ "report" ] ]
+                        "edges from the references"
+                | Error problems -> failtest $"{problems}"
+
+                match Validate.json catalogs ir with
+                | Ok _ -> failtest "a step with no source"
+                | Error problems -> Expect.exists problems (fun p -> p.Contains "script.source") "source is needed"
+            }
+
+            test "step functions answer the runtime's requests: typed input, JSON value, errors (T407d)" {
+                let _ =
+                    workflow "serving" {
+                        let! lines =
+                            step "t407d-serve-lines" "" (fun (x: {| text: string; limit: int option |}) ->
+                                x.text.Split ' '
+                                |> Array.truncate (defaultArg x.limit 10)
+                                |> Array.map (fun t ->
+                                    {
+                                        Text = t
+                                        Number = t.Length
+                                        Tag = Some "w"
+                                    }))
+
+                        let! _ =
+                            step "t407d-serve-boom" lines (fun (_: ErrorLine list) -> failwith "nope": int)
+
+                        return ()
+                    }
+
+                let answer (request: string) =
+                    match Json.parse (Serve.handle request) with
+                    | Ok json -> json
+                    | Error e -> failtest $"{e}"
+
+                let ok =
+                    answer """{"id":"1","node":"t407d-serve-lines","input":{"text":"a bb ccc","limit":2}}"""
+
+                Expect.equal (Json.tryField "id" ok) (Some(Json.String "1")) "its id"
+
+                Expect.equal
+                    (Json.tryField "value" ok |> Option.map Json.serialize)
+                    (Some """[{"text":"a","number":1,"tag":"w"},{"text":"bb","number":2,"tag":"w"}]""")
+                    "the function's value, fields in camelCase; a missing option is None"
+
+                let missing =
+                    answer """{"id":"2","node":"t407d-serve-lines","input":{"text":"a"}}"""
+
+                Expect.isSome (Json.tryField "value" missing) "an option may be left out"
+
+                let wrong = answer """{"id":"3","node":"t407d-serve-lines","input":{"text":5}}"""
+
+                match Json.tryField "error" wrong with
+                | Some(Json.String e) ->
+                    Expect.stringContains e "input.text: a string expected" "where the input is wrong"
+                | other -> failtest $"{other}"
+
+                match Json.tryField "error" (answer """{"id":"4","node":"t407d-serve-boom","input":[]}""") with
+                | Some(Json.String e) -> Expect.stringContains e "nope" "what the function threw"
+                | other -> failtest $"{other}"
+
+                match Json.tryField "error" (answer """{"id":"5","node":"nothing","input":1}""") with
+                | Some(Json.String e) -> Expect.stringContains e "defines no step nothing" "an unknown step"
+                | other -> failtest $"{other}"
             }
 
             test "approval and timer gates (T306a)" {

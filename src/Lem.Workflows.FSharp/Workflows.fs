@@ -129,6 +129,9 @@ module Expr =
     /// A field of an object value, by its name in the IR.
     let field<'T, 'U> (name: string) (e: Expr<'T>) : Expr<'U> = Expr<'U>(e.Text + "." + name)
 
+    /// The item `index` of a list's expression (a step's list value: `Expr.item 0 errors`).
+    let item<'T> (index: int) (list: Expr<'T list>) : Expr<'T> = Expr<'T>($"{list.Text}[{index}]")
+
     let private binary (op: string) (a: Expr<'A>) (b: Expr<'B>) : Expr<bool> = Expr<bool>($"({a.Text} {op} {b.Text})")
 
     let equals (a: Expr<'T>) (b: Expr<'T>) = binary "==" a b
@@ -592,7 +595,7 @@ type AnyValue = { Value: Expr<obj> }
 
 // ---- nodes ----
 
-let private step<'V> (id: string) (members: (string * JsonValue) list) : Step<'V> =
+let private nodeOf<'V> (id: string) (members: (string * JsonValue) list) : Step<'V> =
     let view =
         if typeof<'V> = typeof<AnyValue> then
             box { Value = Expr<obj>(id) } :?> 'V
@@ -606,7 +609,7 @@ let private step<'V> (id: string) (members: (string * JsonValue) list) : Step<'V
 
 /// A command line run in the workspace (an interpolated string: `$"echo {logs.Stdout}"`).
 let run (id: string) (command: string) : Step<RunValue> =
-    step id [ "run", JsonValue.String command ]
+    nodeOf id [ "run", JsonValue.String command ]
 
 /// The JSON Schema of a view type (a record of `Expr<_>`, lists of them): its fields in camelCase, each
 /// required.
@@ -632,6 +635,11 @@ let rec private schemaOfView (t: Type) : JsonValue =
                     "type", JsonValue.String "array"
                     "items", schemaOfView (t.GetGenericArguments()[0])
                 ]
+        elif t.IsArray then
+            JsonValue.Object [ "type", JsonValue.String "array"; "items", schemaOfView (t.GetElementType()) ]
+        elif t.IsGenericType && t.GetGenericTypeDefinition() = typedefof<option<obj>> then
+            // null or the value: no constraint beyond the value's own.
+            JsonValue.Object []
         elif FSharpType.IsRecord(t, true) then
             schemaOfView t
         else
@@ -693,7 +701,7 @@ let agent<'Out> (id: string) (agentName: string) (input: obj) : Step<'Out> =
                 )
             ]
 
-    step id ([ "agent", JsonValue.String agentName; "input", Value.toJson input ] @ output)
+    nodeOf id ([ "agent", JsonValue.String agentName; "input", Value.toJson input ] @ output)
 
 
 /// A check of a goal.
@@ -715,7 +723,7 @@ module Check =
 
 /// A goal: an objective and its checks, run until they pass (docs/modules/goals.md).
 let goal (id: string) (objective: string) (checks: Check list) : Step<GoalValue> =
-    step
+    nodeOf
         id
         [
             "goal", JsonValue.Object [ "objective", JsonValue.String objective; "verify", JsonValue.Array checks ]
@@ -734,7 +742,7 @@ type TimerValue = { Until: Expr<string> }
 
 /// Waits for a person's approval (a question, templates allowed), at most `timeout` seconds (T306a).
 let approval (id: string) (question: string) (timeout: int option) : Step<ApprovalValue> =
-    step
+    nodeOf
         id
         [
             "wait",
@@ -748,23 +756,263 @@ let approval (id: string) (question: string) (timeout: int option) : Step<Approv
 
 /// Waits this many seconds (T306a).
 let timer (id: string) (seconds: int) : Step<TimerValue> =
-    step id [ "wait", JsonValue.Object [ "seconds", JsonValue.Number(string seconds) ] ]
+    nodeOf id [ "wait", JsonValue.Object [ "seconds", JsonValue.Number(string seconds) ] ]
 
 /// Waits until an instant (RFC 3339) (T306a).
 let timerUntil (id: string) (until: string) : Step<TimerValue> =
-    step id [ "wait", JsonValue.Object [ "until", JsonValue.String until ] ]
+    nodeOf id [ "wait", JsonValue.Object [ "until", JsonValue.String until ] ]
 
 /// A node kind an extension contributes (`workflow-node`), with its settings; its value seen as `'Out`.
 let node<'Out> (id: string) (kind: string) (settings: obj) : Step<'Out> =
-    step id [ "node", JsonValue.String kind; "settings", Value.toJson settings ]
+    nodeOf id [ "node", JsonValue.String kind; "settings", Value.toJson settings ]
 
 /// A workflow of the catalog, by name, with its inputs; its result seen as `'Out`.
 let sub<'Out> (id: string) (workflowName: string) (inputs: obj) : Step<'Out> =
-    step
+    nodeOf
         id
         [
             "sub", JsonValue.Object [ "workflow", JsonValue.String workflowName; "inputs", Value.toJson inputs ]
         ]
+
+// ---- F# functions as nodes (T407d) ----
+
+/// Values of step functions from and to JSON: strings, numbers, booleans, options (`null` is `None`),
+/// lists, arrays, records (F# and anonymous, fields in camelCase), `JsonValue` as it is, `unit`.
+[<RequireQualifiedAccess>]
+module Data =
+    type private Lists =
+        static member Of<'T>(items: obj list) : 'T list = items |> List.map unbox<'T>
+
+    /// JSON text as a `JsonValue`.
+    let parse (text: string) : JsonValue =
+        let rec ofElement (e: Text.Json.JsonElement) : JsonValue =
+            match e.ValueKind with
+            | Text.Json.JsonValueKind.Object ->
+                JsonValue.Object(
+                    e.EnumerateObject()
+                    |> Seq.map (fun p -> p.Name, ofElement p.Value)
+                    |> List.ofSeq
+                )
+            | Text.Json.JsonValueKind.Array -> JsonValue.Array(e.EnumerateArray() |> Seq.map ofElement |> List.ofSeq)
+            | Text.Json.JsonValueKind.String -> JsonValue.String(e.GetString())
+            | Text.Json.JsonValueKind.Number -> JsonValue.Number(e.GetRawText())
+            | Text.Json.JsonValueKind.True -> JsonValue.Bool true
+            | Text.Json.JsonValueKind.False -> JsonValue.Bool false
+            | _ -> JsonValue.Null
+
+        use document = Text.Json.JsonDocument.Parse text
+        ofElement document.RootElement
+
+    let private invariant = Globalization.CultureInfo.InvariantCulture
+
+    let private isOption (t: Type) =
+        t.IsGenericType && t.GetGenericTypeDefinition() = typedefof<option<obj>>
+
+    let private isList (t: Type) =
+        t.IsGenericType && t.GetGenericTypeDefinition() = typedefof<list<obj>>
+
+    /// A value of type `t` from JSON; fails naming the path (`input.files[2]`) and what was expected.
+    let rec ofJson (t: Type) (path: string) (json: JsonValue) : obj =
+        let expected (what: string) =
+            failwith $"{path}: {what} expected, not {JsonValue.serialize json}"
+
+        let number (parse: string -> obj) (what: string) =
+            match json with
+            | JsonValue.Number n ->
+                try
+                    parse n
+                with _ ->
+                    expected what
+            | _ -> expected what
+
+        if t = typeof<JsonValue> then
+            box json
+        elif t = typeof<unit> then
+            null
+        elif t = typeof<string> then
+            match json with
+            | JsonValue.String s -> box s
+            | _ -> expected "a string"
+        elif t = typeof<bool> then
+            match json with
+            | JsonValue.Bool b -> box b
+            | _ -> expected "a boolean"
+        elif t = typeof<int> then
+            number (fun n -> box (Int32.Parse(n, invariant))) "an integer"
+        elif t = typeof<int64> then
+            number (fun n -> box (Int64.Parse(n, invariant))) "an integer"
+        elif t = typeof<float> then
+            number (fun n -> box (Double.Parse(n, Globalization.NumberStyles.Float, invariant))) "a number"
+        elif t = typeof<decimal> then
+            number (fun n -> box (Decimal.Parse(n, Globalization.NumberStyles.Float, invariant))) "a number"
+        elif isOption t then
+            match json with
+            | JsonValue.Null -> null
+            | _ ->
+                let some = FSharpType.GetUnionCases(t) |> Array.find (fun c -> c.Name = "Some")
+                FSharpValue.MakeUnion(some, [| ofJson (t.GetGenericArguments()[0]) path json |])
+        elif isList t then
+            match json with
+            | JsonValue.Array items ->
+                let item = t.GetGenericArguments()[0]
+                let values = items |> List.mapi (fun i j -> ofJson item $"{path}[{i}]" j)
+
+                typeof<Lists>
+                    .GetMethod(
+                        "Of",
+                        Reflection.BindingFlags.Static
+                        ||| Reflection.BindingFlags.NonPublic
+                        ||| Reflection.BindingFlags.Public
+                    )
+                    .MakeGenericMethod(item)
+                    .Invoke(null, [| box values |])
+            | _ -> expected "an array"
+        elif t.IsArray then
+            match json with
+            | JsonValue.Array items ->
+                let item = t.GetElementType()
+                let array = Array.CreateInstance(item, items.Length)
+                items |> List.iteri (fun i j -> array.SetValue(ofJson item $"{path}[{i}]" j, i))
+                box array
+            | _ -> expected "an array"
+        elif FSharpType.IsRecord(t, true) then
+            match json with
+            | JsonValue.Object members ->
+                let values =
+                    FSharpType.GetRecordFields(t, true)
+                    |> Array.map (fun f ->
+                        let name = Naming.camel f.Name
+
+                        match members |> List.tryFind (fun (k, _) -> k = name || k = f.Name) with
+                        | Some(_, value) -> ofJson f.PropertyType $"{path}.{name}" value
+                        | None when isOption f.PropertyType -> null
+                        | None -> failwith $"{path}.{name}: missing")
+
+                FSharpValue.MakeRecord(t, values, true)
+            | _ -> expected "an object"
+        elif t = typeof<obj> then
+            box json
+        else
+            failwith
+                $"{path}: a step function's values are strings, numbers, booleans, options, lists, arrays, records or JsonValue, not {t.Name}"
+
+/// The F# functions of a script's steps, by id: registered as workflows are defined, called when lem runs
+/// the script as a step runtime (`Serve`).
+[<RequireQualifiedAccess>]
+module StepFunctions =
+    let private functions =
+        Collections.Generic.List<string * (JsonValue -> JsonValue)>()
+
+    /// Registers a step's function.
+    let register (id: string) (f: JsonValue -> JsonValue) =
+        lock functions (fun () -> functions.Add((id, f)))
+
+    /// Calls a step's function with its input: its value, or why not.
+    let call (id: string) (input: JsonValue) : Result<JsonValue, string> =
+        let named =
+            lock functions (fun () -> functions |> Seq.filter (fun (k, _) -> k = id) |> List.ofSeq)
+
+        match named with
+        | [] -> Error $"the script defines no step {id}"
+        | [ _, f ] ->
+            try
+                Ok(f input)
+            with e ->
+                let e =
+                    match e with
+                    | :? Reflection.TargetInvocationException as t when not (isNull t.InnerException) ->
+                        t.InnerException
+                    | e -> e
+
+                Error $"step {id} failed: {e.GetType().Name}: {e.Message}"
+        | _ -> Error $"the script defines {named.Length} steps with the id {id}: give them ids of their own"
+
+/// An F# function as a node (T407d): `step "parse" logs.Stdout (fun (text: string) -> ...)`. Its input is
+/// a value as an agent's is (expressions of other nodes' values, literals, records of them), given to the
+/// function as `'In` once filled in; its value is the function's result, seen as `Expr<'Out>`
+/// (`Expr.field "name"` reaches a field). It compiles to a `script` node in `fsharp`: lem runs the script
+/// once per run (its process kept for the run) and calls the function per node over JSON lines; each
+/// value is journaled, so a replay calls nothing, and an edited script fails the run's next new step.
+let step<'In, 'Out> (id: string) (input: obj) (f: 'In -> 'Out) : Step<Expr<'Out>> =
+    StepFunctions.register id (fun json -> Value.toJson (box (f (Data.ofJson typeof<'In> "input" json :?> 'In))))
+
+    let output =
+        JsonValue.Object(
+            [ "title", JsonValue.String typeof<'Out>.Name ]
+            @ (match schemaOfView typeof<'Out> with
+               | JsonValue.Object fields -> fields
+               | _ -> [])
+        )
+
+    nodeOf
+        id
+        [
+            "script",
+            JsonValue.Object
+                [
+                    "language", JsonValue.String "fsharp"
+                    "code", JsonValue.String id
+                    "input", schemaOfView typeof<'In>
+                ]
+            "input", Value.toJson input
+            "output", output
+        ]
+
+/// The step runtime's side in the script's process (T407d): lem loads the script with `dotnet fsi --load:`
+/// and gives `Serve.run ();;` as its first input; it reads one request per line on standard input
+/// (`{"id", "node", "input"}`) and answers each on standard output, after `LEM-STEP `, with
+/// `{"id", "value"}` or `{"id", "error"}`. What the functions print goes to standard error.
+[<RequireQualifiedAccess>]
+module Serve =
+    /// The line that says the script is loaded.
+    [<Literal>]
+    let Ready = "LEM-READY"
+
+    /// The prefix of an answer.
+    [<Literal>]
+    let Marker = "LEM-STEP "
+
+    /// The answer (JSON text) to a request (JSON text).
+    let handle (request: string) : string =
+        let reply (id: JsonValue) (key: string) (value: JsonValue) =
+            JsonValue.serialize (JsonValue.Object [ "id", id; key, value ])
+
+        match
+            (try
+                Ok(Data.parse request)
+             with e ->
+                 Error e.Message)
+        with
+        | Error e -> reply JsonValue.Null "error" (JsonValue.String $"a request that is not JSON: {e}")
+        | Ok(JsonValue.Object members as json) ->
+            let field name =
+                members |> List.tryPick (fun (k, v) -> if k = name then Some v else None)
+
+            let id = field "id" |> Option.defaultValue JsonValue.Null
+
+            match field "node" with
+            | Some(JsonValue.String node) ->
+                match StepFunctions.call node (field "input" |> Option.defaultValue JsonValue.Null) with
+                | Ok value -> reply id "value" value
+                | Error e -> reply id "error" (JsonValue.String e)
+            | _ -> reply id "error" (JsonValue.String $"a request names no node: {JsonValue.serialize json}")
+        | Ok other ->
+            reply JsonValue.Null "error" (JsonValue.String $"a request is an object: {JsonValue.serialize other}")
+
+    /// Serves requests until standard input ends.
+    let run () =
+        let out = Console.Out
+        Console.SetOut Console.Error
+        out.WriteLine Ready
+        out.Flush()
+        let mutable line = Console.In.ReadLine()
+
+        while not (isNull line) do
+            if line.Trim() <> "" then
+                out.WriteLine(Marker + handle line)
+                out.Flush()
+
+            line <- Console.In.ReadLine()
 
 /// A body run once per item of a list (`item` and `index` are its parameters); its value is the list of
 /// the bodies' results.
@@ -775,7 +1023,7 @@ let fanOut<'Item, 'R>
     : Step<Expr<'R list>> =
     let inner = body (View.atOf<'Item> "item") (Expr<int>("index"))
 
-    step
+    nodeOf
         id
         [
             "fanOut", JsonValue.Object([ "items", JsonValue.String(string items) ] @ State.body inner.State)
@@ -787,7 +1035,7 @@ let loop<'R> (id: string) (max: int) (body: Expr<int> -> 'R -> Steps<'R>) (until
     let inner = body (Expr<int>("iteration")) (View.atOf<'R> "previous")
     let condition = until (View.atOf<'R> "result")
 
-    step
+    nodeOf
         id
         [
             "loop",

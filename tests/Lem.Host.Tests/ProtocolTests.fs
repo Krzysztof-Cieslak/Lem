@@ -4704,10 +4704,10 @@ let tests =
                 let calls = ResizeArray<string * string>()
                 let closed = ResizeArray<string>()
 
-                // A fake F# runtime: a session per open, `double`, `greet` and `fail` functions.
+                // A fake runtime (its own language: the bundled F# format serves fsharp): a session per open, `double`, `greet` and `fail` functions.
                 let runtime: WorkflowScriptRuntime =
                     {
-                        Language = "fsharp"
+                        Language = "fakefs"
                         Open =
                             fun o ->
                                 fun _ ->
@@ -4798,9 +4798,9 @@ let tests =
                     let three =
                         workflow
                             """{"name":"fs","nodes":{
-  "a":{"script":{"language":"fsharp","code":"double","input":{"type":"integer"},"source":{"path":"/w/build.fsx","digest":"DIGEST"}},"input":3,"output":{"type":"integer"}},
-  "b":{"script":{"language":"fsharp","code":"double","source":{"path":"/w/build.fsx","digest":"DIGEST"}},"input":5,"output":{"type":"integer"}},
-  "c":{"script":{"language":"fsharp","code":"greet","source":{"path":"/w/build.fsx","digest":"DIGEST"}},"input":"${{ a }}","output":{"type":"string"}}},
+  "a":{"script":{"language":"fakefs","code":"double","input":{"type":"integer"},"source":{"path":"/w/build.fsx","digest":"DIGEST"}},"input":3,"output":{"type":"integer"}},
+  "b":{"script":{"language":"fakefs","code":"double","source":{"path":"/w/build.fsx","digest":"DIGEST"}},"input":5,"output":{"type":"integer"}},
+  "c":{"script":{"language":"fakefs","code":"greet","source":{"path":"/w/build.fsx","digest":"DIGEST"}},"input":"${{ a }}","output":{"type":"string"}}},
   "result":{"a":"${{ a }}","b":"${{ b }}","c":"${{ c }}"}}"""
 
                     let entry = started "f1" three
@@ -4842,7 +4842,7 @@ let tests =
                     let failing =
                         workflow
                             """{"name":"fails","nodes":{
-  "x":{"script":{"language":"fsharp","code":"fail","source":{"path":"/w/build.fsx","digest":"DIGEST"}}}}}"""
+  "x":{"script":{"language":"fakefs","code":"fail","source":{"path":"/w/build.fsx","digest":"DIGEST"}}}}}"""
 
                     let failed = settle c (started "f2" failing).Run
 
@@ -4871,7 +4871,7 @@ let tests =
 
                     Expect.isEmpty
                         (c.Call(ClientProtocol.workflowValidate, { Workflow = three; Inputs = None })).Problems
-                        "fsharp is served"
+                        "fakefs is served"
 
                     c.Close()
                 finally
@@ -5064,6 +5064,120 @@ let twice =
                     | other -> failtest $"{other}"
 
                     workflowReplays h entry.Run
+                    c.Close()
+                finally
+                    stop h
+
+            testCase
+                "workflows: F# step functions (step) run in the script's process kept for the run, journaled, replayed; an edited script fails the next new step (T407d)"
+            <| fun () ->
+                let p = place "protocol-workflows-fsharp-steps"
+                withoutKernel p
+                let dir = IO.Path.Combine(p.Data, "workflows")
+                IO.Directory.CreateDirectory dir |> ignore
+                let script = IO.Path.Combine(dir, "steps.fsx")
+
+                IO.File.WriteAllText(
+                    script,
+                    """#load "lem.fsx"
+open Lem.Workflows.FSharp
+
+type Line = { Text: string; Number: int }
+
+printfn "loaded"
+
+let parse =
+    workflow "parse-log" {
+        let! logs = run "logs" "printf 'ok\nERROR one\nok\nERROR two\n'"
+
+        let! errors =
+            step "errors" logs.Stdout (fun (text: string) ->
+                printfn "parsing"
+                text.Split '\n'
+                |> Array.indexed
+                |> Array.filter (fun (_, l) -> l.StartsWith "ERROR")
+                |> Array.map (fun (i, l) -> { Text = l; Number = i + 1 })
+                |> List.ofArray)
+
+        let! summary =
+            step "summary" {| errors = errors; label = "errors" |} (fun (x: {| errors: Line list; label: string |}) ->
+                $"{x.errors.Length} {x.label}, first at line {x.errors.Head.Number}")
+
+        return {| summary = summary; first = Expr.field<_, string> "text" (Expr.item 0 errors) |}
+    }
+
+let boom =
+    workflow "boom" {
+        let! b = step "explode" "x" (fun (s: string) -> failwith $"no {s}" : int)
+        return b
+    }
+"""
+                )
+
+                let h = start (options p (Model()) [ "model.role.main", Json.String modelId ])
+
+                try
+                    let c = embedded h
+                    let catalog = c.Call(ClientProtocol.workflowList, ())
+                    Expect.isEmpty catalog.Issues "the script compiles"
+                    Expect.containsAll (catalog.Workflows |> List.map _.Name) [ "parse-log"; "boom" ] "its workflows"
+
+                    let started (key: string) (workflow: Json) =
+                        c.Call(
+                            ClientProtocol.workflowStart,
+                            {
+                                Key = key
+                                Workflow = workflow
+                                Inputs = Json.Object []
+                                Session = None
+                            }
+                        )
+
+                    let entry = started "s1" (Json.String "parse-log")
+                    let state = settle c entry.Run
+
+                    match state.Status with
+                    | Lem.Runs.RunStatus.Ended(Lem.Runs.RunEnd.Complete(output, _)) ->
+                        Expect.equal
+                            (Json.tryField "summary" output)
+                            (Some(Json.String "2 errors, first at line 2"))
+                            "the F# functions ran, one reading the other's typed value"
+
+                        Expect.equal
+                            (Json.tryField "first" output)
+                            (Some(Json.String "ERROR one"))
+                            "a field of a step's value"
+                    | other -> failtest $"{other}"
+
+                    match state.Steps |> List.tryFind (fun s -> s.Id = "errors") with
+                    | Some s -> Expect.equal s.Kind "script" "a script step"
+                    | None -> failtest "no step"
+
+                    // Replay reads the journaled values: no process is needed.
+                    workflowReplays h entry.Run
+
+                    match (settle c (started "s2" (Json.String "boom")).Run).Status with
+                    | Lem.Runs.RunStatus.Ended(Lem.Runs.RunEnd.Failed reason) ->
+                        Expect.stringContains reason "no x" "what the function threw"
+                    | other -> failtest $"{other}"
+
+                    // A run whose IR came from another text of the script: its next new step fails.
+                    let stale =
+                        match
+                            Json.parse (
+                                """{"name":"stale","nodes":{"x":{"script":{"language":"fsharp","code":"errors","input":{"type":"string"},"source":{"path":"PATH","digest":"sha256:DIGEST"}},"input":"a"}}}"""
+                                    .Replace("PATH", script.Replace("\\", "\\\\"))
+                                    .Replace("DIGEST", String.replicate 64 "0")
+                            )
+                        with
+                        | Ok json -> json
+                        | Error e -> failtest $"{e}"
+
+                    match (settle c (started "s3" stale).Run).Status with
+                    | Lem.Runs.RunStatus.Ended(Lem.Runs.RunEnd.Failed reason) ->
+                        Expect.stringContains reason "changed since the run started" "an edited script"
+                    | other -> failtest $"{other}"
+
                     c.Close()
                 finally
                     stop h
