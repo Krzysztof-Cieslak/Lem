@@ -31,6 +31,10 @@ let fixCi =
   for the script says so).
 - A script may define several workflows; a script that defines none (shared types other scripts
   `#load`) is not a workflow. Compile errors are the catalog's issues, with their lines.
-- The IR is cached by the script's text within a host: an edit compiles again.
+- The IR is cached by the script's path and text within a host: an edit compiles again.
+- `step "parse" logs.Stdout (fun (text: string) -> ...)` makes an F# function a node (T407d): lem keeps
+  the script's process (`dotnet fsi --load:`) for the run and calls the function per node over JSON
+  lines; values are journaled, so replay calls nothing, and an edited script fails the run's next new
+  step.
 
 See docs/modules/workflows.md (F# workflows).

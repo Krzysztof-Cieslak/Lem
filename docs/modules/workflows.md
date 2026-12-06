@@ -221,7 +221,7 @@ let fixCi =
   it (its JSON Schema, derived from the record, is the node's `output`); the agents' own types
   (`TaskResult`, `Review`, `Plan`) ask for nothing.
 - **Environments**: `inEnvironment "box"` (T304f).
-- **Nodes**: `run`, `agent<'Out>`, `goal` (with `Check.command`, `protect`), `node<'Out>`, `sub<'Out>`,
+- **Nodes**: `run`, `step` (an F# function, below), `agent<'Out>`, `goal` (with `Check.command`, `protect`), `node<'Out>`, `sub<'Out>`,
   `fanOut` (a body per item of an `Expr<'Item list>`, typed item and index; its value a list),
   `loop` (iteration, previous, `until` over the result); body nodes in `steps { }`. Modifiers:
   `titled`, `needs`, `whenever`, `retry`, `continueOnError`, `costing`, `isolated`, `isolatedWith`,
@@ -231,7 +231,7 @@ let fixCi =
   the library prints `LEM-WORKFLOW <IR>` for each workflow defined. A script may define several
   workflows; one that defines none (shared types other scripts load) is not a workflow; compile errors
   are the catalog's issues with their lines (`line 4: FS0039: …`). The IR is cached by the script's
-  text within a host (an edit compiles again; a file it `#load`s does not invalidate it).
+  path and text within a host (an edit compiles again; a file it `#load`s does not invalidate it).
 - **The .NET SDK (T407b).** `lem.workflow.fsharp` contributes a component, `dotnet-sdk` 11.0.100: a
   `system` method first (`dotnet --version` on the host's `PATH` in `~11.0.100`: used as it is,
   nothing installed, no grant), then .NET's archive for the target from its release index
@@ -243,8 +243,26 @@ let fixCi =
   script's catalog issue says how to allow it (`lem grants allow component.install dotnet-sdk@*`); the
   next read installs it. Scripts then run with the SDK's `dotnet` and its variables (no telemetry,
   no first-run banner).
-- **What runs** is the IR: F# code does not run while the workflow runs (functions as nodes would
-  need the script's process and journaled results, as T403 plans for TypeScript).
+- **What runs** is the IR, and the script's F# functions bound with `step` (T407d).
+- **F# functions as nodes (T407d).** `step "parse" logs.Stdout (fun (text: string) -> ...)` binds a
+  function as a node: its input is a value as an agent's is (references, literals, records of them),
+  given to the function as its parameter's type once filled in; its value is the function's result,
+  seen as `Expr<'Out>` (`Expr.field "name"`, `Expr.item 0`). Types are strings, numbers, booleans,
+  options (`null` is `None`, a missing field too), lists, arrays, records (fields in camelCase) and
+  `JsonValue`; their JSON Schemas are the node's `script.input` and `output`. It compiles to a script
+  node `{"language": "fsharp", "code": "<step id>"}`; the format adds `source` (the script's path and
+  digest) to each. Its runtime (`WorkflowFSharp.runtime`, T407da's `WorkflowScriptRuntime`) opens a
+  session per run by starting `dotnet fsi --quiet --nologo --load:<script>` in the script's folder and
+  giving it `Lem.Workflows.FSharp.Serve.run ();;`: the script's top level runs again (defining its
+  workflows registers their functions by id), the library prints `LEM-READY`, then answers one request
+  per line (`{"id", "node", "input"}`) with `LEM-STEP {"id", "value" | "error"}`; what the functions
+  print goes to standard error, and lines that are not answers are kept to say why a process ended.
+  Calls of a session are one at a time; a call cut short (the node's time limit) kills the process,
+  and the next call starts it again. Each value is the node's journaled `script` step, so replay
+  starts nothing. Before opening and before each call the runtime checks the script's digest: an
+  edited script fails the run's next new step (`<path> changed since the run started`). Two steps
+  with one id in a script are an error when called; a function that throws fails its node with the
+  exception's message.
 
 ## Wait gates (T306a)
 
@@ -653,6 +671,5 @@ without a restart.
 | Per-node environments, isolation (worktrees) | T304d |
 | Markdown workflows, `/commands` | T305 |
 | TypeScript workflows, `lem.workflow.run` | T403 |
-| F# step functions in `.fsx` workflows on the script runtime (T407da) | T407d |
 | Safe outputs (`output` nodes) | T405 |
 | Triggers | T404 |
