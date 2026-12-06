@@ -145,21 +145,31 @@ module Ir =
         Codecs.budget.Decode json
         |> Result.mapError (fun issues -> [ $"{at}: {Issue.render issues}" ])
 
-    /// Script node languages of later tasks: every language but TypeScript, refused naming the task.
-    let private laterLanguage = "T407d"
-
     /// A script node (T407c): `{language: "typescript", code, input?}`, the code the body of
-    /// `async (input) => { ... }`. `script.input` is the JSON Schema of its input, the node's `input`
-    /// (templates) the value. Other languages are refused (T407d).
+    /// `async (input) => { ... }`; or in another language (T407da) `{language, code, input?, source}`, `code`
+    /// the name of the function (the step id) the script at `source.path` defines, `source.digest` the
+    /// SHA-256 of its text (`sha256:<hex>`). `script.input` is the JSON Schema of its input, the node's
+    /// `input` (templates) the value. Whether a runtime serves the language is checked by validation.
     let private scriptNode (at: string) (script: Json) (input: Json) (problems: ResizeArray<string>) : NodeKind option =
         let members =
             match script with
             | Json.Object members -> members
             | _ -> []
 
+        let language =
+            match Json.tryField "language" script with
+            | Some(Json.String s) when s.Trim() <> "" -> Some s
+            | _ -> None
+
+        let allowed =
+            if language = Some "typescript" || language.IsNone then
+                [ "language"; "code"; "input" ]
+            else
+                [ "language"; "code"; "input"; "source" ]
+
         for k, _ in members do
-            if not (List.contains k [ "language"; "code"; "input" ]) then
-                problems.Add $"{at}.script: unknown member {k} (language, code, input)"
+            if not (List.contains k allowed) then
+                problems.Add $"""{at}.script: unknown member {k} ({String.concat ", " allowed})"""
 
         let text (name: string) =
             match Json.tryField name script with
@@ -181,7 +191,7 @@ module Ir =
 
         match text "language" with
         | None ->
-            problems.Add $"{at}.script.language: the code's language (typescript)"
+            problems.Add $"{at}.script.language: the code's language (typescript, or one a workflow format serves)"
             None
         | Some "typescript" ->
             match code with
@@ -194,13 +204,46 @@ module Ir =
                         {
                             Language = "typescript"
                             Code = code
+                            Source = None
                             InputType = inputType
                             Input = input
                         }
                 )
         | Some language ->
-            problems.Add $"{at}.script.language: {language} script nodes are not built yet ({laterLanguage})"
-            None
+            let source =
+                match Json.tryField "source" script with
+                | Some(Json.Object _ as s) ->
+                    match Json.tryField "path" s, Json.tryField "digest" s with
+                    | Some(Json.String path), Some(Json.String digest) when
+                        path.Trim() <> ""
+                        && Text.RegularExpressions.Regex.IsMatch(digest, "^sha256:[0-9a-fA-F]{64}$")
+                        ->
+                        Some { Path = path; Digest = digest }
+                    | _ ->
+                        problems.Add
+                            $"{at}.script.source: {{path, digest}}, the script's path and the SHA-256 of its text (sha256:<hex>)"
+
+                        None
+                | _ ->
+                    problems.Add $"{at}.script.source: {{path, digest}}, the script that defines {language} function"
+                    None
+
+            if code.IsNone then
+                problems.Add $"{at}.script.code: the name of the function the script defines"
+
+            match code, source with
+            | Some code, Some source ->
+                Some(
+                    NodeKind.Script
+                        {
+                            Language = language
+                            Code = code
+                            Source = Some source
+                            InputType = inputType
+                            Input = input
+                        }
+                )
+            | _ -> None
 
     let rec private node (id: string) (json: Json) : Result<Node, string list> =
         match json with
@@ -458,7 +501,8 @@ module Ir =
                     | Some(Json.Object _ as s) ->
                         scriptNode at s (field "input" |> Option.defaultValue Json.Null) problems
                     | _ ->
-                        problems.Add $"{at}.script: {{language: typescript, code, input?}}"
+                        problems.Add
+                            $"{at}.script: {{language: typescript, code, input?}} or {{language, code, input?, source}}"
 
                         None
                 | [ later ] ->

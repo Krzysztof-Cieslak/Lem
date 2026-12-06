@@ -349,6 +349,7 @@ let format: WorkflowFormatter =
         Description = "Markdown workflows: a frontmatter, instructions, and a ## section per node."
         Extensions = [ ".md" ]
         Compile = fun source -> Eff.ret (compile source.Path source.Text)
+        Runtime = None
     }
 
 let manifest: Manifest =

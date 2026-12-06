@@ -334,8 +334,11 @@ let private workflowReplays (h: Host) (run: string) =
             Worker = h.WorkflowWorker
             WorkflowNamed = fun _ -> Eff.ret None
             Fake = h.Options.WorkflowFake
-            // Script nodes (T407c) replay from the log: their code never runs again.
+            // Script nodes (T407c) replay from the log: their code never runs again, and no runtime's session
+            // opens (T407da).
             Script = fun _ -> Eff.ret (Error "replay runs no work")
+            ScriptLanguage = fun _ -> true
+            ScriptEnd = fun _ -> Eff.ret ()
         }
 
     match
@@ -4529,6 +4532,7 @@ let tests =
                     {
                         Description = "One command per line"
                         Extensions = [ ".lines" ]
+                        Runtime = None
                         Compile =
                             fun source ->
                                 let commands =
@@ -4688,6 +4692,187 @@ let tests =
                     | None -> failtest "no step"
 
                     workflowReplays h entry.Run
+                    c.Close()
+                finally
+                    stop h
+
+            testCase
+                "workflows: script nodes in another language call a format's runtime, one session per run, closed at its end; replay calls nothing (T407da)"
+            <| fun () ->
+                let gate = obj ()
+                let opened = ResizeArray<string * string * string>()
+                let calls = ResizeArray<string * string>()
+                let closed = ResizeArray<string>()
+
+                // A fake F# runtime: a session per open, `double`, `greet` and `fail` functions.
+                let runtime: WorkflowScriptRuntime =
+                    {
+                        Language = "fsharp"
+                        Open =
+                            fun o ->
+                                fun _ ->
+                                    Tasks.Task.Run(fun () ->
+                                        // Opening takes a while: nodes of one wave wait for one session.
+                                        Thread.Sleep 200
+
+                                        lock gate (fun () ->
+                                            opened.Add(o.Run, o.Source.Path, o.Source.Digest)
+                                            Ok(Json.String $"session-{opened.Count}")))
+                        Call =
+                            fun session call ->
+                                lock gate (fun () ->
+                                    calls.Add(
+                                        (match session with
+                                         | Json.String s -> s
+                                         | _ -> "?"),
+                                        call.Node
+                                    ))
+
+                                match call.Node, call.Input with
+                                | "double", Json.Number n when (JsonNumber.tryToInt n).IsSome ->
+                                    Eff.ret (Ok(Json.int ((JsonNumber.tryToInt n).Value * 2)))
+                                | "greet", input -> Eff.ret (Ok(Json.String $"hi {Json.serialize input}"))
+                                | "fail", _ -> Eff.ret (Error "asked to fail")
+                                | other, _ -> Eff.ret (Error $"no function {other}")
+                        Close =
+                            fun session ->
+                                lock gate (fun () ->
+                                    match session with
+                                    | Json.String s -> closed.Add s
+                                    | _ -> ())
+
+                                Eff.ret ()
+                    }
+
+                let fsx: WorkflowFormatter =
+                    {
+                        Description = "Fake F# scripts"
+                        Extensions = [ ".fakefsx" ]
+                        Compile = fun source -> Eff.ret (Error [ source.Path + ": not compiled here" ])
+                        Runtime = Some runtime
+                    }
+
+                let extension: Extension =
+                    {
+                        Manifest =
+                            { Manifest.create "tests.scripts" "1.0.0" Runtimes.Native with
+                                Contributions = [ Declare.contribution WorkflowFormats.contributionType "fsx" ]
+                            }
+                        Activate =
+                            Eff.ret (
+                                Activation.create [ Contribution.create WorkflowFormats.contributionType "fsx" fsx ] []
+                            )
+                    }
+
+                let p = place "protocol-workflows-script-runtimes"
+                withoutKernel p
+
+                let h =
+                    start
+                        { options p (Model()) [ "model.role.main", Json.String modelId ] with
+                            Extensions = [ Candidate.create Source.Builtin (Package.Native extension) ]
+                        }
+
+                let digest = "sha256:" + String.replicate 64 "b"
+
+                let workflow (text: string) =
+                    match Json.parse (text.Replace("DIGEST", digest)) with
+                    | Ok json -> json
+                    | Error e -> failtest $"{e}"
+
+                try
+                    let c = embedded h
+
+                    let started (key: string) (json: Json) =
+                        c.Call(
+                            ClientProtocol.workflowStart,
+                            {
+                                Key = key
+                                Workflow = json
+                                Inputs = Json.Object []
+                                Session = None
+                            }
+                        )
+
+                    // Two nodes in one wave and one after them: one session, opened once, closed at the end.
+                    let three =
+                        workflow
+                            """{"name":"fs","nodes":{
+  "a":{"script":{"language":"fsharp","code":"double","input":{"type":"integer"},"source":{"path":"/w/build.fsx","digest":"DIGEST"}},"input":3,"output":{"type":"integer"}},
+  "b":{"script":{"language":"fsharp","code":"double","source":{"path":"/w/build.fsx","digest":"DIGEST"}},"input":5,"output":{"type":"integer"}},
+  "c":{"script":{"language":"fsharp","code":"greet","source":{"path":"/w/build.fsx","digest":"DIGEST"}},"input":"${{ a }}","output":{"type":"string"}}},
+  "result":{"a":"${{ a }}","b":"${{ b }}","c":"${{ c }}"}}"""
+
+                    let entry = started "f1" three
+                    let state = settle c entry.Run
+
+                    match state.Status with
+                    | Lem.Runs.RunStatus.Ended(Lem.Runs.RunEnd.Complete(output, _)) ->
+                        Expect.equal (Json.tryField "a" output) (Some(Json.int 6)) "a's value"
+                        Expect.equal (Json.tryField "b" output) (Some(Json.int 10)) "b's value"
+                        Expect.equal (Json.tryField "c" output) (Some(Json.String "hi 6")) "c read a's value"
+                    | other -> failtest $"{other}"
+
+                    match state.Steps |> List.tryFind (fun s -> s.Id = "a") with
+                    | Some step -> Expect.equal step.Kind "script" "a step of kind script"
+                    | None -> failtest "no step"
+
+                    lock gate (fun () ->
+                        Expect.equal
+                            (List.ofSeq opened)
+                            [ entry.Run, "/w/build.fsx", digest ]
+                            "one session for the run's script, opened once"
+
+                        Expect.equal
+                            (calls |> Seq.map fst |> Seq.distinct |> List.ofSeq)
+                            [ "session-1" ]
+                            "every node called in it"
+
+                        Expect.equal calls.Count 3 "one call per node"
+                        Expect.equal (List.ofSeq closed) [ "session-1" ] "closed when the run ended")
+
+                    // Replay answers every node from the log: nothing is opened or called.
+                    workflowReplays h entry.Run
+
+                    lock gate (fun () ->
+                        Expect.equal opened.Count 1 "replay opens nothing"
+                        Expect.equal calls.Count 3 "replay calls nothing")
+
+                    // A run that fails closes its session too; another run has a session of its own.
+                    let failing =
+                        workflow
+                            """{"name":"fails","nodes":{
+  "x":{"script":{"language":"fsharp","code":"fail","source":{"path":"/w/build.fsx","digest":"DIGEST"}}}}}"""
+
+                    let failed = settle c (started "f2" failing).Run
+
+                    match failed.Status with
+                    | Lem.Runs.RunStatus.Ended(Lem.Runs.RunEnd.Failed reason) ->
+                        Expect.stringContains reason "asked to fail" "the function's error"
+                    | other -> failtest $"{other}"
+
+                    lock gate (fun () ->
+                        Expect.equal opened.Count 2 "a session of its own"
+                        Expect.equal (List.ofSeq closed) [ "session-1"; "session-2" ] "closed when it failed")
+
+                    // A language no runtime serves is a problem when the workflow loads.
+                    let python =
+                        workflow
+                            """{"name":"py","nodes":{
+  "x":{"script":{"language":"python","code":"parse","source":{"path":"/w/build.py","digest":"DIGEST"}}}}}"""
+
+                    let problems =
+                        c.Call(ClientProtocol.workflowValidate, { Workflow = python; Inputs = None })
+
+                    Expect.exists
+                        problems.Problems
+                        (fun p -> p.Contains "no runtime serves python script nodes")
+                        "no runtime for python"
+
+                    Expect.isEmpty
+                        (c.Call(ClientProtocol.workflowValidate, { Workflow = three; Inputs = None })).Problems
+                        "fsharp is served"
+
                     c.Close()
                 finally
                     stop h

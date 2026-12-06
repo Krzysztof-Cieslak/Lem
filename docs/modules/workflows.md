@@ -101,8 +101,19 @@ authoring form compiles to one IR, JSON, which a run of kind `workflow` executes
   side), and its code a **time limit**: the node's `budget.wallSeconds`, else a minute
   (`HostWorkflows.scriptTimeoutMs`); code that runs longer fails the node. Script nodes take no
   `isolation` or `context`.
-- **Refused at load, naming the task**: `decide` (T402), script nodes in any language but `typescript`
-  (`<language> script nodes are not built yet (T407d)`), `on`/`triggers` (T404); `output` on a node that is not an agent or a script node is a problem (safe outputs are the workflow's `outputs`).
+- **Script nodes in other languages** (T407da): `{"script": {"language": "fsharp", "code": "parse",
+  "input"?: {...}, "source": {"path": "/w/build.fsx", "digest": "sha256:<hex>"}}}`: `code` names the
+  function (the step id) the script at `source.path` defines, `source.digest` is the SHA-256 of its
+  text. A workflow format serves the language with its **script runtime** (`WorkflowFormatter.Runtime`:
+  `Open {run, source}` → a session handle, `Call session {node, input}`, `Close session`, in the
+  format's environment; native formats only). The host (`ScriptSessions`) opens one session per run and
+  script (path and digest) on the first new step that needs it (nodes of one wave wait for the same one),
+  keeps it for the run, and closes it when the run's drive ends (it completed, failed, was cancelled or
+  suspended: a later drive opens it again) or the host stops. Each call is the node's `script` step, so
+  its value is journaled and replay reads it and opens no session. Input and output are typed as
+  TypeScript script nodes'; the call is bounded by the same time limit. A language no runtime serves is a
+  problem at load (`no runtime serves <language> script nodes`; `Catalogs.ScriptLanguage`).
+- **Refused at load, naming the task**: `decide` (T402), `on`/`triggers` (T404); `output` on a node that is not an agent or a script node is a problem (safe outputs are the workflow's `outputs`).
 
 ## Extension points (T304c)
 
@@ -642,6 +653,6 @@ without a restart.
 | Per-node environments, isolation (worktrees) | T304d |
 | Markdown workflows, `/commands` | T305 |
 | TypeScript workflows, `lem.workflow.run` | T403 |
-| Script nodes in other languages (F# step functions in `.fsx` workflows), a runtime kept per run | T407d |
+| F# step functions in `.fsx` workflows on the script runtime (T407da) | T407d |
 | Safe outputs (`output` nodes) | T405 |
 | Triggers | T404 |

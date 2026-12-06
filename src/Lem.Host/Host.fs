@@ -1391,6 +1391,10 @@ module Host =
                         | Ok handle -> return! WorkflowWorker.run plan handle options.Clock options.Ids call
                 }
 
+            // Script nodes in other languages (T407da): the formats' runtimes, a session kept per run.
+            let scriptSessions =
+                ScriptSessions((HostWorkflows.tools agentCatalog extensions).Formats, requireComponents)
+
             let! runs =
                 Eff.provide
                     env
@@ -1443,7 +1447,8 @@ module Host =
                                     Gate = Gates.outcome grants
                                     DestroyEnvironment = fun id -> Envs.destroy id |> Eff.map ignore
                                     // Script nodes (T407c): TypeScript in the deterministic worker, a kernel of
-                                    // each node's own (nodes of one wave run side by side), bounded in time.
+                                    // each node's own (nodes of one wave run side by side), bounded in time;
+                                    // other languages (T407da) in their format's runtime, a session per run.
                                     Script =
                                         fun call ->
                                             match call.Script.Language with
@@ -1458,7 +1463,10 @@ module Host =
                                                         Session = call.Run + "/" + call.Node
                                                         TimeoutMs = Some call.TimeoutMs
                                                     }
-                                            | language -> Eff.ret (Error $"no runtime for {language} script nodes")
+                                            | _ -> scriptSessions.Call call.Run call.Script call.Input call.TimeoutMs
+                                    ScriptLanguage =
+                                        fun language -> language = "typescript" || scriptSessions.Serves language
+                                    ScriptEnd = scriptSessions.End
                                 }
                             HostGoals.program
                                 {
@@ -1518,6 +1526,8 @@ module Host =
                         RunSettings.defaults)
 
             runsHolder.Value <- Some runs
+            // Script sessions close after the runs stop (T407da).
+            cleanup.Push(fun () -> scriptSessions.CloseAll env)
             agents.Attach runs
             hostAgents.Value <- Some agents
             cleanup.Push(fun () -> Eff.run env (RunHost.stop runs) :> Task)

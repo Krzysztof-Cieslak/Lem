@@ -31,6 +31,7 @@ let private catalogs: Catalogs =
                     None
         EnvExists = fun _ -> true
         OutputKind = fun _ -> Some(Json.Object [])
+        ScriptLanguage = fun language -> language = "typescript"
         ExtNode =
             fun name ->
                 if name = "shout" then

@@ -82,14 +82,27 @@ type Join =
         | Any -> "any"
         | AtLeast n -> $"at least {n}"
 
-/// A script node (T407c): TypeScript run as a node, its value its result. Other languages are later
-/// (T407d).
+/// The script that defines a script node's function, in a language other than TypeScript (T407da): its
+/// path and the SHA-256 of its text.
+type ScriptSource =
+    {
+        Path: string
+        Digest: string
+    }
+
+    override this.ToString() = $"{this.Path} ({this.Digest})"
+
+/// A script node (T407c): code run as a node, its value its result. TypeScript runs in the deterministic
+/// worker; other languages (T407da) in a runtime a workflow format contributes, kept per run.
 type ScriptNode =
     {
-        /// `typescript`.
+        /// `typescript`, or a language a workflow format's runtime serves (`fsharp`).
         Language: string
-        /// The code: the body of an async function of `input`.
+        /// TypeScript: the body of an async function of `input`. Other languages: the name of the function
+        /// (the step id) `Source` defines.
         Code: string
+        /// The script that defines the function (languages other than TypeScript).
+        Source: ScriptSource option
         /// The JSON Schema its input must match.
         InputType: Json option
         /// Its input (templates in its strings).
@@ -310,6 +323,9 @@ type Catalogs =
         OutputKind: string -> Json option
         /// An extension's node kind by name (`node`).
         ExtNode: string -> ExtNodeInfo option
+        /// Whether a runtime serves script nodes of this language (T407da): `typescript` the worker's,
+        /// others a workflow format's.
+        ScriptLanguage: string -> bool
     }
 
     override _.ToString() = "catalogs"

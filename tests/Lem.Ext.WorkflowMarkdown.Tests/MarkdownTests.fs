@@ -16,6 +16,7 @@ let private catalogs: Catalogs =
         EnvExists = fun _ -> true
         OutputKind = fun _ -> Some(Json.Object [])
         ExtNode = fun _ -> None
+        ScriptLanguage = fun language -> language = "typescript"
     }
 
 let private compiled (text: string) : Json =
