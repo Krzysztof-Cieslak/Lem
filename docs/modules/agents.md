@@ -105,6 +105,14 @@ In the host (`HostAgents`): an invocation reads the input into its type, attenua
    twice (`Invocation.Retries`). What the session's replies cost is charged to the step.
 4. The run completes with `{ summary, output, session }`; the binding answers with it.
 
+**A person's interrupt pauses the invocation (T304i).** A person can attach to the agent's session (the runs
+panel's `a`) and interrupt its turn. The turn ends `Interrupted`, and that is not a failure: the step keeps running
+and waits for the session's next turn, which the person starts by prompting the session. That turn's result is read
+as in 3. Other ends still fail the step: a model error, a stop, `needInput`, `waiting`. Cancelling the step or the
+run still ends it. The step stays `running` and does not use the run's `waiting` status: a waiting step without a
+child is not recovered after a host restart, and nothing would end it then. After a restart, the step in doubt
+runs again, as below.
+
 **Who is asked (T213c).** An agent's session asks as the session it acts for: the first caller up its chain
 that is no agent's (`HostAgents.ActingFor`, `GrantSetup.ActsFor`). Its checks and grant requests name that
 session, so the person attached to it (the TUI, a headless run) is asked, and that session's approval modes

@@ -306,47 +306,68 @@ type HostAgents(services: AgentServices) =
                     let mutable text =
                         Invocation.prompt agent inputType.Name outputType.Name outputType.Schema invocation.Input
 
+                    // A person who interrupts the agent's turn (attached to it from the runs panel) pauses the
+                    // invocation, not fails it: it waits for the session's next turn, which they start by
+                    // prompting it, and that turn's result is the step's (T304i). Cancelling the step or the
+                    // run still ends it.
+                    let mutable interrupted = false
+
                     while result.IsNone do
                         let! turn, head = idleTurn invocation.Session
+                        let key = IdempotencyKey($"run/{run}/{handle.Attempt}/prompt/{attempt}")
+                        let prompt = text
 
-                        let! sent =
-                            SessionHost.send
-                                services.Sessions
-                                invocation.Session
-                                (IdempotencyKey($"run/{run}/{handle.Attempt}/prompt/{attempt}"))
-                                by
-                                (Lem.Sessions.Command.Prompt(text, PromptMode.Queue))
+                        let! ended =
+                            if interrupted then
+                                awaitTurn invocation.Session head turn |> Eff.map Ok
+                            else
+                                eff {
+                                    let! sent =
+                                        SessionHost.send
+                                            services.Sessions
+                                            invocation.Session
+                                            key
+                                            by
+                                            (Lem.Sessions.Command.Prompt(prompt, PromptMode.Queue))
 
-                        match sent with
-                        | Rejected rejection -> result <- Some(Error(string rejection))
-                        | Stopped -> result <- Some(Error "the agent's session stopped")
-                        | Accepted _ ->
-                            match! awaitTurn invocation.Session head turn with
-                            | TurnEnd.Completed(TurnResult.Done(summary, evidence, _)) ->
-                                let items = evidence |> List.map (fun e -> e.Kind, e.Summary, e.Detail)
+                                    match sent with
+                                    | Rejected rejection -> return Error(string rejection)
+                                    | Stopped -> return Error "the agent's session stopped"
+                                    | Accepted _ ->
+                                        let! ended = awaitTurn invocation.Session head turn
+                                        return Ok ended
+                                }
 
-                                match Invocation.output outputType summary items with
-                                | Ok output ->
-                                    result <-
-                                        Some(
-                                            Ok(
-                                                Json.Object
-                                                    [
-                                                        "summary", Json.String summary
-                                                        "output", output
-                                                        "session", Json.String invocation.Session
-                                                    ]
-                                            )
+                        interrupted <- false
+
+                        match ended with
+                        | Error problem -> result <- Some(Error problem)
+                        | Ok(TurnEnd.Completed(TurnResult.Done(summary, evidence, _))) ->
+                            let items = evidence |> List.map (fun e -> e.Kind, e.Summary, e.Detail)
+
+                            match Invocation.output outputType summary items with
+                            | Ok output ->
+                                result <-
+                                    Some(
+                                        Ok(
+                                            Json.Object
+                                                [
+                                                    "summary", Json.String summary
+                                                    "output", output
+                                                    "session", Json.String invocation.Session
+                                                ]
                                         )
-                                | Error problem when attempt < Invocation.Retries ->
-                                    attempt <- attempt + 1
-                                    text <- Invocation.retry outputType.Name problem
-                                | Error problem -> result <- Some(Error problem)
-                            | TurnEnd.Completed(TurnResult.NeedInput requests) ->
-                                result <- Some(Error("the agent needs input: " + String.concat ", " requests))
-                            | TurnEnd.Completed(TurnResult.Waiting(_, note)) ->
-                                result <- Some(Error("the agent waits: " + note))
-                            | other -> result <- Some(Error("the agent's turn ended: " + string other))
+                                    )
+                            | Error problem when attempt < Invocation.Retries ->
+                                attempt <- attempt + 1
+                                text <- Invocation.retry outputType.Name problem
+                            | Error problem -> result <- Some(Error problem)
+                        | Ok(TurnEnd.Completed(TurnResult.NeedInput requests)) ->
+                            result <- Some(Error("the agent needs input: " + String.concat ", " requests))
+                        | Ok(TurnEnd.Completed(TurnResult.Waiting(_, note))) ->
+                            result <- Some(Error("the agent waits: " + note))
+                        | Ok TurnEnd.Interrupted -> interrupted <- true
+                        | Ok other -> result <- Some(Error("the agent's turn ended: " + string other))
 
                     let! spent = spentSince invocation.Session firstTurn
 
