@@ -2494,6 +2494,164 @@ let tests =
                     stop h
 
             testCase
+                "agents: a person who interrupts an agent's turn pauses it; prompting its session goes on and its result is the step's (T304i)"
+            <| fun () ->
+                match waitFor 600.0 (Lem.Kernel.Tests.PinnedBun.executable ()) with
+                | Ok _ -> ()
+                | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
+                    failtest $"Bun is not available: {reason}"
+                | Error reason -> skiptest $"Bun is not available: {reason}"
+
+                let p = place "protocol-agent-interrupt"
+                let model = Model()
+
+                model.AddAll
+                    [
+                        $"// intent: ask the implementer\nconst r = await {g}.agents.implementer({{ task: \"Wait\" }})\nr.output.summary"
+                        $"// intent: wait a long time\nawait new Promise((resolve) => setTimeout(resolve, 300000))"
+                        $"// intent: report\nawait {g}.finish({{ kind: \"done\", summary: \"went on\", evidence: [{{ kind: \"output\", summary: \"TaskResult\", detail: {{ summary: \"went on after the interrupt\", evidence: [], changes: [] }} }}] }})"
+                        $"// intent: finish\nawait {g}.finish({{ kind: \"done\", summary: \"The implementer went on\" }})"
+                    ]
+
+                let h = start (options p model [ "model.role.main", Json.String modelId ])
+
+                try
+                    let c = embedded h
+
+                    let creating =
+                        Task.Run(fun () ->
+                            c.Try(
+                                ClientProtocol.create,
+                                {
+                                    Session = Some "s1"
+                                    Title = Some "agent interrupt"
+                                }
+                            ))
+
+                    // The environment's first install of Bun.
+                    let deadline = DateTime.UtcNow.AddSeconds 120.0
+                    let mutable answered = false
+
+                    while not answered && not creating.IsCompleted do
+                        match (c.Call(GrantsProtocol.pending, ())).Requests with
+                        | request :: _ ->
+                            c.Call(
+                                GrantsProtocol.answer,
+                                {
+                                    Request = request.Id
+                                    Answer =
+                                        {
+                                            Effect = GrantEffect.Allow
+                                            Scope = ScopeChoice.Host
+                                            Resource = None
+                                            Expires = None
+                                            Reason = None
+                                        }
+                                }
+                            )
+                            |> ignore
+
+                            answered <- true
+                        | [] when DateTime.UtcNow > deadline -> failtest "no grant request"
+                        | [] -> Thread.Sleep 20
+
+                    match waitFor 300.0 creating with
+                    | Ok entry -> Expect.equal entry.Session "s1" "created"
+                    | other -> failtest $"{other}"
+
+                    c.Subscribe("s1", 0L)
+
+                    c.Call(
+                        ClientProtocol.prompt,
+                        {
+                            Session = "s1"
+                            Key = "p1"
+                            Text = "Ask the implementer"
+                            Mode = PromptMode.Steer
+                        }
+                    )
+                    |> ignore
+
+                    // The agent's session runs its long cell: a person attached to it interrupts the turn.
+                    if not ((model.Asked 2).Wait(TimeSpan.FromSeconds 120.0)) then
+                        failtest "the agent never asked the model"
+
+                    let deadline = DateTime.UtcNow.AddSeconds 120.0
+                    let mutable agent = None
+
+                    while agent.IsNone do
+                        match
+                            c.Call(ClientProtocol.runList, ())
+                            |> List.map _.Entry
+                            |> List.tryFind (fun r -> r.Kind = "agent")
+                        with
+                        | Some run when
+                            (c.Call(ClientProtocol.get, { Session = run.Run })).State.Running
+                            |> Option.exists (fun running -> running.Turn = 1)
+                            ->
+                            agent <- Some run.Run
+                        | _ when DateTime.UtcNow > deadline -> failtest "the agent's long cell never ran"
+                        | _ -> Thread.Sleep 20
+
+                    let agent = agent.Value
+                    Thread.Sleep 2000
+
+                    c.Call(ClientProtocol.interrupt, { Session = agent; Key = "stop" }) |> ignore
+
+                    let deadline = DateTime.UtcNow.AddSeconds 60.0
+
+                    while (c.Call(ClientProtocol.get, { Session = agent })).State.Running.IsSome do
+                        if DateTime.UtcNow > deadline then
+                            failtest "the interrupt did not stop the agent's turn"
+
+                        Thread.Sleep 20
+
+                    // Interrupted, the step waits: the agent's run is not over, and the calling turn goes on.
+                    Thread.Sleep 500
+
+                    match
+                        c.Call(ClientProtocol.runList, ())
+                        |> List.tryFind (fun r -> r.Entry.Run = agent)
+                    with
+                    | Some run -> Expect.equal run.Status "running" "the agent's run waits for the person"
+                    | None -> failtest "the agent's run is gone"
+
+                    c.Call(
+                        ClientProtocol.prompt,
+                        {
+                            Session = agent
+                            Key = "go-on"
+                            Text = "Go on"
+                            Mode = PromptMode.Steer
+                        }
+                    )
+                    |> ignore
+
+                    let ended = c.WaitFor isTurnEnded
+
+                    match ended.Item with
+                    | Feed.Next recorded ->
+                        match recorded.Event with
+                        | Event.TurnEnded(1, TurnEnd.Completed(TurnResult.Done("The implementer went on", _, _)), _) ->
+                            ()
+                        | other -> failtest $"{other}"
+                    | other -> failtest $"{other}"
+
+                    let view = c.Call(ClientProtocol.runGet, { Run = agent })
+
+                    match view.State.Status with
+                    | Lem.Runs.RunStatus.Ended(Lem.Runs.RunEnd.Complete(output, _)) ->
+                        Expect.equal
+                            (Json.tryField "output" output |> Option.bind (Json.tryField "summary"))
+                            (Some(Json.String "went on"))
+                            "the result of the turn the person started"
+                    | other -> failtest $"the agent's run: {other}"
+
+                    c.Close()
+                finally
+                    stop h
+
+            testCase
                 "goals: the worker iterates until the harness's check passes; protected paths are refused or put back, and counted"
             <| fun () ->
                 match waitFor 600.0 (Lem.Kernel.Tests.PinnedBun.executable ()) with
