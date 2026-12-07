@@ -412,6 +412,22 @@ module View =
                     s t.Muted (Text.truncate (max 1 (width - 4)) $"run {run}: {Text.firstLine text}")
                 ]
             |> List.singleton
+        | InputContent.RunEnded(run, how, summary) ->
+            // A watched run's end (T304k): how it ended and its summary's first line.
+            let text =
+                if summary.Trim() = "" then
+                    $"run {run} ended: {how}"
+                else
+                    $"run {run} ended: {how}: {Text.firstLine summary}"
+
+            Row.fit
+                width
+                [
+                    indent 2
+                    s t.Accent "▸ "
+                    s t.Muted (Text.truncate (max 1 (width - 4)) text)
+                ]
+            |> List.singleton
 
     /// The most lines of what an action returned (and of a compaction's summary) the verbose detail
     /// shows; an item expanded on its own shows them all.
@@ -605,11 +621,11 @@ module View =
                 for question in unasked turn ids do
                     yield! markdown t width [ indent 4 ] question
             ]
-        | TurnEnd.Completed(TurnResult.Waiting(jobs, note)) ->
+        | TurnEnd.Completed(TurnResult.Waiting(jobs, runs, note)) ->
             [
                 yield! paragraph width [ indent 2; s (Style.withBold t.Warning) "… Waiting  " ] Style.plain note
-                if not jobs.IsEmpty then
-                    yield Row.fit width [ indent 4; s t.Muted ("on " + String.concat ", " jobs) ]
+                if not (jobs.IsEmpty && runs.IsEmpty) then
+                    yield Row.fit width [ indent 4; s t.Muted ("on " + String.concat ", " (jobs @ runs)) ]
             ]
         | TurnEnd.Interrupted -> [ Row.fit width [ indent 2; s (Style.withBold t.Warning) "⏹ Interrupted" ] ]
         | TurnEnd.Failed reason ->

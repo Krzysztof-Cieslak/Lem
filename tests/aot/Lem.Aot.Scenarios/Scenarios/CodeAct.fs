@@ -1045,29 +1045,35 @@ let private retyped () : string list =
             {
                 Code = $"// intent: copy\nlet copy = {Json.quote notes}"
                 Texts = []
+                TimeoutMs = None
             }
             {
                 Code = "// intent: write the plan\ncall w = fs.write [\"plan.md\", \"$plan\"]"
                 Texts = [ "plan", plan ]
+                TimeoutMs = None
             }
             {
                 Code = $"let a = {Json.quote notes}\nlet b = {Json.quote plan}"
                 Texts = []
+                TimeoutMs = None
             }
             {
                 Code = $"let some = {Json.quote (notes.Substring(0, 150))}"
                 Texts = []
+                TimeoutMs = None
             }
             // An edit's old texts are not counted (T154); the plan beside them is.
             {
                 Code =
                     $"// intent: shorten\nawait lem.fs.edit(\"notes.md\", [{{ old: {Json.quote notes}, new: `Notes: ${{n.map(x => `${{x}}`)}}` }}, {{ \"old\": 'a' + \"b\", new: before }}])\nconst copy = {Json.quote plan}"
                 Texts = []
+                TimeoutMs = None
             }
             {
                 Code =
                     "// a regex: /[\"`]/\nconst r = /[\"`]/g\nawait lem.fs.edit(\"notes.md\", { old: before, new: \"x\" })"
                 Texts = [ "before", notes ]
+                TimeoutMs = None
             }
         ]
 
@@ -1108,7 +1114,7 @@ let private timeBudget () : string list =
         [
             Event.PromptSteered(input 1L (InputContent.Text "go"))
             Event.TurnStarted(1, [ 1L ], "p", 1_000L)
-            Event.TurnEnded(1, TurnEnd.Completed(TurnResult.Waiting([ "j1" ], "CI runs")), 2_000L)
+            Event.TurnEnded(1, TurnEnd.Completed(TurnResult.Waiting([ "j1" ], [], "CI runs")), 2_000L)
             Event.JobNotified(input 4L (InputContent.JobFinished("j1", "exited 0")))
             Event.TurnStarted(2, [ 4L ], "p", 9_000L)
             Event.TurnEnded(2, TurnEnd.Completed(TurnResult.Done("done", [], None)), 10_000L)

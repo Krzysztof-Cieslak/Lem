@@ -140,6 +140,10 @@ let private texts =
 let private jobs =
     "- Run long builds, test runs and watches (`gh pr checks --watch`) as background jobs, never with `&`, `nohup` or sleep loops: `{global}.jobs.start(command)` returns at once with the job's id; `{global}.jobs.output(id)` shows its latest output, `{global}.jobs.wait(id, { timeoutMs })` waits within the cell's time, `{global}.jobs.kill(id)` stops it. When a job ends on its own you get a message with its exit code and last lines, between your steps or as a new turn. To wait longer than a cell, end the turn with `{ kind: \"waiting\", jobs: [id], note }`: the turn resumes when they end. Kill the jobs you no longer need before you finish."
 
+/// A cell's wall time in the kernel-first pack (T304k): waits for host calls count, runs go on.
+let private wallTime =
+    "- A cell may take 30 minutes in all unless configured otherwise, waits for its host calls included (a workflow or an agent it runs); give the `cell` tool a `timeoutMs` for a longer one. When that time runs out the cell is stopped, but the runs it started go on: its result names them, a message tells you when each ends, and to wait for them end the turn with `{ kind: \"waiting\", runs: [id], note }`."
+
 /// Jobs in the kernel-first pack (T145): a build or test waited for right away is a `shell.run`; jobs are
 /// for work that runs while the model does something else, or longer than a cell.
 let private jobsKernelFirst =
@@ -243,6 +247,7 @@ let private kernelFirst: PromptPack =
                     "- What `{global}.fs.read(path, { lines: [first, last] })` returns, each match of `{global}.repo.grep` and each of an edit's `ranges` is a range: `{global}.fs.editRange(range, text)` replaces exactly its lines if they did not change since (else `data.code` is `stale`). `{global}.fs.edit(path, { old, new, all? })` replaces text that occurs exactly once (every occurrence with `all`)."
                     "- `{global}.shell.run(command)` runs one command line and returns its exit code, `stdout` and `stderr`; a command that times out is killed and keeps what it printed. Find the lines you need in its output in TypeScript (`run.stdout.split(\"\\n\").filter(…)`), not with pipes."
                     jobsKernelFirst
+                    wallTime
                     imports
                     finishing
                 ]

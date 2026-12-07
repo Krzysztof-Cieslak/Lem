@@ -1,0 +1,223 @@
+/// A cell's wall time (T304k): host calls count, waits in the guard (a person asked) do not, the cell tool's
+/// `timeoutMs` overrides it within the cap, and a cell stopped at it names the runs that go on.
+module Lem.CodeAct.Tests.WallTimeTests
+
+open System
+open System.Threading
+open System.Threading.Tasks
+open Expecto
+open Lem.Contracts
+open Lem.Effects
+open Lem.Kernel
+open Lem.Variants
+open Lem.CodeAct
+open Lem.CodeAct.Tests.Support
+
+let private reviewer: AgentInfo =
+    {
+        Name = "reviewer"
+        Binding = "reviewer"
+        Description = "Reviews a change."
+        InputType = "ReviewRequest"
+        Input = Codec.json.Schema
+        OutputType = "Review"
+        Output = Codec.json.Schema
+    }
+
+/// Agents whose invocations never end on their own: they wait until their call is cancelled.
+[<Sealed>]
+type private Blocking() =
+    let mutable cancelled = 0
+    let mutable abandoned = 0
+
+    member _.Cancelled = cancelled
+    member _.Abandoned = abandoned
+
+    member this.Agents<'K when 'K :> IScope>() : Agents<'K> =
+        { Agents.none<'K> with
+            List = [ reviewer ]
+            Invoke =
+                fun _ ->
+                    fun env ->
+                        task {
+                            try
+                                do! Task.Delay(Timeout.Infinite, env.Scope.Cancellation)
+                            with :? OperationCanceledException ->
+                                Interlocked.Increment(&cancelled) |> ignore
+
+                            return Error "stopped waiting"
+                        }
+            Abandon =
+                fun _ ->
+                    Interlocked.Increment(&abandoned) |> ignore
+
+                    Task.FromResult
+                        [
+                            {
+                                Run = "agent-1"
+                                Kind = "agent"
+                                Label = "reviewer"
+                                ToldTo = None
+                            }
+                        ]
+        }
+
+    override _.ToString() = "Blocking"
+
+let private cellWithTimeout (code: string) (timeoutMs: int) : Reply =
+    Say.tool "cell" [ "code", Json.String code; "timeoutMs", Json.int timeoutMs ]
+
+[<Tests>]
+let tests =
+    testList
+        "wall time"
+        [
+            test "the cell tool takes timeoutMs; the host caps it, and it raises the cell's own time (T304k)" {
+                let decoded =
+                    Tools.decode
+                        ActionSurface.CellsOnly
+                        {
+                            Id = "c1"
+                            Name = "cell"
+                            Arguments = """{"code": "x", "timeoutMs": 5000}"""
+                            State = None
+                        }
+
+                match decoded with
+                | Ok(ToolAction.Cell input) -> Expect.equal input.TimeoutMs (Some 5000) "read"
+                | other -> failtest $"{other}"
+
+                let refused =
+                    Tools.decode
+                        ActionSurface.CellsOnly
+                        {
+                            Id = "c2"
+                            Name = "cell"
+                            Arguments = """{"code": "x", "timeoutMs": 0}"""
+                            State = None
+                        }
+
+                Expect.isError refused "at least 1 ms"
+                Expect.equal (CellWall.asked 7_200_000 (Some 99_000_000)) (Some 7_200_000) "capped"
+                Expect.equal (CellWall.asked 7_200_000 None) None "none asked"
+                Expect.equal (CellWall.ms 1_800_000 None None) 1_800_000 "the slot"
+                Expect.equal (CellWall.ms 1_800_000 (Some 3_600_000) None) 3_600_000 "the cell's own"
+
+                Expect.equal
+                    (CellWall.ms 1_800_000 (Some 3_600_000) (Some(TimeSpan.FromMinutes 10.0)))
+                    600_000
+                    "within the turn's time"
+
+                Expect.equal (CellWall.ownMs 600_000 (Some 3_600_000) None) 3_600_000 "raises its own time"
+                Expect.equal (CellWall.ownMs 600_000 (Some 1_000) None) 600_000 "never lowers it"
+
+                Expect.equal
+                    (Tools.specs (Tools.current ActionSurface.CellsOnly) "typescript"
+                     |> List.map (fun (spec: Lem.Models.ToolSpec) -> Json.serialize spec.Parameters)
+                     |> List.exists (fun schema -> schema.Contains "timeoutMs"))
+                    true
+                    "version 3 declares it"
+
+                Expect.isFalse
+                    (Tools.specs
+                        {
+                            Surface = ActionSurface.CellsOnly
+                            Version = 2
+                        }
+                        "typescript"
+                     |> List.map (fun (spec: Lem.Models.ToolSpec) -> Json.serialize spec.Parameters)
+                     |> List.exists (fun schema -> schema.Contains "timeoutMs"))
+                    "version 2 keeps its schema"
+            }
+
+            testTask "a cell blocked in a host call is stopped at its wall time, and its receipt names the runs (T304k)" {
+                let agents = Blocking()
+
+                let f =
+                    createOn
+                        "wall-time-stop"
+                        []
+                        (fun root workspace cleanup ->
+                            { localHands (fun _ -> scriptKernel kernelOptions) root workspace cleanup with
+                                Agents = agents.Agents()
+                            })
+                        None
+                        (fun _ -> None)
+
+                do!
+                    task {
+                        f.Model.AddAll
+                            [
+                                cellWithTimeout "// intent: review\ncall r = agents.reviewer [{\"diff\": \"d\"}]\nr" 300
+                                Say.finish "Left it running"
+                            ]
+
+                        do! start f "s1"
+                        do! prompt f "s1" "p1" "Review it"
+                        let! ending = ended f "s1" 1
+
+                        Expect.equal
+                            (completed ending)
+                            (Lem.Sessions.TurnResult.Done("Left it running", [], None))
+                            "the turn goes on"
+
+                        match receipts f "s1" with
+                        | first :: _ ->
+                            Expect.isTrue first.IsError (text first)
+                            Expect.stringContains (text first) "wall time" "says why"
+                            Expect.stringContains (text first) "agent-1 (agent reviewer)" "names the run"
+                        | other -> failtest $"receipts: {other}"
+
+                        Expect.equal agents.Abandoned 1 "abandoned once"
+                        Expect.equal agents.Cancelled 1 "the host call stopped waiting"
+                    }
+                    |> fun t -> t.WaitAsync(TimeSpan.FromSeconds 120.0)
+
+                (f :> IDisposable).Dispose()
+            }
+
+            testTask "a call waiting in the guard (a person asked) pauses the wall clock (T304k)" {
+                let f =
+                    createOn
+                        "wall-time-pause"
+                        [ "codeact.cell.wallMs", Json.int 1000 ]
+                        (fun root workspace cleanup ->
+                            let hands = localHands (fun _ -> scriptKernel kernelOptions) root workspace cleanup
+
+                            { hands with
+                                Guard =
+                                    fun call ->
+                                        fun env ->
+                                            task {
+                                                if call.Binding = "fs.write" then
+                                                    do! Task.Delay(TimeSpan.FromSeconds 7.0, env.Scope.Cancellation)
+
+                                                return! hands.Guard call env
+                                            }
+                            })
+                        None
+                        (fun _ -> None)
+
+                do!
+                    task {
+                        f.Model.AddAll
+                            [
+                                Say.cell "// intent: write after approval\ncall w = fs.write [\"a.txt\", \"hi\"]\nw"
+                                Say.finish "Wrote it"
+                            ]
+
+                        do! start f "s1"
+                        do! prompt f "s1" "p1" "Write it"
+                        let! _ = ended f "s1" 1
+
+                        match receipts f "s1" with
+                        | first :: _ ->
+                            Expect.isFalse first.IsError (text first)
+                            Expect.isFalse ((text first).Contains "wall time") "not stopped"
+                        | other -> failtest $"receipts: {other}"
+                    }
+                    |> fun t -> t.WaitAsync(TimeSpan.FromSeconds 120.0)
+
+                (f :> IDisposable).Dispose()
+            }
+        ]

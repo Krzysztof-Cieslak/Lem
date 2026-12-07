@@ -662,6 +662,18 @@ module Replay =
                             "notify"
                             Lem.CodeAct.AgentCodecs.emitted
                             env.Scope.Cancellation
+            // Stopped cells' runs (T304k): answered as recorded; no session is told anything.
+            Abandon =
+                fun env ->
+                    answer
+                        segment
+                        lane
+                        Ops.RunsAbandon
+                        Inputs.none
+                        "abandon"
+                        Lem.CodeAct.AgentCodecs.abandoned
+                        env.Scope.Cancellation
+            Begin = Eff.unit
         }
 
     /// The hands' background jobs (T143) answer as recorded: no process starts. A job's state and

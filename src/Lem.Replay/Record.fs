@@ -168,6 +168,10 @@ module Ops =
     [<Literal>]
     let RunNotify = "Runs.Notify"
 
+    /// The runs a stopped cell's host calls abandoned (T304k), journaled with what it answered.
+    [<Literal>]
+    let RunsAbandon = "Runs.Abandon"
+
     [<Literal>]
     let ReadFile = "Fs.ReadFile"
 

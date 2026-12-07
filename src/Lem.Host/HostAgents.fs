@@ -114,6 +114,51 @@ type AgentServices =
 
     override _.ToString() = "agent services"
 
+/// A run a session's host call started (T304k), as `HostAgents` follows it.
+type internal TrackedRun =
+    {
+        Session: string
+        /// The order runs were started in.
+        Seq: int64
+        Run: AbandonedRun
+        /// The call that started it still waits for it.
+        Waiting: bool
+        /// A stopped cell's receipt named it (`Agents.Abandon`).
+        Named: bool
+        /// For a child run: its parent run and the step there that holds it.
+        Held: (string * string) option
+    }
+
+/// How a run ended, as a session's notice says it (T304k): a word, and its summary or reason.
+[<RequireQualifiedAccess>]
+module RunEnds =
+    /// The most characters of a run's output a notice carries.
+    [<Literal>]
+    let MaxChars = 2000
+
+    let private cut (text: string) =
+        if text.Length <= MaxChars then
+            text
+        else
+            text.Substring(0, MaxChars) + " …"
+
+    let describe (ended: RunEnd) : string * string =
+        match ended with
+        | RunEnd.Complete(output, _) ->
+            let summary =
+                match Json.tryField "summary" output with
+                | Some(Json.String summary) -> summary
+                | _ ->
+                    match output with
+                    | Json.Null -> ""
+                    | Json.String text -> text
+                    | json -> Json.serialize json
+
+            "completed", cut summary
+        | RunEnd.Failed reason -> "failed", cut reason
+        | RunEnd.Impossible evidence -> "impossible", cut (evidence |> List.map _.Summary |> String.concat "; ")
+        | RunEnd.Cancelled reason -> "cancelled", cut reason
+
 /// Invocations of agents on a host: each is a run of kind `agent` whose program does the work in a child
 /// session (spec §7.4).
 [<Sealed>]
@@ -130,6 +175,174 @@ type HostAgents(services: AgentServices) =
         match runsRef.Value with
         | Some runs -> runs
         | None -> invalidOp "the run host is not ready"
+
+    // Runs sessions' host calls started (`workflow.run`, `agents.*`, T304k), by run, until they end or
+    // their call gets the result: whose, in which order, whether the call still waits, and whether a
+    // receipt named it.
+    let tracked =
+        Collections.Generic.Dictionary<string, TrackedRun>(StringComparer.Ordinal)
+
+    let mutable trackedSeq = 0L
+    // The runs whose end sessions wait to hear of, by run: one watcher each.
+    let watchers =
+        ConcurrentDictionary<string, Threading.Tasks.Task>(StringComparer.Ordinal)
+
+    let runsBy = Attribution.system "runs"
+
+    /// For an agent's session: the session it acts for, the first caller up its chain that is no agent's
+    /// (T213c).
+    let actingFor (session: string) : string option =
+        match invocations.TryGetValue session with
+        | true, invocation ->
+            let mutable root = invocation.Caller
+            let mutable hops = 0
+
+            while hops < 64 && invocations.ContainsKey root do
+                root <- invocations[root].Caller
+                hops <- hops + 1
+
+            Some root
+        | _ -> None
+
+    /// The session watches a run its cell stopped waiting for: told when it ends (T304k).
+    let watchRun (session: string) (run: string) : Eff<HostEnv, unit> =
+        SessionHost.send
+            services.Sessions
+            session
+            (IdempotencyKey($"runs/{run}/watched"))
+            runsBy
+            (Lem.Sessions.Command.WatchRun run)
+        |> Eff.ignore
+
+    /// Waits, in the run host's environment (not a call's), for the run's end and tells the session,
+    /// once (keyed by the run): one watcher per run at a time. A watcher that fails leaves no entry, so a
+    /// later follow of the run (another stopped cell's, a restart's) watches it again.
+    let follow (session: string) (run: string) : Eff<HostEnv, unit> =
+        fun _ ->
+            let host = runs ()
+            // Whether this watcher is the run's: it starts only once it is in `watchers`.
+            let mine =
+                Threading.Tasks.TaskCompletionSource<bool>(
+                    Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously
+                )
+
+            let watcher: Eff<HostEnv, unit> =
+                fun env ->
+                    task {
+                        let! go = mine.Task
+
+                        if go then
+                            try
+                                let! ended = RunHost.awaitEnd host run env
+                                let how, summary = RunEnds.describe ended
+
+                                let! _ =
+                                    SessionHost.send
+                                        services.Sessions
+                                        session
+                                        (IdempotencyKey($"runs/{run}/ended"))
+                                        runsBy
+                                        (Lem.Sessions.Command.NotifyRunEnded(run, how, summary))
+                                        env
+
+                                lock tracked (fun () -> tracked.Remove run |> ignore)
+                            finally
+                                watchers.TryRemove run |> ignore
+                    }
+
+            let candidate = lazy (Eff.run host.Env watcher :> Threading.Tasks.Task)
+            let stored = watchers.GetOrAdd(run, (fun _ -> candidate.Force()))
+
+            if candidate.IsValueCreated then
+                mine.TrySetResult(obj.ReferenceEquals(stored, candidate.Value)) |> ignore
+
+            Threading.Tasks.Task.FromResult()
+
+    /// Ends the step of the parent run that holds a child run its call stopped waiting for (T304k): the
+    /// child goes on and still reports its end to the parent, but the parent no longer waits for it, so an
+    /// agent's run completes once its session finished, with the runs it left going (a live step keeps
+    /// the parent's `Complete` rejected, and nothing drives the parent again). A step that ended
+    /// meanwhile, the child's end first, is left as it is.
+    let release (held: (string * string) option) : Eff<HostEnv, unit> =
+        match held with
+        | None -> Eff.ret ()
+        | Some(parent, step) ->
+            RunHost.send
+                (runs ())
+                parent
+                (IdempotencyKey($"run/{parent}/{step}/released"))
+                by
+                (Lem.Runs.Command.EndStep(
+                    step,
+                    Lem.Runs.StepOutcome.Failed "the call stopped waiting for its run; the run goes on"
+                ))
+            |> Eff.ignore
+
+    /// Waits for the end of a run a session's host call started (T304k), while the call waits: if the
+    /// call is cancelled (its cell was stopped or interrupted, or its kernel died), the run goes on, and
+    /// a session watches it and is told when it ends: the calling one, or for an agent's session the
+    /// session the agent acts for (`ToldTo`), as its notes go there (T304j): an invocation ends with its
+    /// turn, and nothing would supervise a turn a run's end started in its own session then. `None` then.
+    /// A failure while it waits is the call's: it does not read as the run going on. `held` is the parent
+    /// run and step that hold a child run, released then.
+    let awaitRun
+        (session: string)
+        (run: AbandonedRun)
+        (held: (string * string) option)
+        (call: CancellationToken)
+        : Eff<HostEnv, RunEnd option> =
+        eff {
+            let run = { run with ToldTo = actingFor session }
+            let told = defaultArg run.ToldTo session
+
+            lock tracked (fun () ->
+                trackedSeq <- trackedSeq + 1L
+
+                tracked[run.Run] <-
+                    {
+                        Session = session
+                        Seq = trackedSeq
+                        Run = run
+                        Waiting = true
+                        Named = false
+                        Held = held
+                    })
+
+            let! outcome =
+                Eff.catch (
+                    Eff.withScope (fun scope -> { scope with Cancellation = call }) (RunHost.awaitEnd (runs ()) run.Run)
+                )
+
+            let untrack () =
+                lock tracked (fun () ->
+                    match tracked.TryGetValue run.Run with
+                    | true, t when t.Waiting -> tracked.Remove run.Run |> ignore
+                    | _ -> ())
+
+            match outcome with
+            | Ok ended ->
+                // The call gets it, unless its cell was stopped meanwhile (then the watcher tells).
+                untrack ()
+                return Some ended
+            | Error e when not call.IsCancellationRequested ->
+                untrack ()
+                return raise (exn ($"waiting for run {run.Run} failed: {e.Message}", e))
+            | Error _ ->
+                let detach =
+                    lock tracked (fun () ->
+                        match tracked.TryGetValue run.Run with
+                        | true, t when t.Waiting ->
+                            tracked[run.Run] <- { t with Waiting = false }
+                            true
+                        | _ -> false)
+
+                if detach then
+                    do! Eff.shield (watchRun told run.Run)
+                    do! follow told run.Run
+                    do! Eff.shield (release held)
+
+                return None
+        }
 
     let typeOf (name: string) =
         Handoffs.tryFind services.Catalog.Types name
@@ -368,7 +581,7 @@ type HostAgents(services: AgentServices) =
                             | Error problem -> result <- Some(Error problem)
                         | Ok(TurnEnd.Completed(TurnResult.NeedInput requests)) ->
                             result <- Some(Error("the agent needs input: " + String.concat ", " requests))
-                        | Ok(TurnEnd.Completed(TurnResult.Waiting(_, note))) ->
+                        | Ok(TurnEnd.Completed(TurnResult.Waiting(_, _, note))) ->
                             result <- Some(Error("the agent waits: " + note))
                         | Ok TurnEnd.Interrupted -> interrupted <- true
                         | Ok other -> result <- Some(Error("the agent's turn ended: " + string other))
@@ -421,16 +634,8 @@ type HostAgents(services: AgentServices) =
     /// For an agent's session: the session it acts for (the first caller up its chain that is no
     /// agent's, T213c) and its agent's name.
     member _.ActingFor(session: string) : (string * string) option =
-        match invocations.TryGetValue session with
-        | true, invocation ->
-            let mutable root = invocation.Caller
-            let mutable hops = 0
-
-            while hops < 64 && invocations.ContainsKey root do
-                root <- invocations[root].Caller
-                hops <- hops + 1
-
-            Some(root, invocation.Agent)
+        match invocations.TryGetValue session, actingFor session with
+        | (true, invocation), Some root -> Some(root, invocation.Agent)
         | _ -> None
 
     /// The run of an agent's session, if it is one (its runs carve its invocations' budgets).
@@ -461,7 +666,9 @@ type HostAgents(services: AgentServices) =
                 | _ -> None)
 
     /// Invokes an agent for a session and waits for its end.
-    member this.Invoke(call: AgentCall) : Eff<HostEnv, Result<AgentAnswer, string>> =
+    /// `waiting` is the calling host call's cancellation (T304k): when it is cancelled, the invocation
+    /// stops waiting, and its run goes on (`awaitRun`).
+    member this.Invoke(call: AgentCall, waiting: CancellationToken) : Eff<HostEnv, Result<AgentAnswer, string>> =
         eff {
             match Catalog.tryFind call.Agent services.Catalog with
             | None -> return Error $"no agent {call.Agent}"
@@ -562,8 +769,23 @@ type HostAgents(services: AgentServices) =
                         | Rejected rejection -> return Error(string rejection)
                         | Stopped -> return Error "the run host stopped"
                         | Accepted _ ->
-                            match! RunHost.awaitEnd (runs ()) run with
-                            | RunEnd.Complete(output, _) ->
+                            let started =
+                                {
+                                    Run = run
+                                    Kind = "agent"
+                                    Label = agent.Name
+                                    ToldTo = None
+                                }
+
+                            let held =
+                                this.RunOf call.Session |> Option.map (fun parent -> parent, "invoke/" + run)
+
+                            match! awaitRun call.Session started held waiting with
+                            | None ->
+                                return
+                                    Error
+                                        $"the call stopped waiting for the agent's run {run}; it goes on, and the session is told when it ends"
+                            | Some(RunEnd.Complete(output, _)) ->
                                 let field name =
                                     Json.tryField name output |> Option.defaultValue Json.Null
 
@@ -578,7 +800,7 @@ type HostAgents(services: AgentServices) =
                                                  | _ -> "")
                                             Output = field "output"
                                         }
-                            | other -> return Error(string other)
+                            | Some other -> return Error(string other)
                     finally
                         gate.Release() |> ignore
         }
@@ -902,7 +1124,13 @@ type HostAgents(services: AgentServices) =
     /// Runs a workflow a session's model wrote (`lem.workflow.run`, T403) and waits for its end: a run of
     /// kind `workflow` whose IR is the code (`script`); a child of the session's run when it is an agent's
     /// (its budget carved from the agent's), else a root run. Its inputs are declared from those given.
-    member _.RunWorkflow (session: string) (request: Json) : Eff<HostEnv, Result<Json, string>> =
+    /// `waiting` is the calling host call's cancellation (T304k): when it is cancelled, the call stops
+    /// waiting, and the run goes on (`awaitRun`).
+    member _.RunWorkflow
+        (session: string)
+        (request: Json)
+        (waiting: CancellationToken)
+        : Eff<HostEnv, Result<Json, string>> =
         eff {
             let code =
                 match Json.tryField "code" request with
@@ -987,9 +1215,27 @@ type HostAgents(services: AgentServices) =
                 | Rejected rejection -> return Error(string rejection)
                 | Stopped -> return Error "the run host stopped"
                 | Accepted _ ->
-                    match! RunHost.awaitEnd (runs ()) run with
-                    | RunEnd.Complete(output, _) -> return Ok(Json.Object [ "output", output; "run", Json.String run ])
-                    | other -> return Error $"the workflow {run} ended {other}"
+                    let started =
+                        {
+                            Run = run
+                            Kind = "workflow"
+                            Label = title
+                            ToldTo = None
+                        }
+
+                    let held =
+                        match runOfSession.TryGetValue session with
+                        | true, parent -> Some(parent, "workflow/" + run)
+                        | _ -> None
+
+                    match! awaitRun session started held waiting with
+                    | None ->
+                        return
+                            Error
+                                $"the call stopped waiting for the workflow {run}; it goes on, and the session is told when it ends"
+                    | Some(RunEnd.Complete(output, _)) ->
+                        return Ok(Json.Object [ "output", output; "run", Json.String run ])
+                    | Some other -> return Error $"the workflow {run} ended {other}"
         }
 
     /// Posts a progress note (`lem.notify`, T304j) on the run an agent's session works for, and tells the
@@ -1018,10 +1264,58 @@ type HostAgents(services: AgentServices) =
             | _ -> return Error "this session works for no run: there is no run to notify"
         }
 
+    /// The runs a session's host calls started that no stopped cell's receipt named yet (T304k): those
+    /// its calls still wait for are abandoned now (the session watches them, recorded before this
+    /// answers: the session it acts for, for an agent's session), and all are named, in the order they
+    /// started.
+    member _.Abandon(session: string) : Eff<HostEnv, AbandonedRun list> =
+        eff {
+            let taken =
+                lock tracked (fun () ->
+                    let mine =
+                        tracked.Values
+                        |> Seq.filter (fun t -> t.Session = session && not t.Named)
+                        |> Seq.sortBy _.Seq
+                        |> List.ofSeq
+
+                    for t in mine do
+                        tracked[t.Run.Run] <- { t with Waiting = false; Named = true }
+
+                    mine)
+
+            for t in taken do
+                if t.Waiting then
+                    let told = defaultArg t.Run.ToldTo session
+                    do! watchRun told t.Run.Run
+                    do! follow told t.Run.Run
+                    do! release t.Held
+
+            return taken |> List.map _.Run
+        }
+
+    /// Tells a session when a run it watches ends (T304k): after the host restarts, for the runs the
+    /// sessions' states watch (a run that ended meanwhile is told at once).
+    member _.Follow (session: string) (run: string) : Eff<HostEnv, unit> = follow session run
+
+    /// A cell of the session starts (T304k): the runs earlier cells stopped waiting for without a wall
+    /// stop (an interrupt, a kernel that died) were theirs, and no later cell's receipt names them.
+    member _.Begin(session: string) : Eff<HostEnv, unit> =
+        fun _ ->
+            lock tracked (fun () ->
+                let detached =
+                    tracked.Values
+                    |> Seq.filter (fun t -> t.Session = session && not t.Waiting && not t.Named)
+                    |> List.ofSeq
+
+                for t in detached do
+                    tracked[t.Run.Run] <- { t with Named = true })
+
+            Threading.Tasks.Task.FromResult()
+
     /// The hands' agents of a session's turn: whom it may invoke, what its own agent may use, the safe
     /// outputs its workflow lets it ask for, the goal whose plan it may mark, and whether it may post notes
     /// on the run it works for.
-    member this.ForSession (env: HostEnv) (session: string) : Agents<'K> =
+    member this.ForSession<'K when 'K :> IScope> (env: HostEnv) (session: string) : Agents<'K> =
         let outputs = this.OutputsOf session
         let goal = this.GoalOf session
         let notifies = runOfSession.ContainsKey session
@@ -1035,15 +1329,18 @@ type HostAgents(services: AgentServices) =
                     @ (if outputs.IsEmpty then [] else [ "outputs.*" ])
                     @ (if goal.IsSome then [ "goal.*" ] else [])
                     @ (if notifies then [ "notify" ] else []))
-            Invoke = fun call -> fun _ -> Eff.run env (this.Invoke call)
+            Invoke = fun call -> fun hands -> Eff.run env (this.Invoke(call, hands.Scope.Cancellation))
             Outputs = outputs
             Emit = fun kind intent -> fun _ -> Eff.run env (this.Emit session kind intent)
-            RunWorkflow = fun request -> fun _ -> Eff.run env (this.RunWorkflow session request)
+            RunWorkflow =
+                fun request -> fun hands -> Eff.run env (this.RunWorkflow session request hands.Scope.Cancellation)
             Workflows = true
             Goal = goal
             Mark = fun mark -> fun _ -> Eff.run env (this.Mark session mark)
             Notifies = notifies
             Notify = fun text -> fun _ -> Eff.run env (this.Notify session text)
+            Abandon = fun _ -> Eff.run env (this.Abandon session)
+            Begin = fun _ -> Eff.run env (this.Begin session)
         }
 
     override _.ToString() = "host agents"

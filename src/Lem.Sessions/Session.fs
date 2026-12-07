@@ -97,6 +97,8 @@ module Session =
             Inbox = []
             AwaitingRequests = []
             AwaitingJobs = []
+            AwaitingRuns = []
+            WatchedRuns = []
             Requests = []
         }
 
@@ -118,7 +120,8 @@ module Session =
         | Event.PromptQueued input
         | Event.PromptSteered input
         | Event.JobNotified input
-        | Event.RunNoted input -> Some input
+        | Event.RunNoted input
+        | Event.RunEndNotified input -> Some input
         | Event.RequestResolved resolved ->
             resolved.Input
             |> Option.map (fun id ->
@@ -165,6 +168,7 @@ module Session =
                 Held = false
                 AwaitingRequests = []
                 AwaitingJobs = []
+                AwaitingRuns = []
             }
         | Event.PromptWithdrawn(id, _) ->
             { state with
@@ -191,6 +195,7 @@ module Session =
                 Held = false
                 AwaitingRequests = []
                 AwaitingJobs = []
+                AwaitingRuns = []
             }
         | Event.InputsDelivered(turn, step, ids) ->
             match state.Running with
@@ -206,15 +211,15 @@ module Session =
                 }
             | _ -> state
         | Event.TurnEnded(turn, ended, at) ->
-            let awaitingRequests, awaitingJobs =
+            let awaitingRequests, awaitingJobs, awaitingRuns =
                 match ended with
                 | TurnEnd.Completed(TurnResult.NeedInput requests) ->
                     let awaited (id: string) =
                         state.Requests
                         |> List.exists (fun pending -> pending.Request.Id = id && pending.Request.Reply = Reply.AsInput)
 
-                    List.distinct requests |> List.filter awaited, []
-                | TurnEnd.Completed(TurnResult.Waiting(jobs, _)) ->
+                    List.distinct requests |> List.filter awaited, [], []
+                | TurnEnd.Completed(TurnResult.Waiting(jobs, runs, _)) ->
                     // A job whose notice came while the turn was ending (it is in the inbox) has ended:
                     // waiting for it would wait for ever.
                     let notified (job: string) =
@@ -224,8 +229,19 @@ module Session =
                             | InputContent.JobFinished(finished, _) -> finished = job
                             | _ -> false)
 
-                    [], List.distinct jobs |> List.filter (fun job -> not (notified job))
-                | _ -> [], []
+                    // Likewise a run whose end came meanwhile, or one the session no longer watches.
+                    let ended (run: string) =
+                        state.Inbox
+                        |> List.exists (fun input ->
+                            match input.Content with
+                            | InputContent.RunEnded(endedRun, _, _) -> endedRun = run
+                            | _ -> false)
+
+                    [],
+                    List.distinct jobs |> List.filter (fun job -> not (notified job)),
+                    List.distinct runs
+                    |> List.filter (fun run -> List.contains run state.WatchedRuns && not (ended run))
+                | _ -> [], [], []
 
             { state with
                 Running = None
@@ -236,6 +252,7 @@ module Session =
                      | _ -> true)
                 AwaitingRequests = awaitingRequests
                 AwaitingJobs = awaitingJobs
+                AwaitingRuns = awaitingRuns
             }
         | Event.Interrupted(None, _) ->
             // Stopping an idle session stops it waiting, too.
@@ -243,6 +260,7 @@ module Session =
                 Held = true
                 AwaitingRequests = []
                 AwaitingJobs = []
+                AwaitingRuns = []
             }
         | Event.Interrupted(Some _, _) -> state
         | Event.RequestOpened pending ->
@@ -316,6 +334,7 @@ module Session =
                 Inbox = []
                 AwaitingRequests = []
                 AwaitingJobs = []
+                AwaitingRuns = []
                 Held = false
             }
         | Event.Reopened _ -> { state with Status = Status.Open }
@@ -323,6 +342,25 @@ module Session =
         | Event.RunNoted input ->
             { state with
                 Inbox = state.Inbox @ [ input ]
+            }
+        | Event.RunWatched run ->
+            { state with
+                WatchedRuns =
+                    if List.contains run state.WatchedRuns then
+                        state.WatchedRuns
+                    else
+                        state.WatchedRuns @ [ run ]
+            }
+        | Event.RunEndNotified input ->
+            let ended =
+                match input.Content with
+                | InputContent.RunEnded(run, _, _) -> Some run
+                | _ -> None
+
+            { state with
+                Inbox = state.Inbox @ [ input ]
+                WatchedRuns = state.WatchedRuns |> List.filter (fun run -> Some run <> ended)
+                AwaitingRuns = state.AwaitingRuns |> List.filter (fun run -> Some run <> ended)
             }
 
     /// Whether an input waits for a turn without starting one (T304j): a run's progress note.
@@ -333,7 +371,8 @@ module Session =
 
     /// The inputs the next turn starts with, if the session would start one now: the inbox if it has
     /// any input that starts a turn, else the oldest queued prompt (after the passive inputs the inbox
-    /// holds). None while a turn runs, while the session is held, closed, or waits for requests or jobs.
+    /// holds). None while a turn runs, while the session is held, closed, or waits for requests, jobs or
+    /// runs.
     let nextInputs (state: SessionState) : Input list option =
         if
             state.Status <> Status.Open
@@ -341,6 +380,7 @@ module Session =
             || state.Held
             || not state.AwaitingRequests.IsEmpty
             || not state.AwaitingJobs.IsEmpty
+            || not state.AwaitingRuns.IsEmpty
         then
             None
         elif state.Inbox |> List.exists (isPassive >> not) then
@@ -616,6 +656,30 @@ module Session =
                     : Input
                 )
             )
+            |> finish
+        | Command.WatchRun run when run.Trim() = "" -> reject Rejections.Invalid "A watched run needs an id."
+        | Command.WatchRun run when List.contains run state.WatchedRuns -> Ok []
+        | Command.WatchRun run -> draft |> emit (Event.RunWatched run) |> finish
+        | Command.NotifyRunEnded(run, _, _) when run.Trim() = "" ->
+            reject Rejections.Invalid "A run's end names the run."
+        | Command.NotifyRunEnded(run, _, _) when not (List.contains run state.WatchedRuns) ->
+            // Told already, or never watched: the session hears of a run's end once.
+            Ok []
+        | Command.NotifyRunEnded(run, how, summary) ->
+            // Like a job's end: it wakes an idle session, and ends a wait on the run.
+            draft
+            |> emit (
+                Event.RunEndNotified(
+                    {
+                        Id = next draft
+                        By = by
+                        At = at
+                        Content = InputContent.RunEnded(run, how, summary)
+                    }
+                    : Input
+                )
+            )
+            |> settle at
             |> finish
         | Command.SelectProfile selection ->
             let overrides = List.sortBy fst selection.Overrides

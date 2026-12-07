@@ -250,8 +250,8 @@ module Headless =
         }
 
     /// Waits for the first turn that ends after a sequence number of the session's log and leaves the
-    /// session waiting for nothing: a turn that ends waiting for background jobs resumes when they end
-    /// (T143), and the run goes on with it (the jobs die with the host); `show` says what it waits for
+    /// session waiting for nothing: a turn that ends waiting for background jobs (T143) or runs (T304k)
+    /// resumes when they end, and the run goes on with it (the jobs die with the host); `show` says what it waits for
     /// and how the jobs ended. An interrupt while it waits ends it.
     let private ended
         (host: Host)
@@ -278,7 +278,8 @@ module Headless =
                             result.Value <- Some(turn, ending)
                             Eff.ret false
                         | Event.JobNotified input
-                        | Event.RunNoted input ->
+                        | Event.RunNoted input
+                        | Event.RunEndNotified input ->
                             for line in Activity.ofInput input do
                                 show line
 

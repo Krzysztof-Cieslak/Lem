@@ -42,14 +42,15 @@ type TurnResult =
     | Done of summary: string * evidence: Evidence list * verify: string option
     /// The agent needs answers to these pending requests (decisions, forms) before it can go on.
     | NeedInput of requests: string list
-    /// The agent waits for these background jobs.
-    | Waiting of jobs: string list * note: string
+    /// The agent waits for these background jobs, and for these runs its cells stopped waiting for
+    /// (T304k): the next turn starts when the last of them reports its end.
+    | Waiting of jobs: string list * runs: string list * note: string
 
     override this.ToString() =
         match this with
         | Done(summary, evidence, _) -> "done (" + string evidence.Length + " evidence): " + summary
         | NeedInput requests -> "need input " + String.concat ", " requests
-        | Waiting(jobs, note) -> "waiting on " + String.concat ", " jobs + ": " + note
+        | Waiting(jobs, runs, note) -> "waiting on " + String.concat ", " (jobs @ runs) + ": " + note
 
 /// How a turn ended.
 [<RequireQualifiedAccess>]
@@ -99,6 +100,10 @@ type InputContent =
     /// A run the session started (or one of its steps or agents) posted a progress note (T304j). Passive:
     /// it never starts a turn by itself; it waits for the next step boundary or turn.
     | RunNoted of run: string * text: string
+    /// A run a cell of the session stopped waiting for (its wall time ran out, or it was interrupted)
+    /// ended (T304k): how (`completed`, `failed`, `cancelled`, …) and its summary or reason. Like a job's
+    /// end, it starts a turn.
+    | RunEnded of run: string * how: string * summary: string
 
     override this.ToString() =
         match this with
@@ -106,6 +111,7 @@ type InputContent =
         | Resolved(request, resolution) -> request + " " + string resolution
         | JobFinished(job, note) -> "job " + job + " finished: " + note
         | RunNoted(run, text) -> "run " + run + ": " + text
+        | RunEnded(run, how, summary) -> "run " + run + " ended " + how + ": " + summary
 
 /// An input for the agent: a prompt, a settled request, a finished job. Its id is the sequence number of
 /// the event that received it, so it is unique in its session and every later event can refer to it.
@@ -345,6 +351,11 @@ type SessionState =
         AwaitingRequests: string list
         /// The jobs the last turn waits for (`Waiting`).
         AwaitingJobs: string list
+        /// The runs the last turn waits for (`Waiting`, T304k): runs the session watches.
+        AwaitingRuns: string list
+        /// Runs a cell of the session stopped waiting for while they went on (T304k): the session is told
+        /// when each ends (`NotifyRunEnded`), also after the host restarts.
+        WatchedRuns: string list
         /// Open requests, in the order they were opened.
         Requests: PendingRequest list
     }
@@ -426,6 +437,12 @@ type Command =
     /// A run the session started posted a progress note (T304j): kept for the next step boundary or turn,
     /// never starting one.
     | NotifyRun of run: string * text: string
+    /// From the host (T304k): a cell of the session stopped waiting for a run that goes on; the session
+    /// is told when it ends.
+    | WatchRun of run: string
+    /// From the host (T304k): a run the session watches ended; how, and its summary or reason. Like a
+    /// job's end, it starts a turn.
+    | NotifyRunEnded of run: string * how: string * summary: string
     | SelectProfile of ProfileSelection
     /// Forks the session at a sequence number (the head if none) into a new session.
     | Fork of child: string * upTo: int64 option
@@ -457,6 +474,8 @@ type Command =
         | ExpireRequest request -> "expire " + request
         | NotifyJob(job, note) -> "job " + job + " finished: " + note
         | NotifyRun(run, text) -> "run " + run + ": " + text
+        | WatchRun run -> "watch run " + run
+        | NotifyRunEnded(run, how, summary) -> "run " + run + " ended " + how + ": " + summary
         | SelectProfile selection -> "select profile " + string selection
         | Fork(child, Some upTo) -> "fork " + child + " at #" + string upTo
         | Fork(child, None) -> "fork " + child
@@ -523,6 +542,10 @@ type Event =
     | Archived of by: Attribution
     /// A run's progress note reached the inbox (T304j): `InputContent.RunNoted`.
     | RunNoted of Input
+    /// The session watches a run a cell of it stopped waiting for (T304k).
+    | RunWatched of run: string
+    /// A watched run's end reached the inbox (T304k): `InputContent.RunEnded`.
+    | RunEndNotified of Input
 
     override this.ToString() =
         let ids (inputs: int64 list) =
@@ -555,6 +578,8 @@ type Event =
         | Reopened by -> "reopened by " + by.Principal
         | Archived by -> "archived by " + by.Principal
         | RunNoted input -> "run note " + string input
+        | RunWatched run -> "watching run " + run
+        | RunEndNotified input -> "run end " + string input
 
 /// A turn to run (the boundary to the strategy that runs turns, T127).
 type TurnStart =

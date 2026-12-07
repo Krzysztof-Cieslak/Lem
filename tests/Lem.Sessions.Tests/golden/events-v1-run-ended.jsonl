@@ -1,0 +1,8 @@
+{"at":1767225601000000,"by":{"principal":"user:alice","via":"tui"},"kind":"started","session":{"id":"s1","overrides":{},"profile":"sha256:base","title":"test"}}
+{"kind":"runWatched","run":"w1"}
+{"kind":"runWatched","run":"w2"}
+{"input":{"at":1767225604000000,"by":{"principal":"system","via":"interpreter"},"content":{"how":"completed","kind":"runEnded","run":"w1","summary":"all green"},"id":4},"kind":"runEndNotified"}
+{"at":1767225604000000,"inputs":[4],"kind":"turnStarted","profile":"sha256:base","turn":1}
+{"at":1767225605000000,"end":{"kind":"completed","result":{"kind":"waiting","note":"the workflow","runs":["w2"]}},"kind":"turnEnded","turn":1}
+{"input":{"at":1767225606000000,"by":{"principal":"system","via":"interpreter"},"content":{"how":"failed","kind":"runEnded","run":"w2","summary":"a step failed"},"id":7},"kind":"runEndNotified"}
+{"at":1767225606000000,"inputs":[7],"kind":"turnStarted","profile":"sha256:base","turn":2}

@@ -123,6 +123,8 @@ module Render =
             $"Request {request} expired; its default answer: {Json.serialize response}"
         | InputContent.JobFinished(job, note) -> $"Job {job} finished: {note}"
         | InputContent.RunNoted(run, text) -> $"Run {run}: {text}"
+        | InputContent.RunEnded(run, how, summary) when summary.Trim() = "" -> $"Run {run} ended: {how}."
+        | InputContent.RunEnded(run, how, summary) -> $"Run {run} ended: {how}: {summary}"
 
     /// The text of an input where it was delivered (`EntryContent.Inputs`), as the model reads it; `""`
     /// leaves it out. A job's notice that repeats an end a receipt before its delivery showed (`seen`,

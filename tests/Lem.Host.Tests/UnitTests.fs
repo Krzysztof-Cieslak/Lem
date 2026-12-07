@@ -496,7 +496,7 @@ let tests =
                             "ended, in its notice's first line"
 
                         Expect.equal
-                            (Activity.ending [] (TurnEnd.Completed(TurnResult.Waiting([ "j1" ], "CI"))))
+                            (Activity.ending [] (TurnEnd.Completed(TurnResult.Waiting([ "j1" ], [], "CI"))))
                             [ "… Waiting  CI" ]
                             "a turn that waits"
                     }

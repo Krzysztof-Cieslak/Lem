@@ -111,6 +111,16 @@ type FakeClock(start: Instant) =
     /// How many delays are waiting.
     member _.PendingDelays = lock gate (fun () -> pending.Count)
 
+    /// When the waiting delays fall due, on the monotonic clock (as `Elapsed`): a test waits for a
+    /// particular one to be armed, not for any delay.
+    member _.PendingDeadlines: TimeSpan list =
+        lock gate (fun () -> pending |> Seq.map (fun struct (deadline, _, _) -> deadline) |> List.ofSeq)
+
+    /// Whether a delay waits that falls due `after` from now.
+    member this.Waits(after: TimeSpan) : bool =
+        let due = this.Elapsed + after
+        this.PendingDeadlines |> List.contains due
+
     /// Moves both clocks forward, firing every delay that falls due on the way.
     member _.Advance(duration: TimeSpan) =
         if duration < TimeSpan.Zero then

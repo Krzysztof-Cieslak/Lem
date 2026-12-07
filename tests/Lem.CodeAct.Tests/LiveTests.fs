@@ -821,7 +821,7 @@ let private backgroundJobs (f: Fixture) : Task<unit> =
         let! first = (ended f "s1" 1).WaitAsync(TimeSpan.FromSeconds 180.0)
 
         match completed first with
-        | TurnResult.Waiting([ "j2" ], _) -> ()
+        | TurnResult.Waiting([ "j2" ], [], _) -> ()
         | other -> failtest $"{other}; receipts: {seen f}"
 
         Expect.stringContains (text (receipts f "s1").Head) "j1 | exited | 0 | built" $"waited for: {seen f}"

@@ -79,7 +79,12 @@ let private transcriptOf (events: ContextEvent list) : Transcript =
 let private shownAt (step: int) (events: ContextEvent list) : ShownText list =
     Retyped.shown Exclusions.none (transcriptOf events) 1 step
 
-let private cell (code: string) : CellInput = { Code = code; Texts = [] }
+let private cell (code: string) : CellInput =
+    {
+        Code = code
+        Texts = []
+        TimeoutMs = None
+    }
 
 let private about (chars: int) = (chars + 5) / 10 * 10
 
@@ -141,6 +146,7 @@ let units =
                     {
                         Code = "// intent: write it\ncall w = fs.write [\"copy.txt\", \"$body\"]"
                         Texts = [ "body", notes ]
+                        TimeoutMs = None
                     }
 
                 Expect.equal
@@ -451,6 +457,7 @@ let units =
                     {
                         Code = "await lem.fs.edit(\"notes.md\", { old: before, new: \"short\" })"
                         Texts = [ "before", notes ]
+                        TimeoutMs = None
                     }
 
                 Expect.isEmpty (Retyped.hint 200 byText shown) "a text given as old"
@@ -460,6 +467,7 @@ let units =
                         200
                         { byText with
                             Texts = [ "before", "x"; "body", notes ]
+                            TimeoutMs = None
                         }
                         shown)
                     [ Piece.Text(named notes.Length "Out[\"t1-s1-1\"]") ]

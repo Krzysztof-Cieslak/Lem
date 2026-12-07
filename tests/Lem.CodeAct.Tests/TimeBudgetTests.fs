@@ -109,7 +109,7 @@ let private turnStarted (turn: int) (inputs: int64 list) (at: int64) =
 let private turnEnded (turn: int) (result: TurnResult) =
     Event.TurnEnded(turn, TurnEnd.Completed result, 0L)
 
-let private waiting = TurnResult.Waiting([ "j1" ], "CI runs")
+let private waiting = TurnResult.Waiting([ "j1" ], [], "CI runs")
 
 [<Tests>]
 let tests =
