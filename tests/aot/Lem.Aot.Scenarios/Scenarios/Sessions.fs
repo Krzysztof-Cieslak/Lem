@@ -153,7 +153,7 @@ let private machine =
 
         lines.Add("recover: " + (Session.recover state |> List.map string |> String.concat "; "))
 
-        send system (Command.EndTurn(3, TurnResult.Waiting([ "j1" ], "building")))
+        send system (Command.EndTurn(3, TurnResult.Waiting([ "j1" ], [], "building")))
         send system (Command.NotifyJob("j1", "built"))
 
         send

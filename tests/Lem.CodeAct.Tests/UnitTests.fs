@@ -85,13 +85,21 @@ let tests =
                             {
                                 Code = "x"
                                 Texts = [ "posix", "module ``A``\n"; "msg_2", "`fix`" ]
+                                TimeoutMs = None
                             }
                     ))
                     "two texts, in order"
 
                 Expect.equal
                     (Tools.decode ActionSurface.Hybrid (call "cell" """{"code":"x","texts":null}"""))
-                    (Ok(ToolAction.Cell { Code = "x"; Texts = [] }))
+                    (Ok(
+                        ToolAction.Cell
+                            {
+                                Code = "x"
+                                Texts = []
+                                TimeoutMs = None
+                            }
+                    ))
                     "no texts"
 
                 let refused (arguments: string) (expected: string list) =
@@ -144,6 +152,7 @@ let tests =
                             {
                                 Code = "x"
                                 Texts = [ "posix", posix; "m", "b" ]
+                                TimeoutMs = None
                             }
                     )
 
@@ -151,7 +160,18 @@ let tests =
                 Expect.equal (texts ("  " + held + "\n")) expected "with spaces around"
                 // Every such call of the Harbor runs (T153) put the arguments' own `}` in the string too.
                 Expect.equal (texts (held + "}")) expected "followed by the arguments' brace"
-                Expect.equal (texts "{}") (Ok(ToolAction.Cell { Code = "x"; Texts = [] })) "no texts"
+
+                Expect.equal
+                    (texts "{}")
+                    (Ok(
+                        ToolAction.Cell
+                            {
+                                Code = "x"
+                                Texts = []
+                                TimeoutMs = None
+                            }
+                    ))
+                    "no texts"
 
                 let refusedAs (inString: string) (expected: string) =
                     match texts inString with
@@ -174,7 +194,14 @@ let tests =
             test "tool calls decode into actions, or say why not" {
                 Expect.equal
                     (Tools.decode ActionSurface.CellsOnly (call "cell" """{"code":"x"}"""))
-                    (Ok(ToolAction.Cell { Code = "x"; Texts = [] }))
+                    (Ok(
+                        ToolAction.Cell
+                            {
+                                Code = "x"
+                                Texts = []
+                                TimeoutMs = None
+                            }
+                    ))
                     "a cell"
 
                 Expect.equal
@@ -1363,11 +1390,11 @@ let tests =
                 Expect.isNonEmpty (check EvidencePolicy.Optional (TurnResult.Done(" ", [], None))) "blank summary"
                 Expect.isNonEmpty (check EvidencePolicy.Required (TurnResult.Done("did it", [], None))) "no evidence"
                 Expect.isNonEmpty (check EvidencePolicy.Optional (TurnResult.NeedInput [ "r1" ])) "unknown request"
-                Expect.isNonEmpty (check EvidencePolicy.Optional (TurnResult.Waiting([ "j1" ], "x"))) "unknown job"
-                Expect.isEmpty (check EvidencePolicy.Optional (TurnResult.Waiting([ "j2" ], "x"))) "a running job"
+                Expect.isNonEmpty (check EvidencePolicy.Optional (TurnResult.Waiting([ "j1" ], [], "x"))) "unknown job"
+                Expect.isEmpty (check EvidencePolicy.Optional (TurnResult.Waiting([ "j2" ], [], "x"))) "a running job"
 
                 let ended =
-                    check EvidencePolicy.Optional (TurnResult.Waiting([ "j2"; "j3" ], "x"))
+                    check EvidencePolicy.Optional (TurnResult.Waiting([ "j2"; "j3" ], [], "x"))
                     |> List.exactlyOne
 
                 Expect.stringContains (string ended) "$.result.jobs[1]" "the ended job, at its place"

@@ -819,7 +819,12 @@ type CodeAct<'R, 'K
                         None
                 | Ok(running, note), Ok() ->
                     let! left = timeLeft
-                    let timeoutMs = TimeBudget.cellTimeoutMs settings.CellTimeoutMs left
+                    // The cell's own time and its wall time (T304k): its `timeoutMs` argument, capped,
+                    // sets the wall time and raises its own time when larger.
+                    let asked = CellWall.asked settings.CellMaxTimeoutMs input.TimeoutMs
+                    let ownSlot = max settings.CellTimeoutMs (defaultArg asked 0)
+                    let timeoutMs = CellWall.ownMs settings.CellTimeoutMs asked left
+                    let wallMs = CellWall.ms settings.CellWallMs asked left
 
                     let cell: CellRun =
                         {
@@ -830,7 +835,34 @@ type CodeAct<'R, 'K
                             Check = settings.TypeCheck && Kernel.supports running "cell/check"
                         }
 
-                    let! record = Eff.provide env (kernel.Run(running, cell, token))
+                    do! Eff.provide env hands.Agents.Begin
+                    let! record = Eff.provide env (kernel.Run(running, cell, Some wallMs, token))
+
+                    // Stopped at its wall time (T304k): the runs its host calls started go on, and the
+                    // session watches them (recorded before the receipt, so the next step may wait on them).
+                    // A wall time the turn's time cut short says so, as the cell's own time does: both stop
+                    // the cell at the same moment then, and whichever comes first, the receipt is the same.
+                    let! wallPieces =
+                        match record.WallOut with
+                        | Some ms ->
+                            eff {
+                                let! abandoned = Eff.provide env hands.Agents.Abandon
+                                let runs = abandoned |> List.map string
+
+                                let cut =
+                                    TimeBudget.stopped
+                                        (defaultArg asked settings.CellWallMs)
+                                        ms
+                                        (CellOutcome.TimedOut ms)
+
+                                if not cut.IsEmpty && not record.WallInCalls && runs.IsEmpty then
+                                    return cut
+                                else
+                                    let toldHere = abandoned |> List.forall (fun run -> run.ToldTo.IsNone)
+
+                                    return cut @ [ Piece.Text(CellWall.stopped ms record.WallInCalls runs toldHere) ]
+                            }
+                        | None -> Eff.ret []
 
                     match record.Result with
                     | Ok result ->
@@ -944,7 +976,10 @@ type CodeAct<'R, 'K
                                             value
                                             stored
                                             result)
-                                    @ TimeBudget.stopped settings.CellTimeoutMs timeoutMs result.Outcome
+                                    @ (if wallPieces.IsEmpty then
+                                           TimeBudget.stopped ownSlot timeoutMs result.Outcome
+                                       else
+                                           wallPieces)
                                 IsError = Receipts.isError result.Outcome
                                 Restarted = Receipts.restart note
                                 Approvals = []
@@ -959,7 +994,7 @@ type CodeAct<'R, 'K
 
                         return
                             {
-                                Pieces = Receipts.kernelFailed note failure ended
+                                Pieces = Receipts.kernelFailed note failure ended @ wallPieces
                                 IsError = true
                                 Restarted = Receipts.restart note
                                 Approvals = []

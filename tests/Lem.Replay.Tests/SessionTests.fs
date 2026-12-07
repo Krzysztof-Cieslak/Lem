@@ -389,6 +389,68 @@ let timed (f: Fixture) : Task<string> =
         return "s1"
     }
 
+/// A cell's wall time (T304k) on the hands' fake clock, around a call that waits in the guard (a person
+/// asked) while the clock moves by `advance`: the call entering the guard cancels the wall clock's
+/// delay, and replay cancels it at the same place, since the delays and readings it decides from are
+/// journaled. `code` runs after the call; with `after`, once the call wrote its file, the clock moves on
+/// by it, then by the grace the cell gets to answer on its own (`CellWall.GraceMs`; as `interrupted`,
+/// the cell then waits in the kernel).
+let guardWait
+    (clock: Lem.Effects.Fakes.FakeClock)
+    (asked: TaskCompletionSource)
+    (approved: TaskCompletionSource)
+    (advance: TimeSpan)
+    (after: TimeSpan option)
+    (code: string)
+    (f: Fixture)
+    : Task<string> =
+    task {
+        f.Model.AddAll
+            [
+                Say.cell $"// intent: write after approval\ncall w = fs.write [\"a.txt\", \"hi\"]\n{code}"
+                Say.finish "Wrote it"
+            ]
+
+        do! start f "s1"
+        do! prompt f "s1" "p1" "Write it"
+        do! asked.Task.WaitAsync(TimeSpan.FromSeconds 30.0)
+        clock.Advance advance
+        approved.SetResult()
+
+        match after with
+        | Some more ->
+            let deadline = DateTime.UtcNow.AddSeconds 30.0
+            let mutable written = false
+
+            // The call wrote its file, and the wall clock waits for what is left of its time: that delay,
+            // not any other (another flow's delay would let the clock move on before it is armed).
+            while not written || not (clock.Waits more) do
+                if DateTime.UtcNow > deadline then
+                    failtest "the call did not end"
+
+                let! stat = f.Fs.FsRead.Stat (file "a.txt") CancellationToken.None
+                written <- stat.IsOk
+                do! Task.Delay 10
+
+            clock.Advance more
+
+            // The wall time ran out: the grace the cell gets to answer on its own, once it is armed.
+            let grace = TimeSpan.FromMilliseconds(float CellWall.GraceMs)
+
+            while not (clock.Waits grace) do
+                if DateTime.UtcNow > deadline then
+                    failtest "the wall clock did not wait for the cell's answer"
+
+                do! Task.Delay 10
+
+            clock.Advance grace
+        | None -> ()
+
+        let! ending = ended f "s1" 1
+        completed ending
+        return "s1"
+    }
+
 /// Retryable model errors are retried after a delay.
 let retried (f: Fixture) : Task<string> =
     task {
@@ -745,6 +807,69 @@ let tests =
                             "[Time: this turn has a time budget of 3 s"
                             "the whole budget again"
                     | other -> failtest $"{other.Length} requests")
+
+            for wallMs, advance, after, code, stopped, name in
+                [
+                    1000,
+                    6.0,
+                    None,
+                    "w",
+                    false,
+                    "a cell's wall time on a fake clock: a wait in the guard longer than a slice does not count (T304k)"
+                    3000,
+                    2.0,
+                    Some(TimeSpan.FromSeconds 1.0),
+                    "sleep",
+                    true,
+                    "a cell's wall time on a fake clock: a wait in the guard shorter than a slice counts, and the cell is stopped (T304k)"
+                ] do
+                let clock = Lem.Effects.Fakes.FakeClock.Create()
+                let asked = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+
+                let approved =
+                    TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+
+                recordsAndReplays
+                    name
+                    (fun () ->
+                        createGuarded
+                            [ "codeact.cell.wallMs", Json.int wallMs ]
+                            ran
+                            (Inherit [])
+                            None
+                            (fun _ _ _ hands ->
+                                Eff.ret
+                                    { hands with
+                                        Env = { hands.Env with Clock = clock.Clock }
+                                        Guard =
+                                            fun call ->
+                                                fun env ->
+                                                    task {
+                                                        if call.Binding = "fs.write" then
+                                                            asked.TrySetResult() |> ignore
+                                                            do! approved.Task.WaitAsync(env.Scope.Cancellation)
+
+                                                        return! hands.Guard call env
+                                                    }
+                                    }))
+                    (guardWait clock asked approved (TimeSpan.FromSeconds advance) after code)
+                    (fun f _ ->
+                        let receipts =
+                            f.Store.Events(ContextLog.stream "s1")
+                            |> List.map (Lem.Store.EventLog.decode ContextLog.schema)
+                            |> List.choose (fun (r: Lem.Machines.Host.Recorded<ContextEvent>) ->
+                                match r.Event with
+                                | ContextEvent.Returned receipt -> Some receipt
+                                | _ -> None)
+
+                        match receipts with
+                        | first :: _ ->
+                            let shown = first.Pieces |> List.map Piece.render |> String.concat "\n"
+                            Expect.equal first.IsError stopped shown
+                            Expect.equal (shown.Contains "wall time") stopped "stopped at its wall time, or not"
+                        | [] -> failtest "no receipt"
+
+                        Expect.isTrue (clock.Elapsed > TimeSpan.FromSeconds 1.0) "the clock passed the wall time")
 
             recordsAndReplays
                 "a refused reply is asked for again, then ends its turn; the next turn's is answered"

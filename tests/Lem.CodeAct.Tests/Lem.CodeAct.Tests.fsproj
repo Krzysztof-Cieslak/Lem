@@ -26,6 +26,7 @@
     <Compile Include="DiffTests.fs" />
     <Compile Include="ActivityTests.fs" />
     <Compile Include="AgentTests.fs" />
+    <Compile Include="WallTimeTests.fs" />
     <Compile Include="ReplayTests.fs" />
     <Compile Include="ProviderTests.fs" />
     <Compile Include="LiveTests.fs" />

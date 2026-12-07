@@ -99,7 +99,7 @@ export interface Input {
   content: InputContent;
 }
 
-/** What an input says: a prompt, a settled request, a finished job, a run's progress note. */
+/** What an input says: a prompt, a settled request, a finished job, a run's progress note, a watched run's end. */
 export type InputContent =
   | { kind: "text"; text: string }
   | {
@@ -120,6 +120,14 @@ export type InputContent =
       run: string;
       /** Non-empty. */
       text: string;
+    }
+  | {
+      kind: "runEnded";
+      /** Non-empty. */
+      run: string;
+      /** Non-empty. */
+      how: string;
+      summary: string;
     };
 
 export interface LastTurn {
@@ -277,6 +285,19 @@ export type SessionCommand =
       run: string;
       /** Non-empty. */
       text: string;
+    }
+  | {
+      kind: "watchRun";
+      /** Non-empty. */
+      run: string;
+    }
+  | {
+      kind: "notifyRunEnded";
+      /** Non-empty. */
+      run: string;
+      /** Non-empty. */
+      how: string;
+      summary: string;
     }
   | { kind: "selectProfile"; selection: ProfileSelection }
   | {
@@ -468,7 +489,13 @@ export type SessionEvent =
       /** Who sent a command (the principal) and what delivered it. */
       by: Attribution;
     }
-  | { kind: "runNoted"; input: Input };
+  | { kind: "runNoted"; input: Input }
+  | {
+      kind: "runWatched";
+      /** Non-empty. */
+      run: string;
+    }
+  | { kind: "runEndNotified"; input: Input };
 
 /** What a session subscriber receives: the state at a sequence number, replacing what it had, or the next event. */
 export type SessionFeed =
@@ -554,6 +581,8 @@ export interface SessionState {
   awaitingRequests?: string[];
   /** @default [] */
   awaitingJobs?: string[];
+  awaitingRuns?: string[];
+  watchedRuns?: string[];
   /** @default [] */
   requests?: PendingRequest[];
 }
@@ -584,6 +613,8 @@ export type TurnResult =
   | {
       kind: "waiting";
       /** Non-empty. Items: Non-empty. */
-      jobs: string[];
+      jobs?: string[];
+      /** Non-empty. Items: Non-empty. */
+      runs?: string[];
       note: string;
     };

@@ -21,6 +21,10 @@ module Codecs =
 
     let private text: Codec<string> = Codec.string |> Codec.nonEmpty
 
+    /// A list as an optional field: `None` (left out) when empty.
+    let private someList (items: 'T list) : 'T list option =
+        if List.isEmpty items then None else Some items
+
     /// The same JSON and schema as `Lem.Store.Codecs.streamId`.
     let streamId: Codec<StreamId> =
         Codec.string
@@ -92,11 +96,14 @@ module Codecs =
                     TurnResult.NeedInput
                     (Field.required "requests" (Codec.list text |> Codec.minItems 1))
 
+            // `jobs` and `runs` (T304k) are left out when empty, so a waiting on jobs reads and writes
+            // as before; one of them names something (`Ensure.waiting`).
             and! waiting =
-                Codec.case2
+                Codec.case3
                     "waiting"
-                    (fun jobs note -> TurnResult.Waiting(jobs, note))
-                    (Field.required "jobs" (Codec.list text |> Codec.minItems 1))
+                    (fun jobs runs note -> TurnResult.Waiting(defaultArg jobs [], defaultArg runs [], note))
+                    (Field.optional "jobs" (Codec.list text |> Codec.minItems 1))
+                    (Field.optional "runs" (Codec.list text |> Codec.minItems 1))
                     (Field.required "note" Codec.string)
 
             return
@@ -104,7 +111,7 @@ module Codecs =
                     match value with
                     | TurnResult.Done(summary, evidence, verify) -> finished summary evidence verify
                     | TurnResult.NeedInput requests -> needInput requests
-                    | TurnResult.Waiting(jobs, note) -> waiting jobs note
+                    | TurnResult.Waiting(jobs, runs, note) -> waiting (someList jobs) (someList runs) note
         }
         |> Codec.describe "How a turn finishes its work (spec §4.5)."
         |> Codec.named "TurnResult"
@@ -186,6 +193,14 @@ module Codecs =
                     (Field.required "run" text)
                     (Field.required "text" text)
 
+            and! runEnded =
+                Codec.case3
+                    "runEnded"
+                    (fun run how summary -> InputContent.RunEnded(run, how, summary))
+                    (Field.required "run" text)
+                    (Field.required "how" text)
+                    (Field.required "summary" Codec.string)
+
             return
                 fun value ->
                     match value with
@@ -193,8 +208,10 @@ module Codecs =
                     | InputContent.Resolved(request, resolution) -> resolved request resolution
                     | InputContent.JobFinished(job, note) -> finished job note
                     | InputContent.RunNoted(run, text) -> runNoted run text
+                    | InputContent.RunEnded(run, how, summary) -> runEnded run how summary
         }
-        |> Codec.describe "What an input says: a prompt, a settled request, a finished job, a run's progress note."
+        |> Codec.describe
+            "What an input says: a prompt, a settled request, a finished job, a run's progress note, a watched run's end."
         |> Codec.named "InputContent"
 
     let input: Codec<Input> =
@@ -421,6 +438,13 @@ module Codecs =
             and! awaitingJobs =
                 Codec.defaultField "awaitingJobs" (fun s -> s.AwaitingJobs) [] (Codec.list Codec.string)
 
+            // Left out when empty (T304k), so states without them read and write as before.
+            and! awaitingRuns =
+                Codec.optionalField "awaitingRuns" (fun s -> someList s.AwaitingRuns) (Codec.list Codec.string)
+
+            and! watchedRuns =
+                Codec.optionalField "watchedRuns" (fun s -> someList s.WatchedRuns) (Codec.list Codec.string)
+
             and! requests =
                 Codec.defaultField "requests" (fun s -> s.Requests) [] (Codec.list pendingRequest)
 
@@ -442,6 +466,8 @@ module Codecs =
                     Inbox = inbox
                     AwaitingRequests = awaitingRequests
                     AwaitingJobs = awaitingJobs
+                    AwaitingRuns = defaultArg awaitingRuns []
+                    WatchedRuns = defaultArg watchedRuns []
                     Requests = requests
                 }
         }
@@ -539,6 +565,16 @@ module Codecs =
                     (Field.required "run" text)
                     (Field.required "text" text)
 
+            and! watchRun = Codec.case1 "watchRun" Command.WatchRun (Field.required "run" text)
+
+            and! notifyRunEnded =
+                Codec.case3
+                    "notifyRunEnded"
+                    (fun run how summary -> Command.NotifyRunEnded(run, how, summary))
+                    (Field.required "run" text)
+                    (Field.required "how" text)
+                    (Field.required "summary" Codec.string)
+
             and! selectProfile =
                 Codec.case1 "selectProfile" Command.SelectProfile (Field.required "selection" profileSelection)
 
@@ -604,6 +640,8 @@ module Codecs =
                     | Command.ExpireRequest request -> expireRequest request
                     | Command.NotifyJob(job, note) -> notifyJob job note
                     | Command.NotifyRun(run, text) -> notifyRun run text
+                    | Command.WatchRun run -> watchRun run
+                    | Command.NotifyRunEnded(run, how, summary) -> notifyRunEnded run how summary
                     | Command.SelectProfile selection -> selectProfile selection
                     | Command.Fork(child, upTo) -> fork child upTo
                     | Command.Close -> close
@@ -750,6 +788,12 @@ module Codecs =
 
             and! runNoted = Codec.case1 "runNoted" Event.RunNoted (Field.required "input" input)
 
+            and! runWatched =
+                Codec.case1 "runWatched" Event.RunWatched (Field.required "run" text)
+
+            and! runEndNotified =
+                Codec.case1 "runEndNotified" Event.RunEndNotified (Field.required "input" input)
+
             return
                 fun value ->
                     match value with
@@ -773,6 +817,8 @@ module Codecs =
                     | Event.Reopened by -> reopened by
                     | Event.Archived by -> archived by
                     | Event.RunNoted input -> runNoted input
+                    | Event.RunWatched run -> runWatched run
+                    | Event.RunEndNotified input -> runEndNotified input
         }
         |> Codec.describe "What happened in a session (spec §5); kept forever."
         |> Codec.named "SessionEvent"

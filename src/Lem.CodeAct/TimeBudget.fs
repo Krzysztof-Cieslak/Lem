@@ -17,7 +17,7 @@ module TimeBudget =
     let MinCellMs = 5000
 
     /// Where a turn's time counts from, from the session's own events alone: its `TurnStarted` time;
-    /// for a turn that only job notices started, right after a turn that ended waiting on jobs, the
+    /// for a turn that only job or run-end notices (T304k) started, right after a turn that ended waiting, the
     /// time of the turn it resumes (the work goes on, as `lem run` goes on through such turns). `None`
     /// when the log has no such turn.
     let since (session: string) (turn: int) (items: LogItem list) : Instant option =
@@ -31,7 +31,8 @@ module TimeBudget =
             match item with
             | LogItem.Session(ref, event) when ref.Stream = stream ->
                 match event with
-                | Event.JobNotified input -> notices.Add input.Id |> ignore
+                | Event.JobNotified input
+                | Event.RunEndNotified input -> notices.Add input.Id |> ignore
                 | Event.TurnStarted(started, inputs, _, at) ->
                     let resumed =
                         match waited with

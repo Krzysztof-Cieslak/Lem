@@ -393,7 +393,7 @@ let tests =
 
                                 Expect.equal
                                     (completed first)
-                                    (TurnResult.Waiting([ "j1" ], "the build"))
+                                    (TurnResult.Waiting([ "j1" ], [], "the build"))
                                     "waiting for the job"
 
                                 let! second = ended f "s1" 2

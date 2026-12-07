@@ -113,6 +113,8 @@ let anthropicCall (n: int) (name: string) (arguments: string) : string = anthrop
 type Scripted =
     /// A cell, as a tool call, for a request the provider counted `input` tokens of.
     | Cell of code: string * input: int
+    /// A cell with the cell tool's `timeoutMs` (T304k: its wall time).
+    | TimedCell of code: string * timeoutMs: int
     | Text of string
 
 /// The model, as HTTP: each request to the Messages API gets the next reply (a cell, as a tool call, or
@@ -142,6 +144,14 @@ type Model() =
                     let arguments = Json.serialize (Json.Object [ "code", Json.String code ])
 
                     HttpReply.text 200 (anthropicCallOf input n "cell" arguments)
+                    |> HttpReply.withHeader "content-type" "text/event-stream"
+                    |> Ok
+                    |> Some
+                | Some(Scripted.TimedCell(code, timeoutMs)) ->
+                    let arguments =
+                        Json.serialize (Json.Object [ "code", Json.String code; "timeoutMs", Json.int timeoutMs ])
+
+                    HttpReply.text 200 (anthropicCallOf 400 n "cell" arguments)
                     |> HttpReply.withHeader "content-type" "text/event-stream"
                     |> Ok
                     |> Some
@@ -189,6 +199,10 @@ type Model() =
     /// A cell for a request the provider counted `input` tokens of.
     member _.AddSized(input: int, cell: string) =
         lock gate (fun () -> cells.Enqueue(Scripted.Cell(cell, input)))
+
+    /// A cell with the cell tool's `timeoutMs` (T304k).
+    member _.AddTimed(cell: string, timeoutMs: int) =
+        lock gate (fun () -> cells.Enqueue(Scripted.TimedCell(cell, timeoutMs)))
 
     /// A reply in text (no tool call).
     member _.AddText(text: string) =

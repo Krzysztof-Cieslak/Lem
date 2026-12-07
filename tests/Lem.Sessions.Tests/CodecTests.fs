@@ -68,7 +68,7 @@ let everything: Drive =
     |> wait 30L
     |> send system (Command.ExpireRequest "g2")
     |> send bob (Command.Answer("d2", yes))
-    |> send system (Command.EndTurn(2, TurnResult.Waiting([ "j1" ], "building")))
+    |> send system (Command.EndTurn(2, TurnResult.Waiting([ "j1" ], [], "building")))
     |> send system (Command.NotifyJob("j1", "built"))
     |> send bob Command.Interrupt
     |> send alice (Command.Fork("c1", None))
@@ -112,6 +112,16 @@ let noted: Drive =
     |> send system (Command.NotifyRun("r1", "almost"))
     |> send system (Command.TakeInputs(1, 1))
 
+/// A session that watches runs its cells stopped waiting for (T304k): one ends while it is idle (a turn
+/// starts), the turn waits on the other, whose end starts the next.
+let runEnded: Drive =
+    started
+    |> send system (Command.WatchRun "w1")
+    |> send system (Command.WatchRun "w2")
+    |> send system (Command.NotifyRunEnded("w1", "completed", "all green"))
+    |> send system (Command.EndTurn(1, TurnResult.Waiting([], [ "w2" ], "the workflow")))
+    |> send system (Command.NotifyRunEnded("w2", "failed", "a step failed"))
+
 let private lines (events: Event list) : string =
     events
     |> List.map (fun event -> Json.serializeCanonical (Codecs.event.Encode event) + "\n")
@@ -133,7 +143,7 @@ let tests =
         [
             test "the scenario appends every kind of event, and its commands are accepted" {
                 let seen =
-                    everything.Events @ noted.Events
+                    everything.Events @ noted.Events @ runEnded.Events
                     |> List.map (fun event ->
                         match Codecs.event.Encode event with
                         | Json.Object(("kind", Json.String tag) :: _) -> tag
@@ -180,6 +190,32 @@ let tests =
                     (Codec.decodeText Codecs.command """{"kind":"notifyRun","run":"r1","text":"halfway"}""")
                     (Ok(Command.NotifyRun("r1", "halfway")))
                     "as the host writes it"
+            }
+
+            test "watched runs' ends are read as they were written, forever (T304k)" {
+                let kept = Golden.kept "events-v1-run-ended.jsonl" (lines runEnded.Events)
+
+                let read =
+                    kept.Split('\n', System.StringSplitOptions.RemoveEmptyEntries)
+                    |> Array.map (fun line ->
+                        match Codec.decodeText Codecs.event line with
+                        | Ok event -> event
+                        | Error issues -> failtest (Issue.render issues))
+                    |> List.ofArray
+
+                Expect.equal read runEnded.Events "the same events"
+                Expect.equal (lines read) kept "written back the same"
+                Expect.equal runEnded.State.Turns 2 "each end started a turn"
+
+                Expect.equal
+                    (Codec.decodeText Codecs.turnResult """{"kind":"waiting","jobs":["j1"],"note":"building"}""")
+                    (Ok(TurnResult.Waiting([ "j1" ], [], "building")))
+                    "a waiting on jobs reads as before"
+
+                Expect.equal
+                    (Json.serialize (Codecs.turnResult.Encode(TurnResult.Waiting([ "j1" ], [], "building"))))
+                    """{"kind":"waiting","jobs":["j1"],"note":"building"}"""
+                    "and writes as before"
             }
 
             test "the state's JSON" {

@@ -215,12 +215,35 @@ module Ensure =
     /// for (`SessionJobs.Check`: not the session's, or ended already).
     let jobs (check: string -> string option) (result: TurnResult) : Issue list =
         match result with
-        | TurnResult.Waiting(ids, _) ->
+        | TurnResult.Waiting(ids, _, _) ->
             ids
             |> List.indexed
             |> List.choose (fun (i, id) ->
                 check id
                 |> Option.map (fun reason -> at [ PathSegment.Key "jobs"; PathSegment.Index i ] reason))
+        | _ -> []
+
+    /// `waiting` names runs the session watches (T304k): runs a cell of it stopped waiting for that have
+    /// not ended (the session's `WatchedRuns`, which a run's end notice clears).
+    let runs (state: SessionState) (result: TurnResult) : Issue list =
+        match result with
+        | TurnResult.Waiting(_, ids, _) ->
+            ids
+            |> List.indexed
+            |> List.filter (fun (_, id) -> not (List.contains id state.WatchedRuns))
+            |> List.map (fun (i, id) ->
+                at
+                    [ PathSegment.Key "runs"; PathSegment.Index i ]
+                    $"{Json.quote id} is not a run this session waits for: wait only for runs a cell stopped waiting for that still go on (its receipt names them); a run that ended already was told as a message")
+        | _ -> []
+
+    /// `waiting` waits for something: a job or a run.
+    let waiting (result: TurnResult) : Issue list =
+        match result with
+        | TurnResult.Waiting([], [], _) ->
+            [
+                at [ PathSegment.Key "jobs" ] "a waiting result names the jobs or runs it waits for"
+            ]
         | _ -> []
 
     /// Every check for a turn.
@@ -229,7 +252,7 @@ module Ensure =
         (state: SessionState)
         (check: string -> string option)
         : (TurnResult -> Issue list) list =
-        [ summary; evidence policy; requests state; jobs check ]
+        [ summary; evidence policy; requests state; waiting; jobs check; runs state ]
 
 /// How a cell ended: the kernel's result, the result `finish` accepted in it, and what it read.
 type CellRecord =
@@ -249,6 +272,11 @@ type CellRecord =
         /// The cell's host calls the guard had not answered when the cell ended, in the order they came:
         /// they were waiting for a person's approval, and a cell that was stopped stopped them too.
         Waiting: HostCall list
+        /// The cell's wall time (T304k), in milliseconds, when it ran out and the host stopped the cell.
+        WallOut: int option
+        /// Whether host calls of the cell took some of its wall time before it ran out (T304k), rather
+        /// than its own work alone: decided from what the wall clock journaled (`CellWall`).
+        WallInCalls: bool
     }
 
     override this.ToString() = $"cell record ({this.Reads})"
@@ -308,9 +336,79 @@ module CellCommands =
             None
         )
 
+/// A cell's wall time (T304k): its elapsed time, host calls included, which kernels do not count
+/// (`timeoutMs` is the cell's own time). The host stops a cell whose wall time runs out as an interrupt
+/// does (`Kernel.interrupt`). Time a person is asked does not count: on the hands' clock (journaled), the
+/// host waits for one delay to the deadline, which a call of the cell entering the guard cancels; once no
+/// call is in the guard, it waits again for what is left. A stretch in the guard counts unless it lasted a
+/// slice or more (a person was asked for a grant or an approval). A cell waiting on a run journals one
+/// delay. Only waits in the cell's own guard pause it: requests that the runs it waits for open (a
+/// workflow's gate, an agent's grant) do not. Pure.
+[<RequireQualifiedAccess>]
+module CellWall =
+    /// How long a stretch in the guard lasts at least for a person to have been asked: it does not count.
+    [<Literal>]
+    let SliceMs = 5000
+
+    /// How long past its wall time a cell may still answer on its own before the host interrupts it:
+    /// its own timeout can run out at the same time (no host calls, or both capped by the turn's
+    /// time budget), and whether the host interrupts then must not depend on which it saw first.
+    [<Literal>]
+    let GraceMs = 1000
+
+    /// A cell's `timeoutMs` argument within the cap (`codeact.cell.maxTimeoutMs`).
+    let asked (cap: int) (asked: int option) : int option =
+        asked |> Option.map (fun ms -> max 1 (min ms cap))
+
+    /// How long a cell may run in all: its `timeoutMs` argument (capped, `asked`), else the slot
+    /// (`codeact.cell.wallMs`), within what is left of the turn's time (`TimeBudget.cellTimeoutMs`).
+    let ms (slot: int) (asked: int option) (left: TimeSpan option) : int =
+        TimeBudget.cellTimeoutMs (defaultArg asked slot) left
+
+    /// The cell's own time (`timeoutMs` sent to the kernel): the slot (`codeact.cell.timeoutMs`), raised to
+    /// the cell's `timeoutMs` argument when that is larger, within what is left of the turn's time.
+    let ownMs (slot: int) (asked: int option) (left: TimeSpan option) : int =
+        TimeBudget.cellTimeoutMs (max slot (defaultArg asked 0)) left
+
+    /// What the receipt of a cell its wall time stopped says: the time, and the runs its host calls
+    /// started that go on (`id (kind label)`), of which the session is told when each ends (with
+    /// `toldHere` false, the session an agent's session acts for is). `inCalls`: whether host calls of
+    /// the cell took some of its time; otherwise its own work ran out of it.
+    let stopped (wallMs: int) (inCalls: bool) (runs: string list) (toldHere: bool) : string =
+        let time = TimeBudget.describe (TimeSpan.FromMilliseconds(float wallMs))
+
+        let why =
+            if inCalls then
+                $"The cell's wall time ({time}) ran out, its host calls included: it was stopped."
+            else
+                $"The cell's wall time ({time}) ran out: it was stopped."
+
+        match runs with
+        | [] when inCalls ->
+            $"[{why} Its own time does not count host calls; the wall time does. Pass a larger timeoutMs to the cell, or work in smaller cells.]"
+        | [] -> $"[{why} Pass a larger timeoutMs to the cell, or work in smaller cells.]"
+        | runs when not toldHere ->
+            let named = String.concat ", " runs
+            $"[{why} These runs still go on: {named}; the session you act for is told when each ends.]"
+        | runs ->
+            let named = String.concat ", " runs
+
+            $"[{why} These runs still go on: {named}; you will be told when each ends, as a message. To wait for them, finish with {{ kind: \"waiting\", runs: [...], note }}.]"
+
+/// How a running cell stops (`SessionKernel.Run`): it answered, the turn was cancelled (an interrupt),
+/// or its wall time ran out (T304k).
+[<RequireQualifiedAccess>]
+type internal CellStop =
+    | Answered
+    | Interrupted
+    | WallOut
+
 /// The cell running in a session's kernel: what its host calls and `finish` are attributed to.
 type private RunningCell(id: string, timeoutMs: int option) =
     let mutable entered = 0
+    // Completes when its host call of that number leaves the guard (the wall clock's pauses, T304k).
+    let departures = System.Collections.Generic.Dictionary<int, TaskCompletionSource>()
+
     member val Id = id
     /// The cell's `timeoutMs`, which its commands and waits share.
     member val TimeoutMs = timeoutMs
@@ -319,8 +417,60 @@ type private RunningCell(id: string, timeoutMs: int option) =
     member val Finished: TurnResult option = None with get, set
     /// How long its commands and waits ran.
     member val Spent = TimeSpan.Zero with get, set
+    /// How many of its host calls run now, in the guard or after it (T304k).
+    member val Calls = 0 with get, set
     /// Its host calls in the guard: numbered as they enter.
     member val Guarded: (int * HostCall) list = [] with get, set
+
+    /// The wall clock's delay to its deadline while it runs: cancelled when a call enters the guard.
+    member val Waking: CancellationTokenSource option = None with get, set
+
+    /// Calls that entered the guard while no delay was armed: each cancels one of the next delays at
+    /// once (`Arm`), so the wall clock waits once per entry, whether the call came before or after the
+    /// delay was armed (timing, which replay cannot take again).
+    member val Pending = 0 with get, set
+
+    /// Whether the cell's answer is in (`Close`): calls that enter the guard after it no longer
+    /// concern the wall clock.
+    member val Closed = false with get, set
+
+    /// The wall clock's next delay: its cancellation, which a call entering the guard cancels
+    /// (`TakeWaking`); already cancelled for a call that entered while none was armed.
+    member this.Arm() : CancellationTokenSource =
+        let waking = new CancellationTokenSource()
+
+        if this.Pending > 0 then
+            this.Pending <- this.Pending - 1
+            waking.Cancel()
+        else
+            this.Waking <- Some waking
+
+        waking
+
+    /// The wall clock's delay, for a call that enters the guard to cancel (outside the lock); none
+    /// armed, the next one is (`Pending`). None once the cell's answer is in.
+    member this.TakeWaking() : CancellationTokenSource option =
+        if this.Closed then
+            None
+        else
+            let waking = this.Waking
+            this.Waking <- None
+
+            if waking.IsNone then
+                this.Pending <- this.Pending + 1
+
+            waking
+
+    /// The cell's answer is in: the calls that entered the guard before it are all the wall clock
+    /// waits for (a call the cell awaits enters before its answer).
+    member this.Close() = this.Closed <- true
+
+    /// Completes when its host call of that number left the guard: at once if it did.
+    member this.Departed(number: int) : Task =
+        match departures.TryGetValue number with
+        | true, departure -> departure.Task
+        | _ -> Task.CompletedTask
+
     /// What it did, in words for people (T205c), numbered in the order its host calls and the kernel's
     /// reports came: concurrent calls end in timing order, which replay must not see.
     member val Activity: (int * ActivityLine) list = [] with get, set
@@ -339,11 +489,16 @@ type private RunningCell(id: string, timeoutMs: int option) =
     member this.Enter(call: HostCall) : int =
         entered <- entered + 1
         this.Guarded <- this.Guarded @ [ entered, call ]
+        departures[entered] <- TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
         entered
 
     /// The guard answered the call.
     member this.Answered(number: int) =
         this.Guarded <- this.Guarded |> List.filter (fun (n, _) -> n <> number)
+
+        match departures.TryGetValue number with
+        | true, departure -> departure.TrySetResult() |> ignore
+        | _ -> ()
 
 /// A session's kernel across turns (spec §6.5: kept across turns, restarted when it dies, with Jupyter
 /// semantics), and the host's side of its protocol: the bridge's bindings for the current turn's
@@ -570,106 +725,116 @@ type SessionKernel<'K
         : HostCall -> Eff<'K, Result<Value, HostCallError>> =
         fun call ->
             eff {
-                let cell, entered, order =
+                let cell, entered, order, waking =
                     lock gate (fun () ->
                         match running with
-                        | Some cell when call.CellId = Some cell.Id -> Some cell, Some(cell.Enter call), cell.Next()
-                        | _ -> None, None, 0)
+                        | Some cell when call.CellId = Some cell.Id ->
+                            cell.Calls <- cell.Calls + 1
+                            Some cell, Some(cell.Enter call), cell.Next(), cell.TakeWaking()
+                        | _ -> None, None, 0, None)
 
-                // What the call did, in words for people (T205c), at its place in the cell's order.
-                let act (result: Result<Value, HostCallError>) =
-                    match cell, Activities.ofHostCall call result with
-                    | Some cell, Some line -> lock gate (fun () -> cell.Act(order, line))
+                // The wall clock stops counting while the call is in the guard (T304k).
+                waking |> Option.iter (fun waking -> waking.Cancel())
+
+                try
+                    // What the call did, in words for people (T205c), at its place in the cell's order.
+                    let act (result: Result<Value, HostCallError>) =
+                        match cell, Activities.ofHostCall call result with
+                        | Some cell, Some line -> lock gate (fun () -> cell.Act(order, line))
+                        | _ -> ()
+
+                    let here = lock gate (fun () -> dir)
+                    let os = lock gate (fun () -> settings |> Option.map _.Os)
+
+                    // Paths as the workspace's, before the guards see them (T147).
+                    let call =
+                        match os with
+                        | Some os -> WorkingDir.rewrite os here call
+                        | None -> call
+
+                    let! allowed = guard call
+
+                    // Answered; a call whose wait was cancelled stays guarded: it was stopped while it waited.
+                    match cell, entered with
+                    | Some cell, Some number -> lock gate (fun () -> cell.Answered number)
                     | _ -> ()
 
-                let here = lock gate (fun () -> dir)
-                let os = lock gate (fun () -> settings |> Option.map _.Os)
+                    // The time left for the cell's commands, if this is one.
+                    let budget =
+                        match cell with
+                        | Some cell when List.contains call.Binding CellCommands.Bindings ->
+                            cell.TimeoutMs
+                            |> Option.map (fun timeoutMs ->
+                                cell, timeoutMs, CellCommands.remaining timeoutMs (lock gate (fun () -> cell.Spent)))
+                        | _ -> None
 
-                // Paths as the workspace's, before the guards see them (T147).
-                let call =
-                    match os with
-                    | Some os -> WorkingDir.rewrite os here call
-                    | None -> call
+                    match allowed, budget with
+                    | Error e, _ ->
+                        act (Error e)
+                        return Error e
+                    | Ok _, Some(_, timeoutMs, None) ->
+                        act (Error(CellCommands.usedUp timeoutMs))
+                        return Error(CellCommands.usedUp timeoutMs)
+                    | Ok approvals, _ ->
+                        let call =
+                            match budget with
+                            | Some(_, _, Some left) -> CellCommands.bound left call
+                            | _ -> call
 
-                let! allowed = guard call
+                        let! journaled = watch.Calling call approvals
 
-                // Answered; a call whose wait was cancelled stays guarded: it was stopped while it waited.
-                match cell, entered with
-                | Some cell, Some number -> lock gate (fun () -> cell.Answered number)
-                | _ -> ()
+                        // A journaled command reports its process and output as it runs (T205d), so a
+                        // host that stops meanwhile leaves the decision about it its partial output.
+                        let available =
+                            let core = current ()
+                            let all = bindings core
 
-                // The time left for the cell's commands, if this is one.
-                let budget =
-                    match cell with
-                    | Some cell when List.contains call.Binding CellCommands.Bindings ->
-                        cell.TimeoutMs
-                        |> Option.map (fun timeoutMs ->
-                            cell, timeoutMs, CellCommands.remaining timeoutMs (lock gate (fun () -> cell.Spent)))
-                    | _ -> None
+                            match journaled with
+                            | Some token when call.Binding = "shell.run" ->
+                                let progress: CoreBindings.CommandProgress<'K> =
+                                    {
+                                        Spawned = fun pid -> watch.Progress token (Some pid) ""
+                                        Printed = fun text -> watch.Progress token None text
+                                    }
 
-                match allowed, budget with
-                | Error e, _ ->
-                    act (Error e)
-                    return Error e
-                | Ok _, Some(_, timeoutMs, None) ->
-                    act (Error(CellCommands.usedUp timeoutMs))
-                    return Error(CellCommands.usedUp timeoutMs)
-                | Ok approvals, _ ->
-                    let call =
-                        match budget with
-                        | Some(_, _, Some left) -> CellCommands.bound left call
-                        | _ -> call
+                                all
+                                |> List.map (fun binding ->
+                                    if binding.Decl.Path = "shell.run" then
+                                        CoreBindings.shellRunWith core (Some progress)
+                                    else
+                                        binding)
+                            | _ -> all
 
-                    let! journaled = watch.Calling call approvals
+                        let dispatch = HostBinding.dispatch available call
 
-                    // A journaled command reports its process and output as it runs (T205d), so a
-                    // host that stops meanwhile leaves the decision about it its partial output.
-                    let available =
-                        let core = current ()
-                        let all = bindings core
+                        let! result =
+                            match budget with
+                            | Some(cell, _, _) ->
+                                eff {
+                                    let! result, took = Clock.timed dispatch
+                                    lock gate (fun () -> cell.Spent <- cell.Spent + took)
+                                    return result
+                                }
+                            | None -> dispatch
 
                         match journaled with
-                        | Some token when call.Binding = "shell.run" ->
-                            let progress: CoreBindings.CommandProgress<'K> =
-                                {
-                                    Spawned = fun pid -> watch.Progress token (Some pid) ""
-                                    Printed = fun text -> watch.Progress token None text
-                                }
+                        | Some index -> do! watch.Called index result
+                        | None -> ()
 
-                            all
-                            |> List.map (fun binding ->
-                                if binding.Decl.Path = "shell.run" then
-                                    CoreBindings.shellRunWith core (Some progress)
-                                else
-                                    binding)
-                        | _ -> all
+                        record call result
+                        act result
 
-                    let dispatch = HostBinding.dispatch available call
+                        let shown =
+                            match os with
+                            | Some os -> WorkingDir.present os here call.Binding result
+                            | None -> result
 
-                    let! result =
-                        match budget with
-                        | Some(cell, _, _) ->
-                            eff {
-                                let! result, took = Clock.timed dispatch
-                                lock gate (fun () -> cell.Spent <- cell.Spent + took)
-                                return result
-                            }
-                        | None -> dispatch
-
-                    match journaled with
-                    | Some index -> do! watch.Called index result
+                        returned call here shown
+                        return shown
+                finally
+                    match cell with
+                    | Some cell -> lock gate (fun () -> cell.Calls <- cell.Calls - 1)
                     | None -> ()
-
-                    record call result
-                    act result
-
-                    let shown =
-                        match os with
-                        | Some os -> WorkingDir.present os here call.Binding result
-                        | None -> result
-
-                    returned call here shown
-                    return shown
             }
 
     /// The live kernel, or a new one (`Restarted` when an earlier one died, here or before the host
@@ -797,15 +962,21 @@ type SessionKernel<'K
 
     /// Runs a cell, shielded from the turn: if the turn is cancelled (an interrupt) while the cell
     /// runs, the cell is stopped in stages (`Kernel.interrupt`: cancel, then kill), and the cancellation
-    /// goes on. A kernel that exited or was killed is dropped; the next cell starts a new one.
-    member _.Run(k: Kernel, cell: CellRun, turn: CancellationToken) : Eff<'K, CellRecord> =
+    /// goes on. A kernel that exited or was killed is dropped; the next cell starts a new one. With a
+    /// wall time (`wallMs`, T304k), the cell is stopped the same way once it has run that long, host
+    /// calls included (`CellWall`), and its record says so: its outcome is a timeout.
+    member _.Run(k: Kernel, cell: CellRun, wallMs: int option, turn: CancellationToken) : Eff<'K, CellRecord> =
         eff {
             let state = RunningCell(cell.CellId, cell.TimeoutMs)
             lock gate (fun () -> running <- Some state)
 
-            // `true` once the turn was cancelled while the cell ran, `false` once the cell answered.
+            // How the cell stops: the turn was cancelled while it ran, its wall time ran out, or it
+            // answered.
             let cancelled =
-                TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
+                TaskCompletionSource<CellStop>(TaskCreationOptions.RunContinuationsAsynchronously)
+
+            // Cancelled once the cell's answer is in (the wall clock's end).
+            use answerIn = new CancellationTokenSource()
 
             let answer: Eff<'K, Result<CellResult, KernelFailure>> =
                 eff {
@@ -813,13 +984,16 @@ type SessionKernel<'K
                         let! result = Kernel.run k cell
                         return result
                     finally
-                        cancelled.TrySetResult false |> ignore
+                        cancelled.TrySetResult CellStop.Answered |> ignore
+                        lock gate (fun () -> state.Close())
+                        answerIn.Cancel()
                 }
 
-            let decided: Eff<'K, bool> =
+            let decided: Eff<'K, CellStop> =
                 fun env ->
                     task {
-                        use _ = turn.Register(fun () -> cancelled.TrySetResult true |> ignore)
+                        use _ =
+                            turn.Register(fun () -> cancelled.TrySetResult CellStop.Interrupted |> ignore)
 
                         use _ =
                             env.Scope.Cancellation.Register(fun () -> cancelled.TrySetCanceled() |> ignore)
@@ -827,13 +1001,146 @@ type SessionKernel<'K
                         return! cancelled.Task
                     }
 
-            let interrupt: Eff<'K, Interruption option> =
+            // The wall clock (T304k), on the hands' clock (journaled): a delay to the deadline, cancelled
+            // when a call of the cell enters the guard, so replay cancels it where the recording did, and
+            // armed again with what is left once that call left the guard. A stretch in the guard counts
+            // unless it lasted a slice or more (a person was asked). What it journals is a function of
+            // journaled facts only, never of which flow got somewhere first:
+            // - one round per call that entered the guard before the cell's answer (a call the cell
+            //   awaits enters before it), each waiting for that call to leave the guard (not for the
+            //   guard to be empty, which depends on when the next call came), and a last one;
+            // - it runs until the cell's answer is in, not until the cell is stopped: an interrupt (the
+            //   turn's, or its own) does not decide how far it got. Once the answer is in, the rounds left
+            //   run without waiting, and the last delay is cancelled;
+            // - it stops when its delay fires (a journaled outcome replay keeps), also when rounds used
+            //   up its time (then its delay is one of nothing), and the cell has not answered within a
+            //   grace (`GraceMs`, journaled too): its own timeout may run out at the same time.
+            // Whether host calls of the cell took some of its time when it ran out (its rounds: not which
+            // calls happened to be running then, which replay cannot take again):
+            let mutable inCalls = false
+
+            // Waits until call `number` left the guard (or the cell's answer is in): the time of it
+            // that counts. Two readings either way.
+            let departed (number: int) : Eff<'K, TimeSpan> =
                 eff {
-                    match! decided with
-                    | true ->
+                    let! entered = Clock.monotonic
+
+                    do!
+                        fun (_: 'K) ->
+                            task {
+                                let out = lock gate (fun () -> state.Departed number)
+
+                                try
+                                    do! out.WaitAsync(answerIn.Token)
+                                with :? OperationCanceledException ->
+                                    ()
+                            }
+
+                    let! left = Clock.monotonic
+                    let stretch = left - entered
+
+                    return
+                        if stretch < TimeSpan.FromMilliseconds(float CellWall.SliceMs) then
+                            stretch
+                        else
+                            TimeSpan.Zero
+                }
+
+            // One round per call that entered the guard, and a last one: each round reads the clock and
+            // waits for its delay; cancelled by a call, it reads the clock again and waits for that call
+            // to leave the guard. Calls enter in the order the rounds take them (`Arm`, `TakeWaking`).
+            let deadline (ms: int) : Eff<'K, unit> =
+                eff {
+                    let mutable left = TimeSpan.FromMilliseconds(float ms)
+                    let mutable fired = false
+                    let mutable over = false
+                    let mutable round = 0
+
+                    while not over do
+                        // Cancelled at once for a call that entered the guard while none was armed.
+                        let waking = lock gate (fun () -> state.Arm())
+
+                        let linked =
+                            CancellationTokenSource.CreateLinkedTokenSource(answerIn.Token, waking.Token)
+
+                        try
+                            let! started = Clock.monotonic
+
+                            let! slept =
+                                Eff.catch (
+                                    Eff.withScope
+                                        (fun scope ->
+                                            { scope with
+                                                Cancellation = linked.Token
+                                            })
+                                        (Clock.sleep (max left TimeSpan.Zero))
+                                )
+
+
+                            // A call took this delay (or it was cancelled for one at once): none can
+                            // once the answer is in (`TakeWaking`).
+                            let byCall =
+                                lock gate (fun () ->
+                                    match state.Waking with
+                                    | Some current -> not (obj.ReferenceEquals(current, waking))
+                                    | None -> true)
+
+                            match slept with
+                            | Ok() ->
+                                over <- true
+
+                                // A grace for the cell's own answer (`GraceMs`), also journaled.
+                                let! graced =
+                                    Eff.catch (
+                                        Eff.withScope
+                                            (fun scope ->
+                                                { scope with
+                                                    Cancellation = answerIn.Token
+                                                })
+                                            (Clock.sleep (TimeSpan.FromMilliseconds(float CellWall.GraceMs)))
+                                    )
+
+                                match graced with
+                                | Ok() -> fired <- true
+                                | Error(:? OperationCanceledException) -> ()
+                                | Error e -> Runtime.ExceptionServices.ExceptionDispatchInfo.Throw e
+                            | Error(:? OperationCanceledException) when byCall ->
+                                round <- round + 1
+                                let! entered = Clock.monotonic
+                                left <- left - (entered - started)
+                                let! counted = departed round
+                                left <- left - counted
+                            | Error(:? OperationCanceledException) -> over <- true
+                            | Error e -> Runtime.ExceptionServices.ExceptionDispatchInfo.Throw e
+                        finally
+                            lock gate (fun () ->
+                                match state.Waking with
+                                | Some current when obj.ReferenceEquals(current, waking) -> state.Waking <- None
+                                | _ -> ())
+
+                            // `waking` is not disposed: a call that took it may still cancel it.
+                            linked.Dispose()
+
+                    // Ran out: its delay fired (with nothing left, a delay of nothing: also journaled).
+                    if fired then
+                        inCalls <- round > 0
+                        cancelled.TrySetResult CellStop.WallOut |> ignore
+                }
+
+            let wall: Eff<'K, unit> =
+                match wallMs with
+                | Some ms -> deadline ms
+                | None -> Eff.unit
+
+            let interrupt: Eff<'K, (CellStop * Interruption) option> =
+                eff {
+                    let! stop = decided
+
+                    match stop with
+                    | CellStop.Answered -> return None
+                    | stop ->
                         let! how = Kernel.interrupt k
-                        return Some how
-                    | false -> return None
+                        return Some(stop, how)
                 }
 
             try
@@ -841,7 +1148,24 @@ type SessionKernel<'K
                 // was killed), also when the cell's answer comes first. Cut short, its `cell/cancel`
                 // would be cancelled at the kernel (`$/cancelRequest`) or not depending on whether the
                 // kernel's answer to it was handled yet: timing, which replay cannot take again.
-                let! answered, how = Eff.shield (Eff.both answer interrupt)
+                let! answered, (stopped, ()) = Eff.shield (Eff.both answer (Eff.both interrupt wall))
+                let how = stopped |> Option.map snd
+
+                // Stopped at its wall time (T304k), unless it had ended on its own meanwhile.
+                let wallOut =
+                    match stopped, answered with
+                    | Some(CellStop.WallOut, _), Ok { Outcome = CellOutcome.Cancelled }
+                    | Some(CellStop.WallOut, _), Error _ -> wallMs
+                    | _ -> None
+
+                let answered =
+                    match wallOut, answered with
+                    | Some ms, Ok({ Outcome = CellOutcome.Cancelled } as result) ->
+                        Ok
+                            { result with
+                                Outcome = CellOutcome.TimedOut ms
+                            }
+                    | _ -> answered
 
                 // A killed kernel is closed here: deciding it from what was done rather than from
                 // whether its connection has ended yet keeps it deterministic (replay).
@@ -881,7 +1205,12 @@ type SessionKernel<'K
                     else
                         Eff.ret None
 
-                if how.IsSome || turn.IsCancellationRequested then
+                let interrupted =
+                    match stopped with
+                    | Some(CellStop.Interrupted, _) -> true
+                    | _ -> false
+
+                if interrupted || turn.IsCancellationRequested then
                     return raise (OperationCanceledException turn)
                 else
                     return
@@ -898,6 +1227,8 @@ type SessionKernel<'K
                                 Returned = state.Returned
                                 Ended = ended'
                                 Waiting = state.Guarded |> List.map snd
+                                WallOut = wallOut
+                                WallInCalls = wallOut.IsSome && inCalls
                             })
             finally
                 lock gate (fun () -> running <- None)

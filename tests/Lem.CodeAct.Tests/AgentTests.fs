@@ -35,6 +35,8 @@ let private fake (calls: ConcurrentQueue<AgentCall>) (allowed: string list optio
         Mark = fun _ -> EffResult.error "no goal here"
         Notifies = false
         Notify = fun _ -> EffResult.error "no run here"
+        Abandon = Eff.ret []
+        Begin = Eff.unit
         Invoke =
             fun call ->
                 calls.Enqueue call

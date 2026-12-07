@@ -120,11 +120,13 @@ module Activity =
         ]
 
     /// An input a turn did not get from a person: a background job's end (T143), its notice's first
-    /// line; a run's progress note (T304j), its first line.
+    /// line; a run's progress note (T304j), its first line; a watched run's end (T304k).
     let ofInput (input: Input) : string list =
         match input.Content with
         | InputContent.JobFinished(job, note) -> [ "▸ job " + job + " ended  " + firstLine 160 note ]
         | InputContent.RunNoted(run, text) -> [ "◇ run " + run + "  " + firstLine 160 text ]
+        | InputContent.RunEnded(run, how, summary) ->
+            [ ("▸ run " + run + " ended " + how + "  " + firstLine 160 summary).TrimEnd() ]
         | _ -> []
 
     /// A compaction: the summary that now stands for the conversation's oldest part.
@@ -161,7 +163,7 @@ module Activity =
                 for question in questions do
                     "  " + question
             ]
-        | TurnEnd.Completed(TurnResult.Waiting(_, note)) -> [ "… Waiting  " + note ]
+        | TurnEnd.Completed(TurnResult.Waiting(_, _, note)) -> [ "… Waiting  " + note ]
         | TurnEnd.Interrupted -> [ "✗ Interrupted" ]
         | TurnEnd.Failed reason -> [ "✗ Failed  " + reason ]
         | TurnEnd.Abandoned reason -> [ "✗ Abandoned  " + reason ]

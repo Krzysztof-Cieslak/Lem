@@ -91,6 +91,24 @@ type AgentAnswer =
     override this.ToString() =
         $"{this.Agent} (run {this.Run}): {this.Summary}"
 
+/// A run a session's host call started and waited for, which the cell that waited stopped waiting for
+/// (T304k): it goes on, and the session is told when it ends.
+type AbandonedRun =
+    {
+        Run: string
+        /// `workflow` or `agent`.
+        Kind: string
+        /// The workflow's name, or the agent's.
+        Label: string
+        /// The session told of its end when it is not the calling one: for an agent's session, the session
+        /// the agent acts for (T304k), as its notes go there (T304j). An invocation ends with its turn, so
+        /// its own session is not woken for it.
+        ToldTo: string option
+    }
+
+    override this.ToString() =
+        $"{this.Run} ({this.Kind} {this.Label})"
+
 /// The agents a session's hands may invoke (spec §7, T213), and what the session's own agent may use. A
 /// capability of the hands, like their jobs: an invocation is data in and out, so a recording journals
 /// what it answered and replay answers from the journal without starting a child session.
@@ -124,6 +142,13 @@ type Agents<'K> =
         /// Posts a progress note on the run the session works for (`lem.notify`, T304j): the person and the
         /// session the run acts for see it while the run goes on. What was recorded, or why not.
         Notify: string -> Eff<'K, Result<Json, string>>
+        /// The runs the session's host calls started and still wait for, abandoned now (T304k): the cell
+        /// that waited was stopped. They go on; the session watches them (`WatchRun`, recorded before
+        /// this answers) and is told when each ends.
+        Abandon: Eff<'K, AbandonedRun list>
+        /// A cell starts (T304k): the runs earlier cells stopped waiting for (an interrupt, a kernel that
+        /// died) were theirs; no later receipt names them (`Abandon`).
+        Begin: Eff<'K, unit>
     }
 
     override this.ToString() = $"agents ({this.List.Length})"
@@ -144,6 +169,8 @@ module Agents =
             Mark = fun _ -> EffResult.error "this session works for no goal"
             Notifies = false
             Notify = fun _ -> EffResult.error "this session works for no run: there is no run to notify"
+            Abandon = Eff.ret []
+            Begin = Eff.unit
         }
 
     /// Whether a binding's path is allowed (exact paths, or `group.*`).
@@ -316,6 +343,25 @@ module AgentCodecs =
             and! checks = Codec.field "checks" (fun g -> g.Checks) (Codec.list Codec.string)
             return { Run = run; Checks = checks }
         }
+
+    /// What `Agents.Abandon` answers (T304k).
+    let abandoned: Codec<AbandonedRun list> =
+        Codec.list (
+            Codec.record {
+                let! run = Codec.field "run" (fun (r: AbandonedRun) -> r.Run) Codec.string
+                and! kind = Codec.field "kind" (fun r -> r.Kind) Codec.string
+                and! label = Codec.field "label" (fun r -> r.Label) Codec.string
+                and! toldTo = Codec.optionalField "toldTo" (fun r -> r.ToldTo) Codec.string
+
+                return
+                    {
+                        Run = run
+                        Kind = kind
+                        Label = label
+                        ToldTo = toldTo
+                    }
+            }
+        )
 
     let emitted: Codec<Result<Json, string>> =
         Codec.union "kind" {

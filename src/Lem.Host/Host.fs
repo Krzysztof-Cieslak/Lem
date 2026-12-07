@@ -1586,6 +1586,14 @@ module Host =
             for entry in indexedRuns do
                 Eff.run env (Gates.resume runs grants entry.Run) |> ignore
 
+            // Runs sessions' cells stopped waiting for (T304k): each session is told when its runs end,
+            // also of those that ended while no host ran (once: keyed by the run).
+            for entry in indexed do
+                let! snapshot = Eff.provide env (SessionHost.state sessions entry.Session)
+
+                for run in snapshot.State.WatchedRuns do
+                    do! Eff.provide env (agents.Follow entry.Session run)
+
             return
                 Host(
                     options,

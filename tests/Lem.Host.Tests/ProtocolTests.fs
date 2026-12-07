@@ -7056,6 +7056,340 @@ export default async (lem: any, inputs: { who: string }) => {
                     stop h
 
             testCase
+                "workflows: a cell whose wall time runs out while lem.workflow.run waits is stopped; the run goes on and its end starts the next turn (T304k)"
+            <| fun () ->
+                match waitFor 600.0 (Lem.Kernel.Tests.PinnedBun.executable ()) with
+                | Ok _ -> ()
+                | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
+                    failtest $"Bun is not available: {reason}"
+                | Error reason -> skiptest $"Bun is not available: {reason}"
+
+                let p = place "protocol-workflow-wall-time"
+                let model = Model()
+
+                model.AddAll
+                    [
+                        $"// intent: run a slow workflow\nconst r = await {g}.workflow.run(\"await lem.run(\\\"sleep 6\\\"); return \\\"slept\\\"\")\nconsole.log(r.output)"
+                        $"// intent: finish\nawait {g}.finish({{ kind: \"done\", summary: \"left it running\" }})"
+                        $"// intent: finish\nawait {g}.finish({{ kind: \"done\", summary: \"saw it end\" }})"
+                    ]
+
+                let h =
+                    start (
+                        options p model [ "model.role.main", Json.String modelId; "codeact.cell.wallMs", Json.int 2500 ]
+                    )
+
+                try
+                    let c = embedded h
+
+                    let answerAll () =
+                        for request in (c.Call(GrantsProtocol.pending, ())).Requests do
+                            let scope =
+                                if List.contains ScopeKind.Host request.Offer then
+                                    ScopeChoice.Host
+                                elif List.contains ScopeKind.Session request.Offer then
+                                    ScopeChoice.Session
+                                else
+                                    ScopeChoice.Once
+
+                            c.Try(
+                                GrantsProtocol.answer,
+                                {
+                                    Request = request.Id
+                                    Answer =
+                                        {
+                                            Effect = GrantEffect.Allow
+                                            Scope = scope
+                                            Resource = None
+                                            Expires = None
+                                            Reason = None
+                                        }
+                                }
+                            )
+                            |> ignore
+
+                    let creating =
+                        Eff.run
+                            (clientEnv CancellationToken.None)
+                            (Rpc.call c.Peer ClientProtocol.create { Session = Some "s1"; Title = None })
+
+                    let deadline = DateTime.UtcNow.AddSeconds 300.0
+
+                    while not creating.IsCompleted && DateTime.UtcNow < deadline do
+                        answerAll ()
+                        Thread.Sleep 20
+
+                    c.Subscribe("s1", 0L)
+
+                    c.Call(
+                        ClientProtocol.prompt,
+                        {
+                            Session = "s1"
+                            Key = "p1"
+                            Text = "Run a slow workflow"
+                            Mode = PromptMode.Steer
+                        }
+                    )
+                    |> ignore
+
+                    let endedTurn (turn: int) (notice: SessionNotice) =
+                        match notice.Item with
+                        | Feed.Next { Event = Event.TurnEnded(t, _, _) } -> t = turn
+                        | _ -> false
+
+                    let deadline = DateTime.UtcNow.AddSeconds 240.0
+
+                    while not (c.Events |> Seq.exists (endedTurn 2)) && DateTime.UtcNow < deadline do
+                        answerAll ()
+                        Thread.Sleep 20
+
+                    let summaries =
+                        c.Events
+                        |> Seq.choose (fun notice ->
+                            match notice.Item with
+                            | Feed.Next {
+                                            Event = Event.TurnEnded(_,
+                                                                    TurnEnd.Completed(TurnResult.Done(summary, _, _)),
+                                                                    _)
+                                        } -> Some summary
+                            | _ -> None)
+                        |> List.ofSeq
+
+                    Expect.equal summaries [ "left it running"; "saw it end" ] "two turns: the second one woken"
+
+                    let run =
+                        match
+                            c.Call(ClientProtocol.runList, ())
+                            |> List.filter (fun r -> r.Entry.Kind = "workflow")
+                        with
+                        | [ listed ] ->
+                            Expect.equal listed.Entry.Session (Some "s1") "linked to the session"
+                            Expect.equal listed.Status "complete" "the run completed anyway"
+                            listed.Entry.Run
+                        | other -> failtest $"one workflow run: {other}"
+
+                    // The first request after the cell: its receipt says the wall time ran out and names the run.
+                    let bodies = model.Requests |> List.map Lem.Effects.HttpRequest.bodyText
+
+                    Expect.isTrue
+                        (bodies
+                         |> List.exists (fun body -> body.Contains "wall time" && body.Contains run))
+                        "the receipt names the run"
+
+                    // The session: watched the run, told once of its end, which started turn 2.
+                    let notices =
+                        c.Events
+                        |> Seq.choose (fun notice ->
+                            match notice.Item with
+                            | Feed.Next { Event = Event.RunEndNotified input } -> Some input
+                            | _ -> None)
+                        |> List.ofSeq
+
+                    match notices with
+                    | [ input ] ->
+                        match input.Content with
+                        | InputContent.RunEnded(ended, how, summary) ->
+                            Expect.equal ended run "the run"
+                            Expect.equal how "completed" "how"
+                            Expect.stringContains summary "slept" "its output"
+                        | other -> failtest $"{other}"
+
+                        let started =
+                            c.Events
+                            |> Seq.exists (fun notice ->
+                                match notice.Item with
+                                | Feed.Next {
+                                                Event = Event.TurnStarted(2, inputs, _, _)
+                                            } -> List.contains input.Id inputs
+                                | _ -> false)
+
+                        Expect.isTrue started "the notice started turn 2"
+                    | other -> failtest $"told once: {other}"
+
+                    Expect.stringContains
+                        (List.last bodies)
+                        $"Run {run} ended: completed"
+                        "turn 2's request carries the notice"
+
+                    c.Close()
+                finally
+                    stop h
+
+            testCase
+                "agents: a run an agent's cell stopped waiting for is watched by the session the agent acts for; its end wakes no turn in the agent's session (T304k)"
+            <| fun () ->
+                match waitFor 600.0 (Lem.Kernel.Tests.PinnedBun.executable ()) with
+                | Ok _ -> ()
+                | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
+                    failtest $"Bun is not available: {reason}"
+                | Error reason -> skiptest $"Bun is not available: {reason}"
+
+                let p = place "protocol-agent-wall-time"
+
+                IO.Directory.CreateDirectory(IO.Path.Combine(p.Data, "agents")) |> ignore
+
+                IO.File.WriteAllText(
+                    IO.Path.Combine(p.Data, "agents", "lead.md"),
+                    "---\nname: lead\ndescription: Hands a task on to the implementer.\ninput: TaskRequest\noutput: TaskResult\n---\nHand the task on.\n"
+                )
+
+                let model = Model()
+
+                let report summary =
+                    $"// intent: report\nawait {g}.finish({{ kind: \"done\", summary: \"{summary}\", evidence: [{{ kind: \"output\", summary: \"TaskResult\", detail: {{ summary: \"{summary}\", evidence: [], changes: [] }} }}] }})"
+
+                // s1 asks the lead; the lead's cell (wall time 6 s) asks the implementer, whose cell takes
+                // 15 s; the lead's cell is stopped, the lead finishes, s1 finishes; the implementer's run
+                // ends later, and s1 (the session the lead acts for) is told.
+                model.Add
+                    $"// intent: ask the lead\nconst r = await {g}.agents.lead({{ task: \"Do it\" }})\nr.output.summary"
+
+                model.AddTimed(
+                    $"// intent: hand it on\nconst r = await {g}.agents.implementer({{ task: \"Do it slowly\" }})\nr.output.summary",
+                    6000
+                )
+
+                model.Add $"// intent: work slowly\nawait new Promise((resolve) => setTimeout(resolve, 15000))"
+                model.Add(report "left the implementer running")
+
+                model.Add
+                    $"// intent: finish\nawait {g}.finish({{ kind: \"done\", summary: \"the lead left it running\" }})"
+
+                model.Add(report "did it slowly")
+                model.Add $"// intent: finish\nawait {g}.finish({{ kind: \"done\", summary: \"saw it end\" }})"
+
+                let h = start (options p model [ "model.role.main", Json.String modelId ])
+
+                try
+                    let c = embedded h
+
+                    let answerAll () =
+                        for request in (c.Call(GrantsProtocol.pending, ())).Requests do
+                            c.Try(
+                                GrantsProtocol.answer,
+                                {
+                                    Request = request.Id
+                                    Answer =
+                                        {
+                                            Effect = GrantEffect.Allow
+                                            Scope =
+                                                (if List.contains ScopeKind.Host request.Offer then
+                                                     ScopeChoice.Host
+                                                 elif List.contains ScopeKind.Session request.Offer then
+                                                     ScopeChoice.Session
+                                                 else
+                                                     ScopeChoice.Once)
+                                            Resource = None
+                                            Expires = None
+                                            Reason = None
+                                        }
+                                }
+                            )
+                            |> ignore
+
+                    let creating =
+                        Eff.run
+                            (clientEnv CancellationToken.None)
+                            (Rpc.call c.Peer ClientProtocol.create { Session = Some "s1"; Title = None })
+
+                    let deadline = DateTime.UtcNow.AddSeconds 300.0
+
+                    while not creating.IsCompleted && DateTime.UtcNow < deadline do
+                        answerAll ()
+                        Thread.Sleep 20
+
+                    c.Subscribe("s1", 0L)
+
+                    c.Call(
+                        ClientProtocol.prompt,
+                        {
+                            Session = "s1"
+                            Key = "p1"
+                            Text = "Ask the lead"
+                            Mode = PromptMode.Steer
+                        }
+                    )
+                    |> ignore
+
+                    let endedTurn (turn: int) (notice: SessionNotice) =
+                        match notice.Item with
+                        | Feed.Next { Event = Event.TurnEnded(t, _, _) } -> t = turn
+                        | _ -> false
+
+                    let deadline = DateTime.UtcNow.AddSeconds 60.0
+
+                    while not (c.Events |> Seq.exists (endedTurn 2)) && DateTime.UtcNow < deadline do
+                        answerAll ()
+                        Thread.Sleep 20
+
+                    let summaries =
+                        c.Events
+                        |> Seq.choose (fun notice ->
+                            match notice.Item with
+                            | Feed.Next {
+                                            Event = Event.TurnEnded(_,
+                                                                    TurnEnd.Completed(TurnResult.Done(summary, _, _)),
+                                                                    _)
+                                        } -> Some summary
+                            | _ -> None)
+                        |> List.ofSeq
+
+                    Expect.equal
+                        summaries
+                        [ "the lead left it running"; "saw it end" ]
+                        "s1: two turns, the second woken by the implementer's end"
+
+                    let lead =
+                        match
+                            c.Call(ClientProtocol.runList, ())
+                            |> List.filter (fun r -> r.Entry.Kind = "agent")
+                        with
+                        | [ listed ] ->
+                            Expect.equal listed.Status "complete" "the lead's invocation completed"
+                            listed.Entry.Run
+                        | other -> failtest $"one root agent run: {other}"
+
+                    // s1 watched the implementer's run (a child of the lead's) and was told once of its end.
+                    let implementer =
+                        match
+                            c.Events
+                            |> Seq.choose (fun notice ->
+                                match notice.Item with
+                                | Feed.Next {
+                                                Event = Event.RunEndNotified {
+                                                                                 Content = InputContent.RunEnded(run,
+                                                                                                                 how,
+                                                                                                                 _)
+                                                                             }
+                                            } -> Some(run, how)
+                                | _ -> None)
+                            |> List.ofSeq
+                        with
+                        | [ run, how ] ->
+                            Expect.equal how "completed" "how it ended"
+                            Expect.notEqual run lead "not the lead's own run"
+                            run
+                        | other -> failtest $"s1 told once: {other}"
+
+                    // The lead's session: one turn, nothing watched, never told; its receipt says who is.
+                    let child = c.Call(ClientProtocol.get, { Session = lead })
+                    Expect.equal child.State.Turns 1 "no turn after its invocation ended"
+                    Expect.isEmpty child.State.WatchedRuns "the lead's session watches nothing"
+
+                    Expect.isTrue
+                        (model.Requests
+                         |> List.map Lem.Effects.HttpRequest.bodyText
+                         |> List.exists (fun body ->
+                             body.Contains implementer && body.Contains "the session you act for is told"))
+                        "the lead's receipt names the run and who is told"
+
+                    let s1 = c.Call(ClientProtocol.get, { Session = "s1" })
+                    Expect.isEmpty s1.State.WatchedRuns "told: no longer watched"
+                    c.Close()
+                finally
+                    stop h
+
+            testCase
                 "workflows: a TypeScript builder workflow is built in the worker: its graph known before it runs (T403b)"
             <| fun () ->
                 match waitFor 600.0 (Lem.Kernel.Tests.PinnedBun.executable ()) with

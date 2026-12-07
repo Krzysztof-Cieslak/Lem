@@ -353,7 +353,7 @@ let tests =
                 let drive =
                     started
                     |> steer alice "build it"
-                    |> send system (Command.EndTurn(1, TurnResult.Waiting([ "j1" ], "building")))
+                    |> send system (Command.EndTurn(1, TurnResult.Waiting([ "j1" ], [], "building")))
 
                 Expect.equal drive.State.AwaitingJobs [ "j1" ] "waiting"
                 let drive = drive |> send system (Command.NotifyJob("j1", "built"))
@@ -397,7 +397,7 @@ let tests =
                 let waitingJobs =
                     started
                     |> steer alice "build it"
-                    |> send system (Command.EndTurn(1, TurnResult.Waiting([ "j1" ], "building")))
+                    |> send system (Command.EndTurn(1, TurnResult.Waiting([ "j1" ], [], "building")))
                     |> send system (Command.NotifyRun("r1", "halfway"))
 
                 Expect.isNone waitingJobs.State.Running "a note does not end a wait for jobs"
@@ -430,6 +430,67 @@ let tests =
                     "not once closed"
             }
 
+            test "a watched run's end wakes an idle session, once (T304k)" {
+                let watched = started |> send system (Command.WatchRun "w1")
+                Expect.equal watched.State.WatchedRuns [ "w1" ] "watched"
+                Expect.isNone watched.State.Running "watching starts no turn"
+                Expect.isEmpty (watched |> send system (Command.WatchRun "w1") |> appended) "watched once"
+
+                let ended =
+                    watched |> send system (Command.NotifyRunEnded("w1", "completed", "all green"))
+
+                match ended.State.Running with
+                | Some running ->
+                    Expect.equal
+                        (running.Inputs |> List.map _.Content)
+                        [ InputContent.RunEnded("w1", "completed", "all green") ]
+                        "the notice starts a turn"
+                | None -> failtest "no turn started"
+
+                Expect.isEmpty ended.State.WatchedRuns "no longer watched"
+
+                Expect.isEmpty
+                    (ended
+                     |> send system (Command.NotifyRunEnded("w1", "completed", "all green"))
+                     |> appended)
+                    "told once"
+
+                Expect.isEmpty
+                    (started |> send system (Command.NotifyRunEnded("w9", "failed", "x")) |> appended)
+                    "not for a run the session does not watch"
+            }
+
+            test "a turn waiting on runs continues when the last ends (T304k)" {
+                let drive =
+                    started
+                    |> steer alice "run the workflows"
+                    |> send system (Command.WatchRun "w1")
+                    |> send system (Command.WatchRun "w2")
+                    |> send system (Command.EndTurn(1, TurnResult.Waiting([], [ "w1"; "w2"; "w3" ], "the workflows")))
+
+                Expect.equal drive.State.AwaitingRuns [ "w1"; "w2" ] "waits only on watched runs"
+
+                let first =
+                    drive |> send system (Command.NotifyRunEnded("w1", "failed", "a step failed"))
+
+                Expect.isNone first.State.Running "w2 still runs"
+                Expect.equal first.State.AwaitingRuns [ "w2" ] "one left"
+                let last = first |> send system (Command.NotifyRunEnded("w2", "completed", "done"))
+
+                match last.State.Running with
+                | Some running ->
+                    Expect.equal running.Turn 2 "the next turn"
+
+                    Expect.equal
+                        (running.Inputs |> List.map _.Content)
+                        [
+                            InputContent.RunEnded("w1", "failed", "a step failed")
+                            InputContent.RunEnded("w2", "completed", "done")
+                        ]
+                        "starts with both notices"
+                | None -> failtest "no turn started"
+            }
+
             test "a turn that waits on a job whose notice came while it ended does not wait for ever" {
                 let drive =
                     started
@@ -440,7 +501,7 @@ let tests =
 
                 let drive =
                     drive
-                    |> send system (Command.EndTurn(1, TurnResult.Waiting([ "j1"; "j2" ], "building")))
+                    |> send system (Command.EndTurn(1, TurnResult.Waiting([ "j1"; "j2" ], [], "building")))
 
                 Expect.equal drive.State.AwaitingJobs [ "j2" ] "only the job still running"
                 Expect.isNone drive.State.Running "j2 runs"
@@ -449,7 +510,7 @@ let tests =
                     started
                     |> steer alice "build it"
                     |> send system (Command.NotifyJob("j1", "built"))
-                    |> send system (Command.EndTurn(1, TurnResult.Waiting([ "j1" ], "building")))
+                    |> send system (Command.EndTurn(1, TurnResult.Waiting([ "j1" ], [], "building")))
 
                 Expect.isEmpty ended.State.AwaitingJobs "nothing to wait for"
 

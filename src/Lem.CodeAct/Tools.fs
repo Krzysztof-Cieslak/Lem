@@ -47,6 +47,9 @@ type CellInput =
         /// Names to texts, in the order given: each is bound in the kernel as a string of that name
         /// before the code runs, so file bodies, messages and patches need no escaping in the code.
         Texts: (string * string) list
+        /// The cell's wall time it asks for (T304k), in milliseconds: how long it may take in all, host
+        /// calls included; also its own time when larger. Capped by `codeact.cell.maxTimeoutMs`.
+        TimeoutMs: int option
     }
 
     override this.ToString() =
@@ -74,7 +77,7 @@ type ToolAction =
 type ToolSet =
     {
         Surface: ActionSurface
-        /// 1: `cell {code}`; 2: `cell {code, texts?}` (T140).
+        /// 1: `cell {code}`; 2: `cell {code, texts?}` (T140); 3: `cell {code, texts?, timeoutMs?}` (T304k).
         Version: int
     }
 
@@ -102,7 +105,7 @@ module Tools =
 
     /// The version of the tools' schemas new conversations get.
     [<Literal>]
-    let Version = 2
+    let Version = 3
 
     /// The most texts one cell takes.
     [<Literal>]
@@ -201,20 +204,47 @@ module Tools =
         |> Codec.describe
             $"Texts the code uses, by name: file bodies, commit messages, patches, a command's input. Each is a string constant of its name (an identifier) before the code runs, so it needs no escaping: use it for any text with backticks or more than a few lines. At most {MaxTexts}."
 
-    /// `cell`'s input (version 2 of the tools; version 1 had no `texts`).
+    let private code: Codec<string> =
+        Codec.string
+        |> Codec.nonEmpty
+        |> Codec.describe "The cell's code; its first line is `// intent: <what and why>`."
+
+    /// `cell`'s input (version 3 of the tools; version 1 had no `texts`, version 2 no `timeoutMs`).
     let cellCodec: Codec<CellInput> =
         Codec.record {
-            let! code =
-                Codec.field
-                    "code"
-                    (fun (c: CellInput) -> c.Code)
-                    (Codec.string
-                     |> Codec.nonEmpty
-                     |> Codec.describe "The cell's code; its first line is `// intent: <what and why>`.")
-
+            let! code = Codec.field "code" (fun (c: CellInput) -> c.Code) code
             and! texts = Codec.defaultField "texts" (fun c -> c.Texts) [] texts
 
-            return { Code = code; Texts = texts }
+            and! timeoutMs =
+                Codec.optionalField
+                    "timeoutMs"
+                    (fun c -> c.TimeoutMs)
+                    (Codec.int
+                     |> Codec.atLeast 1
+                     |> Codec.describe
+                         "How long the cell may take in all, in milliseconds, host calls included (waits for workflows, agents and commands); it also raises the cell's own time when larger. Without it, the host's default (30 min unless configured); the host caps it. When it runs out the cell is stopped, and runs it started go on.")
+
+            return
+                {
+                    Code = code
+                    Texts = texts
+                    TimeoutMs = timeoutMs
+                }
+        }
+        |> Codec.named "CellInput"
+
+    /// `cell`'s input in version 2 of the tools, which conversations framed with it keep.
+    let private cellCodecV2: Codec<CellInput> =
+        Codec.record {
+            let! code = Codec.field "code" (fun (c: CellInput) -> c.Code) code
+            and! texts = Codec.defaultField "texts" (fun c -> c.Texts) [] texts
+
+            return
+                {
+                    Code = code
+                    Texts = texts
+                    TimeoutMs = None
+                }
         }
         |> Codec.named "CellInput"
 
@@ -330,13 +360,18 @@ module Tools =
 
     /// The `cell` tool for cells in a language (`typescript`), in a version of the tools.
     let cellOf (version: int) (language: string) : ToolSpec =
+        let withTexts =
+            cellDescription language
+            + " Put file bodies, commit messages, patches and any text with backticks or more than a few lines in `texts`, not in the code: each is a string constant of its name when the code runs, with nothing to escape."
+
         if version <= 1 then
             ToolSpec.ofCodec CellName (cellDescription language) cellCodecV1
+        elif version = 2 then
+            ToolSpec.ofCodec CellName withTexts cellCodecV2
         else
             ToolSpec.ofCodec
                 CellName
-                (cellDescription language
-                 + " Put file bodies, commit messages, patches and any text with backticks or more than a few lines in `texts`, not in the code: each is a string constant of its name when the code runs, with nothing to escape.")
+                (withTexts + " A cell that waits long (a workflow, agents) may pass `timeoutMs`.")
                 cellCodec
 
     /// The `cell` tool for cells in a language (`typescript`), as new conversations get it.

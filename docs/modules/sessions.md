@@ -72,9 +72,10 @@ FSharp.Core, Lem.Machines and Lem.Contracts (Fable; `ArchitectureTests` reads th
   `FailTurn(turn, reason)`. `TurnEnded(turn, TurnEnd, at)` records `Completed result | Interrupted |
   Failed reason | Abandoned reason`.
 - **`NeedInput requests`**: the session waits until every one of those requests that is open and replies as
-  input is settled, then starts the next turn with their resolutions. **`Waiting(jobs, note)`**: it waits for
-  `NotifyJob` of each job; a job whose notice is already in the inbox (it came while the turn was ending)
-  is not waited for. Queued prompts wait too; a steer takes over at once (and ends the wait).
+  input is settled, then starts the next turn with their resolutions. **`Waiting(jobs, runs, note)`**: it waits
+  for `NotifyJob` of each job and `NotifyRunEnded` of each run (T304k: only runs it watches); a job or run
+  whose notice is already in the inbox (it came while the turn was ending) is not waited for. `jobs` and
+  `runs` are left out of the JSON when empty, so a waiting on jobs reads and writes as before. Queued prompts wait too; a steer takes over at once (and ends the wait).
 - **Jobs' notices** (T143, [codeact.md](codeact.md#background-jobs-spec-5-65-t143)): the host's background
   jobs send `NotifyJob(job, note)` when one ends on its own, keyed `jobs/<job>/ended` and attributed to
   `system:jobs`, so each job's end is an input once: a running turn takes it at its next boundary, a
@@ -86,6 +87,7 @@ FSharp.Core, Lem.Machines and Lem.Contracts (Fable; `ArchitectureTests` reads th
   (`Session.isPassive`): they never start a turn or end a wait. A running turn takes them at its next
   boundary; otherwise they wait in the inbox and go with the next turn's inputs, before the prompt or notice
   that starts it. The prompt reads `Run <run>: <text>`.
+- **Watched runs** (T304k): the host sends `WatchRun(run)` (keyed `runs/<run>/watched`, `system:runs`) when a cell stopped waiting for a run it started, appending `RunWatched` (state `WatchedRuns`), and `NotifyRunEnded(run, how, summary)` (keyed `runs/<run>/ended`) when that run ends, appending `RunEndNotified` with an `InputContent.RunEnded` input; for a run the session does not watch (told already) it does nothing. Like a job's end it starts a turn (not passive), ends a wait (`AwaitingRuns`), and a held session keeps it in the inbox. The prompt reads `Run <run> ended: <how>: <summary>`. A host that starts follows every run a session watches, so an end while no host ran is told too. Kept events: `events-v1-run-ended.jsonl`.
 - **Held.** After an interrupt, a failure or an abandoned turn the session is held: nothing starts from the
   queue or inbox until someone sends a prompt (spec §5: nothing auto-resumes).
 - Commands about a turn that is not running are refused `session.stale-turn` (a late result after an

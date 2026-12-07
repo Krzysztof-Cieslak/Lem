@@ -732,6 +732,17 @@ type RecordedCodeAct<'R, 'K
                                     AgentCodecs.emitted.Encode,
                                     fun () -> agents.Notify text (inner env)
                                 )
+                    Abandon =
+                        fun env ->
+                            journal.RunActing(
+                                lane,
+                                Ops.RunsAbandon,
+                                Inputs.none,
+                                "abandon",
+                                AgentCodecs.abandoned.Encode,
+                                fun () -> agents.Abandon(inner env)
+                            )
+                    Begin = fun env -> agents.Begin(inner env)
                 }
             Guard =
                 fun call ->

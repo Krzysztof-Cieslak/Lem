@@ -97,7 +97,7 @@ let private command (drive: Drive) (step: Step) : (Attribution * Command) option
                 match requests |> List.map _.Id with
                 | [] -> TurnResult.NeedInput [ "missing" ]
                 | ids -> TurnResult.NeedInput ids
-            | _ -> TurnResult.Waiting([ $"j{result % 2}" ], "building")
+            | _ -> TurnResult.Waiting([ $"j{result % 2}" ], [], "building")
 
         Some(system, Command.EndTurn(running state, ending))
     | Failing -> Some(system, Command.FailTurn(running state, "model down"))

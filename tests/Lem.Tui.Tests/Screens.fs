@@ -844,7 +844,7 @@ let jobs (width: int) (height: int) : Model =
                 )
             s.Advance 0.4
             yield s.Receipt(1, "toolu_1", "cell", "The turn's result was accepted.", jobs = [ ci ])
-            yield! s.End(TurnResult.Waiting([ "j1" ], "the pull request's checks"))
+            yield! s.End(TurnResult.Waiting([ "j1" ], [], "the pull request's checks"))
             s.Advance 300.0
 
             yield!

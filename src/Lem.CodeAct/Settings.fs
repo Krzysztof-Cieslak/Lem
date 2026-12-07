@@ -181,6 +181,22 @@ module CodeActSlots =
             (count 1)
             600000
 
+    /// `codeact.cell.wallMs` (T304k): how long a cell may take in all, host calls included.
+    let cellWallMs: Slot<int> =
+        Slot.create
+            "codeact.cell.wallMs"
+            "Milliseconds a cell may take in all, host calls included (waits for runs, agents and workflows), but not while a person is asked for a grant or approval; then the host stops the cell, and the runs it started go on. A cell's own timeoutMs argument overrides it."
+            (count 1)
+            1800000
+
+    /// `codeact.cell.maxTimeoutMs` (T304k): the most a cell's `timeoutMs` argument may ask.
+    let cellMaxTimeoutMs: Slot<int> =
+        Slot.create
+            "codeact.cell.maxTimeoutMs"
+            "The most milliseconds a cell's timeoutMs argument may ask for (its wall time, and its own time when larger); larger values are capped."
+            (count 1)
+            7200000
+
     /// `codeact.cell.typeCheck`: whether cells with type errors are refused.
     let typeCheck: Slot<bool> =
         Slot.create
@@ -333,6 +349,8 @@ module CodeActSlots =
             Slot.info timeBudget
             Slot.info maxOutputTokens
             Slot.info cellTimeoutMs
+            Slot.info cellWallMs
+            Slot.info cellMaxTimeoutMs
             Slot.info typeCheck
             Slot.info outputChars
             Slot.info outputKeepChars
@@ -396,6 +414,10 @@ type CodeActSettings =
         TimeBudget: TimeSpan option
         MaxOutputTokens: int option
         CellTimeoutMs: int
+        /// `codeact.cell.wallMs` (T304k).
+        CellWallMs: int
+        /// `codeact.cell.maxTimeoutMs` (T304k).
+        CellMaxTimeoutMs: int
         TypeCheck: bool
         OutputChars: int
         /// `codeact.output.keepChars`.
@@ -450,6 +472,8 @@ module CodeActSettings =
             let! timeBudget = Variants.get CodeActSlots.timeBudget
             let! maxOutputTokens = Variants.get CodeActSlots.maxOutputTokens
             let! cellTimeout = Variants.get CodeActSlots.cellTimeoutMs
+            let! cellWall = Variants.get CodeActSlots.cellWallMs
+            let! cellMaxTimeout = Variants.get CodeActSlots.cellMaxTimeoutMs
             let! typeCheck = Variants.get CodeActSlots.typeCheck
             let! outputChars = Variants.get CodeActSlots.outputChars
             let! keepChars = Variants.get CodeActSlots.outputKeepChars
@@ -489,6 +513,8 @@ module CodeActSettings =
                     TimeBudget = timeBudget |> Option.map (fun seconds -> TimeSpan.FromSeconds(float seconds))
                     MaxOutputTokens = maxOutputTokens
                     CellTimeoutMs = cellTimeout
+                    CellWallMs = cellWall
+                    CellMaxTimeoutMs = cellMaxTimeout
                     TypeCheck = typeCheck
                     OutputChars = outputChars
                     KeepChars = keepChars
