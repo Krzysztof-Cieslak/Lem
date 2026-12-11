@@ -82,12 +82,14 @@ let alice: Person =
     {
         User = UserId "user:alice"
         Via = "tui"
+        Key = None
     }
 
 let bob: Person =
     {
         User = UserId "user:bob"
         Via = "web"
+        Key = None
     }
 
 /// The build agent, working for alice.
@@ -173,6 +175,42 @@ let startOn (fakes: Fakes) (log: InMemoryEventLog<Payload>) : Harness =
 
 let harness () : Harness =
     startOn (fakes ()) (InMemoryEventLog<Payload>())
+
+/// A new log with the same commits as another: what a host finds when it starts again (no waiters or
+/// subscriptions of the old one).
+let copyOf (log: InMemoryEventLog<Payload>) : InMemoryEventLog<Payload> =
+    let copy = InMemoryEventLog<Payload>()
+
+    for stream in log.Streams do
+        let commits =
+            log.Events stream
+            |> List.fold
+                (fun (commits: Recorded<Payload> list list) recorded ->
+                    match commits with
+                    | (last :: _ as commit) :: rest when last.Meta.Key = recorded.Meta.Key ->
+                        (recorded :: commit) :: rest
+                    | _ -> [ recorded ] :: commits)
+                []
+            |> List.rev
+            |> List.map List.rev
+
+        for commit in commits do
+            let first = List.head commit
+
+            match
+                wait (
+                    copy.Log.Append
+                        stream
+                        (first.Seq - 1L)
+                        first.Meta
+                        (commit |> List.map _.Event)
+                        CancellationToken.None
+                )
+            with
+            | Ok _ -> ()
+            | Error e -> failtest (string e)
+
+    copy
 
 /// Stops a harness's service and starts another on the same log: a host restart.
 let restart (h: Harness) : Harness =

@@ -1,7 +1,6 @@
 namespace Lem.Ledger
 
 open Lem.Contracts
-open Lem.Machines
 
 /// The JSON of the ledger: its events and stored events (version 1 of the event schema: events are
 /// kept forever and git stores commit them, so change their JSON only through a new schema version
@@ -754,22 +753,19 @@ module Codecs =
         |> Codec.describe "A command to a decision, with its sender and time."
         |> Codec.named "LedgerCommand"
 
-    /// The same JSON and schema as `Lem.Store.Codecs.eventRef`: `{"stream", "seq"}`.
-    let eventRef: Codec<EventRef> =
+    /// The same JSON as `Lem.Store.Codecs.eventRef`: `{"stream", "seq"}`.
+    let ledgerRef: Codec<LedgerRef> =
         Codec.record {
             let! stream =
                 Codec.field
                     "stream"
-                    (fun (r: EventRef) -> r.Stream)
-                    (Codec.string
-                     |> Codec.nonEmpty
-                     |> Codec.map StreamId (fun stream -> stream.Value)
-                     |> Codec.describe "An event stream, `kind/id`.")
+                    (fun (r: LedgerRef) -> r.Stream)
+                    (Codec.string |> Codec.nonEmpty |> Codec.describe "An event stream, `kind/id`.")
 
             and! seq = Codec.field "seq" (fun r -> r.Seq) (Codec.int64 |> Codec.atLeast 1L)
-            return EventRef.create stream seq
+            return { Stream = stream; Seq = seq }
         }
-        |> Codec.named "EventRef"
+        |> Codec.named "LedgerRef"
         |> Codec.describe "The position of an event: its stream and sequence number."
 
     let intent: Codec<LedgerIntent> =
@@ -779,7 +775,7 @@ module Codecs =
                     "deliver"
                     (fun o settled -> LedgerIntent.Deliver(o, settled))
                     (Field.required "origin" origin)
-                    (Field.required "settled" eventRef)
+                    (Field.required "settled" ledgerRef)
 
             return
                 fun value ->

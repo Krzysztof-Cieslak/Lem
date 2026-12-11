@@ -4,10 +4,10 @@
     findings, settlements, every §12.4 event, stored events with their canonical hashes and parents,
     the machine's functions (`Decision`), every codec (schema version 1) and the `ledger/*` client
     protocol's messages. Clients fold decisions with the same `Decision.evolve` (Fable, spec §17), so
-    this project references only FSharp.Core, Lem.Machines, Lem.Contracts and Lem.Identity (a
+    this project references only FSharp.Core, Lem.Contracts and Lem.Identity (a
     principal's kind, from its id: only `user:` principals act as people), and hashes with its own
     SHA-256 (`Sha256`); Lem.Ledger.Tests checks the compiled assembly. Lem.Sdk exposes it (the LedgerStore
-    contribution type is there); the actor, the working store and the service are Lem.Ledger.Host. Plan: docs/plans/t301-ledger-core.md.
+    contribution type is there); the machine record and its stream, the actor, the working store and the service are Lem.Ledger.Host. Plan: docs/plans/t301-ledger-core.md.
   -->
   <PropertyGroup Label="Package">
     <IsPackable>true</IsPackable>
@@ -26,6 +26,5 @@
   <ItemGroup>
     <ProjectReference Include="..\Lem.Contracts\Lem.Contracts.fsproj" />
     <ProjectReference Include="..\Lem.Identity\Lem.Identity.fsproj" />
-    <ProjectReference Include="..\Lem.Machines\Lem.Machines.fsproj" />
   </ItemGroup>
 </Project>

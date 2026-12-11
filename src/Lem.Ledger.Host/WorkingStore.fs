@@ -12,13 +12,18 @@ open Lem.Ledger
 /// The host's working store of the decision ledger (spec §12.5): one stream per decision on the host's
 /// event store (`ledger/<store>/<decision-id>`, stored events in a linear chain), the index stream
 /// (`ledger/<store>/index`: one entry per opening, status change or promotion, keyed by its event) and
-/// the in-memory projection rebuilt from them at start (`LedgerIndex`). Decision actors append to the
-/// decision streams; `WorkingStore.refresh` then brings the projection and the index up to date. Use the
-/// functions of `WorkingStore`.
+/// the in-memory projection rebuilt from them at start (`LedgerIndex`). Decision actors are the only
+/// writers of the decision streams (`LedgerService`, which also serves the `LedgerStore` contract over
+/// this store); `WorkingStore.refresh` then brings the projection and the index up to date, an opening's
+/// entry is written before the opening (`indexOpening`), and `start` re-adds the entries a host lost
+/// between an append and its refresh. Use the functions of `WorkingStore`.
 [<Sealed>]
 type WorkingStore internal (id: string, log: EventLog<StoredEvent>, index: EventLog<IndexEntry>) =
     let gate = obj ()
     let mutable projection = LedgerIndex.empty
+
+    let mutable changed =
+        TaskCompletionSource<unit>(TaskCreationOptions.RunContinuationsAsynchronously)
 
     /// Names the store: its streams are `ledger/<id>/…`.
     member _.Id = id
@@ -30,14 +35,25 @@ type WorkingStore internal (id: string, log: EventLog<StoredEvent>, index: Event
     /// The projection now.
     member _.Projection: Projection = lock gate (fun () -> projection)
 
+    /// Completes when the projection next changes (a decision opens, changes or moves scope): what a
+    /// watcher waits on to find decisions that come into its scope.
+    member _.Changed: Task = lock gate (fun () -> changed.Task :> Task)
+
     member internal _.Update(change: Projection -> Projection) =
-        lock gate (fun () -> projection <- change projection)
+        let previous =
+            lock gate (fun () ->
+                projection <- change projection
+                let previous = changed
+                changed <- TaskCompletionSource<unit>(TaskCreationOptions.RunContinuationsAsynchronously)
+                previous)
+
+        previous.TrySetResult() |> ignore
 
     override _.ToString() = "WorkingStore(" + id + ")"
 
 [<RequireQualifiedAccess>]
 module WorkingStore =
-    /// What the store's own appends (the index, `LedgerStore.Append`) are attributed to.
+    /// What the store's own appends (the index, imports through `LedgerStore.Append`) are attributed via.
     [<Literal>]
     let Via = "ledger-store"
 
@@ -60,7 +76,9 @@ module WorkingStore =
     /// Appends an index entry once: keyed by the event it records, so appending it again changes nothing.
     let private addEntry
         (store: WorkingStore)
-        (recorded: Recorded<StoredEvent>)
+        (event: EventRef)
+        (at: int64)
+        (by: string)
         (entry: IndexEntry)
         (cancellation: CancellationToken)
         =
@@ -69,10 +87,10 @@ module WorkingStore =
 
             let meta =
                 {
-                    At = Instant.ofUnixMicroseconds recorded.Event.At
-                    By = Attribution.create recorded.Event.By Via
-                    Key = LedgerIndex.key recorded.Ref
-                    Cause = Some recorded.Ref
+                    At = Instant.ofUnixMicroseconds at
+                    By = Attribution.create by Via
+                    Key = LedgerIndex.key event
+                    Cause = Some event
                 }
 
             let mutable added = false
@@ -120,9 +138,8 @@ module WorkingStore =
             | Some record -> store.Update(LedgerIndex.upsert (LedgerIndex.entryOf record state.Seq))
             | None -> ()
 
-            // The projection first: a watcher the index wakes finds the decision in it.
             for recorded, entry in entries do
-                do! addEntry store recorded entry cancellation
+                do! addEntry store recorded.Ref recorded.Event.At recorded.Event.By entry cancellation
 
             return state
         }
@@ -135,8 +152,35 @@ module WorkingStore =
         : Eff<'R, DecisionState> =
         fun env -> refreshTask store decision after env.Scope.Cancellation
 
+    /// Indexes a decision's opening before it is appended, with the entry `refresh` would add for it
+    /// (an opening is its decision's first event, so the key is the same): a host that stops between the
+    /// opening and its refresh still finds the decision at its next start. An entry whose decision never
+    /// opened is skipped there.
+    let indexOpening<'R when 'R :> IScope>
+        (store: WorkingStore)
+        (decision: DecisionId)
+        (scope: Scope)
+        (at: int64)
+        (by: string)
+        : Eff<'R, unit> =
+        fun env ->
+            addEntry
+                store
+                (EventRef.create (LedgerMachine.stream store.Id decision) 1L)
+                at
+                by
+                {
+                    Decision = decision
+                    Seq = 1L
+                    Change = IndexChange.Opened
+                    Scope = scope
+                    Status = DecisionStatus.Open
+                }
+                env.Scope.Cancellation
+
     /// A working store on the host's event store, its projection rebuilt from the index stream and the
-    /// decisions' streams.
+    /// decisions' streams. Each decision is refreshed from its last indexed event, so the entries a host
+    /// lost between an append and its refresh are added again.
     let start<'R when 'R :> IScope> (id: string) (log: EventLog<Payload>) : Eff<'R, WorkingStore> =
         fun env ->
             task {
@@ -147,11 +191,27 @@ module WorkingStore =
 
                 let! entries = readAll store.Index (LedgerIndex.stream id) cancellation
 
-                let decisions =
-                    entries |> List.map (fun recorded -> recorded.Event.Decision) |> List.distinct
+                let indexed =
+                    entries
+                    |> List.fold
+                        (fun (order, last: Map<DecisionId, int64>) recorded ->
+                            let entry = recorded.Event
 
-                for decision in decisions do
-                    let! _ = refreshTask store decision System.Int64.MaxValue cancellation
+                            let order =
+                                if last.ContainsKey entry.Decision then
+                                    order
+                                else
+                                    entry.Decision :: order
+
+                            let seq = max entry.Seq (last.TryFind entry.Decision |> Option.defaultValue 0L)
+
+                            order, last.Add(entry.Decision, seq))
+                        ([], Map.empty)
+
+                let order, last = indexed
+
+                for decision in List.rev order do
+                    let! _ = refreshTask store decision last[decision] cancellation
                     ()
 
                 return store
@@ -164,7 +224,8 @@ module WorkingStore =
         |> List.filter (fun (id, entry) -> ScopeQuery.selects query id entry.Record.Scope)
         |> List.map fst
 
-    let private read
+    /// At most `max` events of the decisions a query selects, after the cursor (`LedgerStore.Read`).
+    let read
         (store: WorkingStore)
         (query: ScopeQuery)
         (cursor: LedgerCursor)
@@ -203,22 +264,26 @@ module WorkingStore =
     /// Completes when one of the streams is past its position (the others' waits are cancelled).
     let private waitAny
         (store: WorkingStore)
+        (changed: Task)
         (waits: (StreamId * int64) list)
         (cancellation: CancellationToken)
         : Task<unit> =
         task {
             use linked = CancellationTokenSource.CreateLinkedTokenSource cancellation
+            let cancelled = TaskCompletionSource<unit>()
+            use _ = linked.Token.Register(fun () -> cancelled.TrySetResult() |> ignore)
 
             let pending =
                 waits
                 |> List.map (fun (stream, after) -> store.Log.WaitPast stream after linked.Token :> Task)
 
-            let! _ = Task.WhenAny pending
+            let! _ = Task.WhenAny(changed :: (cancelled.Task :> Task) :: pending)
             linked.Cancel()
             cancellation.ThrowIfCancellationRequested()
         }
 
-    let private watch
+    /// As `read`, but waits until there is an event after the cursor (`LedgerStore.Watch`).
+    let watch
         (store: WorkingStore)
         (query: ScopeQuery)
         (cursor: LedgerCursor)
@@ -226,101 +291,22 @@ module WorkingStore =
         (cancellation: CancellationToken)
         : Task<LedgerPage> =
         task {
-            let index = LedgerIndex.stream store.Id
             let mutable result = None
 
             while result.IsNone do
-                // The index head before reading: a decision that opens or is promoted meanwhile moves it.
-                let! seen = store.Index.Head index cancellation
+                // Before reading: a decision that opens or is promoted meanwhile changes the projection.
+                let changed = store.Changed
                 let! page = read store query cursor max cancellation
 
                 if page.Events.IsEmpty then
                     let waits =
-                        (index, seen)
-                        :: (selected store query
-                            |> List.map (fun decision ->
-                                LedgerMachine.stream store.Id decision, LedgerCursor.position decision cursor))
+                        (selected store query
+                         |> List.map (fun decision ->
+                             LedgerMachine.stream store.Id decision, LedgerCursor.position decision cursor))
 
-                    do! waitAny store waits cancellation
+                    do! waitAny store changed waits cancellation
                 else
                     result <- Some page
 
             return result.Value
-        }
-
-    let private validate (events: StoredEvent list) : Result<DecisionId, string> =
-        match events with
-        | [] -> Error "no events"
-        | first :: _ ->
-            let linked =
-                events
-                |> List.pairwise
-                |> List.forall (fun (before, after) -> after.Parents = [ before.Hash ])
-
-            match events |> List.tryFind (fun e -> e.Decision <> first.Decision) with
-            | Some other -> Error("events of " + first.Decision.Value + " and " + other.Decision.Value)
-            | None ->
-                match events |> List.tryFind (fun e -> e.SchemaVersion > Codecs.SchemaVersion) with
-                | Some e -> Error("schema version " + string e.SchemaVersion + " of " + e.Hash.Value)
-                | None ->
-                    match events |> List.tryFind (Hash.verify >> not) with
-                    | Some e -> Error(e.Hash.Value + " is not the hash of its event")
-                    | None when not linked -> Error "each event's parents are the event before it"
-                    | None -> Ok first.Decision
-
-    let private append
-        (store: WorkingStore)
-        (events: StoredEvent list)
-        (cancellation: CancellationToken)
-        : Task<Result<EventHash list, LedgerAppendError>> =
-        task {
-            match validate events with
-            | Error reason -> return Error(LedgerAppendError.Invalid reason)
-            | Ok decision ->
-                let stream = LedgerMachine.stream store.Id decision
-                let hashes = events |> List.map _.Hash
-                let mutable result = None
-
-                while result.IsNone do
-                    let! existing = readAll store.Log stream cancellation
-                    let known = existing |> List.map _.Event.Hash |> Set.ofList
-                    let head = existing |> List.tryLast |> Option.map _.Event.Hash
-                    let fresh = events |> List.skipWhile (fun e -> known.Contains e.Hash)
-
-                    match fresh with
-                    | [] -> result <- Some(Ok hashes)
-                    | _ when fresh |> List.exists (fun e -> known.Contains e.Hash) ->
-                        result <- Some(Error(LedgerAppendError.Invalid "a known event follows a new one"))
-                    | first :: _ when first.Parents <> Option.toList head ->
-                        result <- Some(Error(LedgerAppendError.Conflict(decision, head)))
-                    | first :: _ ->
-                        let last = List.last fresh
-                        let after = int64 existing.Length
-
-                        let meta =
-                            {
-                                At = Instant.ofUnixMicroseconds last.At
-                                By = Attribution.create first.By Via
-                                Key = IdempotencyKey("append/" + first.Hash.Value)
-                                Cause = None
-                            }
-
-                        match! store.Log.Append stream after meta fresh cancellation with
-                        | Ok _
-                        | Error(Duplicate _) ->
-                            let! _ = refreshTask store decision after cancellation
-                            result <- Some(Ok hashes)
-                        | Error(Conflict _) -> ()
-
-                return result.Value
-        }
-
-    /// The store as a `LedgerStore` (spec §12.5): appends stored events byte for byte (by hash), reads
-    /// and watches the decisions a `ScopeQuery` selects (by their current scope, from the projection).
-    let ledgerStore (store: WorkingStore) : LedgerStore =
-        {
-            Id = store.Id
-            Append = append store
-            Read = read store
-            Watch = watch store
         }
