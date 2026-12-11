@@ -240,6 +240,51 @@ let tests =
                 until "the watch ended on disconnect" (fun () -> h.Log.Waiting = idle)
             }
 
+            test "subscriptions cancelled again and again on one connection each end, and leave nothing waiting" {
+                let h = harness ()
+                let decision = (h.Open request).Id
+                let opened = int64 (1 + request.Options.Length)
+                let idle = h.Log.Waiting
+                let notices = ConcurrentQueue<LedgerNotice>()
+                let peer = connectWith h aliceCalls notices
+
+                for round in 1..20 do
+                    use cancel = new CancellationTokenSource()
+
+                    let following =
+                        Eff.run
+                            { h.Env with
+                                Scope = Scope.ofCancellation cancel.Token
+                            }
+                            (Rpc.call
+                                peer
+                                LedgerProtocol.subscribe
+                                {
+                                    Decision = Some decision
+                                    After = Map.ofList [ decision, opened ]
+                                })
+
+                    until $"round {round}: waiting" (fun () -> h.Log.Waiting > idle)
+                    cancel.Cancel()
+
+                    match
+                        (try
+                            Some(waitOn "the cancelled subscription" following)
+                         with :? OperationCanceledException ->
+                             None)
+                    with
+                    | Some(Ok position) -> failtest $"ended with {position}"
+                    | _ -> ()
+
+                    until $"round {round}: ended" (fun () -> h.Log.Waiting = idle)
+
+                Expect.isEmpty notices "nothing after the position"
+
+                match call h peer LedgerProtocol.list { Scope = None; Statuses = [] } with
+                | Ok listed -> Expect.equal listed.Decisions.Length 1 "the connection still answers"
+                | other -> failtest (string other)
+            }
+
             test "the ledger's stop ends a subscription with the position past the last event sent" {
                 let h = harness ()
                 let decision = (h.Open request).Id
