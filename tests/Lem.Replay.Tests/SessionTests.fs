@@ -357,6 +357,74 @@ let killed (f: Fixture) : Task<string> =
         return "s1"
     }
 
+/// A ledger the session's hands reach (T301e), answering from what it is asked: the recording journals its
+/// answers (`Ledger.Call`), and replay answers from the journal with no ledger at all.
+let recordedLedger: LedgerHands<HandsEnv> =
+    {
+        Enabled = true
+        Call =
+            fun caller call ->
+                match call with
+                | LedgerCall.Open request
+                | LedgerCall.Ask request ->
+                    let record: Lem.Ledger.DecisionRecord =
+                        {
+                            Id = Lem.Ledger.Hash.decisionId request.Scope request.Key
+                            Opening =
+                                {
+                                    Key = request.Key
+                                    Question = request.Question
+                                    Context = request.Context
+                                    Response = request.Response
+                                    Scope = request.Scope
+                                    Anchors = request.Anchors
+                                    By = caller.Actor
+                                    Origin = request.Origin
+                                }
+                            Scope = request.Scope
+                            Options = request.Options
+                            Criteria = request.Criteria
+                            Suggestions = []
+                            Findings = []
+                            Status = Lem.Ledger.DecisionStatus.Open
+                            Settlement = None
+                            SettledSeq = None
+                            Why = None
+                            SupersededBy = None
+                        }
+
+                    EffResult.ok (LedgerReply.Decision record)
+                | _ -> EffResult.ok (LedgerReply.Decisions { Decisions = [] })
+    }
+
+/// A cell opens a decision and asks another: the turn ends waiting for the asked one.
+let ledgered (f: Fixture) : Task<string> =
+    task {
+        f.Model.AddAll
+            [
+                Say.cell (
+                    "// intent: record and ask\n"
+                    + "call o = ledger.open [{\"key\":\"a\",\"question\":\"Which cache?\",\"response\":\"text\"}]\n"
+                    + "call d = ledger.ask [{\"key\":\"b\",\"question\":\"Which database?\",\"response\":\"text\"}]\n"
+                    + "d"
+                )
+            ]
+
+        do! start f "s1"
+        do! prompt f "s1" "p1" "Decide"
+        let! ending = ended f "s1" 1
+
+        let asked =
+            Lem.Ledger.Hash.decisionId (Lem.Ledger.Scope.Session "s1") (Lem.Ledger.Key "b")
+
+        Expect.equal
+            ending
+            (TurnEnd.Completed(TurnResult.NeedInput [ Lem.Ledger.DecisionRequest.id asked ]))
+            "waits for the asked decision"
+
+        return "s1"
+    }
+
 /// Text replies: a nudge, then a question whose answer starts the next turn.
 let questioned (f: Fixture) : Task<string> =
     task {
@@ -745,6 +813,26 @@ let tests =
             recordsAndReplays "a killed cell; a new kernel" (fun () -> create []) killed ignore2
 
             recordsAndReplays "a question answered into the next turn" (fun () -> create []) questioned ignore2
+
+            recordsAndReplays
+                "ledger.open and ledger.ask answered as recorded, without a ledger; ask ends the turn the same"
+                (fun () ->
+                    createGuarded [] ran (Inherit []) None (fun _ _ _ hands ->
+                        Eff.ret { hands with Ledger = recordedLedger }))
+                ledgered
+                (fun f report ->
+                    let calls =
+                        f.Store.Events(JournalLog.stream "s1")
+                        |> List.map (Lem.Store.EventLog.decode JournalLog.schema)
+                        |> List.collect (fun r ->
+                            match r.Event with
+                            | JournalEvent.Recorded(_, entries) -> entries
+                            | _ -> [])
+                        |> List.filter (fun e -> (string e).Contains Ops.LedgerCall)
+
+                    Expect.isNonEmpty calls "the ledger's answers are journaled"
+                    Expect.equal report.Turns 1 "one turn"
+                    Expect.equal report.Requests f.Model.Requests.Length "every request")
 
             recordsAndReplays "model errors retried after a delay" (fun () -> create []) retried ignore2
 
