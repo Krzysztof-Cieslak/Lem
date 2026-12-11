@@ -206,6 +206,7 @@ let private record () : Task<string list> =
                 Variables = []
                 Jobs = Jobs.none
                 Agents = Agents.none
+                Ledger = LedgerHands.none
             }
 
         let wraps: Wraps<HostEnv, HandsEnv> =

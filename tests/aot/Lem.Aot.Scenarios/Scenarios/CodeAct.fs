@@ -295,6 +295,7 @@ let private sessionIn
                                         Variables = []
                                         Jobs = Jobs.none
                                         Agents = Agents.none
+                                        Ledger = LedgerHands.none
                                     }
                             )
                     Catalog = catalog
@@ -577,6 +578,7 @@ let private recovery () : Task<string list> =
                                                 Variables = []
                                                 Jobs = Jobs.none
                                                 Agents = Agents.none
+                                                Ledger = LedgerHands.none
                                             }
                                     )
                             Catalog = fun _ -> None

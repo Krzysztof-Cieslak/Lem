@@ -666,6 +666,8 @@ module StepJournal =
             "jobs.status"
             "jobs.output"
             "jobs.wait"
+            "ledger.relevant"
+            "ledger.check"
             // Takes a snapshot of the workspace, which changes nothing in it (T205b).
             "diff"
         ]
