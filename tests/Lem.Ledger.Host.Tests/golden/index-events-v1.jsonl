@@ -1,0 +1,9 @@
+{"change":"opened","decision":"d-ac34768c8a2ec589","scope":{"kind":"session","session":"s1"},"seq":1,"status":"open"}
+{"change":"settled","decision":"d-ac34768c8a2ec589","scope":{"kind":"session","session":"s1"},"seq":7,"status":"settled"}
+{"change":"reopened","decision":"d-ac34768c8a2ec589","scope":{"kind":"session","session":"s1"},"seq":8,"status":"open"}
+{"change":"settled","decision":"d-ac34768c8a2ec589","scope":{"kind":"session","session":"s1"},"seq":9,"status":"settled"}
+{"change":"promoted","decision":"d-ac34768c8a2ec589","scope":{"kind":"repo","path":"src/billing","repo":"r1"},"seq":11,"status":"settled"}
+{"change":"opened","decision":"d-86616a1bc6bf5333","scope":{"kind":"repo","path":"src","repo":"r1"},"seq":1,"status":"open"}
+{"change":"opened","decision":"d-20fd3c2adfb57711","scope":{"kind":"repo","path":"src","repo":"r1"},"seq":1,"status":"open"}
+{"change":"superseded","decision":"d-86616a1bc6bf5333","scope":{"kind":"repo","path":"src","repo":"r1"},"seq":4,"status":"superseded"}
+{"change":"discarded","decision":"d-20fd3c2adfb57711","scope":{"kind":"repo","path":"src","repo":"r1"},"seq":4,"status":"discarded"}

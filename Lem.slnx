@@ -45,6 +45,7 @@
     <Project Path="src/Lem.Grants/Lem.Grants.fsproj" />
     <Project Path="src/Lem.Grants.Host/Lem.Grants.Host.fsproj" />
     <Project Path="src/Lem.Ledger/Lem.Ledger.fsproj" />
+    <Project Path="src/Lem.Ledger.Host/Lem.Ledger.Host.fsproj" />
     <Project Path="src/Lem.Environments/Lem.Environments.fsproj" />
     <Project Path="src/Lem.Identity/Lem.Identity.fsproj" />
     <Project Path="src/Lem.Identity.Host/Lem.Identity.Host.fsproj" />
@@ -152,6 +153,7 @@
     <Project Path="tests/Lem.Grants.Tests/Lem.Grants.Tests.fsproj" />
     <Project Path="tests/Lem.Grants.Host.Tests/Lem.Grants.Host.Tests.fsproj" />
     <Project Path="tests/Lem.Ledger.Tests/Lem.Ledger.Tests.fsproj" />
+    <Project Path="tests/Lem.Ledger.Host.Tests/Lem.Ledger.Host.Tests.fsproj" />
     <Project Path="tests/Lem.Ext.EgressExclusions.Tests/Lem.Ext.EgressExclusions.Tests.fsproj" />
     <Project Path="tests/Lem.Ext.WorkflowMarkdown.Tests/Lem.Ext.WorkflowMarkdown.Tests.fsproj" />
     <Project Path="tests/Lem.Workflows.FSharp.Tests/Lem.Workflows.FSharp.Tests.fsproj" />
