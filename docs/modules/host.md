@@ -240,8 +240,8 @@ ClientProtocol.prompt …`). The TypeScript types are generated from the codecs
 | `ledger/list` | `{scope?, statuses}` → `DecisionList` (in id order) | viewer |
 | `ledger/get` | `{decision}` → `DecisionState`; `unknown-decision` | viewer |
 | `ledger/query` | `LedgerQuery` → `DecisionList`, best first (`LedgerService.relevant`: anchors, path prefixes, topics, words) | viewer |
-| `ledger/subscribe` | `{decision?}` → runs until cancelled, sending `ledger/event` `{seq, event}`: each selected decision's stored events from its first, then live (decisions that open later included) | viewer |
-| `ledger/settle`, `ledger/reopen`, `ledger/discard`, `ledger/supersede`, `ledger/promote` | → `{decision, events}` (`LedgerProtocol`, Lem.Ledger.Host): a person's command, attributed to the caller and keyed `client/<client id>/<connection>/<request id>` (`Person.Key`: the same request again gets the first outcome; the connection's id, made at `initialize`, because request ids restart with each connection); a caller without the role gets `ledger.not-a-person` | owner |
+| `ledger/subscribe` | `{decision?, after}` (`after`: decision id → seq of the last event seen) → sends `ledger/event` `{seq, event}`: each selected decision's stored events after `after` (from its first for a decision left out), then live (decisions that open later included), each once. Cancelling it (or the connection ending) ends it with the cancelled error; the ledger's stop ends it with the position past the last event sent | viewer |
+| `ledger/settle`, `ledger/reopen`, `ledger/discard`, `ledger/supersede`, `ledger/promote` | `{…, key?}` → `{decision, events}` (`LedgerProtocol`, Lem.Ledger.Host): a person's command, attributed to the caller; with the client's `key`, keyed `client/<client id>/<key>`, so the same key again (also on a new connection of the same client) gets the first outcome; without one, keyed by the decision's state (a second settle is refused). A caller without the owner role gets `ledger.not-a-person` | owner |
 | `identity/whoami` | → `SessionInfo` (no token) | viewer |
 | `identity/sessions` | → the live client sessions | owner |
 | `identity/revoke` | `{id}` → revoked (its connections end) | owner |
@@ -419,15 +419,22 @@ lem ledger reopen <decision> [--reason <text>]
 lem ledger discard <decision>
 ```
 
-`Commands.ledger` lets the person who runs it settle the decisions agents asked (spec §12.2), on this
-data directory's decision ledger. Like `lem grants` (`Commands.asOwner`, shared): the OS user signed
-in through `local-os-user` (client `cli`), only the host's owner, under the data directory's lock
-(beside a running host it fails; settle over `ledger/settle` there). It starts a working store and a
-ledger of its own on the host's event store, runs the command and stops. `list` shows the open
-decisions (`--all`: every one, with its status); `show` a decision's question, options, suggestions,
-findings and settlement. `settle` reads the answer against the decision's response: an option's key
-(one of), keys separated by commas (many of), text, or yes/no. A command line is not retried, so its
-commands are keyed by the decision's head (`Person.Key = None`): a second settle is refused.
+`LedgerClient.run` lets the person who runs it settle the decisions agents asked (spec §12.2):
+
+- **A serving host** (`lem serve`, found through `listener.json`): the command goes over `ledger/*` as
+  the OS user (`HostClient.members`), so a host whose agent waits on a decision is settled in place;
+  only its owner settles.
+- **Otherwise** `Commands.ledger`, like `lem grants` (`Commands.asOwner`, shared): the OS user signed
+  in through `local-os-user` (client `cli`), only the host's owner, under the data directory's lock.
+  It starts a working store and a ledger of its own on the host's event store, runs the command and
+  stops. A host that runs without serving (the TUI's) holds the lock: the command is refused, reads
+  included, since opening the event store from a second process beside its writer is not safe.
+
+`list` shows the open decisions (`--all`: every one, with its status); `show` a decision's question,
+options, suggestions, findings and settlement. `settle` reads the answer against the decision's
+response: an option's key (one of), keys separated by commas (many of), text, or yes/no. A command
+line is not retried, so its commands carry no key (keyed by the decision's state): a second settle is
+refused.
 
 ## Running unattended
 
