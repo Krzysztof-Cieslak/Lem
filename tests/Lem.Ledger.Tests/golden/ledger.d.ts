@@ -578,7 +578,10 @@ export interface LedgerPromoteParams {
    * Matches /^d-[0-9a-f]{16}$/.
    */
   decision: string;
-  repo: LedgerRepoScope;
+  /** The repository; the host's when absent (another is refused). */
+  repo?: string;
+  /** A repo-relative path prefix; the whole repository when absent. */
+  path?: string;
   /**
    * The client's idempotency key: the same key again, also on another connection, gets the first outcome; without one, the command is keyed by the decision's state.
    * Non-empty.
@@ -623,14 +626,6 @@ export interface LedgerReopenParams {
    * Non-empty.
    */
   key?: string;
-}
-
-/** A repository, or a repo-relative path prefix in it. */
-export interface LedgerRepoScope {
-  /** Non-empty. */
-  repo: string;
-  /** Non-empty. */
-  path?: string;
 }
 
 /** A person settles an open decision. */

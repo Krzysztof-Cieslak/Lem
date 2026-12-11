@@ -24,7 +24,7 @@ let private connectWith (h: Harness) (caller: LedgerProtocol.Caller) (notices: C
     let clientSide, serverSide = InProcess.pair 65536 limits limits
 
     let server =
-        Service.create { Name = "host"; Version = "0" } (LedgerProtocol.handlers h.Service caller clientKey)
+        Service.create { Name = "host"; Version = "0" } (LedgerProtocol.handlers h.Service "r1" caller clientKey)
 
     let client =
         Service.create
@@ -126,6 +126,39 @@ let tests =
                 match call h peer LedgerProtocol.settle (settleA decision None) with
                 | Error(CallError.Failed(LedgerError.WrongStatus _)) -> ()
                 | other -> failtest (string other)
+            }
+
+            test "promote puts the decision in the host's repository; another repository is refused, typed" {
+                let h = harness ()
+                let decision = (h.Open request).Id
+                let peer = connect h aliceCalls
+
+                let promote repo : PromoteParams =
+                    {
+                        Decision = decision
+                        Repo = repo
+                        Path = Some "src"
+                        Key = None
+                    }
+
+                match call h peer LedgerProtocol.promote (promote (Some "elsewhere")) with
+                | Error(CallError.Failed(LedgerError.NotPromotable reason)) ->
+                    Expect.stringContains reason "r1" "names the host's repository"
+                | other -> failtest (string other)
+
+                let before = ok (h.Run(LedgerService.get h.Service decision))
+                Expect.equal before.Decision.Value.Scope request.Scope "not promoted"
+
+                match call h peer LedgerProtocol.promote (promote None) with
+                | Ok appended -> Expect.equal appended.Events.Length 1 "promoted"
+                | other -> failtest (string other)
+
+                let after = ok (h.Run(LedgerService.get h.Service decision))
+
+                Expect.equal
+                    after.Decision.Value.Scope
+                    (Scope.Repo { Repo = "r1"; Path = Some "src" })
+                    "the host's repository"
             }
 
             test "a caller the host refuses a method gets the typed error, and nothing changes" {
