@@ -89,10 +89,29 @@ module LedgerProtocol =
     /// `client/<client id>/<key>`. A command without a key is keyed by the decision's state.
     type ClientKey = Attribution -> string -> string
 
-    /// The handlers of every method, over a ledger service. Effects run in the service's environment
-    /// with the request's cancellation.
+    /// Where `ledger/promote` puts a decision: `repo`, the host's repository (`HostRepo.id`), when the
+    /// params name none; another is refused (`NotPromotable`): the host's agents see only its own
+    /// repository's decisions (`LedgerHands.visible`), so a decision promoted elsewhere would vanish.
+    let promotion (repo: string) (p: PromoteParams) : Result<RepoScope, LedgerError> =
+        match p.Repo with
+        | None -> Ok { Repo = repo; Path = p.Path }
+        | Some named when named = repo -> Ok { Repo = repo; Path = p.Path }
+        | Some named ->
+            Error(
+                LedgerError.NotPromotable(
+                    "this host's repository is "
+                    + repo
+                    + ", not "
+                    + named
+                    + ": promote from a host of that repository"
+                )
+            )
+
+    /// The handlers of every method, over a ledger service, for a host whose repository is `repo`
+    /// (`HostRepo.id`). Effects run in the service's environment with the request's cancellation.
     let handlers<'R, 'S when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R> and 'S :> IScope>
         (service: LedgerService<'R>)
+        (repo: string)
         (caller: Caller)
         (clientKey: ClientKey)
         : Handler<'S> list =
@@ -144,7 +163,9 @@ module LedgerProtocol =
             Handler.request supersede (fun context p ->
                 person context p.Key (fun who -> LedgerService.supersede service who p.Decision p.By))
             Handler.request promote (fun context p ->
-                person context p.Key (fun who -> LedgerService.promote service who p.Decision p.Repo))
+                match promotion repo p with
+                | Error e -> Eff.ret (Error e)
+                | Ok target -> person context p.Key (fun who -> LedgerService.promote service who p.Decision target))
             Handler.request subscribe (fun context p ->
                 let scope =
                     match p.Decision with

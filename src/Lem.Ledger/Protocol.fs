@@ -128,14 +128,22 @@ type SupersedeParams =
 type PromoteParams =
     {
         Decision: DecisionId
-        Repo: RepoScope
+        /// The repository: the host's (its project, `HostRepo.id`) when absent; another is refused
+        /// (`NotPromotable`), since the host's agents see only its own repository's decisions.
+        Repo: string option
+        /// A repo-relative, `/`-separated path prefix; the whole repository when absent.
+        Path: string option
         /// The client's idempotency key: the same key again (a retry, also on another connection) gets
         /// the first outcome. Without one, the command is keyed by the decision's state.
         Key: string option
     }
 
     override this.ToString() =
-        "promote " + this.Decision.Value + " to " + string this.Repo
+        "promote "
+        + this.Decision.Value
+        + " to "
+        + (this.Repo |> Option.defaultValue "the host's repository")
+        + (this.Path |> Option.map (fun p -> ":" + p) |> Option.defaultValue "")
 
 /// What a command appended: the decision's new stored events (none when it changed nothing).
 type Appended =
@@ -349,13 +357,27 @@ module ProtocolCodecs =
             let! decision =
                 Codec.field "decision" (fun (p: PromoteParams) -> p.Decision) Codecs.decisionId
 
-            and! repo = Codec.field "repo" (fun p -> p.Repo) Codecs.repoScope
+            and! repo =
+                Codec.optionalField
+                    "repo"
+                    (fun p -> p.Repo)
+                    (Codec.string
+                     |> Codec.describe "The repository; the host's when absent (another is refused).")
+
+            and! path =
+                Codec.optionalField
+                    "path"
+                    (fun p -> p.Path)
+                    (Codec.string
+                     |> Codec.describe "A repo-relative path prefix; the whole repository when absent.")
+
             and! key = Codec.optionalField "key" (fun (p: PromoteParams) -> p.Key) clientKey
 
             return
                 {
                     Decision = decision
                     Repo = repo
+                    Path = path
                     Key = key
                 }
         }

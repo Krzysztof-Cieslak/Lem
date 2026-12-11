@@ -1002,7 +1002,11 @@ module ClientServer =
         @ runHandlers host client
         @ deriveHandlers host client
         @ GrantsProtocol.handlers host.Grants person
-        @ Lem.Ledger.Host.LedgerProtocol.handlers host.Ledger (ledgerCaller host client) ledgerKey
+        @ Lem.Ledger.Host.LedgerProtocol.handlers
+            host.Ledger
+            (HostRepo.id host.Options.Workspace)
+            (ledgerCaller host client)
+            ledgerKey
 
     /// The capabilities a client offered (`answers`), if it said.
     let answersOf (members: Json) : string list =
