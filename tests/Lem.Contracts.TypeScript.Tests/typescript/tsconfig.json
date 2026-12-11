@@ -20,6 +20,7 @@
   "files": [
     "../../Lem.Grants.Tests/golden/grants.d.ts",
     "../../Lem.Identity.Tests/golden/identity.d.ts",
+    "../../Lem.Ledger.Tests/golden/ledger.d.ts",
     "../golden/contracts.d.ts",
     "../golden/domain.d.ts",
     "../golden/kernel.d.ts",
