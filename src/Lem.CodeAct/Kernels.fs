@@ -705,20 +705,39 @@ type SessionKernel<'K
             settings <- Some core
             checks <- ensure)
 
+    /// Why the running cell cannot end its turn waiting for a request now (`lem.ledger.ask`, T301e): no
+    /// cell runs (`notInCell`), or it called `finish` (`finished`); `None` when it can. Checked before
+    /// anything opens.
+    member _.AskRefusal() : (string * string) option =
+        lock gate (fun () ->
+            match running with
+            | None -> Some("notInCell", "ledger.ask ends the turn: call it from the running cell")
+            | Some cell ->
+                match cell.Finished with
+                | None
+                | Some(TurnResult.NeedInput _) -> None
+                | Some _ ->
+                    Some(
+                        "finished",
+                        "this cell called finish already: ledger.ask ends the turn waiting for an answer, so ask in a cell without finish"
+                    ))
+
     /// Ends the running cell's turn waiting for a request (`lem.ledger.ask`, T301e): `NeedInput` with it,
-    /// after what earlier asks of the cell named. A `finish` the cell calls afterwards replaces it. False when
-    /// no cell runs.
+    /// after what earlier asks of the cell named. A cell that called `finish` keeps its result (false), as
+    /// a `finish` after the ask replaces it. False when no cell runs.
     member _.Await(request: string) : bool =
         lock gate (fun () ->
             match running with
             | Some cell ->
-                cell.Finished <-
-                    match cell.Finished with
-                    | Some(TurnResult.NeedInput requests) when List.contains request requests -> cell.Finished
-                    | Some(TurnResult.NeedInput requests) -> Some(TurnResult.NeedInput(requests @ [ request ]))
-                    | _ -> Some(TurnResult.NeedInput [ request ])
-
-                true
+                match cell.Finished with
+                | Some(TurnResult.NeedInput requests) when List.contains request requests -> true
+                | Some(TurnResult.NeedInput requests) ->
+                    cell.Finished <- Some(TurnResult.NeedInput(requests @ [ request ]))
+                    true
+                | None ->
+                    cell.Finished <- Some(TurnResult.NeedInput [ request ])
+                    true
+                | Some _ -> false
             | None -> false)
 
     /// The surface the bridge declares (for the interpreter's prompt), with these settings.

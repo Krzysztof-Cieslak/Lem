@@ -42,6 +42,8 @@ let private opening (key: string) (response: string) =
 
 let private dbOpening = opening "db" "oneOf"
 
+let private cacheOpening = opening "cache" "text"
+
 let private stateOf (f: Fixture) (ledger: LedgerService<HostEnv>) (decision: DecisionId) : Task<DecisionRecord> =
     task {
         match! run f (LedgerService.get ledger decision) with
@@ -65,6 +67,51 @@ let private openedEvents (ledger: LedgerService<HostEnv>) (f: Fixture) (decision
             |> List.length
     }
 
+let private anyCell: CellAwait =
+    {
+        Refusal = fun () -> None
+        Await = fun _ -> true
+    }
+
+let private other: LedgerCaller =
+    {
+        Actor = Actor.Agent "other"
+        By = Lem.Machines.Attribution.system "test"
+        Key = None
+    }
+
+/// Opens and settles a decision directly (not from a cell), in `scope`, anchored to a code span whose
+/// digest is `digest`.
+let private seed
+    (f: Fixture)
+    (ledger: LedgerService<HostEnv>)
+    (scope: Scope)
+    (key: string)
+    (question: string)
+    (digest: string)
+    : Task<DecisionId> =
+    task {
+        let request: OpenRequest =
+            {
+                Key = Key key
+                Question = question
+                Context = ""
+                Response = Response.Text
+                Scope = scope
+                Anchors = [ Anchor.CodeSpan("src/db.fs", { Start = 1; End = 2 }, digest) ]
+                Origin = Origin.Direct
+                Options = []
+                Criteria = []
+            }
+
+        match! run f (LedgerService.openDecision ledger other request) with
+        | Error e -> return failtest $"open {key}: {e}"
+        | Ok record ->
+            match! run f (LedgerService.settle ledger person record.Id (Answer.Text "settled answer") None 0) with
+            | Ok _ -> return record.Id
+            | Error e -> return failtest $"settle {key}: {e}"
+    }
+
 [<Tests>]
 let tests =
     testList
@@ -72,11 +119,11 @@ let tests =
         [
             test "the ledger bindings are relevant, check, open, ask, suggest and addFinding: no settle" {
                 let ledger = SessionLedger<HandsEnv>()
-                Expect.isEmpty (LedgerBindings.all "s1" ledger (fun _ -> true)) "no ledger, no bindings"
+                Expect.isEmpty (LedgerBindings.all "s1" ledger anyCell) "no ledger, no bindings"
 
                 ledger.Hands <- { LedgerHands.none with Enabled = true }
 
-                let paths = LedgerBindings.all "s1" ledger (fun _ -> true) |> List.map _.Decl.Path
+                let paths = LedgerBindings.all "s1" ledger anyCell |> List.map _.Decl.Path
 
                 Expect.equal
                     paths
@@ -247,6 +294,133 @@ let tests =
                                 (LedgerService.query (ledger ()) LedgerQuery.all).Decisions.Length
                                 1
                                 "one in all"
+                        })
+            }
+            test "the ledger group's declarations and the prompt's section of them (golden)" {
+                let ledger = SessionLedger<HandsEnv>()
+
+                ledger.Hands <- { LedgerHands.none with Enabled = true }
+
+                let surface =
+                    Lem.Interpreters.Bridge.create (
+                        Lem.Interpreters.Finishing.create Lem.Sessions.Codecs.turnResult [] (fun _ -> Eff.unit)
+                    )
+                    |> Lem.Interpreters.Bridge.add LedgerBindings.groups (LedgerBindings.all "s1" ledger anyCell)
+                    |> Lem.Interpreters.Bridge.surface
+
+                Golden.expect "ledger.d.ts" (Lem.Ext.InterpreterBunTs.BunTs.declarations surface)
+                Golden.expect "ledger-prompt.md" (Lem.Ext.InterpreterBunTs.BunTs.bindings surface).Declarations
+            }
+
+            test "ask is refused outside a running cell" {
+                let kernel = SessionKernel<HandsEnv>("s1")
+                Expect.equal (kernel.AskRefusal() |> Option.map fst) (Some "notInCell") "no cell runs"
+                Expect.isFalse (kernel.Await "decision/d-1") "nothing to end"
+            }
+
+            testTask "a cell sees and touches only its session's decisions and its repository's" {
+                do!
+                    withLedger "ledger-scopes" (fun f ledger ->
+                        task {
+                            let digest = "sha256:" + String('a', 64)
+
+                            let! theirs =
+                                seed f (ledger ()) (Scope.Session "s2") "db" "Secret database question" digest
+
+                            let! ours =
+                                seed
+                                    f
+                                    (ledger ())
+                                    (Scope.Repo { Repo = "repo-a"; Path = None })
+                                    "db"
+                                    "Repo A database choice"
+                                    digest
+
+                            let! elsewhere =
+                                seed
+                                    f
+                                    (ledger ())
+                                    (Scope.Repo { Repo = "repo-b"; Path = Some "src" })
+                                    "db"
+                                    "Repo B database choice"
+                                    digest
+
+                            f.Model.AddAll
+                                [
+                                    Say.cell
+                                        $"// intent: suggest on another session's decision\ncall s = ledger.suggest [\"{theirs}\", {{\"kind\":\"text\",\"text\":\"x\"}}, \"why\"]\ns"
+                                    Say.cell
+                                        $"// intent: add a finding to it\ncall a = ledger.addFinding [\"{theirs}\", {{\"id\":\"f1\",\"text\":\"t\"}}]\na"
+                                    Say.cell
+                                        "// intent: look\ncall r = ledger.relevant [{\"text\":\"database\",\"paths\":[\"src/db.fs\"]}]\nr"
+                                    Say.cell
+                                        $"// intent: reuse\ncall c = ledger.check [{{\"digest\":\"{digest}\"}}]\nc"
+                                    Say.finish "Looked"
+                                ]
+
+                            do! start f "s1"
+                            do! prompt f "s1" "p1" "Look around"
+                            let! ending = ended f "s1" 1
+                            Expect.equal (completed ending) (TurnResult.Done("Looked", [], None)) "done"
+
+                            match receipts f "s1" with
+                            | suggested :: added :: relevant :: checkedBy :: _ ->
+                                for refused in [ suggested; added ] do
+                                    Expect.isTrue refused.IsError (text refused)
+                                    Expect.stringContains (text refused) "unknownDecision" "refused as unknown"
+                                    Expect.isFalse ((text refused).Contains "Secret") "nothing of it shown"
+
+                                for listed in [ relevant; checkedBy ] do
+                                    Expect.isFalse listed.IsError (text listed)
+                                    Expect.stringContains (text listed) ours.Value "the repository's decision"
+                                    Expect.isFalse ((text listed).Contains theirs.Value) "not another session's"
+                                    Expect.isFalse ((text listed).Contains elsewhere.Value) "not another repository's"
+                            | other -> failtest $"receipts: {other}"
+
+                            let! record = stateOf f (ledger ()) theirs
+                            Expect.isEmpty record.Suggestions "no suggestion reached it"
+                            Expect.isEmpty record.Findings "no finding reached it"
+                        })
+            }
+
+            testTask "ask on a decision opened with open is refused (notAsked), and ask after finish opens nothing" {
+                do!
+                    withLedger "ledger-not-asked" (fun f ledger ->
+                        task {
+                            f.Model.AddAll
+                                [
+                                    Say.cell $"// intent: open\ncall o = ledger.open [{dbOpening}]\no"
+                                    Say.cell $"// intent: then ask\ncall d = ledger.ask [{dbOpening}]\nd"
+                                    Say.cell (
+                                        "// intent: finish, then ask\nfinish {\"kind\":\"done\",\"summary\":\"Done first\"}\n"
+                                        + $"call d = ledger.ask [{cacheOpening}]\nd"
+                                    )
+                                ]
+
+                            do! start f "s1"
+                            do! prompt f "s1" "p1" "Decide"
+                            let! ending = ended f "s1" 1
+                            Expect.equal (completed ending) (TurnResult.Done("Done first", [], None)) "finish stands"
+
+                            match receipts f "s1" with
+                            | _ :: asked :: late :: _ ->
+                                Expect.isTrue asked.IsError (text asked)
+                                Expect.stringContains (text asked) "notAsked" "opened without asking"
+                                Expect.stringContains (text late) "finished" "ask after finish is refused"
+                            | other -> failtest $"receipts: {other}"
+
+                            let requests =
+                                events f "s1"
+                                |> List.filter (fun r ->
+                                    match r.Event with
+                                    | Event.RequestOpened _ -> true
+                                    | _ -> false)
+
+                            Expect.isEmpty requests "no request opened"
+
+                            match! run f (LedgerService.get (ledger ()) (idOf "s1" "cache")) with
+                            | Error(LedgerError.UnknownDecision _) -> ()
+                            | other -> failtest $"the late ask opened a decision: {other}"
                         })
             }
         ]

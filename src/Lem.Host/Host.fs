@@ -1065,7 +1065,12 @@ module Host =
                                 | Some agents -> agents.ForSession env turn.Session
                                 | None -> Agents.none
                             // The decision ledger (T301e: `lem.ledger`); `ask` opens the session's request.
-                            Ledger = LedgerHands.ofService ledger (fun () -> sessionHost.Value)
+                            Ledger =
+                                LedgerHands.ofService
+                                    ledger
+                                    (fun () -> sessionHost.Value)
+                                    turn.Session
+                                    (Some(HostRepo.id options.Workspace))
                         }
 
                     // A goal's worker: the writes its sandbox policy refuses its file bindings are recorded in
