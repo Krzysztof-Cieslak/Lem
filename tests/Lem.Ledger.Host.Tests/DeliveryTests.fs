@@ -229,6 +229,14 @@ let private answers (w: World) : string list =
             | Error issues -> failtest (string issues)
         | other -> string other)
 
+/// The trace events recorded so far: their messages, and their attributes as text.
+let private traceEvents (w: World) : (string * (string * string) list) list =
+    w.Fakes.Traces.Records
+    |> List.choose (fun record ->
+        match record with
+        | EventRecorded(_, _, message, attrs, _) -> Some(message, attrs |> List.map (fun a -> a.Key, string a.Value))
+        | _ -> None)
+
 /// The inputs the decision's resolutions became.
 let private inputs (w: World) : int64 list = resolutions w |> List.choose _.Input
 
@@ -536,7 +544,110 @@ let tests =
                 let w = restart w
                 Expect.equal (events w) before "nothing sent to the closed session"
                 Expect.isEmpty (w.Log.Events(Session.stream "ghost")) "nothing sent to the unknown one"
+
+                // Skipped, not sent and refused: the trace says which, and why.
+                let traced = traceEvents w
+
+                Expect.isTrue
+                    (traced
+                     |> List.exists (fun (message, attrs) ->
+                         message = "ledger.delivery-skipped" && List.contains ("session", "ghost") attrs))
+                    "the unknown session is skipped"
+
+                Expect.isTrue
+                    (traced
+                     |> List.exists (fun (message, attrs) ->
+                         message = "ledger.delivery-skipped"
+                         && List.contains ("session", session) attrs
+                         && List.contains ("why", "closed") attrs))
+                    "the closed one is skipped"
+
+                Expect.isFalse
+                    (traced |> List.exists (fun (message, _) -> message = "ledger.delivery-refused"))
+                    "no session was sent a command it refused"
             }
+
+            test "a generation never asked whose settlement reached an earlier request is not asked again" {
+                let asks (intent: LedgerIntent) =
+                    match intent with
+                    | LedgerIntent.Ask _ -> true
+                    | _ -> false
+
+                let w = world [] asks
+                startSession w
+                w.Run(LedgerService.openDecision w.Ledger agent request) |> ok |> ignore
+
+                // An earlier request with the decision's id (as an earlier generation's would be) is open;
+                // this generation's ask never reached the session, and its settlement answers that request.
+                let earlier =
+                    RequestKind.request
+                        Delivery.kind
+                        requestId
+                        "earlier"
+                        RequestOrigin.Session
+                        Reply.AsInput
+                        Lifetime.Session
+                        {
+                            Decision = idOf request
+                            Question = request.Question
+                            Response = request.Response
+                        }
+
+                match
+                    w.Run(
+                        SessionHost.send
+                            w.Sessions
+                            session
+                            (IdempotencyKey "earlier")
+                            owner
+                            (Command.OpenRequest earlier)
+                    )
+                with
+                | Accepted _ -> ()
+                | other -> failtest (string other)
+
+                settleA w
+                eventually "answered" (fun () -> (resolutions w).Length = 1)
+
+                // Reopened with no host running: the next start asks for the reopening, and only for it.
+                let w =
+                    stopped w (fun () ->
+                        offline w (fun ledger ->
+                            runIn ledger.Env (LedgerService.reopen ledger alice (idOf request) None)
+                            |> ok
+                            |> ignore))
+
+                let reopened = (ok (w.Run(LedgerService.get w.Ledger (idOf request)))).Seq
+
+                let expected =
+                    RequestOrigin.Stream(
+                        EventRef.create (StreamId(Decision.streamName storeId (idOf request))) reopened
+                    )
+
+                match (stateOf w).Requests |> List.filter (fun r -> r.Request.Id = requestId) with
+                | [ pending ] -> Expect.equal pending.Request.Origin expected "the reopening's request"
+                | other -> failtest (string other)
+
+                Expect.equal (opened w).Length 2 "the earlier request and the reopening's: no other"
+            }
+
+            test "a generation never asked and since discarded sends nothing: no request opened only to be cancelled" {
+                let asks (intent: LedgerIntent) =
+                    match intent with
+                    | LedgerIntent.Ask _ -> true
+                    | _ -> false
+
+                let w = world [] asks
+                startSession w
+                w.Run(LedgerService.openDecision w.Ledger agent request) |> ok |> ignore
+                w.Run(LedgerService.discard w.Ledger alice (idOf request)) |> ok |> ignore
+                let w = restart w
+                let w = restart w
+                Expect.isEmpty (opened w) "not asked"
+                Expect.isEmpty (resolutions w) "nothing cancelled"
+                Expect.equal (stateOf w).Turns 0 "no turn"
+            }
+
 
             test "a run step that waits on a decision resumes and ends once, across restarts" {
                 let w = world [] deliversAll
