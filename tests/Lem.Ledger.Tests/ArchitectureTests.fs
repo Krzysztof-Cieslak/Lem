@@ -1,6 +1,6 @@
 /// Lem.Ledger is shared with Fable clients (spec §17): they fold decisions with the same `Decision.evolve`
-/// and compute the same hashes. It may use FSharp.Core, the Fable-compatible Lem.Contracts and
-/// Lem.Machines, and the few base types every F# program compiles to, and nothing else: no tasks,
+/// and compute the same hashes. It may use FSharp.Core, the Fable-compatible Lem.Contracts,
+/// Lem.Machines and Lem.Identity, and the few base types every F# program compiles to, and nothing else: no tasks,
 /// threads, I/O, reflection or System.Security.Cryptography (it hashes with its own SHA-256).
 module Lem.Ledger.Tests.ArchitectureTests
 
@@ -123,13 +123,23 @@ let tests =
     testList
         "Architecture"
         [
-            test "Lem.Ledger references only FSharp.Core, the runtime, Lem.Contracts and Lem.Machines" {
+            test "Lem.Ledger references only FSharp.Core, the runtime, Lem.Contracts, Lem.Machines and Lem.Identity" {
                 let assemblies, _ = references ()
 
                 Expect.equal
                     (assemblies
                      |> List.filter (fun name ->
-                         not (List.contains name [ "FSharp.Core"; "System.Runtime"; "Lem.Contracts"; "Lem.Machines" ])))
+                         not (
+                             List.contains
+                                 name
+                                 [
+                                     "FSharp.Core"
+                                     "System.Runtime"
+                                     "Lem.Contracts"
+                                     "Lem.Machines"
+                                     "Lem.Identity"
+                                 ]
+                         )))
                     []
                     "assemblies"
             }
@@ -139,7 +149,7 @@ let tests =
                 let _, types = references ()
 
                 let ours (name: string) =
-                    [ "Lem.Ledger."; "Lem.Contracts."; "Lem.Machines." ]
+                    [ "Lem.Ledger."; "Lem.Contracts."; "Lem.Machines."; "Lem.Identity." ]
                     |> List.exists (fun prefix -> name.StartsWith(prefix, StringComparison.Ordinal))
 
                 let foreign =

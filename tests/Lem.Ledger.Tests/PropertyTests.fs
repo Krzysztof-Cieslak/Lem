@@ -23,15 +23,41 @@ let tests =
     testList
         "Decision properties"
         [
-            testPropertyWithConfig config "an agent never produces Settled, Reopened, Discarded, Superseded or Promoted"
+            testPropertyWithConfig
+                config
+                "an agent, or anyone tagged a person without a user: id, never produces Settled, Reopened, Discarded, Superseded or Promoted"
             <| Prop.forAll (Arb.fromGen Scripts.script) (fun commands ->
                 let _, _, outcomes = run Decision.initial commands
 
                 List.zip commands outcomes
                 |> List.forall (fun (command, outcome) ->
-                    match command.Actor, outcome with
-                    | Actor.Agent _, Ok events -> not (List.exists personOnly events)
+                    match outcome with
+                    | Ok events when not (Decision.isPerson command.Actor) -> not (List.exists personOnly events)
                     | _ -> true))
+
+            testPropertyWithConfig config "only people confirm or refute findings; others withdraw only their own"
+            <| Prop.forAll (Arb.fromGen Scripts.script) (fun commands ->
+                commands
+                |> List.fold
+                    (fun (state, ok) command ->
+                        match Decision.handle state command with
+                        | Error _ -> state, ok
+                        | Ok stored ->
+                            let fine =
+                                Decision.isPerson command.Actor
+                                || stored
+                                   |> List.forall (fun e ->
+                                       match e.Event, state.Decision with
+                                       | DecisionEvent.FindingSettled(id, FindingStatus.Withdrawn), Some d ->
+                                           d.Findings
+                                           |> List.exists (fun f ->
+                                               f.Finding.Id = id && f.Finding.By = command.Actor)
+                                       | DecisionEvent.FindingSettled _, _ -> false
+                                       | _ -> true)
+
+                            List.fold Decision.evolve state stored, ok && fine)
+                    (Decision.initial, true)
+                |> snd)
 
             testPropertyWithConfig config "people's commands do produce them (the scripts reach them)"
             <| Prop.forAll (Arb.fromGen (Gen.listOfLength 20 Scripts.script)) (fun scripts ->
