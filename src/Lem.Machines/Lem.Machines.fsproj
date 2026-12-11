@@ -5,6 +5,11 @@
     FSharp.Core only, no tasks, no I/O. Lem.Machines.Tests checks its references. The effectful runner
     is Lem.Machines.Host. Spec: docs/modules/machines.md.
   -->
+  <PropertyGroup Label="Package">
+    <IsPackable>true</IsPackable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <Description>Machines: the Machine type, its pure helpers, and the data that travels to and from an actor (streams, events, commands and outcomes).</Description>
+  </PropertyGroup>
 
   <ItemGroup>
     <Compile Include="Machine.fs" />
