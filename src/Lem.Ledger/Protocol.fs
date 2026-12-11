@@ -1,0 +1,346 @@
+namespace Lem.Ledger
+
+open Lem.Contracts
+
+/// `ledger/list` params: decisions in a scope or with a status (all of them when empty).
+type ListParams =
+    {
+        Scope: Scope option
+        Statuses: DecisionStatus list
+    }
+
+    override this.ToString() =
+        "list " + (this.Scope |> Option.map string |> Option.defaultValue "all scopes")
+
+/// A decision in a list.
+type DecisionSummary =
+    {
+        Id: DecisionId
+        Key: Key
+        Question: string
+        Scope: Scope
+        Status: DecisionStatus
+        /// The sequence number of its last event.
+        Seq: int64
+    }
+
+    override this.ToString() =
+        this.Id.Value + " (" + string this.Status + "): " + this.Question
+
+/// `ledger/list` result.
+type DecisionList =
+    {
+        Decisions: DecisionSummary list
+    }
+
+    override this.ToString() =
+        string this.Decisions.Length + " decisions"
+
+/// `ledger/get` params; the result is the decision's state (`Codecs.state`).
+type GetParams =
+    {
+        Decision: DecisionId
+    }
+
+    override this.ToString() = this.Decision.Value
+
+/// `ledger/query` params (`relevant` before judgments, spec §12.6): decisions whose anchors, path
+/// prefix, topics or words match, in a scope, with a status.
+type LedgerQuery =
+    {
+        Scope: Scope option
+        /// Repo-relative paths: decisions anchored to them, or whose path prefix covers them.
+        Paths: string list
+        Topics: string list
+        /// Words matched against questions, options and why.
+        Text: string option
+        Statuses: DecisionStatus list
+        Limit: int option
+    }
+
+    override this.ToString() = "query"
+
+module LedgerQuery =
+    /// Every decision.
+    let all: LedgerQuery =
+        {
+            Scope = None
+            Paths = []
+            Topics = []
+            Text = None
+            Statuses = []
+            Limit = None
+        }
+
+/// `ledger/settle` params (owner only).
+type SettleParams =
+    {
+        Decision: DecisionId
+        Answer: Answer
+        Note: string option
+        /// The drafted why the person saw (0 for none).
+        DraftRevision: int
+    }
+
+    override this.ToString() =
+        "settle " + this.Decision.Value + ": " + string this.Answer
+
+/// `ledger/reopen` params (owner only).
+type ReopenParams =
+    {
+        Decision: DecisionId
+        Reason: string option
+    }
+
+    override this.ToString() = "reopen " + this.Decision.Value
+
+/// `ledger/discard` params (owner only).
+type DiscardParams =
+    {
+        Decision: DecisionId
+    }
+
+    override this.ToString() = "discard " + this.Decision.Value
+
+/// `ledger/supersede` params (owner only).
+type SupersedeParams =
+    {
+        Decision: DecisionId
+        By: DecisionId
+    }
+
+    override this.ToString() =
+        "supersede " + this.Decision.Value + " by " + this.By.Value
+
+/// `ledger/promote` params (owner only): a session decision becomes a repository's.
+type PromoteParams =
+    {
+        Decision: DecisionId
+        Repo: RepoScope
+    }
+
+    override this.ToString() =
+        "promote " + this.Decision.Value + " to " + string this.Repo
+
+/// What a command appended: the decision's new stored events (none when it changed nothing).
+type Appended =
+    {
+        Decision: DecisionId
+        Events: StoredEvent list
+    }
+
+    override this.ToString() =
+        this.Decision.Value + ": " + string this.Events.Length + " events"
+
+/// `ledger/subscribe` params: one decision's events, or every decision's; replayed, then live.
+type SubscribeParams =
+    {
+        Decision: DecisionId option
+    }
+
+    override this.ToString() =
+        match this.Decision with
+        | Some decision -> "subscribe " + decision.Value
+        | None -> "subscribe all"
+
+/// `ledger/event`: a stored event and its sequence number in its decision.
+type LedgerNotice =
+    {
+        Seq: int64
+        Event: StoredEvent
+    }
+
+    override this.ToString() =
+        string this.Seq + ": " + string this.Event
+
+/// The JSON of the `ledger/*` client protocol (spec §17).
+[<RequireQualifiedAccess>]
+module ProtocolCodecs =
+    let private seq: Codec<int64> =
+        Codec.int64
+        |> Codec.atLeast 0L
+        |> Codec.describe "A sequence number of a decision (0 before its first event)."
+
+    let private statuses: Codec<DecisionStatus list> = Codec.list Codecs.status
+
+    let listParams: Codec<ListParams> =
+        Codec.record {
+            let! scope =
+                Codec.optionalField "scope" (fun (p: ListParams) -> p.Scope) Codecs.scope
+
+            and! s = Codec.defaultField "statuses" (fun p -> p.Statuses) [] statuses
+            return { Scope = scope; Statuses = s }
+        }
+        |> Codec.describe "Which decisions to list: in a scope, with a status (all when left out)."
+        |> Codec.named "LedgerListParams"
+
+    let summary: Codec<DecisionSummary> =
+        Codec.record {
+            let! id = Codec.field "id" (fun (s: DecisionSummary) -> s.Id) Codecs.decisionId
+            and! key = Codec.field "key" (fun s -> s.Key) Codecs.key
+            and! question = Codec.field "question" (fun s -> s.Question) Codec.string
+            and! scope = Codec.field "scope" (fun s -> s.Scope) Codecs.scope
+            and! status = Codec.field "status" (fun s -> s.Status) Codecs.status
+            and! sq = Codec.field "seq" (fun s -> s.Seq) seq
+
+            return
+                {
+                    Id = id
+                    Key = key
+                    Question = question
+                    Scope = scope
+                    Status = status
+                    Seq = sq
+                }
+        }
+        |> Codec.describe "A decision in a list."
+        |> Codec.named "DecisionSummary"
+
+    let decisionList: Codec<DecisionList> =
+        Codec.record {
+            let! decisions =
+                Codec.field "decisions" (fun (l: DecisionList) -> l.Decisions) (Codec.list summary)
+
+            return { Decisions = decisions }
+        }
+        |> Codec.describe "Decisions."
+        |> Codec.named "DecisionList"
+
+    let getParams: Codec<GetParams> =
+        Codec.record {
+            let! decision =
+                Codec.field "decision" (fun (p: GetParams) -> p.Decision) Codecs.decisionId
+
+            return { Decision = decision }
+        }
+        |> Codec.describe "A decision to get."
+        |> Codec.named "LedgerGetParams"
+
+    let query: Codec<LedgerQuery> =
+        Codec.record {
+            let! scope =
+                Codec.optionalField "scope" (fun (q: LedgerQuery) -> q.Scope) Codecs.scope
+
+            and! paths =
+                Codec.defaultField "paths" (fun q -> q.Paths) [] (Codec.list Codec.string)
+
+            and! topics =
+                Codec.defaultField "topics" (fun q -> q.Topics) [] (Codec.list Codec.string)
+
+            and! text = Codec.optionalField "text" (fun q -> q.Text) Codec.string
+            and! s = Codec.defaultField "statuses" (fun q -> q.Statuses) [] statuses
+
+            and! limit =
+                Codec.optionalField "limit" (fun q -> q.Limit) (Codec.int |> Codec.atLeast 1)
+
+            return
+                {
+                    Scope = scope
+                    Paths = paths
+                    Topics = topics
+                    Text = text
+                    Statuses = s
+                    Limit = limit
+                }
+        }
+        |> Codec.describe "Decisions whose anchors, path prefix, topics or words match."
+        |> Codec.named "LedgerQuery"
+
+    let settleParams: Codec<SettleParams> =
+        Codec.record {
+            let! decision =
+                Codec.field "decision" (fun (p: SettleParams) -> p.Decision) Codecs.decisionId
+
+            and! answer = Codec.field "answer" (fun p -> p.Answer) Codecs.answer
+            and! note = Codec.optionalField "note" (fun p -> p.Note) Codec.string
+
+            and! revision =
+                Codec.defaultField "draftRevision" (fun p -> p.DraftRevision) 0 (Codec.int |> Codec.atLeast 0)
+
+            return
+                {
+                    Decision = decision
+                    Answer = answer
+                    Note = note
+                    DraftRevision = revision
+                }
+        }
+        |> Codec.describe "A person settles an open decision."
+        |> Codec.named "LedgerSettleParams"
+
+    let reopenParams: Codec<ReopenParams> =
+        Codec.record {
+            let! decision =
+                Codec.field "decision" (fun (p: ReopenParams) -> p.Decision) Codecs.decisionId
+
+            and! reason = Codec.optionalField "reason" (fun p -> p.Reason) Codec.string
+            return { Decision = decision; Reason = reason }
+        }
+        |> Codec.describe "A person reopens a settled decision."
+        |> Codec.named "LedgerReopenParams"
+
+    let discardParams: Codec<DiscardParams> =
+        Codec.record {
+            let! decision =
+                Codec.field "decision" (fun (p: DiscardParams) -> p.Decision) Codecs.decisionId
+
+            return { Decision = decision }
+        }
+        |> Codec.describe "A person discards a decision."
+        |> Codec.named "LedgerDiscardParams"
+
+    let supersedeParams: Codec<SupersedeParams> =
+        Codec.record {
+            let! decision =
+                Codec.field "decision" (fun (p: SupersedeParams) -> p.Decision) Codecs.decisionId
+
+            and! by = Codec.field "by" (fun p -> p.By) Codecs.decisionId
+            return { Decision = decision; By = by }
+        }
+        |> Codec.describe "A person records that another decision supersedes this one."
+        |> Codec.named "LedgerSupersedeParams"
+
+    let promoteParams: Codec<PromoteParams> =
+        Codec.record {
+            let! decision =
+                Codec.field "decision" (fun (p: PromoteParams) -> p.Decision) Codecs.decisionId
+
+            and! repo = Codec.field "repo" (fun p -> p.Repo) Codecs.repoScope
+            return { Decision = decision; Repo = repo }
+        }
+        |> Codec.describe "A person promotes a session decision to a repository."
+        |> Codec.named "LedgerPromoteParams"
+
+    let appended: Codec<Appended> =
+        Codec.record {
+            let! decision =
+                Codec.field "decision" (fun (a: Appended) -> a.Decision) Codecs.decisionId
+
+            and! events =
+                Codec.field "events" (fun a -> a.Events) (Codec.list Codecs.storedEvent)
+
+            return { Decision = decision; Events = events }
+        }
+        |> Codec.describe "What a command appended to a decision."
+        |> Codec.named "LedgerAppended"
+
+    let subscribeParams: Codec<SubscribeParams> =
+        Codec.record {
+            let! decision =
+                Codec.optionalField "decision" (fun (p: SubscribeParams) -> p.Decision) Codecs.decisionId
+
+            return { Decision = decision }
+        }
+        |> Codec.describe "One decision's events, or every decision's: replayed, then live."
+        |> Codec.named "LedgerSubscribeParams"
+
+    let notice: Codec<LedgerNotice> =
+        Codec.record {
+            let! sq =
+                Codec.field "seq" (fun (n: LedgerNotice) -> n.Seq) (Codec.int64 |> Codec.atLeast 1L)
+
+            and! event = Codec.field "event" (fun n -> n.Event) Codecs.storedEvent
+            return { Seq = sq; Event = event }
+        }
+        |> Codec.describe "A decision's stored event and its sequence number."
+        |> Codec.named "LedgerNotice"

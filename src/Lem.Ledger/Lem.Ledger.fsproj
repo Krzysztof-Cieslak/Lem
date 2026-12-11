@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The decision ledger's pure core (spec §12): decisions, scopes, anchors, options, criteria,
+    findings, settlements, every §12.4 event, stored events with their canonical hashes and parents,
+    the machine's functions (`Decision`), every codec (schema version 1) and the `ledger/*` client
+    protocol's messages. Clients fold decisions with the same `Decision.evolve` (Fable, spec §17), so
+    this project references only FSharp.Core, Lem.Machines and Lem.Contracts, and hashes with its own
+    SHA-256 (`Sha256`); Lem.Ledger.Tests checks the compiled assembly. The actor, the working store
+    and the service are Lem.Ledger.Host (T301b). Plan: docs/plans/t301-ledger-core.md.
+  -->
+
+  <ItemGroup>
+    <Compile Include="Model.fs" />
+    <Compile Include="Codecs.fs" />
+    <Compile Include="Hash.fs" />
+    <Compile Include="Decision.fs" />
+    <Compile Include="Protocol.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Lem.Contracts\Lem.Contracts.fsproj" />
+    <ProjectReference Include="..\Lem.Machines\Lem.Machines.fsproj" />
+  </ItemGroup>
+</Project>
