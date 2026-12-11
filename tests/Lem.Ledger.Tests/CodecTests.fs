@@ -1,0 +1,383 @@
+/// The JSON of the ledger: a scenario that stores every kind of event, kept as version 1 wrote it
+/// (stored events are facts kept forever, and git stores commit them: readers must read them, and
+/// their hashes must hold, in every later version), and its final state.
+module Lem.Ledger.Tests.CodecTests
+
+open Expecto
+open FsCheck
+open FsCheck.FSharp
+open Lem.Contracts
+open Lem.Ledger
+open Lem.Ledger.Tests.Support
+
+let private id = idOf request
+
+let private every: Anchor list =
+    [
+        Anchor.CodeSpan("src/billing/retry.fs", { Start = 10; End = 24 }, "sha256:" + String.replicate 64 "a")
+        Anchor.Symbol("fsharp", "Billing.Retry.policy")
+        Anchor.PathGlob "src/billing/**"
+        Anchor.Commit "0123456789abcdef0123456789abcdef01234567"
+        Anchor.SessionAt("s1", 42L)
+        Anchor.RunStep("run1", "plan")
+        Anchor.Related(DecisionId "d-00000000000000ff", Relation.Refines)
+        Anchor.Topic "billing"
+    ]
+
+/// The main decision: opened by an agent from a session turn, through every decided event.
+let private first: LedgerCommand list =
+    let main = { request with Anchors = every }
+    let id = idOf main
+
+    [
+        command agent id (at 1) (LedgerOp.Open main)
+        command
+            agent
+            id
+            (at 2)
+            (LedgerOp.AppendOption
+                {
+                    Key = Key "c"
+                    Title = "Queue and retry later"
+                    Body = None
+                    Preview = None
+                })
+        command
+            agent
+            id
+            (at 3)
+            (LedgerOp.AppendCriterion
+                {
+                    Key = Key "cost"
+                    Title = "Cost"
+                    Body = None
+                })
+        command agent id (at 4) (LedgerOp.Suggest(Answer.Choose(Key "a"), "Fewer failed charges."))
+        command
+            agent
+            id
+            (at 5)
+            (LedgerOp.AddFinding
+                {
+                    Id = FindingId "f1"
+                    Text = "Backoff halves failed charges."
+                    Evidence =
+                        [
+                            {
+                                Label = "bench"
+                                Text = "50% fewer over 10k charges"
+                            }
+                        ]
+                    Option = Some(Key "a")
+                    Criterion = Some(Key "cost")
+                    By = agent
+                })
+        command agent id (at 6) (LedgerOp.SettleFinding(FindingId "f1", FindingStatus.Confirmed))
+        command (person alice) id (at 7) (LedgerOp.Settle(Answer.Choose(Key "a"), Some "Go with backoff.", 0))
+        command (person alice) id (at 8) (LedgerOp.SetWhy "Backoff wins on cost; latency stays in budget.")
+        command
+            (person alice)
+            id
+            (at 9)
+            (LedgerOp.Promote
+                {
+                    Repo = "r1"
+                    Path = Some "src/billing"
+                })
+        command (person bob) id (at 10) (LedgerOp.Reopen(Some "New failure numbers."))
+        command (person bob) id (at 11) (LedgerOp.Settle(Answer.Choose(Key "c"), None, 0))
+        command (person alice) id (at 12) (LedgerOp.Supersede(DecisionId "d-00000000000000ff"))
+    ]
+
+let private manyRequest =
+    { request with
+        Key = Key "regions"
+        Question = "Which regions get the new retry policy first?"
+        Response = Response.ManyOf
+        Scope = Scope.Repo { Repo = "r1"; Path = None }
+        Anchors = []
+        Origin = Origin.RunStep("run1", "rollout")
+        Criteria = []
+    }
+
+/// A repository decision a run step waits for, answered with several options.
+let private second: LedgerCommand list =
+    let id = idOf manyRequest
+
+    [
+        command agent id (at 20) (LedgerOp.Open manyRequest)
+        command agent id (at 21) (LedgerOp.Suggest(Answer.ChooseMany [ Key "a"; Key "b" ], ""))
+        command (person alice) id (at 22) (LedgerOp.Settle(Answer.ChooseMany [ Key "a" ], None, 0))
+    ]
+
+let private textRequest =
+    { request with
+        Key = Key "naming"
+        Question = "What do we call the retry queue?"
+        Context = ""
+        Response = Response.Text
+        Scope = Scope.Session "s2"
+        Anchors = []
+        Origin = Origin.Direct
+        Options = []
+        Criteria = []
+    }
+
+/// A text decision suggested and discarded, then the deferred events, stored directly (as a later
+/// version, or a git store, would): version 1 has every case.
+let private third: LedgerCommand list =
+    let id = idOf textRequest
+
+    [
+        command (person bob) id (at 30) (LedgerOp.Open textRequest)
+        command agent id (at 31) (LedgerOp.Suggest(Answer.Text "dunning", "The industry term."))
+        command (person bob) id (at 32) LedgerOp.Discard
+    ]
+
+let private yesNoRequest =
+    { textRequest with
+        Key = Key "ship"
+        Question = "Ship the retry queue this week?"
+        Response = Response.YesNo
+    }
+
+let private fourth: LedgerCommand list =
+    let id = idOf yesNoRequest
+
+    [
+        command agent id (at 40) (LedgerOp.Open yesNoRequest)
+        command (person alice) id (at 41) (LedgerOp.Settle(Answer.Confirm true, None, 0))
+    ]
+
+let private stored (commands: LedgerCommand list) =
+    let state, events, outcomes = run Decision.initial commands
+
+    match outcomes |> List.tryFind Result.isError with
+    | Some(Error e) -> failwith ("the scenario was refused: " + string e)
+    | _ -> state, events
+
+let private deferred (state: DecisionState) : StoredEvent list =
+    let hash (n: int) =
+        EventHash("sha256:" + String.replicate 64 (string n))
+
+    Hash.chain
+        state.Head
+        (idOf textRequest)
+        bob.Value
+        (at 33)
+        [
+            DecisionEvent.WhyDrafted(1, "The industry calls it dunning.")
+            DecisionEvent.Reanchored [ Anchor.PathGlob "src/dunning/**" ]
+            DecisionEvent.AnchorLost(Anchor.PathGlob "src/billing/**")
+            DecisionEvent.ConflictResolved(hash 1, [ hash 2 ], bob)
+        ]
+
+let private scenario =
+    let s1, e1 = stored first
+    let _, e2 = stored second
+    let s3, e3 = stored third
+    let _, e4 = stored fourth
+    s1, e1 @ e2 @ e3 @ deferred s3 @ e4
+
+let private final = fst scenario
+let private events = snd scenario
+
+let private lines (events: StoredEvent list) : string =
+    events
+    |> List.map (fun event -> Json.serializeCanonical (Codecs.storedEvent.Encode event) + "\n")
+    |> String.concat ""
+
+let private tags (schema: Schema) : string list =
+    let rec find (schema: Schema) =
+        match schema.Kind with
+        | SchemaKind.Named named -> find named.Body
+        | SchemaKind.Union union -> union.Cases |> List.map _.Tag
+        | _ -> []
+
+    find schema
+
+let private tag (json: Json) =
+    match json with
+    | Json.Object(("kind", Json.String tag) :: _) -> tag
+    | other -> failtest (Json.serialize other)
+
+let private roundTrips (codec: Codec<'T>) (value: 'T) =
+    Codec.decodeText codec (Json.serialize (codec.Encode value)) = Ok value
+
+[<Tests>]
+let tests =
+    testList
+        "Ledger codecs"
+        [
+            test "the scenario stores every kind of event, anchor and answer" {
+                let seen =
+                    events
+                    |> List.map (fun e -> tag (Codecs.event.Encode e.Event))
+                    |> List.distinct
+                    |> List.sort
+
+                Expect.equal seen (tags Codecs.event.Schema |> List.sort) "every event"
+
+                Expect.equal
+                    (every |> List.map (Codecs.anchor.Encode >> tag) |> List.sort)
+                    (tags Codecs.anchor.Schema |> List.sort)
+                    "every anchor"
+
+                let answers =
+                    events
+                    |> List.choose (fun e ->
+                        match e.Event with
+                        | DecisionEvent.Settled(s, _) -> Some(tag (Codecs.answer.Encode s.Answer))
+                        | DecisionEvent.Suggested s -> Some(tag (Codecs.answer.Encode s.Answer))
+                        | _ -> None)
+                    |> List.distinct
+                    |> List.sort
+
+                Expect.equal answers (tags Codecs.answer.Schema |> List.sort) "every answer"
+                Expect.equal (final.Decision |> Option.map _.Status) (Some DecisionStatus.Superseded) "superseded"
+            }
+
+            test "version 1's stored events are read as they were written, and their hashes hold, forever" {
+                let kept = Golden.kept "events-v1.jsonl" (lines events)
+
+                let read =
+                    kept.Split('\n', System.StringSplitOptions.RemoveEmptyEntries)
+                    |> Array.map (fun line ->
+                        match Codec.decodeText Codecs.storedEvent line with
+                        | Ok event -> event
+                        | Error issues -> failtest (Issue.render issues))
+                    |> List.ofArray
+
+                Expect.equal read events "the same events"
+                Expect.equal (lines read) kept "written back the same"
+                Expect.isTrue (read |> List.forall Hash.verify) "every hash is its event's"
+
+                let decisions = read |> List.map _.Decision |> List.distinct
+                Expect.equal decisions.Length 4 "four decisions"
+
+                let replayed =
+                    read
+                    |> List.filter (fun e -> e.Decision = List.head decisions)
+                    |> Decision.replay
+
+                Expect.equal replayed final "the same state"
+            }
+
+            test "the state's JSON" {
+                Golden.expect "state.json" (Json.serializeIndented (Codecs.state.Encode final) + "\n")
+                Expect.isTrue (roundTrips Codecs.state final) "round trip"
+                Expect.isTrue (roundTrips Codecs.state Decision.initial) "the initial state"
+            }
+
+            test "commands, intents and protocol messages round-trip" {
+                for c in first @ second @ third @ fourth do
+                    Expect.isTrue (roundTrips Codecs.command c) (string c)
+
+                for op in
+                    [
+                        LedgerOp.Discard
+                        LedgerOp.DraftWhy(1, "x")
+                        LedgerOp.Reanchor every
+                        LedgerOp.LoseAnchor(Anchor.Topic "t")
+                        LedgerOp.ResolveConflict(List.head events |> _.Hash, [])
+                        LedgerOp.Open textRequest
+                    ] do
+                    Expect.isTrue (roundTrips Codecs.op op) (string op)
+
+                let deliver =
+                    LedgerIntent.Deliver(
+                        Origin.Session("s1", None),
+                        Lem.Machines.EventRef.create (Decision.stream "local" id) 7L
+                    )
+
+                Expect.isTrue (roundTrips Codecs.intent deliver) "intent"
+
+                Expect.isTrue
+                    (roundTrips
+                        ProtocolCodecs.settleParams
+                        {
+                            Decision = id
+                            Answer = Answer.Choose(Key "a")
+                            Note = None
+                            DraftRevision = 0
+                        })
+                    "settle"
+
+                Expect.isTrue
+                    (roundTrips
+                        ProtocolCodecs.promoteParams
+                        {
+                            Decision = id
+                            Repo = { Repo = "r1"; Path = Some "src" }
+                        })
+                    "promote"
+
+                Expect.isTrue (roundTrips ProtocolCodecs.query LedgerQuery.all) "query"
+
+                Expect.isTrue
+                    (roundTrips
+                        ProtocolCodecs.appended
+                        {
+                            Decision = id
+                            Events = events |> List.take 3
+                        })
+                    "appended"
+
+                Expect.isTrue (roundTrips ProtocolCodecs.notice { Seq = 1L; Event = List.head events }) "notice"
+
+                Expect.equal
+                    (Codec.decodeText
+                        ProtocolCodecs.settleParams
+                        ("{\"decision\":\""
+                         + id.Value
+                         + "\",\"answer\":{\"kind\":\"confirm\",\"yes\":false}}"))
+                    (Ok
+                        {
+                            Decision = id
+                            Answer = Answer.Confirm false
+                            Note = None
+                            DraftRevision = 0
+                        })
+                    "defaults"
+
+                Expect.isError
+                    (Codec.decodeText ProtocolCodecs.getParams "{\"decision\":\"D-1\"}")
+                    "decision ids are d- and 16 hex digits"
+            }
+
+            test "errors keep their codes" {
+                let errors =
+                    [
+                        LedgerError.Invalid "r"
+                        LedgerError.UnknownDecision id
+                        LedgerError.QuestionFrozen id
+                        LedgerError.KeyTaken(Key "a")
+                        LedgerError.UnknownOption(Key "a")
+                        LedgerError.UnknownFinding(FindingId "f")
+                        LedgerError.FindingTaken(FindingId "f")
+                        LedgerError.FindingNotOpen(FindingId "f")
+                        LedgerError.NotAPerson "agent build"
+                        LedgerError.WrongStatus(id, DecisionStatus.Settled)
+                        LedgerError.InvalidAnswer "r"
+                        LedgerError.NotPromotable "r"
+                        LedgerError.Deferred "x"
+                        LedgerError.Conflict("ledger.wrong-status", "m")
+                        LedgerError.Unavailable "stopped"
+                    ]
+
+                Expect.equal
+                    (errors |> List.map _.Code |> List.distinct |> List.length)
+                    (tags Codecs.error.Schema).Length
+                    "one code per case"
+
+                for e in errors do
+                    Expect.isTrue (roundTrips Codecs.error e) e.Code
+            }
+
+            testPropertyWithConfig config "events of any script round-trip"
+            <| Prop.forAll (Arb.fromGen Scripts.script) (fun commands ->
+                let _, events, _ = run Decision.initial commands
+
+                events |> List.forall (roundTrips Codecs.storedEvent)
+                && commands |> List.forall (roundTrips Codecs.command))
+        ]
