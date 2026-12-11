@@ -1180,7 +1180,10 @@ module Host =
 
             // Decisions sessions asked for (T301d): what the ledger delivered while no session host ran, or
             // missed when the host stopped, is delivered now (keyed by the ledger's events, so once).
-            do! Eff.provide env (Lem.Ledger.Host.Delivery.recover ledger sessions)
+            // Only sessions in the index: a decision from a session the host never created is skipped.
+            let indexedSessions = indexed |> List.map _.Session |> Set.ofList
+
+            do! Eff.provide env (Lem.Ledger.Host.Delivery.recover ledger sessions indexedSessions.Contains)
 
             // Runs (spec §8.1): programs come with goals and workflows (T214, T304); until then runs
             // are driven from outside. Runs with work in flight are woken: their actors recover.

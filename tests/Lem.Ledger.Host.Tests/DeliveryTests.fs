@@ -104,13 +104,16 @@ let private losesSettlements (intent: LedgerIntent) =
 let private world (turns: (int * TurnStep list) list) (drops: LedgerIntent -> bool) : World =
     startOn (fakes ()) (InMemoryEventLog<Payload>()) (InMemorySnapshots()) (ScriptedTurnRunner.byTurn turns) drops
 
+/// The sessions the hosts here know (their session index): only `s1`.
+let private known (session: string) = session = "s1"
+
 /// The host stops and starts again on the same log: its ledger delivers what it missed at the start.
 let private restart (w: World) : World =
     w.Run(LedgerService.stop w.Ledger)
     w.Run(SessionHost.stop w.Sessions)
     w.Run(RunHost.stop w.Runs)
     let next = startOn w.Fakes w.Log w.Snapshots w.Runner deliversAll
-    next.Run(Delivery.recover next.Ledger next.Sessions)
+    next.Run(Delivery.recover next.Ledger next.Sessions known)
     next
 
 /// Only the ledger stops and starts again (it lost what it was delivering); the sessions run on.
@@ -124,7 +127,33 @@ let private restartLedger (w: World) : World =
             Ledger = ledger
         }
 
-    next.Run(Delivery.recover next.Ledger next.Sessions)
+    next.Run(Delivery.recover next.Ledger next.Sessions known)
+    next
+
+/// The host dies: nothing is stopped; a new host starts on what its log held at that moment (a copy:
+/// the dead host's waiters and actors are gone with it), and delivers what it missed.
+let private crash (w: World) : World =
+    let next = startOn w.Fakes (copyOf w.Log) (InMemorySnapshots()) w.Runner deliversAll
+
+    next.Run(Delivery.recover next.Ledger next.Sessions known)
+    next
+
+/// With no host running, the CLI's own ledger (`lem ledger reopen|settle`) on the same log: it
+/// delivers nothing (`LedgerSettings.create`).
+let private offline (w: World) (commands: LedgerService<Env> -> unit) =
+    let store = runIn w.Fakes.Env (WorkingStore.start storeId w.Log.Log)
+    let ledger = runIn w.Fakes.Env (LedgerService.start (LedgerSettings.create store))
+    commands ledger
+    runIn w.Fakes.Env (LedgerService.stop ledger)
+
+/// The host stops (in order), and starts again only after `between`.
+let private stopped (w: World) (between: unit -> unit) : World =
+    w.Run(LedgerService.stop w.Ledger)
+    w.Run(SessionHost.stop w.Sessions)
+    w.Run(RunHost.stop w.Runs)
+    between ()
+    let next = startOn w.Fakes w.Log w.Snapshots w.Runner deliversAll
+    next.Run(Delivery.recover next.Ledger next.Sessions known)
     next
 
 /// Waits (up to 10 s) until a condition holds: intents run after their command's reply.
@@ -189,6 +218,30 @@ let private settleA (w: World) =
     ok (w.Run(LedgerService.settle w.Ledger alice (idOf request) (Answer.Choose(Key "a")) None 0))
     |> ignore
 
+/// What each resolution of the decision's requests says, in order: the settled answer, or how it ended.
+let private answers (w: World) : string list =
+    resolutions w
+    |> List.map (fun resolved ->
+        match resolved.Resolution with
+        | Resolution.Answered json ->
+            match DecisionRequest.answer.Decode json with
+            | Ok settled -> string settled.Settlement.Answer
+            | Error issues -> failtest (string issues)
+        | other -> string other)
+
+/// The inputs the decision's resolutions became.
+let private inputs (w: World) : int64 list = resolutions w |> List.choose _.Input
+
+let private idle (w: World) (turns: int) =
+    eventually ("turn " + string turns + " ends") (fun () ->
+        let s = stateOf w
+        s.Turns = turns && s.Running.IsNone)
+
+let private settleWith (person: Person) (answer: string) (ledger: LedgerService<Env>) =
+    runIn ledger.Env (LedgerService.settle ledger person (idOf request) (Answer.Choose(Key answer)) None 0)
+    |> ok
+    |> ignore
+
 let private theInput (w: World) : int64 =
     match resolutions w with
     | [ { Input = Some input } ] -> input
@@ -199,7 +252,8 @@ let tests =
     testList
         "Delivery"
         [
-            test "settle, crash, restart: the running turn gets one RequestResolved and one InputsDelivered" {
+            test
+                "settle; the ledger stops before the answer reaches the session (its intent lost) and starts again, twice: the running turn gets one RequestResolved and one InputsDelivered" {
                 let w =
                     world [ 1, [ TurnStep.Think(TimeSpan.FromSeconds 60.0); TurnStep.Boundary ] ] losesSettlements
 
@@ -326,6 +380,162 @@ let tests =
                 let w = restart w
                 let w = restart w
                 Expect.equal (opened w).Length 1 "asked once"
+            }
+
+            test "reopen, then settle again: two requests and two distinct answers, each starting a turn the agent sees" {
+                let w = world [] deliversAll
+                startSession w
+                w.Run(LedgerService.openDecision w.Ledger agent request) |> ok |> ignore
+                eventually "the request opens" (fun () -> (opened w).Length = 1)
+                settleA w
+                idle w 1
+
+                w.Run(LedgerService.reopen w.Ledger bob (idOf request) None) |> ok |> ignore
+                eventually "asked again" (fun () -> (opened w).Length = 2)
+                settleWith bob "b" w.Ledger
+                eventually "delivered again" (fun () -> (resolutions w).Length = 2)
+                idle w 2
+
+                Expect.equal (answers w) [ "a"; "b" ] "two distinct answers, in order"
+
+                match inputs w with
+                | [ first; second ] ->
+                    Expect.notEqual first second "two inputs"
+
+                    match deliveries w first, deliveries w second with
+                    | [ Event.TurnStarted(1, _, _, _) ], [ Event.TurnStarted(2, _, _, _) ] -> ()
+                    | other -> failtest (string other)
+                | other -> failtest (string other)
+
+                for turn in [ 1; 2 ] do
+                    Expect.isTrue
+                        (w.Runner.Transcript
+                         |> List.exists (fun line ->
+                             line.StartsWith("turn " + string turn + " started with")
+                             && line.Contains requestId))
+                        ("turn " + string turn + " saw its answer")
+
+                let w = restart w
+                Expect.equal (answers w) [ "a"; "b" ] "nothing again after a restart"
+                Expect.equal (opened w).Length 2 "asked twice"
+            }
+
+            test
+                "a reopening and a settlement made with no host running (the CLI's ledger) reach the session at the next start" {
+                let w = world [] deliversAll
+                startSession w
+                w.Run(LedgerService.openDecision w.Ledger agent request) |> ok |> ignore
+                eventually "the request opens" (fun () -> (opened w).Length = 1)
+                settleA w
+                idle w 1
+
+                let w =
+                    stopped w (fun () ->
+                        offline w (fun ledger ->
+                            runIn ledger.Env (LedgerService.reopen ledger alice (idOf request) None)
+                            |> ok
+                            |> ignore
+
+                            settleWith alice "b" ledger))
+
+                eventually "the second settlement is delivered" (fun () -> (resolutions w).Length = 2)
+                idle w 2
+                Expect.equal (answers w) [ "a"; "b" ] "the new settlement"
+                Expect.equal (opened w).Length 2 "asked again for the reopening"
+
+                let w = restart w
+                Expect.equal (answers w) [ "a"; "b" ] "once"
+                Expect.equal (stateOf w).Turns 2 "no other turn"
+            }
+
+            test "settlements made with no host running are each delivered, in order, to their own request" {
+                let w = world [] deliversAll
+                startSession w
+                w.Run(LedgerService.openDecision w.Ledger agent request) |> ok |> ignore
+                eventually "the request opens" (fun () -> (opened w).Length = 1)
+
+                let w =
+                    stopped w (fun () ->
+                        offline w (fun ledger ->
+                            settleWith alice "a" ledger
+
+                            runIn ledger.Env (LedgerService.reopen ledger alice (idOf request) None)
+                            |> ok
+                            |> ignore
+
+                            settleWith alice "b" ledger))
+
+                eventually "both delivered" (fun () -> (resolutions w).Length = 2)
+                Expect.equal (answers w) [ "a"; "b" ] "each settlement, in order"
+                Expect.equal (opened w).Length 2 "each to its own request"
+                let w = restart w
+                Expect.equal (answers w) [ "a"; "b" ] "once"
+            }
+
+            test "the host crashes right after the session accepted the answer: the next host delivers nothing twice" {
+                let w = world [] deliversAll
+                startSession w
+                w.Run(LedgerService.openDecision w.Ledger agent request) |> ok |> ignore
+                eventually "the request opens" (fun () -> (opened w).Length = 1)
+                settleA w
+                eventually "delivered" (fun () -> (resolutions w).Length = 1)
+
+                // Nothing stops: the next host starts on the log as it was.
+                let w = crash w
+                // The decision's actor recovers too: it delivers the settlement in force again.
+                w.Run(LedgerService.get w.Ledger (idOf request)) |> ok |> ignore
+                let w = crash w
+                w.Run(LedgerService.get w.Ledger (idOf request)) |> ok |> ignore
+
+                Expect.equal (answers w) [ "a" ] "one RequestResolved"
+                Expect.equal (opened w).Length 1 "asked once"
+
+                match deliveries w (theInput w) with
+                | [ Event.TurnStarted(1, _, _, _) ] -> ()
+                | other -> failtest ("one turn takes it: " + string other)
+            }
+
+            test
+                "the host crashes after the settlement was recorded, before the session was told: the next host tells it once" {
+                let w = world [] losesSettlements
+                startSession w
+                w.Run(LedgerService.openDecision w.Ledger agent request) |> ok |> ignore
+                eventually "the request opens" (fun () -> (opened w).Length = 1)
+                settleA w
+                Expect.isEmpty (resolutions w) "not told"
+
+                let w = crash w
+                eventually "delivered" (fun () -> (resolutions w).Length = 1)
+                let w = crash w
+                w.Run(LedgerService.get w.Ledger (idOf request)) |> ok |> ignore
+                Expect.equal (answers w) [ "a" ] "one RequestResolved"
+                Expect.equal (deliveries w (theInput w)).Length 1 "one turn takes it"
+            }
+
+            test "decisions from sessions the host does not know, or that are closed, are skipped at the start" {
+                let nothing (_: LedgerIntent) = true
+                let w = world [] nothing
+                startSession w
+                w.Run(LedgerService.openDecision w.Ledger agent request) |> ok |> ignore
+
+                let ghost =
+                    { request with
+                        Key = Key "ghost"
+                        Scope = Scope.Session "ghost"
+                        Origin = Origin.Session("ghost", None)
+                    }
+
+                w.Run(LedgerService.openDecision w.Ledger agent ghost) |> ok |> ignore
+
+                match w.Run(SessionHost.send w.Sessions session (IdempotencyKey "close") owner Command.Close) with
+                | Accepted _ -> ()
+                | other -> failtest (string other)
+
+                let before = events w
+                let w = restart w
+                let w = restart w
+                Expect.equal (events w) before "nothing sent to the closed session"
+                Expect.isEmpty (w.Log.Events(Session.stream "ghost")) "nothing sent to the unknown one"
             }
 
             test "a run step that waits on a decision resumes and ends once, across restarts" {
