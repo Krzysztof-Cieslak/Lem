@@ -24,15 +24,8 @@ open Lem.Runs.Host
 type ClientState() =
     let gate = obj ()
     let mutable answers: string list = []
-    let mutable opened = ""
 
     member val Connection = ClientConnection()
-
-    /// A fresh id of this connection, made when it signs in: request ids restart with each connection,
-    /// so keys made from them (`ledger/*`, a person's commands) name the connection too.
-    member _.Opened: string = lock gate (fun () -> opened)
-
-    member internal _.Open(id: string) = lock gate (fun () -> opened <- id)
 
     /// The capabilities the client offered in `initialize`.
     member _.Answers: string list = lock gate (fun () -> answers)
@@ -975,22 +968,26 @@ module ClientServer =
         ]
 
     /// Who calls a `ledger/*` method: the connection's principal if it has the method's least role (a
-    /// viewer reads; only an owner, a person, settles, reopens, discards, supersedes and promotes),
-    /// else `NotAPerson` with why.
+    /// viewer reads); the people's methods (settle, reopen, discard, supersede, promote) need an owner,
+    /// a person, whatever the table says. Else `NotAPerson` with why.
     let private ledgerCaller
         (host: Host)
         (client: ClientState)
         (context: RequestContext)
         : Result<Attribution, Lem.Ledger.LedgerError> =
-        IdentityServer.caller host.Authenticator (ClientProtocol.leastRole context.Method) client.Connection
+        let least =
+            if List.contains context.Method Lem.Ledger.Host.LedgerProtocol.people then
+                Role.Owner
+            else
+                ClientProtocol.leastRole context.Method
+
+        IdentityServer.caller host.Authenticator least client.Connection
         |> Result.mapError (fun failure -> Lem.Ledger.LedgerError.NotAPerson(string failure))
 
-    /// A person's `ledger/*` command is keyed by its request (`Person.Key`), so the same request again
-    /// gets the first outcome: `client/<client id>/<connection>/<request id>` (request ids restart with
-    /// each connection).
-    let private ledgerKey (client: ClientState) (context: RequestContext) (by: Attribution) : string option =
-        context.Id
-        |> Option.map (fun id -> (clientKey by (client.Opened + "/" + string id)).Value)
+    /// A person's `ledger/*` command with the client's key is keyed `client/<client id>/<key>`, as
+    /// every client command is: the same key again, on any of the client's connections, gets the
+    /// first outcome.
+    let private ledgerKey (by: Attribution) (key: string) : string = (clientKey by key).Value
 
     /// Every handler of the protocol for one connection.
     let handlers (host: Host) (client: ClientState) : Handler<HostEnv> list =
@@ -1005,7 +1002,7 @@ module ClientServer =
         @ runHandlers host client
         @ deriveHandlers host client
         @ GrantsProtocol.handlers host.Grants person
-        @ Lem.Ledger.Host.LedgerProtocol.handlers host.Ledger (ledgerCaller host client) (ledgerKey client)
+        @ Lem.Ledger.Host.LedgerProtocol.handlers host.Ledger (ledgerCaller host client) ledgerKey
 
     /// The capabilities a client offered (`answers`), if it said.
     let answersOf (members: Json) : string list =
@@ -1026,8 +1023,6 @@ module ClientServer =
                 match! IdentityServer.accept host.Authenticator facts client.Connection remote with
                 | Error e -> return Error e
                 | Ok members ->
-                    let! opened = Ids.newId
-                    client.Open(string opened)
                     client.Offered(answersOf remote.Members)
                     return Ok(members @ [ "clientProtocol", Json.String ClientProtocol.Version ])
             }
