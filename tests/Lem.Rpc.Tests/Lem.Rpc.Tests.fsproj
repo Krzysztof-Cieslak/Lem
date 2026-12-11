@@ -5,6 +5,7 @@
     <Compile Include="HandshakeTests.fs" />
     <Compile Include="Conformance\RpcConformance.fs" />
     <Compile Include="TransportTests.fs" />
+    <Compile Include="EndedTests.fs" />
   </ItemGroup>
 
   <ItemGroup>

@@ -176,8 +176,11 @@ Three loops per connection, plus the handlers:
 | Transport failure, protocol violation, handshake timeout | `Disconnected` | cancelled | abort (a violation first tries a WebSocket close code) |
 
 Channels fail with `ConnectionClosed` in every case. `Peer.Completion` resolves once everything the
-connection started has finished; `Peer.Ended` as soon as the connection ends, before the
-handlers a peer's close lets finish (a handler that follows something until cancelled links it). A crashed peer looks like `Peer` on a pipe and like
+connection started has finished; `Peer.Ended` as soon as the connection ends (once, on every path: a local close, the peer
+closing, the transport failing, a protocol violation), before the handlers a peer's close lets
+finish, and `Peer.Ending` is cancelled with it: a handler that follows something until cancelled
+links it (`CancellationTokenSource.CreateLinkedTokenSource`), and disposing the linked source when it
+ends drops the link (tests/Lem.Rpc.Tests/EndedTests.fs). A crashed peer looks like `Peer` on a pipe and like
 `TransportFailed` on a WebSocket.
 
 ## Binary channels
