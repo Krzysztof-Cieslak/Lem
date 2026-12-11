@@ -142,9 +142,9 @@ module ExtensionInstalls =
                 }
 
 /// A running host (spec §3, the "brain"): its stores, the extensions in effect, the variant registry
-/// and its resolution, the grants log, service credentials, identity, environments, model access and
-/// the session host with the CodeAct strategy. Built by `Host.start`, released by `Host.stop`. One per data directory: the
-/// host holds its lock while it runs.
+/// and its resolution, the grants log, the decision ledger, service credentials, identity,
+/// environments, model access and the session host with the CodeAct strategy. Built by `Host.start`,
+/// released by `Host.stop`. One per data directory: the host holds its lock while it runs.
 [<Sealed>]
 type Host
     internal
@@ -157,6 +157,7 @@ type Host
         resolution: Lem.Variants.Resolution,
         stores: HostStores,
         grants: GrantsService<HostEnv>,
+        ledger: Lem.Ledger.Host.LedgerService<HostEnv>,
         auth: AuthService,
         authenticator: Authenticator,
         environments: EnvsHost<HostEnv>,
@@ -197,6 +198,8 @@ type Host
     member _.Resolution = resolution
     member _.Stores = stores
     member _.Grants = grants
+    /// The decision ledger (spec §12): decisions agents open and people settle (docs/plans/t301-ledger-core.md).
+    member _.Ledger = ledger
     /// Service credentials: what model requests authenticate with (`lem auth`, auth.md).
     member _.Auth = auth
     member _.Authenticator = authenticator
@@ -579,6 +582,18 @@ module Host =
 
             cleanup.Push(fun () -> Eff.run env2 (GrantsService.stop grants) :> Task)
             services.SetGrants(GrantsService.grants grants)
+
+            // The decision ledger (spec §12): the working store on the host's event store (its projection
+            // rebuilt from the index and the decisions' streams), one actor per decision.
+            let! ledgerStore =
+                Eff.provide env2 (Lem.Ledger.Host.WorkingStore.start Name stores.Log)
+
+            let! ledger =
+                Eff.provide
+                    env2
+                    (Lem.Ledger.Host.LedgerService.start (Lem.Ledger.Host.LedgerSettings.create ledgerStore))
+
+            cleanup.Push(fun () -> Eff.run env2 (Lem.Ledger.Host.LedgerService.stop ledger) :> Task)
 
             // Sessions (read before components: yolo approvals of a session approve its environment's
             // first installs).
@@ -1604,6 +1619,7 @@ module Host =
                     resolution,
                     stores,
                     grants,
+                    ledger,
                     auth,
                     authenticator,
                     environments,
@@ -1628,11 +1644,11 @@ module Host =
         }
 
     /// Starts a host: takes the data directory's lock, reads trust, config and policy, loads the
-    /// built-ins, resolves the variants, opens the stores, then starts the grants log, the component
-    /// installer, service credentials, identity, environments, model access and the session host, and
-    /// starts the sessions the index knows (so turns that were running are recovered through the
-    /// step journal and timers armed again: spec §5). An `Error` lists what is wrong; nothing is left
-    /// running.
+    /// built-ins, resolves the variants, opens the stores, then starts the grants log, the decision
+    /// ledger, the component installer, service credentials, identity, environments, model access and
+    /// the session host, and starts the sessions the index knows (so turns that were running are
+    /// recovered through the step journal and timers armed again: spec §5). An `Error` lists what is
+    /// wrong; nothing is left running.
     let start (options: HostOptions) : Task<Result<Host, string list>> =
         task {
             let lifetime = new CancellationTokenSource()
@@ -1680,5 +1696,6 @@ module Host =
         }
 
     /// Stops a host: sessions (running turns are cancelled), kernels, environments (envds stop, leases
-    /// stay), the installer, the grants log, extensions, then closes the stores and releases the lock.
+    /// stay), the installer, the ledger, the grants log, extensions, then closes the stores and releases
+    /// the lock.
     let stop (host: Host) : Task = host.StopAll()

@@ -509,6 +509,7 @@
           "Lem.Grants.Host": "[0.0.0, )",
           "Lem.Identity.Host": "[0.0.0, )",
           "Lem.Keyring": "[0.0.0, )",
+          "Lem.Ledger.Host": "[0.0.0, )",
           "Lem.Replay": "[0.0.0, )",
           "Lem.Runs.Host": "[0.0.0, )",
           "Lem.Store.Live": "[0.0.0, )",
@@ -573,6 +574,18 @@
           "FSharp.Core": "[11.0.101, )",
           "Lem.Contracts": "[0.0.0, )",
           "Lem.Identity": "[0.0.0, )"
+        }
+      },
+      "lem.ledger.host": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Ledger": "[0.0.0, )",
+          "Lem.Machines": "[0.0.0, )",
+          "Lem.Machines.Host": "[0.0.0, )",
+          "Lem.Rpc": "[0.0.0, )",
+          "Lem.Sdk": "[0.0.0, )",
+          "Lem.Store": "[0.0.0, )"
         }
       },
       "lem.machines": {

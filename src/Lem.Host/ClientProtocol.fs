@@ -1530,8 +1530,8 @@ module ClientProtocol =
         |> Method.withErrors extCallError
 
     /// The least role of each method of the protocol (identity.md#roles): viewers read, collaborators
-    /// drive sessions and call extensions, owners manage the host. `grants/*` checks its own: people
-    /// answer, grant and revoke (owner).
+    /// drive sessions and call extensions, owners manage the host and settle decisions (`ledger/*`).
+    /// `grants/*` checks its own: people answer, grant and revoke (owner).
     let leastRole (method: string) : Role =
         match method with
         | "session/list"
@@ -1550,13 +1550,22 @@ module ClientProtocol =
         | "run/get"
         | "run/subscribe"
         | "workflow/list"
-        | "workflow/validate" -> Role.Viewer
+        | "workflow/validate"
+        | "ledger/list"
+        | "ledger/get"
+        | "ledger/query"
+        | "ledger/subscribe" -> Role.Viewer
         | "identity/sessions"
         | "identity/revoke"
         | "session/setApprovals"
         | "env/destroy"
         | "run/extendBudget"
-        | "run/answer" -> Role.Owner
+        | "run/answer"
+        | "ledger/settle"
+        | "ledger/reopen"
+        | "ledger/discard"
+        | "ledger/supersede"
+        | "ledger/promote" -> Role.Owner
         | _ -> Role.Collaborator
 
     /// The protocol's types, for clients' declarations (`client.d.ts`).
