@@ -1,0 +1,645 @@
+namespace Lem.Ledger
+
+open Lem.Identity
+open Lem.Machines
+
+/// The decision machine's functions (spec §12.2): one machine per decision, whose events are stored
+/// events in a linear chain. Questions are frozen; options and criteria are append-only and idempotent
+/// by key; only people settle, reopen, discard, supersede, promote and write why; agents open, suggest
+/// and add findings.
+[<RequireQualifiedAccess>]
+module Decision =
+    /// The longest question, title or rationale.
+    let MaxText = 2000
+
+    /// The longest Markdown body (a context, a preview, a note, a why).
+    let MaxBody = 65536
+
+    /// The most options, criteria, anchors or pieces of evidence of one kind.
+    let MaxItems = 64
+
+    let initial: DecisionState =
+        {
+            Decision = None
+            Seq = 0L
+            Head = None
+        }
+
+    /// The stream of a decision in a store: `ledger/<store>/<decision-id>`.
+    let stream (store: string) (decision: DecisionId) : StreamId =
+        StreamId("ledger/" + store + "/" + decision.Value)
+
+    let private invalid (reason: string) : Result<'T, LedgerError> = Error(LedgerError.Invalid reason)
+
+    let rec private all (checks: Result<unit, LedgerError> list) : Result<unit, LedgerError> =
+        match checks with
+        | [] -> Ok()
+        | Ok() :: rest -> all rest
+        | Error e :: _ -> Error e
+
+    let private hasControl (value: string) : bool = value |> Seq.exists (fun c -> c < ' ')
+
+    let private text (what: string) (max: int) (value: string) : Result<unit, LedgerError> =
+        if value.Trim() = "" then
+            invalid (what + " is empty")
+        elif value.Length > max then
+            invalid (what + " is longer than " + string max + " characters")
+        else
+            Ok()
+
+    let private body (what: string) (value: string) : Result<unit, LedgerError> =
+        if value.Length > MaxBody then
+            invalid (what + " is longer than " + string MaxBody + " characters")
+        else
+            Ok()
+
+    let private optionalBody (what: string) (value: string option) : Result<unit, LedgerError> =
+        match value with
+        | Some value -> body what value
+        | None -> Ok()
+
+    let private name (what: string) (value: string) : Result<unit, LedgerError> =
+        if value = "" then
+            invalid (what + " is empty")
+        elif value.Length > Codecs.MaxId then
+            invalid (what + " is longer than " + string Codecs.MaxId + " characters")
+        elif hasControl value then
+            invalid (what + " has control characters")
+        else
+            Ok()
+
+    let private items (what: string) (list: 'T list) : Result<unit, LedgerError> =
+        if List.length list > MaxItems then
+            invalid ("more than " + string MaxItems + " " + what)
+        else
+            Ok()
+
+    /// The parts of a text between separators (no String.Split: its options type is not Fable's).
+    let private split (separator: char) (text: string) : string list =
+        let rec parts (from: int) (acc: string list) =
+            match text.IndexOf(separator, from) with
+            | -1 -> List.rev (text.Substring from :: acc)
+            | at -> parts (at + 1) (text.Substring(from, at - from) :: acc)
+
+        parts 0 []
+
+    let private validateRepo (repo: RepoScope) : Result<unit, LedgerError> =
+        all
+            [
+                name "the repository" repo.Repo
+                (match repo.Path with
+                 | None -> Ok()
+                 | Some path ->
+                     let segments = split '/' path
+
+                     if path = "" || path[0] = '/' || path[path.Length - 1] = '/' then
+                         invalid "a path prefix is repo-relative, without a leading or trailing /"
+                     elif segments |> List.exists (fun s -> s = "" || s = "." || s = "..") then
+                         invalid "a path prefix has no empty, . or .. segments"
+                     else
+                         name "the path prefix" path)
+            ]
+
+    let private validateScope (scope: Scope) : Result<unit, LedgerError> =
+        match scope with
+        | Scope.Session session -> name "the session" session
+        | Scope.Repo repo -> validateRepo repo
+
+    let private validateAnchor (anchor: Anchor) : Result<unit, LedgerError> =
+        match anchor with
+        | Anchor.CodeSpan(path, span, digest) ->
+            all
+                [
+                    text "an anchor's path" MaxText path
+                    name "an anchor's digest" digest
+                    (if span.Start >= 1 && span.End >= span.Start then
+                         Ok()
+                     else
+                         invalid "a span starts at line 1 or later and ends at or after its start")
+                ]
+        | Anchor.Symbol(lang, symbol) -> all [ name "an anchor's language" lang; text "a symbol" MaxText symbol ]
+        | Anchor.PathGlob glob -> text "a glob" MaxText glob
+        | Anchor.Commit sha -> name "a commit" sha
+        | Anchor.SessionAt(session, seq) ->
+            all
+                [
+                    name "an anchor's session" session
+                    (if seq >= 1L then
+                         Ok()
+                     else
+                         invalid "a sequence number starts at 1")
+                ]
+        | Anchor.RunStep(run, step) -> all [ name "an anchor's run" run; name "an anchor's step" step ]
+        | Anchor.Related _ -> Ok()
+        | Anchor.Topic topic -> text "a topic" MaxText topic
+
+    let private validateOpt (opt: Opt) : Result<unit, LedgerError> =
+        all
+            [
+                name "an option's key" opt.Key.Value
+                text "an option's title" MaxText opt.Title
+                optionalBody "an option's body" opt.Body
+                optionalBody "an option's preview" opt.Preview
+            ]
+
+    let private validateCriterion (criterion: Criterion) : Result<unit, LedgerError> =
+        all
+            [
+                name "a criterion's key" criterion.Key.Value
+                text "a criterion's title" MaxText criterion.Title
+                optionalBody "a criterion's body" criterion.Body
+            ]
+
+    let private validateOrigin (origin: Origin) : Result<unit, LedgerError> =
+        match origin with
+        | Origin.Session(session, turn) ->
+            all
+                [
+                    name "the origin's session" session
+                    (match turn with
+                     | Some turn -> name "the origin's turn" turn
+                     | None -> Ok())
+                ]
+        | Origin.RunStep(run, step) -> all [ name "the origin's run" run; name "the origin's step" step ]
+        | Origin.Direct -> Ok()
+
+    /// Who sent a command as a person: the actor must be a person, and the sender's principal theirs.
+    /// Whether a principal id names a person (`user:…`): the kind is read from the id, as the grants
+    /// log does, so a `Person` actor tag alone does not make an agent, a device or the host a person.
+    let isPersonId (id: string) : bool = PrincipalId.isPerson id
+
+    /// Who sent a command as a person: the actor must be a person, their id a `user:` principal, and
+    /// the sender's principal theirs.
+    let private person (command: LedgerCommand) : Result<UserId, LedgerError> =
+        match command.Actor with
+        | Actor.Person user when not (isPersonId user.Value) -> Error(LedgerError.NotAPerson user.Value)
+        | Actor.Person user when user.Value = command.By -> Ok user
+        | Actor.Person user -> invalid ("the person " + user.Value + " is not the sender " + command.By)
+        | Actor.Agent agent -> Error(LedgerError.NotAPerson("agent " + agent))
+
+    let private opened (state: DecisionState) (command: LedgerCommand) : Result<DecisionRecord, LedgerError> =
+        match state.Decision with
+        | None -> Error(LedgerError.UnknownDecision command.Decision)
+        | Some decision when decision.Id <> command.Decision ->
+            invalid ("the command is for " + command.Decision.Value + ", not " + decision.Id.Value)
+        | Some decision -> Ok decision
+
+    let private inStatus (statuses: DecisionStatus list) (decision: DecisionRecord) : Result<unit, LedgerError> =
+        if List.contains decision.Status statuses then
+            Ok()
+        else
+            Error(LedgerError.WrongStatus(decision.Id, decision.Status))
+
+    let private isOpen = inStatus [ DecisionStatus.Open ]
+
+    let private live = inStatus [ DecisionStatus.Open; DecisionStatus.Settled ]
+
+    /// The events that append the options among `opts` that `existing` lacks: the same key with the
+    /// same content again changes nothing, with other content it is refused.
+    let private appendOptions (existing: Opt list) (opts: Opt list) : Result<DecisionEvent list, LedgerError> =
+        opts
+        |> List.fold
+            (fun result opt ->
+                result
+                |> Result.bind (fun (known: Opt list, events) ->
+                    match known |> List.tryFind (fun o -> o.Key = opt.Key) with
+                    | Some o when o = opt -> Ok(known, events)
+                    | Some _ -> Error(LedgerError.KeyTaken opt.Key)
+                    | None ->
+                        validateOpt opt
+                        |> Result.map (fun () -> known @ [ opt ], events @ [ DecisionEvent.OptionAppended opt ])))
+            (Ok(existing, []))
+        |> Result.bind (fun (known, events) -> items "options" known |> Result.map (fun () -> events))
+
+    let private appendCriteria
+        (existing: Criterion list)
+        (criteria: Criterion list)
+        : Result<DecisionEvent list, LedgerError> =
+        criteria
+        |> List.fold
+            (fun result criterion ->
+                result
+                |> Result.bind (fun (known: Criterion list, events) ->
+                    match known |> List.tryFind (fun c -> c.Key = criterion.Key) with
+                    | Some c when c = criterion -> Ok(known, events)
+                    | Some _ -> Error(LedgerError.KeyTaken criterion.Key)
+                    | None ->
+                        validateCriterion criterion
+                        |> Result.map (fun () ->
+                            known @ [ criterion ], events @ [ DecisionEvent.CriterionAppended criterion ])))
+            (Ok(existing, []))
+        |> Result.bind (fun (known, events) -> items "criteria" known |> Result.map (fun () -> events))
+
+    let private knownOption (decision: DecisionRecord) (key: Key) : Result<unit, LedgerError> =
+        if decision.Options |> List.exists (fun o -> o.Key = key) then
+            Ok()
+        else
+            Error(LedgerError.UnknownOption key)
+
+    /// Whether an answer fits a decision: the kind it asks for, and options it has.
+    let fits (decision: DecisionRecord) (answer: Answer) : Result<unit, LedgerError> =
+        match decision.Opening.Response, answer with
+        | Response.OneOf, Answer.Choose key -> knownOption decision key
+        | Response.ManyOf, Answer.ChooseMany [] -> Error(LedgerError.InvalidAnswer "choose at least one option")
+        | Response.ManyOf, Answer.ChooseMany keys ->
+            if List.distinct keys <> keys then
+                Error(LedgerError.InvalidAnswer "an option is chosen twice")
+            else
+                keys |> List.map (knownOption decision) |> all
+        | Response.Text, Answer.Text text when text.Trim() = "" -> Error(LedgerError.InvalidAnswer "the text is empty")
+        | Response.Text, Answer.Text text when text.Length > MaxBody ->
+            Error(LedgerError.InvalidAnswer("the text is longer than " + string MaxBody + " characters"))
+        | Response.Text, Answer.Text _
+        | Response.YesNo, Answer.Confirm _ -> Ok()
+        | response, _ -> Error(LedgerError.InvalidAnswer("the decision asks for " + string response))
+
+    let private validateOpen (request: OpenRequest) : Result<unit, LedgerError> =
+        all
+            [
+                name "the key" request.Key.Value
+                text "the question" MaxText request.Question
+                body "the context" request.Context
+                validateScope request.Scope
+                items "anchors" request.Anchors
+                request.Anchors |> List.map validateAnchor |> all
+                validateOrigin request.Origin
+            ]
+
+    let private validateFinding (decision: DecisionRecord) (finding: Finding) : Result<unit, LedgerError> =
+        all
+            [
+                name "a finding's id" finding.Id.Value
+                text "a finding's text" MaxBody finding.Text
+                items "pieces of evidence" finding.Evidence
+                finding.Evidence
+                |> List.map (fun e -> all [ text "evidence's label" MaxText e.Label; body "evidence" e.Text ])
+                |> all
+                (match finding.Option with
+                 | Some key -> knownOption decision key
+                 | None -> Ok())
+                (match finding.Criterion with
+                 | Some key when not (decision.Criteria |> List.exists (fun c -> c.Key = key)) ->
+                     invalid ("no criterion has the key " + key.Value)
+                 | _ -> Ok())
+            ]
+
+    /// The machine's `Handle`, before stamping: the events a command appends in a state, or why it is
+    /// refused. Settling, reopening, discarding, superseding, promoting and writing why need a person.
+    let decide (state: DecisionState) (command: LedgerCommand) : Result<DecisionEvent list, LedgerError> =
+        match command.Op with
+        | LedgerOp.Open request ->
+            let id = Hash.decisionId request.Scope request.Key
+
+            if id <> command.Decision then
+                invalid (
+                    "the id of this scope and key is "
+                    + id.Value
+                    + ", not "
+                    + command.Decision.Value
+                )
+            else
+                match state.Decision with
+                | None ->
+                    validateOpen request
+                    |> Result.bind (fun () ->
+                        let opening =
+                            {
+                                Key = request.Key
+                                Question = request.Question
+                                Context = request.Context
+                                Response = request.Response
+                                Scope = request.Scope
+                                Anchors = request.Anchors
+                                By = command.Actor
+                                Origin = request.Origin
+                            }
+
+                        appendOptions [] request.Options
+                        |> Result.bind (fun options ->
+                            appendCriteria [] request.Criteria
+                            |> Result.map (fun criteria -> DecisionEvent.Opened opening :: options @ criteria)))
+                | Some decision ->
+                    let o = decision.Opening
+
+                    if
+                        o.Key <> request.Key
+                        || o.Question <> request.Question
+                        || o.Context <> request.Context
+                        || o.Response <> request.Response
+                    then
+                        Error(LedgerError.QuestionFrozen decision.Id)
+                    else
+                        // The same opening again: append the options and criteria it lacks.
+                        appendOptions decision.Options request.Options
+                        |> Result.bind (fun options ->
+                            appendCriteria decision.Criteria request.Criteria
+                            |> Result.map (fun criteria -> options @ criteria))
+                        |> Result.bind (fun events ->
+                            if List.isEmpty events then
+                                Ok []
+                            else
+                                isOpen decision |> Result.map (fun () -> events))
+        | LedgerOp.AppendOption opt ->
+            opened state command
+            |> Result.bind (fun decision ->
+                appendOptions decision.Options [ opt ]
+                |> Result.bind (fun events ->
+                    if List.isEmpty events then
+                        Ok []
+                    else
+                        isOpen decision |> Result.map (fun () -> events)))
+        | LedgerOp.AppendCriterion criterion ->
+            opened state command
+            |> Result.bind (fun decision ->
+                appendCriteria decision.Criteria [ criterion ]
+                |> Result.bind (fun events ->
+                    if List.isEmpty events then
+                        Ok []
+                    else
+                        isOpen decision |> Result.map (fun () -> events)))
+        | LedgerOp.Suggest(answer, rationale) ->
+            opened state command
+            |> Result.bind (fun decision ->
+                all [ isOpen decision; fits decision answer; body "the rationale" rationale ]
+                |> Result.map (fun () ->
+                    [
+                        DecisionEvent.Suggested
+                            {
+                                Answer = answer
+                                Rationale = rationale
+                                By = command.Actor
+                            }
+                    ]))
+        | LedgerOp.AddFinding finding ->
+            opened state command
+            |> Result.bind (fun decision ->
+                match decision.Findings |> List.tryFind (fun e -> e.Finding.Id = finding.Id) with
+                | Some entry when entry.Finding = finding -> Ok []
+                | Some _ -> Error(LedgerError.FindingTaken finding.Id)
+                | None ->
+                    all
+                        [
+                            isOpen decision
+                            (if finding.By = command.Actor then
+                                 Ok()
+                             else
+                                 invalid "a finding is by the command's actor")
+                            validateFinding decision finding
+                        ]
+                    |> Result.map (fun () -> [ DecisionEvent.FindingAdded finding ]))
+        | LedgerOp.SettleFinding(id, status) ->
+            opened state command
+            |> Result.bind (fun decision ->
+                match decision.Findings |> List.tryFind (fun e -> e.Finding.Id = id) with
+                | None -> Error(LedgerError.UnknownFinding id)
+                | Some entry when entry.Status <> FindingStatus.Open -> Error(LedgerError.FindingNotOpen id)
+                | Some _ when status = FindingStatus.Open ->
+                    invalid "a finding settles as confirmed, refuted or withdrawn"
+                | Some entry ->
+                    // Confirming or refuting judges the evidence: people only. A finding is withdrawn by
+                    // its author or by a person.
+                    let allowed =
+                        match status with
+                        | FindingStatus.Withdrawn when entry.Finding.By = command.Actor -> Ok()
+                        | _ -> person command |> Result.map ignore
+
+                    all [ allowed; isOpen decision ]
+                    |> Result.map (fun () -> [ DecisionEvent.FindingSettled(id, status) ]))
+        | LedgerOp.Settle(answer, note, revision) ->
+            person command
+            |> Result.bind (fun user ->
+                opened state command
+                |> Result.bind (fun decision ->
+                    all
+                        [
+                            isOpen decision
+                            fits decision answer
+                            optionalBody "the note" note
+                            (if revision >= 0 then
+                                 Ok()
+                             else
+                                 invalid "a draft revision is 0 or more")
+                        ]
+                    |> Result.map (fun () ->
+                        [
+                            DecisionEvent.Settled(
+                                {
+                                    Answer = answer
+                                    By = user
+                                    Note = note
+                                },
+                                revision
+                            )
+                        ])))
+        | LedgerOp.SetWhy why ->
+            person command
+            |> Result.bind (fun user ->
+                opened state command
+                |> Result.bind (fun decision ->
+                    all [ live decision; text "why" MaxBody why ]
+                    |> Result.map (fun () -> [ DecisionEvent.WhySet { Text = why; By = user } ])))
+        | LedgerOp.Promote repo ->
+            person command
+            |> Result.bind (fun _ ->
+                opened state command
+                |> Result.bind (fun decision ->
+                    match decision.Scope with
+                    | Scope.Repo _ -> Error(LedgerError.NotPromotable "it is a repository decision already")
+                    | Scope.Session _ ->
+                        all [ live decision; validateRepo repo ]
+                        |> Result.map (fun () -> [ DecisionEvent.Promoted(Scope.Repo repo) ])))
+        | LedgerOp.Reopen reason ->
+            person command
+            |> Result.bind (fun user ->
+                opened state command
+                |> Result.bind (fun decision ->
+                    all
+                        [
+                            inStatus [ DecisionStatus.Settled ] decision
+                            optionalBody "the reason" reason
+                        ]
+                    |> Result.map (fun () -> [ DecisionEvent.Reopened(user, reason) ])))
+        | LedgerOp.Supersede by ->
+            person command
+            |> Result.bind (fun _ ->
+                opened state command
+                |> Result.bind (fun decision ->
+                    all
+                        [
+                            live decision
+                            (if by = decision.Id then
+                                 invalid "a decision does not supersede itself"
+                             else
+                                 Ok())
+                        ]
+                    |> Result.map (fun () -> [ DecisionEvent.Superseded by ])))
+        | LedgerOp.Discard ->
+            person command
+            |> Result.bind (fun user ->
+                opened state command
+                |> Result.bind (fun decision ->
+                    live decision |> Result.map (fun () -> [ DecisionEvent.Discarded user ])))
+        | LedgerOp.DraftWhy _ -> Error(LedgerError.Deferred "drafting why")
+        | LedgerOp.Reanchor _ -> Error(LedgerError.Deferred "reanchoring")
+        | LedgerOp.LoseAnchor _ -> Error(LedgerError.Deferred "losing an anchor")
+        | LedgerOp.ResolveConflict _ -> Error(LedgerError.Deferred "resolving a conflict")
+
+    /// The state after one event of a decision. Total: it accepts every event any version decided.
+    /// The deferred events (`WhyDrafted`, `Reanchored`, `AnchorLost`, `ConflictResolved`) change
+    /// nothing but the sequence number for now.
+    let apply (decision: DecisionId) (state: DecisionState) (event: DecisionEvent) : DecisionState =
+        let state = { state with Seq = state.Seq + 1L }
+
+        let update (change: DecisionRecord -> DecisionRecord) =
+            { state with
+                Decision = state.Decision |> Option.map change
+            }
+
+        match event with
+        | DecisionEvent.Opened opening ->
+            match state.Decision with
+            | Some _ -> state
+            | None ->
+                { state with
+                    Decision =
+                        Some
+                            {
+                                Id = decision
+                                Opening = opening
+                                Scope = opening.Scope
+                                Options = []
+                                Criteria = []
+                                Suggestions = []
+                                Findings = []
+                                Status = DecisionStatus.Open
+                                Settlement = None
+                                SettledSeq = None
+                                Why = None
+                                SupersededBy = None
+                            }
+                }
+        | DecisionEvent.OptionAppended opt ->
+            update (fun d ->
+                if d.Options |> List.exists (fun o -> o.Key = opt.Key) then
+                    d
+                else
+                    { d with Options = d.Options @ [ opt ] })
+        | DecisionEvent.CriterionAppended criterion ->
+            update (fun d ->
+                if d.Criteria |> List.exists (fun c -> c.Key = criterion.Key) then
+                    d
+                else
+                    { d with
+                        Criteria = d.Criteria @ [ criterion ]
+                    })
+        | DecisionEvent.Suggested suggestion ->
+            update (fun d ->
+                { d with
+                    Suggestions = d.Suggestions @ [ suggestion ]
+                })
+        | DecisionEvent.FindingAdded finding ->
+            update (fun d ->
+                if d.Findings |> List.exists (fun e -> e.Finding.Id = finding.Id) then
+                    d
+                else
+                    { d with
+                        Findings =
+                            d.Findings
+                            @ [
+                                {
+                                    Finding = finding
+                                    Status = FindingStatus.Open
+                                }
+                            ]
+                    })
+        | DecisionEvent.FindingSettled(id, status) ->
+            update (fun d ->
+                { d with
+                    Findings =
+                        d.Findings
+                        |> List.map (fun e -> if e.Finding.Id = id then { e with Status = status } else e)
+                })
+        | DecisionEvent.Settled(settlement, _) ->
+            update (fun d ->
+                { d with
+                    Status = DecisionStatus.Settled
+                    Settlement = Some settlement
+                    SettledSeq = Some state.Seq
+                })
+        | DecisionEvent.WhySet why -> update (fun d -> { d with Why = Some why })
+        | DecisionEvent.Promoted scope -> update (fun d -> { d with Scope = scope })
+        | DecisionEvent.Reopened _ ->
+            update (fun d ->
+                { d with
+                    Status = DecisionStatus.Open
+                    Settlement = None
+                    SettledSeq = None
+                })
+        | DecisionEvent.Superseded by ->
+            update (fun d ->
+                { d with
+                    Status = DecisionStatus.Superseded
+                    SupersededBy = Some by
+                })
+        | DecisionEvent.Discarded _ ->
+            update (fun d ->
+                { d with
+                    Status = DecisionStatus.Discarded
+                })
+        | DecisionEvent.WhyDrafted _
+        | DecisionEvent.Reanchored _
+        | DecisionEvent.AnchorLost _
+        | DecisionEvent.ConflictResolved _ -> state
+
+    /// The machine's `Evolve`: the event's fold, and its hash becomes the head.
+    let evolve (state: DecisionState) (stored: StoredEvent) : DecisionState =
+        { apply stored.Decision state stored.Event with
+            Head = Some stored.Hash
+        }
+
+    /// What a command appends: `decide`'s events stored in a linear chain after the state's head,
+    /// with the command's sender and time.
+    let handle (state: DecisionState) (command: LedgerCommand) : Result<StoredEvent list, LedgerError> =
+        decide state command
+        |> Result.map (Hash.chain state.Head command.Decision command.By command.At)
+
+    let private deliver (stream: StreamId) (decision: DecisionRecord) : LedgerIntent list =
+        match decision.Opening.Origin, decision.SettledSeq with
+        | Origin.Direct, _
+        | _, None -> []
+        | origin, Some seq -> [ LedgerIntent.Deliver(origin, EventRef.create stream seq) ]
+
+    /// The machine's `React` for a decision on `stream`: a settlement goes to where the decision came
+    /// from (not for decisions opened directly).
+    let react (stream: StreamId) (state: DecisionState) (stored: StoredEvent) : LedgerIntent list =
+        match stored.Event, state.Decision with
+        | DecisionEvent.Settled _, Some decision -> deliver stream decision
+        | _ -> []
+
+    /// The machine's `Recover`: the delivery of the settlement in force, again (delivery is keyed by
+    /// the settled event, so it happens once).
+    let recover (stream: StreamId) (state: DecisionState) : LedgerIntent list =
+        match state.Decision with
+        | Some decision when decision.Status = DecisionStatus.Settled -> deliver stream decision
+        | _ -> []
+
+    /// The decision machine on `stream`; refusals become rejections with the error's code.
+    let machine (stream: StreamId) : Machine<LedgerCommand, StoredEvent, DecisionState, LedgerIntent> =
+        {
+            Initial = initial
+            Evolve = evolve
+            Handle =
+                fun state command ->
+                    handle state command
+                    |> Result.mapError (fun e -> Rejection.create e.Code e.Message)
+            React = react stream
+        }
+
+    /// The state of a decision: the fold of its stored events.
+    let replay (events: StoredEvent list) : DecisionState = List.fold evolve initial events
+
+    /// Whether an actor is a person: tagged so, with a `user:` principal id.
+    let isPerson (actor: Actor) : bool =
+        match actor with
+        | Actor.Person user -> isPersonId user.Value
+        | Actor.Agent _ -> false
