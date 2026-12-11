@@ -103,6 +103,18 @@ export type DecisionAnswer =
     }
   | { kind: "confirm"; yes: boolean };
 
+/** A decision the session asked for: its id, question and the response it takes. */
+export interface DecisionAsk {
+  /**
+   * A decision's id: `d-` and 16 hex digits of the SHA-256 of its scope and key.
+   * Matches /^d-[0-9a-f]{16}$/.
+   */
+  decision: string;
+  /** Non-empty. */
+  question: string;
+  response: DecisionResponse;
+}
+
 /** A criterion options are weighed by. */
 export interface DecisionCriterion {
   /**
@@ -320,6 +332,18 @@ export type DecisionScope =
       /** Non-empty. */
       path?: string;
     };
+
+/** A decision's settlement, as the ledger delivers it: the answer, who settled it and the event. */
+export interface DecisionSettled {
+  /**
+   * A decision's id: `d-` and 16 hex digits of the SHA-256 of its scope and key.
+   * Matches /^d-[0-9a-f]{16}$/.
+   */
+  decision: string;
+  settlement: DecisionSettlement;
+  /** The position of an event: its stream and sequence number. */
+  settled: LedgerRef;
+}
 
 /** A person's answer to a decision. */
 export interface DecisionSettlement {
@@ -574,6 +598,16 @@ export interface LedgerQuery {
   statuses?: DecisionStatus[];
   /** Integer, at least 1. */
   limit?: number;
+}
+
+export interface LedgerRef {
+  /**
+   * An event stream, `kind/id`.
+   * Non-empty.
+   */
+  stream: string;
+  /** Integer, at least 1. */
+  seq: number;
 }
 
 /** A person reopens a settled decision. */

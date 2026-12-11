@@ -1,0 +1,447 @@
+/// Delivery (T301d): a session's `ledger.decision` request opens with the decision, is answered once when a
+/// person settles it (also when the settlement's delivery was lost to a stopped host) and withdrawn when
+/// it is discarded; a run step that waits on a decision resumes and ends once, across restarts.
+module Lem.Ledger.Host.Tests.DeliveryTests
+
+open System
+open System.Threading
+open Expecto
+open Lem.Contracts
+open Lem.Effects
+open Lem.Machines
+open Lem.Machines.Host
+open Lem.Store
+open Lem.Store.Fakes
+open Lem.Sessions
+open Lem.Sessions.Host
+open Lem.Sessions.Host.Fakes
+open Lem.Runs.Host
+open Lem.Ledger
+open Lem.Ledger.Host
+open Lem.Ledger.Host.Tests.Support
+
+let private owner = Attribution.create "user:alice" "tui"
+
+let private sessionSettings: SessionSettings =
+    { SessionSettings.defaults with
+        Kinds = Delivery.register RequestKinds.builtIn
+    }
+
+/// A host's sessions, runs and ledger on one log: the ledger delivers to the sessions, except the intents
+/// `drops` says a stopped host lost.
+type private World =
+    {
+        Fakes: Fakes
+        Log: InMemoryEventLog<Payload>
+        Snapshots: InMemorySnapshots
+        Runner: ScriptedTurnRunner<Env>
+        Sessions: SessionHost<Env>
+        Runs: RunHost<Env>
+        Store: WorkingStore
+        Ledger: LedgerService<Env>
+    }
+
+    member this.Env = this.Fakes.Env
+    member this.Run(effect: Eff<Env, 'T>) : 'T = runIn this.Env effect
+
+    override _.ToString() = "World"
+
+let private startLedger
+    (fakes: Fakes)
+    (log: InMemoryEventLog<Payload>)
+    (sessions: SessionHost<Env>)
+    (drops: LedgerIntent -> bool)
+    =
+    let store = runIn fakes.Env (WorkingStore.start storeId log.Log)
+    let delivering = Delivery.settings store (fun () -> Some sessions)
+
+    let settings =
+        { delivering with
+            Deliver =
+                fun intent ->
+                    if drops intent then
+                        Eff.ret ()
+                    else
+                        delivering.Deliver intent
+        }
+
+    store, runIn fakes.Env (LedgerService.start settings)
+
+let private startOn
+    (fakes: Fakes)
+    (log: InMemoryEventLog<Payload>)
+    (snapshots: InMemorySnapshots)
+    (runner: ScriptedTurnRunner<Env>)
+    (drops: LedgerIntent -> bool)
+    : World =
+    let sessions =
+        runIn fakes.Env (SessionHost.create (SessionLog.typed log.Log) snapshots.Store runner.Runner sessionSettings)
+
+    let runs =
+        runIn fakes.Env (RunHost.create (RunLog.typed log.Log) snapshots.Store [] RunSettings.defaults)
+
+    let store, ledger = startLedger fakes log sessions drops
+
+    {
+        Fakes = fakes
+        Log = log
+        Snapshots = snapshots
+        Runner = runner
+        Sessions = sessions
+        Runs = runs
+        Store = store
+        Ledger = ledger
+    }
+
+let private deliversAll (_: LedgerIntent) = false
+
+/// A stopped host lost the settlement's delivery: the decision is settled, its session not told.
+let private losesSettlements (intent: LedgerIntent) =
+    match intent with
+    | LedgerIntent.Deliver _ -> true
+    | _ -> false
+
+let private world (turns: (int * TurnStep list) list) (drops: LedgerIntent -> bool) : World =
+    startOn (fakes ()) (InMemoryEventLog<Payload>()) (InMemorySnapshots()) (ScriptedTurnRunner.byTurn turns) drops
+
+/// The host stops and starts again on the same log: its ledger delivers what it missed at the start.
+let private restart (w: World) : World =
+    w.Run(LedgerService.stop w.Ledger)
+    w.Run(SessionHost.stop w.Sessions)
+    w.Run(RunHost.stop w.Runs)
+    let next = startOn w.Fakes w.Log w.Snapshots w.Runner deliversAll
+    next.Run(Delivery.recover next.Ledger next.Sessions)
+    next
+
+/// Only the ledger stops and starts again (it lost what it was delivering); the sessions run on.
+let private restartLedger (w: World) : World =
+    w.Run(LedgerService.stop w.Ledger)
+    let store, ledger = startLedger w.Fakes w.Log w.Sessions deliversAll
+
+    let next =
+        { w with
+            Store = store
+            Ledger = ledger
+        }
+
+    next.Run(Delivery.recover next.Ledger next.Sessions)
+    next
+
+/// Waits (up to 10 s) until a condition holds: intents run after their command's reply.
+let private eventually (what: string) (condition: unit -> bool) =
+    let deadline = DateTime.UtcNow.AddSeconds 10.0
+
+    while not (condition ()) && DateTime.UtcNow < deadline do
+        Thread.Sleep 5
+
+    if not (condition ()) then
+        failtest ("never: " + what)
+
+let private session = "s1"
+
+let private startSession (w: World) =
+    match
+        w.Run(SessionHost.start w.Sessions session (IdempotencyKey "s1/start") owner "sha256:base" (Some session))
+    with
+    | Accepted _ -> ()
+    | other -> failtest (string other)
+
+let private prompt (w: World) (key: string) =
+    match
+        w.Run(SessionHost.send w.Sessions session (IdempotencyKey key) owner (Command.Prompt("go", PromptMode.Steer)))
+    with
+    | Accepted _ -> ()
+    | other -> failtest (string other)
+
+let private events (w: World) : Event list =
+    w.Log.Events(Session.stream session)
+    |> List.map (fun recorded -> (EventLog.decode SessionLog.schema recorded).Event)
+
+let private stateOf (w: World) : SessionState =
+    (w.Run(SessionHost.state w.Sessions session)).State
+
+let private requestId = DecisionRequest.id (idOf request)
+
+let private opened (w: World) =
+    events w
+    |> List.filter (fun e ->
+        match e with
+        | Event.RequestOpened pending -> pending.Request.Id = requestId
+        | _ -> false)
+
+let private resolutions (w: World) : RequestResolved list =
+    events w
+    |> List.choose (fun e ->
+        match e with
+        | Event.RequestResolved resolved when resolved.Request = requestId -> Some resolved
+        | _ -> None)
+
+/// The events that gave an input to a turn: `InputsDelivered` at a step, or `TurnStarted` with it.
+let private deliveries (w: World) (input: int64) : Event list =
+    events w
+    |> List.filter (fun e ->
+        match e with
+        | Event.InputsDelivered(_, _, inputs)
+        | Event.TurnStarted(_, inputs, _, _) -> List.contains input inputs
+        | _ -> false)
+
+let private settleA (w: World) =
+    ok (w.Run(LedgerService.settle w.Ledger alice (idOf request) (Answer.Choose(Key "a")) None 0))
+    |> ignore
+
+let private theInput (w: World) : int64 =
+    match resolutions w with
+    | [ { Input = Some input } ] -> input
+    | other -> failtest ("one resolution as input: " + string other)
+
+[<Tests>]
+let tests =
+    testList
+        "Delivery"
+        [
+            test "settle, crash, restart: the running turn gets one RequestResolved and one InputsDelivered" {
+                let w =
+                    world [ 1, [ TurnStep.Think(TimeSpan.FromSeconds 60.0); TurnStep.Boundary ] ] losesSettlements
+
+                startSession w
+                prompt w "p1"
+                eventually "turn 1 runs" (fun () -> (stateOf w).Running.IsSome)
+
+                // The decision opens from the session: its request opens there, answered by no client.
+                w.Run(LedgerService.openDecision w.Ledger agent request) |> ok |> ignore
+                eventually "the request opens" (fun () -> not (opened w).IsEmpty)
+
+                match (stateOf w).Requests |> List.filter (fun r -> r.Request.Id = requestId) with
+                | [ pending ] ->
+                    Expect.equal pending.Request.Kind DecisionRequest.KindId "the kind"
+                    Expect.equal pending.Request.Reply Reply.AsInput "as input"
+                    Expect.equal pending.Request.Lifetime Lifetime.Session "across turns"
+                    Expect.isEmpty pending.Capabilities "no client capability answers it"
+
+                    Expect.isEmpty
+                        (Session.offers [ DecisionRequest.KindId ] (stateOf w))
+                        "offered to no client, whatever it offers"
+                | other -> failtest (string other)
+
+                // A person settles; the host stops before the settlement reaches the session.
+                settleA w
+                Expect.isEmpty (resolutions w) "not delivered: the host stopped"
+
+                // The ledger starts again: what it missed is delivered, once.
+                let w = restartLedger w
+                eventually "delivered" (fun () -> not (resolutions w).IsEmpty)
+
+                // Again, and the decision's actor recovers (it delivers the settlement in force again).
+                let w = restartLedger w
+                w.Run(LedgerService.get w.Ledger (idOf request)) |> ok |> ignore
+                let input = theInput w
+
+                match resolutions w with
+                | [ {
+                        Resolution = Resolution.Answered answer
+                    } ] ->
+                    match RequestKind.response Delivery.kind (Resolution.Answered answer) with
+                    | Ok(Some settled) ->
+                        Expect.equal settled.Decision (idOf request) "the decision"
+                        Expect.equal settled.Settlement.Answer (Answer.Choose(Key "a")) "the answer"
+                        Expect.equal settled.Settlement.By alice.User "by the person"
+                    | other -> failtest (string other)
+                | other -> failtest (string other)
+
+                // The turn reaches its boundary: the answer is delivered to it, once.
+                w.Fakes.Clock.Advance(TimeSpan.FromSeconds 60.0)
+                eventually "the turn takes it" (fun () -> not (deliveries w input).IsEmpty)
+                eventually "the turn ends" (fun () -> (stateOf w).Running.IsNone)
+
+                Expect.equal (resolutions w).Length 1 "one RequestResolved"
+
+                match deliveries w input with
+                | [ Event.InputsDelivered(1, 1, _) ] -> ()
+                | other -> failtest ("one InputsDelivered: " + string other)
+
+                Expect.equal (opened w).Length 1 "asked once"
+            }
+
+            test "a settle while the session is idle starts the next turn with it, once over restarts" {
+                let w = world [] losesSettlements
+                startSession w
+                prompt w "p1"
+                eventually "turn 1 ends" (fun () -> (stateOf w).Turns = 1 && (stateOf w).Running.IsNone)
+
+                w.Run(LedgerService.openDecision w.Ledger agent request) |> ok |> ignore
+                eventually "the request opens" (fun () -> not (opened w).IsEmpty)
+                settleA w
+
+                // The whole host stops and starts again, twice.
+                let w = restart w
+                eventually "delivered" (fun () -> not (resolutions w).IsEmpty)
+                let input = theInput w
+                eventually "turn 2 ends" (fun () -> (stateOf w).Turns = 2 && (stateOf w).Running.IsNone)
+                let w = restart w
+                w.Run(LedgerService.get w.Ledger (idOf request)) |> ok |> ignore
+
+                match deliveries w input with
+                | [ Event.TurnStarted(2, _, _, _) ] -> ()
+                | other -> failtest ("turn 2 starts with it: " + string other)
+
+                Expect.equal (resolutions w).Length 1 "one RequestResolved"
+                Expect.equal (stateOf w).Turns 2 "no other turn"
+
+                Expect.isTrue
+                    (w.Runner.Transcript
+                     |> List.exists (fun line -> line.StartsWith "turn 2 started with" && line.Contains requestId))
+                    "the turn saw the answer"
+            }
+
+            test "a discard cancels the request; the session hears it once" {
+                let w = world [] deliversAll
+                startSession w
+                w.Run(LedgerService.openDecision w.Ledger agent request) |> ok |> ignore
+                eventually "the request opens" (fun () -> not (opened w).IsEmpty)
+                w.Run(LedgerService.discard w.Ledger alice (idOf request)) |> ok |> ignore
+                eventually "withdrawn" (fun () -> not (resolutions w).IsEmpty)
+                let w = restart w
+
+                match resolutions w with
+                | [ {
+                        Resolution = Resolution.Cancelled reason
+                    } ] -> Expect.equal reason "the decision was discarded" "the reason"
+                | other -> failtest (string other)
+
+                Expect.isEmpty
+                    ((stateOf w).Requests |> List.filter (fun r -> r.Request.Id = requestId))
+                    "no longer open"
+            }
+
+            test "a decision opened while the host stopped before asking is asked at the start" {
+                let asks (intent: LedgerIntent) =
+                    match intent with
+                    | LedgerIntent.Ask _ -> true
+                    | _ -> false
+
+                let w = world [] asks
+                startSession w
+                w.Run(LedgerService.openDecision w.Ledger agent request) |> ok |> ignore
+                Expect.isEmpty (opened w) "not asked: the host stopped"
+                let w = restart w
+                let w = restart w
+                Expect.equal (opened w).Length 1 "asked once"
+            }
+
+            test "a run step that waits on a decision resumes and ends once, across restarts" {
+                let w = world [] deliversAll
+                let run = "r1"
+                let step = "pick"
+
+                let send (w: World) (key: string) (command: Lem.Runs.Command) =
+                    match w.Run(RunHost.send w.Runs run (IdempotencyKey key) owner command) with
+                    | Accepted _ -> ()
+                    | other -> failtest (string other)
+
+                send
+                    w
+                    "r1/create"
+                    (Lem.Runs.Command.Create
+                        {
+                            Id = run
+                            Kind = "manual"
+                            Title = run
+                            Input = Json.Null
+                            Budget = Lem.Runs.Budget.unlimited
+                            Parent = None
+                            Depth = 0
+                            MaxDepth = Lem.Runs.Run.DefaultMaxDepth
+                        })
+
+                send
+                    w
+                    "r1/start"
+                    (Lem.Runs.Command.StartStep
+                        {
+                            Id = step
+                            Parent = None
+                            Kind = "decide"
+                            Label = "pick a retry policy"
+                            Input = ""
+                            Reserve = Lem.Runs.Spend.step
+                        })
+
+                send w "r1/wait" (Lem.Runs.Command.WaitStep(step, "a decision"))
+
+                let asked =
+                    { request with
+                        Key = Key "run-retry"
+                        Origin = Origin.RunStep(run, step)
+                    }
+
+                let decision = idOf asked
+                w.Run(LedgerService.openDecision w.Ledger agent asked) |> ok |> ignore
+
+                // The step waits; the host stops before anyone settles.
+                use stopped = new CancellationTokenSource()
+
+                let waiting =
+                    Eff.run
+                        { w.Env with
+                            Scope = Scope.ofCancellation stopped.Token
+                        }
+                        (Delivery.resumeStep w.Runs w.Ledger run step decision)
+
+                stopped.Cancel()
+
+                try
+                    wait waiting |> ignore
+                with _ ->
+                    ()
+
+                let w = restart w
+
+                // The host waits again; a person settles.
+                let waiting = Eff.run w.Env (Delivery.resumeStep w.Runs w.Ledger run step decision)
+
+                ok (w.Run(LedgerService.settle w.Ledger alice decision (Answer.Choose(Key "b")) None 0))
+                |> ignore
+
+                match wait waiting with
+                | Ok(Lem.Runs.StepOutcome.Done output) ->
+                    match DecisionRequest.answer.Decode output with
+                    | Ok settled -> Expect.equal settled.Settlement.Answer (Answer.Choose(Key "b")) "the answer"
+                    | Error issues -> failtest (string issues)
+                | other -> failtest (string other)
+
+                // Another start waits again: the decision ended, and the step's commands are keyed by it.
+                let w = restart w
+
+                match w.Run(Delivery.resumeStep w.Runs w.Ledger run step decision) with
+                | Ok(Lem.Runs.StepOutcome.Done _) -> ()
+                | other -> failtest (string other)
+
+                let runEvents =
+                    w.Log.Events(Lem.Runs.Run.stream run)
+                    |> List.map (fun recorded -> (EventLog.decode RunLog.schema recorded).Event)
+
+                let count (matches: Lem.Runs.Event -> bool) =
+                    runEvents |> List.filter matches |> List.length
+
+                Expect.equal
+                    (count (fun e ->
+                        match e with
+                        | Lem.Runs.Event.StepResumed s -> s = step
+                        | _ -> false))
+                    1
+                    "resumed once"
+
+                Expect.equal
+                    (count (fun e ->
+                        match e with
+                        | Lem.Runs.Event.StepEnded(s, _, _) -> s = step
+                        | _ -> false))
+                    1
+                    "ended once"
+
+                // A decision another step asked is refused.
+                match w.Run(Delivery.resumeStep w.Runs w.Ledger run "other" decision) with
+                | Error(LedgerError.Invalid _) -> ()
+                | other -> failtest (string other)
+            }
+        ]

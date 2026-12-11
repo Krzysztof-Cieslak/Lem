@@ -496,4 +496,76 @@ let tests =
                 | Error e -> Expect.equal e.Code "ledger.not-a-person" "the refusal's code"
                 | Ok _ -> failtest "accepted"
             }
+
+            test "an opening and a reopening ask where the decision came from; a discard or a supersession withdraws" {
+                // Each command's events, evolved and reacted to one at a time, as the actor does.
+                let intentsOf (state: DecisionState) (commands: LedgerCommand list) =
+                    commands
+                    |> List.fold
+                        (fun (state: DecisionState, intents) command ->
+                            match Decision.handle state command with
+                            | Ok events ->
+                                events
+                                |> List.fold
+                                    (fun (state, intents) stored ->
+                                        let next = Decision.evolve state stored
+                                        next, intents @ Decision.react stream next stored)
+                                    (state, intents)
+                            | Error e -> failtest (string e))
+                        (state, [])
+
+                let event seq : LedgerRef = { Stream = stream; Seq = seq }
+
+                let state, intents =
+                    intentsOf
+                        Decision.initial
+                        [
+                            command agent id (at 1) (LedgerOp.Open request)
+                            settle alice (Answer.Choose(Key "a"))
+                            command (person bob) id (at 6) (LedgerOp.Reopen None)
+                            command (person bob) id (at 7) LedgerOp.Discard
+                        ]
+
+                Expect.equal
+                    intents
+                    [
+                        LedgerIntent.Ask(request.Origin, event 1L)
+                        LedgerIntent.Deliver(request.Origin, event 5L)
+                        LedgerIntent.Ask(request.Origin, event 6L)
+                        LedgerIntent.Withdraw(request.Origin, event 7L, "discarded")
+                    ]
+                    "ask on opening (before its options), deliver, ask again on reopening, withdraw"
+
+                Expect.isEmpty (Decision.recover stream state) "a discarded decision delivers nothing"
+
+                let other = DecisionId "d-0000000000000000"
+
+                let _, superseded =
+                    intentsOf (openState ()) [ command (person bob) id (at 2) (LedgerOp.Supersede other) ]
+
+                Expect.equal
+                    superseded
+                    [
+                        LedgerIntent.Withdraw(request.Origin, event 5L, "superseded by " + other.Value)
+                    ]
+                    "withdrawn"
+
+                let direct =
+                    { request with
+                        Origin = Origin.Direct
+                        Key = Key "direct"
+                    }
+
+                let directId = idOf direct
+
+                let _, none =
+                    intentsOf
+                        Decision.initial
+                        [
+                            command (person alice) directId (at 1) (LedgerOp.Open direct)
+                            command (person alice) directId (at 2) LedgerOp.Discard
+                        ]
+
+                Expect.isEmpty none "nothing for a decision opened directly"
+            }
         ]
