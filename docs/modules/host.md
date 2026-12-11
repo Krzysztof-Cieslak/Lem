@@ -267,7 +267,7 @@ ClientProtocol.prompt …`). The TypeScript types are generated from the codecs
 - behind the listener's token (a new one each start, in the owner-only `listener.token`), `Origin` and
   `Host` checks (spec §18); a session token the host issued is a valid bearer too, so a client resumes
   its session on reconnect without signing in;
-- `listener.json` says where; `HostClient.locate` reads it and the token, `HostClient.connect` dials.
+- `listener.json` says where; `HostClient.locate` reads it and the token, `HostClient.connect` dials (`HostClient.dial` tells a listener nothing answers at, `NotServing`, from a host that refused, `Refused`).
 
 Embedded mode is the same protocol in process: `HostClient.embedded host service answers` (the
 in-process transport, signed in as the OS user). The TUI ([tui.md](tui.md)) uses it (`lem`), or a
@@ -423,7 +423,9 @@ lem ledger discard <decision>
 
 - **A serving host** (`lem serve`, found through `listener.json`): the command goes over `ledger/*` as
   the OS user (`HostClient.members`), so a host whose agent waits on a decision is settled in place;
-  only its owner settles.
+  only its owner settles. A host that answers but refuses the connection (a wrong token, a refused
+  sign-in) is reported as the error; only when nothing answers (no `listener.json`, or a stale one)
+  does the command fall back.
 - **Otherwise** `Commands.ledger`, like `lem grants` (`Commands.asOwner`, shared): the OS user signed
   in through `local-os-user` (client `cli`), only the host's owner, under the data directory's lock.
   It starts a working store and a ledger of its own on the host's event store, runs the command and

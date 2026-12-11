@@ -462,8 +462,28 @@ let tests =
                             (refused (ledgerCommand opts (LedgerCommand.Settle(other, "a", None))))
                             "settled"
                             "settled once"
+
+                        // A serving host that refuses the connection is the error, not a fallback.
+                        let token = File.ReadAllText opts.Paths.ListenerToken
+                        File.WriteAllText(opts.Paths.ListenerToken, "not-the-token-0123456789abcdefghijklmnopq")
+
+                        try
+                            let e = refused (ledgerCommand opts (LedgerCommand.List false))
+                            Expect.stringContains e "refused the connection" "the connection's error"
+                            Expect.stringContains e "401" "a wrong token"
+                        finally
+                            File.WriteAllText(opts.Paths.ListenerToken, token)
                     finally
                         (Serve.stop served).Wait(TimeSpan.FromSeconds 30.0) |> ignore
+
+                    // A stale listener file (nothing answers there): no host serves, so the command
+                    // falls back to the data directory's lock, which the running host holds.
+                    let info = File.ReadAllText opts.Paths.ListenerInfo
+
+                    Expect.stringContains
+                        (refused (ledgerCommand opts (LedgerCommand.List false)))
+                        "a host is running"
+                        ($"nothing answers at {info}")
                 finally
                     stop host
 
