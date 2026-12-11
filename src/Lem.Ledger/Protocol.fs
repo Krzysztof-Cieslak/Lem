@@ -80,6 +80,9 @@ type SettleParams =
         Note: string option
         /// The drafted why the person saw (0 for none).
         DraftRevision: int
+        /// The client's idempotency key: the same key again (a retry, also on another connection) gets
+        /// the first outcome. Without one, the command is keyed by the decision's state.
+        Key: string option
     }
 
     override this.ToString() =
@@ -90,6 +93,9 @@ type ReopenParams =
     {
         Decision: DecisionId
         Reason: string option
+        /// The client's idempotency key: the same key again (a retry, also on another connection) gets
+        /// the first outcome. Without one, the command is keyed by the decision's state.
+        Key: string option
     }
 
     override this.ToString() = "reopen " + this.Decision.Value
@@ -98,6 +104,9 @@ type ReopenParams =
 type DiscardParams =
     {
         Decision: DecisionId
+        /// The client's idempotency key: the same key again (a retry, also on another connection) gets
+        /// the first outcome. Without one, the command is keyed by the decision's state.
+        Key: string option
     }
 
     override this.ToString() = "discard " + this.Decision.Value
@@ -107,6 +116,9 @@ type SupersedeParams =
     {
         Decision: DecisionId
         By: DecisionId
+        /// The client's idempotency key: the same key again (a retry, also on another connection) gets
+        /// the first outcome. Without one, the command is keyed by the decision's state.
+        Key: string option
     }
 
     override this.ToString() =
@@ -117,6 +129,9 @@ type PromoteParams =
     {
         Decision: DecisionId
         Repo: RepoScope
+        /// The client's idempotency key: the same key again (a retry, also on another connection) gets
+        /// the first outcome. Without one, the command is keyed by the decision's state.
+        Key: string option
     }
 
     override this.ToString() =
@@ -132,10 +147,14 @@ type Appended =
     override this.ToString() =
         this.Decision.Value + ": " + string this.Events.Length + " events"
 
-/// `ledger/subscribe` params: one decision's events, or every decision's; replayed, then live.
+/// `ledger/subscribe` params: one decision's events, or every decision's, after a position; replayed,
+/// then live.
 type SubscribeParams =
     {
         Decision: DecisionId option
+        /// How many events of each decision the client has seen (a `ledger/event`'s decision and seq):
+        /// the subscription sends only those after. Decisions left out start at their first event.
+        After: Map<DecisionId, int64>
     }
 
     override this.ToString() =
@@ -162,6 +181,12 @@ module ProtocolCodecs =
         |> Codec.describe "A sequence number of a decision (0 before its first event)."
 
     let private statuses: Codec<DecisionStatus list> = Codec.list Codecs.status
+
+    let private clientKey: Codec<string> =
+        Codec.string
+        |> Codec.nonEmpty
+        |> Codec.describe
+            "The client's idempotency key: the same key again, also on another connection, gets the first outcome; without one, the command is keyed by the decision's state."
 
     let listParams: Codec<ListParams> =
         Codec.record {
@@ -257,12 +282,15 @@ module ProtocolCodecs =
             and! revision =
                 Codec.defaultField "draftRevision" (fun p -> p.DraftRevision) 0 (Codec.int |> Codec.atLeast 0)
 
+            and! key = Codec.optionalField "key" (fun (p: SettleParams) -> p.Key) clientKey
+
             return
                 {
                     Decision = decision
                     Answer = answer
                     Note = note
                     DraftRevision = revision
+                    Key = key
                 }
         }
         |> Codec.describe "A person settles an open decision."
@@ -274,7 +302,14 @@ module ProtocolCodecs =
                 Codec.field "decision" (fun (p: ReopenParams) -> p.Decision) Codecs.decisionId
 
             and! reason = Codec.optionalField "reason" (fun p -> p.Reason) Codec.string
-            return { Decision = decision; Reason = reason }
+            and! key = Codec.optionalField "key" (fun (p: ReopenParams) -> p.Key) clientKey
+
+            return
+                {
+                    Decision = decision
+                    Reason = reason
+                    Key = key
+                }
         }
         |> Codec.describe "A person reopens a settled decision."
         |> Codec.named "LedgerReopenParams"
@@ -284,7 +319,9 @@ module ProtocolCodecs =
             let! decision =
                 Codec.field "decision" (fun (p: DiscardParams) -> p.Decision) Codecs.decisionId
 
-            return { Decision = decision }
+            and! key = Codec.optionalField "key" (fun (p: DiscardParams) -> p.Key) clientKey
+
+            return { Decision = decision; Key = key }
         }
         |> Codec.describe "A person discards a decision."
         |> Codec.named "LedgerDiscardParams"
@@ -295,7 +332,14 @@ module ProtocolCodecs =
                 Codec.field "decision" (fun (p: SupersedeParams) -> p.Decision) Codecs.decisionId
 
             and! by = Codec.field "by" (fun p -> p.By) Codecs.decisionId
-            return { Decision = decision; By = by }
+            and! key = Codec.optionalField "key" (fun (p: SupersedeParams) -> p.Key) clientKey
+
+            return
+                {
+                    Decision = decision
+                    By = by
+                    Key = key
+                }
         }
         |> Codec.describe "A person records that another decision supersedes this one."
         |> Codec.named "LedgerSupersedeParams"
@@ -306,7 +350,14 @@ module ProtocolCodecs =
                 Codec.field "decision" (fun (p: PromoteParams) -> p.Decision) Codecs.decisionId
 
             and! repo = Codec.field "repo" (fun p -> p.Repo) Codecs.repoScope
-            return { Decision = decision; Repo = repo }
+            and! key = Codec.optionalField "key" (fun (p: PromoteParams) -> p.Key) clientKey
+
+            return
+                {
+                    Decision = decision
+                    Repo = repo
+                    Key = key
+                }
         }
         |> Codec.describe "A person promotes a session decision to a repository."
         |> Codec.named "LedgerPromoteParams"
@@ -324,14 +375,30 @@ module ProtocolCodecs =
         |> Codec.describe "What a command appended to a decision."
         |> Codec.named "LedgerAppended"
 
+    /// Events seen per decision: a decision's id and the sequence number of the last of its events seen
+    /// (`ledger/subscribe`'s `after` and result).
+    let position: Codec<Map<DecisionId, int64>> =
+        Codec.stringMap (Codec.int64 |> Codec.atLeast 0L)
+        |> Codec.map
+            (fun seen -> seen |> Map.toSeq |> Seq.map (fun (id, sq) -> DecisionId id, sq) |> Map.ofSeq)
+            (fun seen ->
+                seen
+                |> Map.toSeq
+                |> Seq.map (fun (id: DecisionId, sq) -> id.Value, sq)
+                |> Map.ofSeq)
+        |> Codec.describe
+            "Events seen per decision: each decision's id and the sequence number of the last of its events seen."
+        |> Codec.named "LedgerPosition"
+
     let subscribeParams: Codec<SubscribeParams> =
         Codec.record {
             let! decision =
                 Codec.optionalField "decision" (fun (p: SubscribeParams) -> p.Decision) Codecs.decisionId
 
-            return { Decision = decision }
+            and! after = Codec.defaultField "after" (fun p -> p.After) Map.empty position
+            return { Decision = decision; After = after }
         }
-        |> Codec.describe "One decision's events, or every decision's: replayed, then live."
+        |> Codec.describe "One decision's events, or every decision's, after a position: replayed, then live."
         |> Codec.named "LedgerSubscribeParams"
 
     let notice: Codec<LedgerNotice> =

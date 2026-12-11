@@ -1,7 +1,11 @@
-/// The `ledger/*` client protocol over a JSON-RPC connection (in process): who may call what, and a
-/// person's request keyed by the request, so that a client's retry gets the first outcome.
+/// The `ledger/*` client protocol over a JSON-RPC connection (in process): who may call what, a
+/// person's command keyed by the client's key (a retry gets the first outcome), and subscriptions that
+/// resume from a position, send nothing twice, and end on cancel, disconnect and the ledger's stop.
 module Lem.Ledger.Host.Tests.ProtocolTests
 
+open System
+open System.Collections.Concurrent
+open System.Threading
 open Expecto
 open Lem.Effects
 open Lem.Machines
@@ -10,24 +14,35 @@ open Lem.Ledger
 open Lem.Ledger.Host
 open Lem.Ledger.Host.Tests.Support
 
-/// A host serving the ledger protocol to one client, with the caller and request keys given.
-let private connect (h: Harness) (caller: LedgerProtocol.Caller) (requestKey: LedgerProtocol.RequestKey) : Peer =
+/// The host server's mapping: `client/<client id>/<key>`.
+let private clientKey: LedgerProtocol.ClientKey =
+    fun by key -> "client/" + by.Via + "/" + key
+
+/// A host serving the ledger protocol to one client (which keeps the `ledger/event` notices it gets).
+let private connectWith (h: Harness) (caller: LedgerProtocol.Caller) (notices: ConcurrentQueue<LedgerNotice>) : Peer =
     let limits = ConnectionLimits.frames ConnectionLimits.defaults
     let clientSide, serverSide = InProcess.pair 65536 limits limits
 
     let server =
-        Service.create { Name = "host"; Version = "0" } (LedgerProtocol.handlers h.Service caller requestKey)
+        Service.create { Name = "host"; Version = "0" } (LedgerProtocol.handlers h.Service caller clientKey)
+
+    let client =
+        Service.create
+            { Name = "tui"; Version = "0" }
+            [
+                Handler.notification LedgerProtocol.event (fun _ notice -> Eff.ret (notices.Enqueue notice))
+            ]
 
     let accepting = Eff.run h.Env (Rpc.accept server serverSide)
-
-    let peer =
-        wait (Eff.run h.Env (Rpc.connect (Service.create { Name = "tui"; Version = "0" } []) [] clientSide))
-
+    let peer = wait (Eff.run h.Env (Rpc.connect client [] clientSide))
     wait accepting |> ignore
 
     match peer with
     | Ok peer -> peer
     | Error e -> failtest (string e)
+
+let private connect (h: Harness) (caller: LedgerProtocol.Caller) : Peer =
+    connectWith h caller (ConcurrentQueue<LedgerNotice>())
 
 let private call (h: Harness) (peer: Peer) (m: Method<'P, 'R, 'E>) (p: 'P) : Result<'R, CallError<'E>> =
     wait (Eff.run h.Env (Rpc.call peer m p))
@@ -36,50 +51,79 @@ let private call (h: Harness) (peer: Peer) (m: Method<'P, 'R, 'E>) (p: 'P) : Res
 let private aliceCalls: LedgerProtocol.Caller =
     fun _ -> Ok(Attribution.create alice.User.Value "tui")
 
-let private settleA (decision: DecisionId) : SettleParams =
+let private settleA (decision: DecisionId) (key: string option) : SettleParams =
     {
         Decision = decision
         Answer = Answer.Choose(Key "a")
         Note = None
         DraftRevision = 0
+        Key = key
     }
+
+let private until (what: string) (condition: unit -> bool) =
+    let deadline = DateTime.UtcNow.AddSeconds 30.0
+
+    while not (condition ()) do
+        if DateTime.UtcNow > deadline then
+            failtest ("never: " + what)
+
+        Thread.Sleep 10
+
+/// Waits for a task, naming what it waited for if it does not complete in 30 s.
+let private waitOn (what: string) (task: System.Threading.Tasks.Task<'T>) : 'T =
+    try
+        task.WaitAsync(TimeSpan.FromSeconds 30.0).GetAwaiter().GetResult()
+    with :? TimeoutException ->
+        failtest ("did not complete in 30 s: " + what)
+
+let private seqs (notices: ConcurrentQueue<LedgerNotice>) =
+    notices |> Seq.map (fun n -> n.Event.Decision, n.Seq) |> List.ofSeq
 
 [<Tests>]
 let tests =
     testList
         "Ledger protocol"
         [
-            test "a person's request is keyed by the request: the same request again gets the first outcome" {
+            test
+                "a person's command with the client's key: the same key again, on another connection, gets the first outcome" {
                 let h = harness ()
                 let decision = (h.Open request).Id
-                let peer = connect h aliceCalls (fun _ by -> Some("client/" + by.Via + "/c1/7"))
+                let first = connect h aliceCalls
 
-                let first =
-                    match call h peer LedgerProtocol.settle (settleA decision) with
+                let settled =
+                    match call h first LedgerProtocol.settle (settleA decision (Some "settle-1")) with
                     | Ok appended -> appended
                     | other -> failtest (string other)
 
-                Expect.equal first.Events.Length 1 "settled"
+                Expect.equal settled.Events.Length 1 "settled"
+                wait (first.CloseAsync()) |> ignore
 
-                match call h peer LedgerProtocol.settle (settleA decision) with
-                | Ok again -> Expect.equal again first "the first outcome"
+                // The client reconnects and sends the request again.
+                let second = connect h aliceCalls
+
+                match call h second LedgerProtocol.settle (settleA decision (Some "settle-1")) with
+                | Ok again -> Expect.equal again settled "the first outcome"
                 | other -> failtest (string other)
 
                 let state = ok (h.Run(LedgerService.get h.Service decision))
-                Expect.equal (state.Decision |> Option.map _.Status) (Some DecisionStatus.Settled) "settled once"
                 Expect.equal state.Seq (int64 (1 + request.Options.Length + 1)) "one settlement"
+
+                // Another key is another command: refused, the decision is settled.
+                match call h second LedgerProtocol.settle (settleA decision (Some "settle-2")) with
+                | Error(CallError.Failed(LedgerError.WrongStatus _)) -> ()
+                | other -> failtest (string other)
             }
 
-            test "without a request key, a second settle is a new command, refused" {
+            test "without a key, a second settle is a new command, refused" {
                 let h = harness ()
                 let decision = (h.Open request).Id
-                let peer = connect h aliceCalls (fun _ _ -> None)
+                let peer = connect h aliceCalls
 
-                match call h peer LedgerProtocol.settle (settleA decision) with
+                match call h peer LedgerProtocol.settle (settleA decision None) with
                 | Ok _ -> ()
                 | other -> failtest (string other)
 
-                match call h peer LedgerProtocol.settle (settleA decision) with
+                match call h peer LedgerProtocol.settle (settleA decision None) with
                 | Error(CallError.Failed(LedgerError.WrongStatus _)) -> ()
                 | other -> failtest (string other)
             }
@@ -96,7 +140,7 @@ let tests =
                         else
                             Ok(Attribution.create "user:viewer" "web")
 
-                let peer = connect h viewer (fun _ _ -> None)
+                let peer = connect h viewer
 
                 match call h peer LedgerProtocol.list { Scope = None; Statuses = [] } with
                 | Ok listed -> Expect.equal (listed.Decisions |> List.map _.Id) [ decision ] "reads"
@@ -104,9 +148,17 @@ let tests =
 
                 for refused in
                     [
-                        call h peer LedgerProtocol.settle (settleA decision)
-                        call h peer LedgerProtocol.discard { Decision = decision }
-                        call h peer LedgerProtocol.reopen { Decision = decision; Reason = None }
+                        call h peer LedgerProtocol.settle (settleA decision (Some "k"))
+                        call h peer LedgerProtocol.discard { Decision = decision; Key = None }
+                        call
+                            h
+                            peer
+                            LedgerProtocol.reopen
+                            {
+                                Decision = decision
+                                Reason = None
+                                Key = None
+                            }
                     ] do
                     match refused with
                     | Error(CallError.Failed(LedgerError.NotAPerson _)) -> ()
@@ -114,5 +166,99 @@ let tests =
 
                 let state = ok (h.Run(LedgerService.get h.Service decision))
                 Expect.equal (state.Decision |> Option.map _.Status) (Some DecisionStatus.Open) "still open"
+            }
+
+            test
+                "subscribe replays, streams without duplicates, resumes after a position, and ends on cancel and disconnect" {
+                let h = harness ()
+                let decision = (h.Open request).Id
+                let opened = int64 (1 + request.Options.Length)
+                let idle = h.Log.Waiting
+                let notices = ConcurrentQueue<LedgerNotice>()
+                let peer = connectWith h aliceCalls notices
+                use cancel = new CancellationTokenSource()
+
+                let following =
+                    Eff.run
+                        { h.Env with
+                            Scope = Scope.ofCancellation cancel.Token
+                        }
+                        (Rpc.call peer LedgerProtocol.subscribe { Decision = None; After = Map.empty })
+
+                until "replayed" (fun () -> int64 notices.Count = opened)
+                until "waiting for more" (fun () -> h.Log.Waiting > idle)
+
+                ok (
+                    call h peer LedgerProtocol.settle (settleA decision None)
+                    |> Result.mapError string
+                    |> Result.mapError LedgerError.Invalid
+                )
+                |> ignore
+
+                until "the settlement" (fun () -> int64 notices.Count = opened + 1L)
+                Thread.Sleep 100
+
+                Expect.equal (seqs notices) [ for sq in 1L .. opened + 1L -> decision, sq ] "each event once, in order"
+
+                // Cancelled: the request ends with the cancelled error, and the watch stops waiting.
+                cancel.Cancel()
+
+                // The client's call ends with the cancellation (as an exception or the cancelled error).
+                match
+                    (try
+                        Some(waitOn "the cancelled subscription" following)
+                     with :? OperationCanceledException ->
+                         None)
+                with
+                | Some(Ok position) -> failtest $"ended with {position}"
+                | _ -> ()
+
+                until "the watch ended on cancel" (fun () -> h.Log.Waiting = idle)
+
+                // Resumed after the second event: only the events after it.
+                let resumed = ConcurrentQueue<LedgerNotice>()
+                let again = connectWith h aliceCalls resumed
+
+                Eff.run
+                    h.Env
+                    (Rpc.call
+                        again
+                        LedgerProtocol.subscribe
+                        {
+                            Decision = Some decision
+                            After = Map.ofList [ decision, 2L ]
+                        })
+                |> ignore
+
+                until "resumed" (fun () -> int64 resumed.Count = opened + 1L - 2L)
+                until "waiting again" (fun () -> h.Log.Waiting > idle)
+                Thread.Sleep 100
+                Expect.equal (seqs resumed) [ for sq in 3L .. opened + 1L -> decision, sq ] "no gap, no duplicate"
+
+                // The connection ends: so does the watch.
+                waitOn "closing" (again.CloseAsync()) |> ignore
+                until "the watch ended on disconnect" (fun () -> h.Log.Waiting = idle)
+            }
+
+            test "the ledger's stop ends a subscription with the position past the last event sent" {
+                let h = harness ()
+                let decision = (h.Open request).Id
+                let opened = int64 (1 + request.Options.Length)
+                let idle = h.Log.Waiting
+                let notices = ConcurrentQueue<LedgerNotice>()
+                let peer = connectWith h aliceCalls notices
+
+                let following =
+                    Eff.run h.Env (Rpc.call peer LedgerProtocol.subscribe { Decision = None; After = Map.empty })
+
+                until "replayed" (fun () -> int64 notices.Count = opened)
+                until "waiting" (fun () -> h.Log.Waiting > idle)
+                h.Run(LedgerService.stop h.Service)
+
+                match wait following with
+                | Ok position -> Expect.equal position (Map.ofList [ decision, opened ]) "where to resume"
+                | Error e -> failtest (string e)
+
+                until "the watch ended" (fun () -> h.Log.Waiting = idle)
             }
         ]

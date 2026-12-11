@@ -78,8 +78,17 @@ module LedgerSettings =
 /// `LedgerService`.
 [<Sealed>]
 type LedgerService<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
-    internal (env: 'R, settings: LedgerSettings<'R>, registry: ActorRegistry<LedgerInput, StoredEvent, DecisionState>) =
+    internal
+    (
+        env: 'R,
+        settings: LedgerSettings<'R>,
+        registry: ActorRegistry<LedgerInput, StoredEvent, DecisionState>,
+        stopping: System.Threading.CancellationTokenSource
+    ) =
     member _.Env = env
+    /// Cancelled when the ledger stops: watches (`ledger/subscribe`) end then.
+    member _.Stopping = stopping.Token
+    member internal _.Stop() = stopping.Cancel()
     member _.Settings = settings
     member _.Store = settings.Store
     member _.Registry = registry
@@ -111,14 +120,17 @@ module LedgerService =
 
             let! registry = ActorRegistry.create spec
             let! env = Eff.ask
-            return LedgerService(env, settings, registry)
+            return LedgerService(env, settings, registry, new System.Threading.CancellationTokenSource())
         }
 
-    /// Stops every decision's actor.
+    /// Ends the watches, then stops every decision's actor.
     let stop<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
         (service: LedgerService<'R>)
         : Eff<'R, unit> =
-        ActorRegistry.stop service.Registry
+        eff {
+            service.Stop()
+            do! ActorRegistry.stop service.Registry
+        }
 
     let private streamOf (service: LedgerService<'R>) (decision: DecisionId) : StreamId =
         LedgerMachine.stream service.Store.Id decision
@@ -449,7 +461,8 @@ module LedgerService =
 
     /// Follows the decisions a query selects after a cursor: replays what the store has, then goes live
     /// (decisions that open or are promoted into the scope included), until `handle` returns false or the
-    /// scope is cancelled. Returns the cursor past the last event handled. Clients fold each decision's
+    /// ledger stops (`stop`): returns the cursor past the last event handled, to resume from. A cancelled
+    /// scope ends it with `OperationCanceledException`. Clients fold each decision's
     /// events with `Decision.evolve`.
     let watch<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
         (service: LedgerService<'R>)
@@ -466,9 +479,26 @@ module LedgerService =
 
                 let! page =
                     fun (env: 'R) ->
-                        WorkingStore.watch service.Store query position EventLog.PageSize env.Scope.Cancellation
+                        task {
+                            use linked =
+                                System.Threading.CancellationTokenSource.CreateLinkedTokenSource(
+                                    env.Scope.Cancellation,
+                                    service.Stopping
+                                )
 
-                let mutable rest = page.Events
+                            try
+                                let! page =
+                                    WorkingStore.watch service.Store query position EventLog.PageSize linked.Token
+
+                                return page.Events
+                            with :? OperationCanceledException when
+                                service.Stopping.IsCancellationRequested
+                                && not env.Scope.Cancellation.IsCancellationRequested ->
+                                following <- false
+                                return []
+                        }
+
+                let mutable rest = page
 
                 while following && not rest.IsEmpty do
                     let notice = List.head rest
