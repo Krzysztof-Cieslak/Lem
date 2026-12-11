@@ -57,8 +57,10 @@ module LedgerMachine =
                     | None -> Ok first.Decision
 
     /// Whether stored events can be imported after a decision's state: a chain (`check`) of the
-    /// stream's decision, its first event after the head, and a new decision's first event its opening.
+    /// decision of the stream (in the store `store`), its first event after the head, and a new
+    /// decision's first event its opening.
     let import
+        (store: string)
         (stream: StreamId)
         (state: DecisionState)
         (events: StoredEvent list)
@@ -68,7 +70,7 @@ module LedgerMachine =
 
         match check events with
         | Error reason -> invalid reason
-        | Ok decision when stream.Value <> Decision.streamName (stream.Value.Split('/')[1]) decision ->
+        | Ok decision when stream.Value <> Decision.streamName store decision ->
             invalid ("events of " + decision.Value + " on " + stream.Value)
         | Ok _ ->
             match state.Decision, events with
@@ -80,8 +82,8 @@ module LedgerMachine =
 
     /// The decision machine on its stream: commands through `Decision.handle` (refusals become
     /// rejections with the error's stable code, `ledger.*`), imports through `import`, and `React`
-    /// delivering settlements (T301d).
-    let machine (stream: StreamId) : Machine<LedgerInput, StoredEvent, DecisionState, LedgerIntent> =
+    /// delivering settlements (T301d). `store` is the id of the store the stream is in.
+    let machine (store: string) (stream: StreamId) : Machine<LedgerInput, StoredEvent, DecisionState, LedgerIntent> =
         {
             Initial = Decision.initial
             Evolve = Decision.evolve
@@ -91,7 +93,7 @@ module LedgerMachine =
                     | LedgerInput.Command command ->
                         Decision.handle state command
                         |> Result.mapError (fun e -> Rejection.create e.Code e.Message)
-                    | LedgerInput.Import events -> import stream state events
+                    | LedgerInput.Import events -> import store stream state events
             React = Decision.react stream.Value
         }
 
