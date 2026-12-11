@@ -104,12 +104,12 @@ module WorkingStore =
                 | Error(Conflict _) -> ()
         }
 
-    /// Reads a decision's stream, puts its state into the projection, and indexes its events after
-    /// `after` that open it, change its status or promote it. Returns its state.
-    let refreshTask
+    /// Reads a decision's stream, puts its state into the projection, and indexes its events that open
+    /// it, change its status or promote it and whose sequence numbers `wanted` selects. Returns its state.
+    let private refreshWhere
         (store: WorkingStore)
         (decision: DecisionId)
-        (after: int64)
+        (wanted: int64 -> bool)
         (cancellation: CancellationToken)
         : Task<DecisionState> =
         task {
@@ -121,7 +121,7 @@ module WorkingStore =
                 state <- Decision.evolve state recorded.Event
 
                 match LedgerIndex.change recorded.Event.Event, state.Decision with
-                | Some change, Some record when recorded.Seq > after ->
+                | Some change, Some record when wanted recorded.Seq ->
                     entries.Add(
                         recorded,
                         {
@@ -143,6 +143,16 @@ module WorkingStore =
 
             return state
         }
+
+    /// Reads a decision's stream, puts its state into the projection, and indexes its events after
+    /// `after` that open it, change its status or promote it. Returns its state.
+    let refreshTask
+        (store: WorkingStore)
+        (decision: DecisionId)
+        (after: int64)
+        (cancellation: CancellationToken)
+        : Task<DecisionState> =
+        refreshWhere store decision (fun seq -> seq > after) cancellation
 
     /// `refreshTask` as an effect.
     let refresh<'R when 'R :> IScope>
@@ -179,8 +189,9 @@ module WorkingStore =
                 env.Scope.Cancellation
 
     /// A working store on the host's event store, its projection rebuilt from the index stream and the
-    /// decisions' streams. Each decision is refreshed from its last indexed event, so the entries a host
-    /// lost between an append and its refresh are added again.
+    /// decisions' streams. Each decision's events that the index lacks are indexed (any of them, not only
+    /// those after its last entry), so the entries a host lost between an append and its refresh are
+    /// added again.
     let start<'R when 'R :> IScope> (id: string) (log: EventLog<Payload>) : Eff<'R, WorkingStore> =
         fun env ->
             task {
@@ -191,27 +202,23 @@ module WorkingStore =
 
                 let! entries = readAll store.Index (LedgerIndex.stream id) cancellation
 
-                let indexed =
+                let order, indexed =
                     entries
                     |> List.fold
-                        (fun (order, last: Map<DecisionId, int64>) recorded ->
+                        (fun (order, indexed: Map<DecisionId, Set<int64>>) recorded ->
                             let entry = recorded.Event
 
-                            let order =
-                                if last.ContainsKey entry.Decision then
-                                    order
-                                else
-                                    entry.Decision :: order
-
-                            let seq = max entry.Seq (last.TryFind entry.Decision |> Option.defaultValue 0L)
-
-                            order, last.Add(entry.Decision, seq))
+                            match indexed.TryFind entry.Decision with
+                            | Some seqs -> order, indexed.Add(entry.Decision, seqs.Add entry.Seq)
+                            | None -> entry.Decision :: order, indexed.Add(entry.Decision, Set.singleton entry.Seq))
                         ([], Map.empty)
 
-                let order, last = indexed
-
                 for decision in List.rev order do
-                    let! _ = refreshTask store decision last[decision] cancellation
+                    let seqs = indexed[decision]
+
+                    let! _ =
+                        refreshWhere store decision (fun seq -> not (seqs.Contains seq)) cancellation
+
                     ()
 
                 return store
