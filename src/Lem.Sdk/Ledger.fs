@@ -66,7 +66,7 @@ type LedgerAppendError =
         | Refused reason -> "refused: " + reason
 
 /// A durable store of the decision ledger's stored events (spec §12.5 `LedgerStore`, §16.2 persistence):
-/// the host's working store (`WorkingStore.ledgerStore` in Lem.Ledger.Host) and the git store
+/// the host's working store (`LedgerService.ledgerStore` in Lem.Ledger.Host) and the git store
 /// (`lem.ledger.git`, T302) implement it. Events are content-addressed (`StoredEvent.Hash`) and keep
 /// their causal parents, so a store copies them byte for byte. A store passes `LedgerStoreConformance`
 /// (tests/Lem.Ledger.Host.Tests). A record of functions, data in and out, the cancellation token last.

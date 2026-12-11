@@ -153,6 +153,7 @@ let tests =
                     {
                         User = UserId "agent:build"
                         Via = "kernel"
+                        Key = None
                     }
 
                 Expect.equal
@@ -166,6 +167,55 @@ let tests =
                 Expect.equal (h.Settle(decision, choose "a")).Events.Length 1 "settled again after reopening"
             }
 
+            test "a person's command keyed by its request is idempotent across retries" {
+                let h = harness ()
+                let decision = (h.Open request).Id
+
+                let retried =
+                    { alice with
+                        Key = Some "client/7/ledger/settle"
+                    }
+
+                let first =
+                    ok (h.Run(LedgerService.settle h.Service retried decision (choose "a") None 0))
+
+                Expect.equal first.Events.Length 1 "settled"
+
+                let again =
+                    ok (h.Run(LedgerService.settle h.Service retried decision (choose "a") None 0))
+
+                Expect.equal again first "the retry gets the first outcome"
+
+                Expect.equal
+                    (error (h.Run(LedgerService.settle h.Service alice decision (choose "a") None 0)))
+                    (LedgerError.WrongStatus(decision, DecisionStatus.Settled))
+                    "without a key, a retry after it took effect is a new command"
+            }
+
+            test "agents' derived keys tell principals apart" {
+                let h = harness ()
+                let decision = (h.Open request).Id
+
+                let bobsAgent =
+                    { agent with
+                        By = Attribution.create "user:bob" "kernel"
+                    }
+
+                let mine =
+                    ok (h.Run(LedgerService.suggest h.Service agent decision (choose "a") "fast"))
+
+                let theirs =
+                    ok (h.Run(LedgerService.suggest h.Service bobsAgent decision (choose "a") "fast"))
+
+                Expect.equal mine.Events.Length 1 "suggested"
+                Expect.equal theirs.Events.Length 1 "another principal's agent suggests too"
+
+                let again =
+                    ok (h.Run(LedgerService.suggest h.Service agent decision (choose "a") "fast"))
+
+                Expect.equal again mine "the same principal's again: the first outcome"
+            }
+
             test "await sees a settle made after it was called" {
                 let h = harness ()
                 let decision = (h.Open request).Id
@@ -177,7 +227,7 @@ let tests =
 
                 Expect.equal
                     awaited.Terminal
-                    (EventRef.create (LedgerMachine.stream storeId decision) 4L)
+                    (Lem.Machines.EventRef.create (LedgerMachine.stream storeId decision) 4L)
                     "the settled event"
             }
 
@@ -216,22 +266,27 @@ let tests =
                     "an unknown decision"
             }
 
-            test "await survives a restart" {
+            test "an await after a restart sees what happened before it, and waits for what comes after" {
                 let h = harness ()
                 let decision = (h.Open request).Id
                 let other = (h.Open(repoRequest "schema" "Which schema?" None [])).Id
-                let awaiting = Eff.run h.Env (LedgerService.await h.Service other)
                 h.Settle(decision, choose "a") |> ignore
-                let restarted = restart h
+                // A host restart: the service stops, and a new one starts on what the log kept, with no
+                // waiter or subscription carried over.
+                h.Run(LedgerService.stop h.Service)
+                let restarted = startOn h.Fakes (copyOf h.Log)
 
                 let before = ok (restarted.Run(LedgerService.await restarted.Service decision))
                 Expect.equal before.Terminal.Seq 4L "settled before the restart"
+
+                let awaiting = Eff.run restarted.Env (LedgerService.await restarted.Service other)
+                Expect.isFalse awaiting.IsCompleted "still open after the restart"
 
                 ok (restarted.Run(LedgerService.supersede restarted.Service alice other decision))
                 |> ignore
 
                 let awaited = ok (wait awaiting)
-                Expect.equal (statusOf awaited) (Some DecisionStatus.Superseded) "a wait from before the restart"
+                Expect.equal (statusOf awaited) (Some DecisionStatus.Superseded) "superseded after the restart"
             }
 
             test "a settlement asks for its delivery, and again after a restart" {
@@ -265,7 +320,12 @@ let tests =
                 ok (runIn fakes.Env (LedgerService.settle service alice decision (choose "a") None 0))
                 |> ignore
 
-                let settled = EventRef.create (LedgerMachine.stream storeId decision) 4L
+                let settled: LedgerRef =
+                    {
+                        Stream = (LedgerMachine.stream storeId decision).Value
+                        Seq = 4L
+                    }
+
                 Expect.equal (wait delivered.Task) (LedgerIntent.Deliver(request.Origin, settled)) "delivered"
                 runIn fakes.Env (LedgerService.stop service)
 
