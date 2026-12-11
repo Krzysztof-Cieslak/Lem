@@ -223,6 +223,9 @@ and [<Sealed>] Peer
     let completion =
         TaskCompletionSource<CloseReason>(TaskCreationOptions.RunContinuationsAsynchronously)
 
+    let ended =
+        TaskCompletionSource<CloseReason>(TaskCreationOptions.RunContinuationsAsynchronously)
+
     let readerDone =
         TaskCompletionSource<unit>(TaskCreationOptions.RunContinuationsAsynchronously)
 
@@ -825,6 +828,8 @@ and [<Sealed>] Peer
                             true)
 
                 if first then
+                    ended.TrySetResult reason |> ignore
+
                     let lost =
                         lock gate (fun () ->
                             let calls = List.ofSeq pending.Values
@@ -974,6 +979,10 @@ and [<Sealed>] Peer
 
     /// Completes when the connection has ended and everything it started has finished.
     member _.Completion: Task<CloseReason> = completion.Task
+
+    /// Completes as soon as the connection ends, before the handlers it lets finish have (a peer that
+    /// closed its side): a handler that follows something until cancelled ends with it.
+    member _.Ended: Task<CloseReason> = ended.Task
 
     /// Sends a request and waits for its response: the raw form of `Rpc.call`. `params` must be an
     /// object or an array; attach `_meta` with `Meta.attach`. Cancelling the token cancels the
