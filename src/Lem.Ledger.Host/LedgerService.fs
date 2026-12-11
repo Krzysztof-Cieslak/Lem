@@ -105,7 +105,7 @@ module LedgerService =
                 }
 
             let spec (stream: StreamId) =
-                { ActorSpec.create stream (LedgerMachine.machine stream) store.Log interpret with
+                { ActorSpec.create stream (LedgerMachine.machine store.Id stream) store.Log interpret with
                     Recover = LedgerMachine.recover stream
                 }
 
@@ -174,10 +174,22 @@ module LedgerService =
 
             let envelope = Envelope.create (IdempotencyKey key) by (LedgerInput.Command command)
 
-            match! ActorRegistry.send service.Registry stream envelope with
+            // Shielded from the caller's cancellation: once the command is sent, its outcome is awaited and
+            // the working store refreshed, so a caller that gives up never leaves the projection stale.
+            let! outcome =
+                Eff.shield (
+                    eff {
+                        match! ActorRegistry.send service.Registry stream envelope with
+                        | Accepted appended when appended.Count > 0 ->
+                            let! _ = WorkingStore.refresh service.Store decision appended.After
+                            return Accepted appended
+                        | other -> return other
+                    }
+                )
+
+            match outcome with
             | Accepted appended when appended.Count = 0 -> return Ok { Decision = decision; Events = [] }
             | Accepted appended ->
-                let! _ = WorkingStore.refresh service.Store decision appended.After
                 let! events = EventLog.read service.Store.Log stream appended.After appended.Count
 
                 return
@@ -567,20 +579,27 @@ module LedgerService =
                             (Attribution.create first.By WorkingStore.Via)
                             (LedgerInput.Import fresh)
 
-                    match! ActorRegistry.send service.Registry stream envelope with
-                    | Accepted appended ->
-                        if appended.Count > 0 then
-                            let! _ = WorkingStore.refresh service.Store decision appended.After
-                            ()
+                    // Shielded as commands are (`send`): the import's outcome and the refresh after it.
+                    let! outcome =
+                        Eff.shield (
+                            eff {
+                                match! ActorRegistry.send service.Registry stream envelope with
+                                | Accepted appended when appended.Count > 0 ->
+                                    let! _ = WorkingStore.refresh service.Store decision appended.After
+                                    return Accepted appended
+                                | other -> return other
+                            }
+                        )
 
-                        return Ok hashes
+                    match outcome with
+                    | Accepted _ -> return Ok hashes
                     | Rejected rejection when rejection.Code = LedgerMachine.ImportConflict ->
                         let! now = EventLog.readAll service.Store.Log stream 0L
 
                         return
                             Error(LedgerAppendError.Conflict(decision, now |> List.tryLast |> Option.map _.Event.Hash))
                     | Rejected rejection -> return Error(LedgerAppendError.Invalid rejection.Message)
-                    | Stopped -> return raise (InvalidOperationException "The ledger stopped.")
+                    | Stopped -> return Error(LedgerAppendError.Refused "the ledger stopped")
         }
 
     /// The working store as a `LedgerStore` (spec §12.5): appends go through each decision's actor (an

@@ -375,4 +375,129 @@ let tests =
                 let again = restart restarted
                 Expect.equal (indexOf again.Log).Length 3 "once"
             }
+
+            test "a restart adds an index entry lost before a later one" {
+                let h = harness ()
+                let decision = (h.Open request).Id
+                h.Settle(decision, Answer.Choose(Key "a")) |> ignore
+
+                ok (h.Run(LedgerService.promote h.Service alice decision { Repo = "r1"; Path = None }))
+                |> ignore
+
+                h.Run(LedgerService.stop h.Service)
+                // What a host leaves when the settle's refresh was lost but the promotion's was not.
+                let copy = InMemoryEventLog<Payload>()
+                let index = LedgerIndex.stream storeId
+
+                for stream in h.Log.Streams |> List.filter (fun s -> s <> index) do
+                    let all = h.Log.Events stream
+
+                    wait (copy.Log.Append stream 0L (List.head all).Meta (all |> List.map _.Event) none)
+                    |> ignore
+
+                for recorded in h.Log.Events index do
+                    match EventSchema.decode LedgerIndex.schema recorded.Event with
+                    | Ok entry when entry.Change = IndexChange.Settled -> ()
+                    | Ok _ ->
+                        let head = wait (copy.Log.Head index none)
+
+                        wait (copy.Log.Append index head recorded.Meta [ recorded.Event ] none)
+                        |> ignore
+                    | Error reason -> failtest reason
+
+                Expect.equal (indexOf copy |> List.map _.Change) [ IndexChange.Opened; IndexChange.Promoted ] "a hole"
+                startOn h.Fakes copy |> ignore
+
+                Expect.equal
+                    (indexOf copy |> List.map _.Change |> List.sort)
+                    (List.sort [ IndexChange.Opened; IndexChange.Settled; IndexChange.Promoted ])
+                    "filled"
+            }
+
+            test "a caller cancelled after its command was appended still leaves the working store up to date" {
+                let inner = InMemoryEventLog<Payload>()
+                let cancel = new System.Threading.CancellationTokenSource()
+                let armed = ref false
+
+                let log =
+                    { inner.Log with
+                        Append =
+                            fun stream expected meta events cancellation ->
+                                task {
+                                    let! appended = inner.Log.Append stream expected meta events cancellation
+
+                                    if armed.Value && stream.Value.StartsWith("ledger/host/d-") then
+                                        cancel.Cancel()
+
+                                    return appended
+                                }
+                    }
+
+                let fakes = fakes ()
+                let store = runIn fakes.Env (WorkingStore.start storeId log)
+                let service = runIn fakes.Env (LedgerService.start (LedgerSettings.create store))
+
+                let decision =
+                    (ok (runIn fakes.Env (LedgerService.openDecision service agent request))).Id
+
+                armed.Value <- true
+
+                let cancelled =
+                    { fakes.Env with
+                        Scope = Scope.ofCancellation cancel.Token
+                    }
+
+                try
+                    runIn cancelled (LedgerService.settle service alice decision (Answer.Choose(Key "a")) None 0)
+                    |> ignore
+                with :? System.OperationCanceledException ->
+                    ()
+
+                Expect.isTrue cancel.IsCancellationRequested "cancelled after the append"
+
+                Expect.equal
+                    ((LedgerService.query service LedgerQuery.all).Decisions |> List.map _.Status)
+                    [ DecisionStatus.Settled ]
+                    "the projection"
+
+                Expect.equal
+                    (indexOf inner |> List.map _.Change)
+                    [ IndexChange.Opened; IndexChange.Settled ]
+                    "the index"
+            }
+
+            test "a stopped ledger refuses imports with a typed error" {
+                let h = harness ()
+                let decision = idOf request
+
+                let opened =
+                    Hash.chain None decision "user:alice" 1L [ DecisionEvent.Opened(openingOf request) ]
+
+                let ledger = LedgerService.ledgerStore h.Service
+                h.Run(LedgerService.stop h.Service)
+
+                match wait (ledger.Append opened none) with
+                | Error(LedgerAppendError.Refused _) -> ()
+                | other -> failtest ("expected refused, got " + string other)
+            }
+
+            test "imports work in a store whose id has a slash" {
+                let fakes = fakes ()
+                let log = InMemoryEventLog<Payload>()
+                let store = runIn fakes.Env (WorkingStore.start "team/main" log.Log)
+                let service = runIn fakes.Env (LedgerService.start (LedgerSettings.create store))
+                let decision = idOf request
+
+                let opened =
+                    Hash.chain None decision "user:alice" 1L [ DecisionEvent.Opened(openingOf request) ]
+
+                match wait ((LedgerService.ledgerStore service).Append opened none) with
+                | Ok _ -> ()
+                | Error e -> failtest (string e)
+
+                Expect.equal
+                    ((LedgerService.query service LedgerQuery.all).Decisions |> List.map _.Id)
+                    [ decision ]
+                    "imported"
+            }
         ]
