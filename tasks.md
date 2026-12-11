@@ -801,7 +801,7 @@ flowchart LR
 | T505 | Device pairing | T122 | §11.2 | todo | `lem.identity.device-pairing` (QR / one-time code, per-device keys). |
 | T506 | GitHub OAuth + OIDC | T122 | §11.2 | todo | Identity plugins for GitHub OAuth and generic OIDC. |
 | T507 | Multi-client + inbox | T129b, T505 | §17, §19.5 | todo | Roles, epoch-fenced takeover, attention inbox across sessions and runs. |
-| T508 | Web client | T507 | §3 | todo | Fable web client sharing `Evolve` projections. |
+| T508 | Web client | T507 | §3 | todo | Fable web client sharing `Evolve` projections; a JS-side test of `Lem.Ledger`'s `Sha256` vectors, decision ids and event hashes against the host's. |
 | T509 | Cloud model routes | T118, T121 | §11.3 | todo | `command` + `sigv4` auth, Bedrock / Agent Platform / Azure routes, auth-flow forwarding, mTLS gateways. |
 | T510 | First cloud env (E2B) | T112, T115, T503 | §9.1 | todo | E2B environment provider as a Bun extension. |
 | T511 | AppContainer sandbox | T113 | §9.1 | todo | `lem.sandbox.appcontainer` for Windows: opt-in like the other drivers (`auto` picks it there), so `auto` on Windows no longer falls back to `none` with a warning. |
