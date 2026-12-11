@@ -30,6 +30,7 @@
     <Compile Include="Host.fs" />
     <Compile Include="Activity.fs" />
     <Compile Include="GrantsCommand.fs" />
+    <Compile Include="LedgerCommand.fs" />
     <Compile Include="GrantPrompts.fs" />
     <Compile Include="HostSessions.fs" />
     <Compile Include="HostRuns.fs" />
@@ -51,6 +52,7 @@
     <ProjectReference Include="..\Lem.Replay\Lem.Replay.fsproj" />
     <ProjectReference Include="..\Lem.Extensions\Lem.Extensions.fsproj" />
     <ProjectReference Include="..\Lem.Grants.Host\Lem.Grants.Host.fsproj" />
+    <ProjectReference Include="..\Lem.Ledger.Host\Lem.Ledger.Host.fsproj" />
     <ProjectReference Include="..\Lem.Runs.Host\Lem.Runs.Host.fsproj" />
     <ProjectReference Include="..\Lem.Agents\Lem.Agents.fsproj" />
     <ProjectReference Include="..\Lem.Goals\Lem.Goals.fsproj" />
