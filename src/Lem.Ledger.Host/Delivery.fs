@@ -277,7 +277,9 @@ module Delivery =
     /// decision (an opening or reopening and its settlement, discard or supersession), whether the
     /// session committed each keyed command is looked up in its log (`EventLog.findCommit`), without
     /// starting its actor:
-    /// - a generation whose request was never opened is replayed whole: asked, then answered or withdrawn;
+    /// - a settled decision whose settlement the session committed is skipped at once (one key lookup);
+    /// - a generation whose request was never opened is replayed whole (asked, then answered), unless what
+    ///   followed was committed or it ended in a discard or supersession: then nothing is sent;
     /// - a generation's missing answer or withdrawal is sent if the request it opened (origin: its
     ///   `Ask`'s event) is still open, so every settlement is delivered, each to its own request.
     /// A request the session settled otherwise (a client cancelled it) stays settled. Sessions that are
@@ -328,47 +330,79 @@ module Delivery =
                         }
 
                     for _, record in decisions do
-                        let! all = generations store record.Id
+                        // Cheap: a settlement the session committed needs nothing, and nothing before it
+                        // does either (a later request opens only once the earlier one was settled).
+                        let! delivered =
+                            match record.Status, record.SettledSeq with
+                            | DecisionStatus.Settled, Some seq ->
+                                committed (
+                                    LedgerIntent.Deliver(
+                                        record.Opening.Origin,
+                                        {
+                                            Stream = Decision.streamName store.Id record.Id
+                                            Seq = seq
+                                        }
+                                    )
+                                )
+                            | _ -> Eff.ret false
 
-                        for generation in all do
-                            match generation with
-                            | (LedgerIntent.Ask(_, opened) as ask) :: rest ->
-                                let! asked = committed ask
-                                let mutable missing = []
+                        if not delivered then
+                            let! all = generations store record.Id
 
-                                for intent in rest do
-                                    let! done' = committed intent
+                            for generation in all do
+                                match generation with
+                                | (LedgerIntent.Ask(_, opened) as ask) :: rest ->
+                                    let! asked = committed ask
+                                    let mutable missing = []
 
-                                    if not done' then
-                                        missing <- missing @ [ intent ]
+                                    for intent in rest do
+                                        let! done' = committed intent
 
-                                let toSend = if asked then missing else generation
+                                        if not done' then
+                                            missing <- missing @ [ intent ]
 
-                                if not toSend.IsEmpty then
-                                    let! s = current ()
+                                    let isWithdraw (intent: LedgerIntent) =
+                                        match intent with
+                                        | LedgerIntent.Withdraw _ -> true
+                                        | _ -> false
 
-                                    // The request this generation opened (not a later one with the same id).
-                                    let origin =
-                                        RequestOrigin.Stream(EventRef.create (StreamId opened.Stream) opened.Seq)
+                                    let toSend =
+                                        match asked, rest with
+                                        | true, _ -> missing
+                                        // Never asked, yet what followed reached the session (it answered an
+                                        // earlier request): asking now would leave a request nothing answers.
+                                        | false, _ :: _ when missing.IsEmpty -> []
+                                        // Never asked and since discarded or superseded: nothing to withdraw, and
+                                        // asking only to cancel would start a turn to say so.
+                                        | false, _ when List.exists isWithdraw rest -> []
+                                        | false, _ -> generation
 
-                                    let ownOpen =
-                                        s.Requests
-                                        |> List.exists (fun r ->
-                                            r.Request.Id = DecisionRequest.id record.Id && r.Request.Origin = origin)
+                                    if not toSend.IsEmpty then
+                                        let! s = current ()
 
-                                    if s.Status <> Status.Open then
-                                        do!
-                                            Trace.debug
-                                                "ledger.delivery-skipped"
-                                                [ Attr.text "session" session; Attr.text "why" (string s.Status) ]
-                                    elif asked && not ownOpen then
-                                        ()
-                                    else
-                                        for intent in toSend do
-                                            do! interpret sessions store intent
+                                        // The request this generation opened (not a later one with the same id).
+                                        let origin =
+                                            RequestOrigin.Stream(EventRef.create (StreamId opened.Stream) opened.Seq)
 
-                                        state <- None
-                            | _ -> ()
+                                        let ownOpen =
+                                            s.Requests
+                                            |> List.exists (fun r ->
+                                                r.Request.Id = DecisionRequest.id record.Id
+                                                && r.Request.Origin = origin)
+
+                                        if s.Status <> Status.Open then
+                                            do!
+                                                Trace.debug
+                                                    "ledger.delivery-skipped"
+                                                    [ Attr.text "session" session; Attr.text "why" (string s.Status) ]
+                                        elif asked && not ownOpen then
+                                            ()
+                                        else
+                                            for intent in toSend do
+                                                do! interpret sessions store intent
+
+                                            state <- None
+                                | _ -> ()
         }
 
     // ---- Run steps ------------------------------------------------------------------------------

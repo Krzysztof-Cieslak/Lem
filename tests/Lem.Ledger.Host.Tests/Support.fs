@@ -37,21 +37,25 @@ type Fakes =
     {
         Env: Env
         Clock: FakeClock
+        /// What the code under test traced.
+        Traces: TraceCollector
     }
 
     override _.ToString() = "Fakes"
 
 let fakes () : Fakes =
     let clock = FakeClock.Create()
+    let traces = TraceCollector clock.Clock
 
     {
         Env =
             {
                 Clock = clock.Clock
-                Trace = (TraceCollector clock.Clock).Trace
+                Trace = traces.Trace
                 Scope = Lem.Effects.Scope.root
             }
         Clock = clock
+        Traces = traces
     }
 
 /// Waits for a task, failing the test after 30 s; a failed task rethrows its exception.
