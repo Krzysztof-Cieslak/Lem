@@ -513,9 +513,10 @@ let createOnClockWith<'K
             else
                 None
 
-        let ledgerHands =
+        // Each session reaches it in the fixture's repository, `repo-a`.
+        let ledgerHands (session: string) =
             match ledger.Value with
-            | Some service -> LedgerHands.ofService service (fun () -> host.Value)
+            | Some service -> LedgerHands.ofService service (fun () -> host.Value) session (Some "repo-a")
             | None -> hands.Ledger
 
         let codeact =
@@ -527,12 +528,12 @@ let createOnClockWith<'K
                     Blobs = Some blobs.Blobs
                     Profile = fun _ -> Eff.ret variants
                     Hands =
-                        fun _ ->
+                        fun turn ->
                             Eff.ret (
                                 Ok
                                     { hands with
                                         Jobs = jobs.Jobs
-                                        Ledger = ledgerHands
+                                        Ledger = ledgerHands turn.Session
                                     }
                             )
                     Catalog = catalog
