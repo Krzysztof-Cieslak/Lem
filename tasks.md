@@ -25,12 +25,12 @@ Earliest wave in which each task can start (longest dependency chain). Tasks in 
 - **Wave 2:** T004 Spike: Kestrel/WS/SSE, T005 Spike: PTY, T006 Spike: SQLite, T007 Spike: keychains, T008 Spike: tree-sitter, T010 Spike: envd bootstrap, T101 Codecs + JSON, T103 Eff + capabilities
 - **Wave 3:** T010b Static Linux envd, T101b Codec AOT limits, T102 Schema→TS gen, T104 Machine host, T105 Event + blob store, T106 Variants + profiles, T107 JSON-RPC
 - **Wave 4:** T108 Extension system, T111 envd core, T116 Kernel protocol, T125 Session machine
-- **Wave 5:** T109 Public SDKs, T110 Component installer, T112 Env provider + local, T113 Sandbox drivers, T118 Canonical model, T121 Auth + credential stores, T122 Identity + tokens, T123 Grants log, T301 Ledger core, T504 Relay + Dialback
-- **Wave 6:** T109b Extension host capabilities, T113b envd paths beneath roots, T114 lem.runtime.bun, T119 anthropic.messages, T120 openai.responses, T124 Egress hooks, T126 Prompt render, T137 Sandbox opt-in, T207 openai.chat, T208 Catalog + probes + roles, T211a Install methods: release index and system, T216b envd on other machines, T302 Ledger git store, T401 Decision adapters, T505 Device pairing, T506 GitHub OAuth + OIDC, T509 Cloud model routes, T511 AppContainer sandbox
-- **Wave 7:** T115 lem.exthost.bun, T117 bun-ts kernel, T144 Prompt cache across pauses, T209 Sign in with ChatGPT, T210 Copilot provider, T211b Install methods: script and package, T211c Mirrors and offline bundles, T216c Docker provider core, T216d Components on other machines, T402 Judgments, T512 Sandbox: copy-on-write home, T601 Egress redaction
-- **Wave 8:** T115b Bun extension host in the host, T127 CodeAct strategy, T201a Values: blobs and output overflow, T501 SSH provider, T502 Docker provider, T503 Materialize/export, T602 fsi interpreter, T603 python + monty, T607 LSP components
-- **Wave 9:** T115c Extension packages in the CLI host, T127b CodeAct grants, T128 Crash recovery, T131 Record + replay, T135 CodeAct: a kernel that stays, T150 Refusals end the turn, T201b Values: handles and history, T203a Readable results, T205a Step snapshots and per-cell diffs, T206 Steering + compaction, T510 First cloud env (E2B), T604 Memory, T605 MCP bridge
-- **Wave 10:** T129a Host composition + headless run, T138 Environments: chosen variables, T139 Cells: large arguments, T141 Cells: outcomes that say why, T143 Background jobs, T151 File bindings without a sandbox, T201c Values: context pins, T203b Smart previews, T204a Anchored edits, T205b Diffs and two-phase undo, T205c Activity events, T212a Run machine, T213 Agents, T221 Replay: partial, forks, full-host
+- **Wave 5:** T109 Public SDKs, T110 Component installer, T112 Env provider + local, T113 Sandbox drivers, T118 Canonical model, T121 Auth + credential stores, T122 Identity + tokens, T123 Grants log, T301a Ledger model, T504 Relay + Dialback
+- **Wave 6:** T109b Extension host capabilities, T113b envd paths beneath roots, T114 lem.runtime.bun, T119 anthropic.messages, T120 openai.responses, T124 Egress hooks, T126 Prompt render, T137 Sandbox opt-in, T207 openai.chat, T208 Catalog + probes + roles, T211a Install methods: release index and system, T216b envd on other machines, T301b Ledger working store + service, T401 Decision adapters, T505 Device pairing, T506 GitHub OAuth + OIDC, T509 Cloud model routes, T511 AppContainer sandbox
+- **Wave 7:** T115 lem.exthost.bun, T117 bun-ts kernel, T144 Prompt cache across pauses, T209 Sign in with ChatGPT, T210 Copilot provider, T211b Install methods: script and package, T211c Mirrors and offline bundles, T216c Docker provider core, T216d Components on other machines, T301c Ledger RPC + CLI, T302 Ledger git store, T512 Sandbox: copy-on-write home, T601 Egress redaction
+- **Wave 8:** T115b Bun extension host in the host, T127 CodeAct strategy, T201a Values: blobs and output overflow, T301d Ledger delivery, T501 SSH provider, T502 Docker provider, T503 Materialize/export, T602 fsi interpreter, T603 python + monty, T607 LSP components
+- **Wave 9:** T115c Extension packages in the CLI host, T127b CodeAct grants, T128 Crash recovery, T131 Record + replay, T135 CodeAct: a kernel that stays, T150 Refusals end the turn, T201b Values: handles and history, T203a Readable results, T205a Step snapshots and per-cell diffs, T206 Steering + compaction, T301e `lem.ledger` kernel API, T510 First cloud env (E2B), T604 Memory, T605 MCP bridge
+- **Wave 10:** T129a Host composition + headless run, T138 Environments: chosen variables, T139 Cells: large arguments, T141 Cells: outcomes that say why, T143 Background jobs, T151 File bindings without a sandbox, T201c Values: context pins, T203b Smart previews, T204a Anchored edits, T205b Diffs and two-phase undo, T205c Activity events, T212a Run machine, T213 Agents, T221 Replay: partial, forks, full-host, T402 Judgments
 - **Wave 11:** T129b Client protocol + `lem serve`, T140 Cells: text without escaping, T142 Shell results with structure, T145 Jobs: notices for ends nobody saw, T155 A turn's time budget, T202 Repo search, T212b Run host, T213b Agent runs after a host restart, T216a Harbor baseline, T608 Agent teams
 - **Wave 12:** T129c Client protocol: session/context under load, T130 Minimal TUI, T132a Headless approvals, T146b Retyped-text hint, T153 Cells: slips caught before they run, T204b Edit guard, T205d Partial output of commands in doubt, T212c `run/*` protocol, T214 Goals, T217 Evals on Harbor, T507 Multi-client + inbox, T606 ACP adapter
 - **Wave 13:** T132 Milestone: lem builds lem, T133a TUI: ask once, T133d TUI: colours and themes, T134 Approval modes, T146a Kernel-first prompting, T147 A cell's working directory, T152 Edit guard: text the model typed, T154 Retyped-text hint: not for an edit's old text, T214b Goals: progress plan and commits, T214c Goals: protected paths in the sandbox, T215 Runs panel (timeline), T218 Terminal-Bench 4 + 4.1, T219 Capability tests, T220 Public dashboard, T303 Decisions panel, T304a Workflow IR + executor, T508 Web client
@@ -182,7 +182,11 @@ flowchart LR
     T221["T221 Replay: partial, forks, full-host"]
   end
   subgraph P3["Phase 3 — Decision ledger & workflows"]
-    T301["T301 Ledger core"]
+    T301a["T301a Ledger model"]
+    T301b["T301b Ledger working store + service"]
+    T301c["T301c Ledger RPC + CLI"]
+    T301d["T301d Ledger delivery"]
+    T301e["T301e `lem.ledger` kernel API"]
     T302["T302 Ledger git store"]
     T303["T303 Decisions panel"]
     T304a["T304a Workflow IR + executor"]
@@ -479,11 +483,15 @@ flowchart LR
   T217 --> T219
   T217 --> T220
   T131 --> T221
-  T105 --> T301
-  T125 --> T301
-  T301 --> T302
+  T105 --> T301a
+  T125 --> T301a
+  T301a --> T301b
+  T301b --> T301c
+  T301c --> T301d
+  T301d --> T301e
+  T301b --> T302
   T130 --> T303
-  T301 --> T303
+  T301c --> T303
   T212b --> T304a
   T213 --> T304a
   T214 --> T304a
@@ -510,19 +518,19 @@ flowchart LR
   T305a --> T305b
   T123 --> T306a
   T304a --> T306a
-  T301 --> T306b
+  T301d --> T306b
   T306a --> T306b
   T215 --> T307
   T304a --> T307
   T118 --> T401
   T106 --> T402
   T123 --> T402
-  T301 --> T402
+  T301e --> T402
   T401 --> T402
   T115 --> T403
   T304a --> T403
   T403 --> T403b
-  T301 --> T404
+  T301b --> T404
   T304a --> T404
   T123 --> T405
   T304a --> T405
@@ -586,7 +594,7 @@ flowchart LR
   classDef inprogress fill:#fff3c4,stroke:#f9a825
   classDef blocked fill:#ffcdd2,stroke:#c62828
   class T001,T002,T003,T004,T005,T006,T007,T008,T009,T010,T010b,T101,T101b,T102,T103,T104,T105,T106,T107,T108,T109,T109b,T110,T111,T112,T113,T113b,T114,T115,T115b,T115c,T116,T117,T118,T119,T120,T121,T122,T123,T124,T125,T126,T127,T127b,T128,T129a,T129b,T129c,T130,T131,T132a,T132,T133a,T133d,T133c,T133b,T133e,T133f,T133g,T133h,T133i,T133j,T134,T134b,T135,T137,T138,T139,T140,T141,T142,T143,T144,T145,T146a,T146b,T146c,T148,T147,T149,T150,T151,T152,T153,T154,T155,T201a,T201b,T201c,T202,T203a,T203b,T204a,T204b,T205a,T205b,T205c,T205d,T206,T211a,T211b,T212a,T212b,T212c,T213,T213b,T213c,T214,T214b,T214c,T215,T215b,T215c,T216a,T216b,T216c,T216d,T304a,T304b,T304c,T304d,T304g,T304h,T304f,T304e,T304i,T304j,T304k,T305a,T305c,T305b,T306a,T403,T403b,T405,T406,T408,T408b,T407,T407b,T407c,T407d done
-  class T301 inprogress
+  class T301a inprogress
 ```
 
 <!-- /tasks:generated -->
@@ -739,9 +747,13 @@ flowchart LR
 
 | ID | Task | Depends on | Spec | Status | Done when |
 |---|---|---|---|---|---|
-| T301 | Ledger core | T105, T125 | §12 | in-progress | Decision machine, host working store, `lem.ledger` API (no settle), exactly-once delivery to sessions/run steps, Session/Repo(+path) scopes. |
-| T302 | Ledger git store | T301 | §12.5 | todo | `lem.ledger.git`: one file per event, causal parents, follows branches, Conflicted detection, opt-in `.lem/ledger/`, schema upcasters, history-rewrite warnings; merge tests. |
-| T303 | Decisions panel | T130, T301 | §19.4 | todo | Decisions panel (open/settled/Conflicted/history-lost), promote, resolve; grants view polish. |
+| T301a | Ledger model | T105, T125 | §12.2, §12.4 | in-progress | Pure `Lem.Ledger` (Fable-safe): decisions, scopes, anchors, every §12.4 event in the v1 codec, role rules (only people settle/reopen/discard/supersede/promote), stored events with canonical hashes and parents, ids from scope + key; golden v1 events. Plan: docs/plans/t301-ledger-core.md. |
+| T301b | Ledger working store + service | T301a | §12.5, §12.6 | todo | `Lem.Ledger.Host`: decision machine, host-local working store (per-decision streams, index, scope/path/anchor/topic/word projections), `LedgerStore` SDK contribution type and conformance, service (idempotent open, await, watch). |
+| T301c | Ledger RPC + CLI | T301b | §12.2, §12.6 | todo | Host wiring; `ledger/*` client methods (owner-only settle, reopen, discard, supersede, promote; subscribe); `lem ledger` CLI. |
+| T301d | Ledger delivery | T301c | §12.2 | todo | Exactly-once delivery of a settlement: a `ledger.decision` session request answered as the next turn's input; run steps await the service (wired by T306b); redelivery at startup. |
+| T301e | `lem.ledger` kernel API | T301d | §12.6 | todo | `lem.ledger.relevant/open/ask/suggest/addFinding/check` bindings (no settle), `ledger.read`/`ledger.write` capabilities, docs/modules/ledger.md and spec §12 updated. |
+| T302 | Ledger git store | T301b | §12.5 | todo | `lem.ledger.git`: one file per event, causal parents, follows branches, Conflicted detection, opt-in `.lem/ledger/`, schema upcasters, history-rewrite warnings; merge tests. |
+| T303 | Decisions panel | T130, T301c | §19.4 | todo | Decisions panel (open/settled/Conflicted/history-lost), promote, resolve; grants view polish. |
 | T304a | Workflow IR + executor | T212b, T213, T214 | §8.3 | done | The workflow IR as JSON (inputs, budget, instructions, nodes, outputs), `${{ }}` expressions and `when` predicates, load-time validation (unknown nodes, cycles, references only to upstream nodes, typed edges against inputs' types and nodes' output schemas), the executor (runs of kind `workflow`: ready nodes in waves, each a durable step or child run; `run`, `agent` and `goal` nodes; `needs`, `when`, `retry`, `continueOnError`, per-node budgets; outputs), resume by replay; `workflow/start`, `lem workflow run|validate`; kinds of later tasks rejected at load naming them. `workflow/validate`; docs/modules/workflows.md. Plan: [docs/plans/t304-workflows.md](docs/plans/t304-workflows.md). Left: T304b-e, T213b (agent runs after a restart). |
 | T304b | Workflow control flow | T304a | §8.3 | done | `fanOut` with a number of items decided at run time (`items: ${{ plan.steps }}`, checked at load against the list's type): a body (a node, or nodes) run per item with `item` and `index` in scope, `concurrency`, `join` (`all`, `any`, or `{ atLeast }`), a list value; each item its own steps and child runs, so a restart resumes only unfinished items. `loop` (a body run until `until` holds, at most `max` times, with `iteration` and `previous` in scope) and `sub` (a workflow as a child run with a carved budget). Plan: [docs/plans/t304b-control-flow.md](docs/plans/t304b-control-flow.md). |
 | T304c | Workflow extension points | T304a, T115b | §8.3, §8.4, §16 | done | `workflow-node` (extension node kinds: settings, input and output schemas, run as a step) and `workflow-format` (a file format compiled to the IR, chosen by file extension in `lem workflow`) contribution types in F# and TypeScript, tested with a TypeScript extension. Done: kinds' settings and outputs in JSON Schema (`JsonSchemaLite`: settings checked at load, typed edges into outputs), steps of kind `node`; formats read into the catalog and by `lem workflow run|validate <file>`; a TypeScript extension on the `bun` runtime called through the F# contribution types. Third-party packages need T115c. |
@@ -757,7 +769,7 @@ flowchart LR
 | T305c | Workflow inputs in the TUI | T305a, T215 | §8.4, §19 | done | A form for a workflow's inputs when it is picked (one field per input, typed: text, numbers, booleans, JSON), defaults filled in, validated as typed; and runs started from the TUI shown in the runs panel instead of notices. |
 | T305b | Markdown workflows | T304c, T305a | §8.4 | done | `.lem/workflows/*.md`: a frontmatter (the IR's members) and a body (the instructions, or nodes written as sections) compiled to the IR, registered as a `workflow-format`; in the catalog like any workflow. Done as the bundled `lem.workflow.markdown` (`extensions/Lem.Ext.WorkflowMarkdown`): `##` sections with members (`key: value` lines or a yaml fence), sh fences as commands, text as agents' inputs and goals' objectives, `###` sections as fan-out and loop bodies, problems with lines; Frontmatter moved to the SDK. |
 | T306a | Wait gates: approval and timer | T123, T304a | §8.3, §13 | done | Durable `Approval` (a grant request) and `Timer` waits that survive restarts; `run/answer` for approvals.  Done: `wait: {approval, timeout?}` (a `workflow.approval` grant request on `<workflow>/<node>`, answered where grants are, or with `run/answer`; denial and timeout are values) and `wait: {seconds}`/`{until}`; the gate recorded first, the step waiting durably, `Gates.resume` finishing waiting gates when the host starts; F# `approval`, `timer`, `timerUntil`. |
-| T306b | Wait gates: choice | T301, T306a | §8.3, §12 | todo | Durable `Choice` waits answered by a ledger decision, delivered exactly once to the run step; a blocked goal's questions (T214: kept on the run until then) become ledger decisions answered with `run/answer`, and the resumed goal's worker is told the answer. |
+| T306b | Wait gates: choice | T301d, T306a | §8.3, §12 | todo | Durable `Choice` waits answered by a ledger decision, delivered exactly once to the run step; a blocked goal's questions (T214: kept on the run until then) become ledger decisions answered with `run/answer`, and the resumed goal's worker is told the answer. |
 | T307 | Runs panel (graph) | T215, T304a | §19.3 | todo | Graph layout for runs; `Tab` toggles timeline/graph. |
 
 ### Phase 4 — Judgments & automation
@@ -765,10 +777,10 @@ flowchart LR
 | ID | Task | Depends on | Spec | Status | Done when |
 |---|---|---|---|---|---|
 | T401 | Decision adapters | T118 | §10.1 | todo | `decisions.typesafe|openai|openrouter` wire adapters with validation. |
-| T402 | Judgments | T106, T123, T301, T401 | §14 | todo | Judgment points, applicative questions, modes (off/shadow/advise/enforce), records, labels, circuit breakers. |
+| T402 | Judgments | T106, T123, T301e, T401 | §14 | todo | Judgment points, applicative questions, modes (off/shadow/advise/enforce), records, labels, circuit breakers. |
 | T403 | TS workflow worker | T115, T304a | §8.4 | done | Host-side deterministic workflow worker (journaled steps, Date/random blocked); model-authored workflows via `lem.workflow.run`.  Done: the kernel's deterministic mode; `script` workflows (IR) and `.ts` files of the catalog; the worker runs the code as a cell, each `lem.*` call a one-node graph under its call-order id (`<id>/call` records `after`), replayed by running the code again; `lem.workflow.run` from cells behind a `workflow.run` grant. Left: T403b (builder), `script` nodes in IR workflows (with T407c). |
 | T403b | TypeScript workflow builder | T403 | §8.4 | done | `.lem/workflows/*.ts` may export a builder workflow (as the F# library: `node`, `run`, `agent`, `when`, `needs`, typed outputs) compiled to the IR, so its graph is known before it runs; plain-code workflows (T403) keep the graph of what ran.  Done: `export function graph(w)` files built in the deterministic worker at catalog load (`WorkflowTools.Worker`); references become templates and conditions; run, agent, goal, workflow, approval, timer, until, node, fanOut and loop nodes. |
-| T404 | Triggers | T301, T304a | §8.5 | todo | `lem.triggers.core`: manual, cron, webhook (untrusted payload), file, ledger, run; overlap/rate policies. |
+| T404 | Triggers | T301b, T304a | §8.5 | todo | `lem.triggers.core`: manual, cron, webhook (untrusted payload), file, ledger, run; overlap/rate policies. |
 | T405 | Safe outputs | T123, T304a | §8.5 | done | Safe outputs as extension points (plan: workflows-and-goals.md): `safe-output-kind` (provider-neutral intent and result schemas; bundled pull request, issue, comment, branch push) and privileged `safe-output-applier` (validate, preview, idempotent apply, matched by kind and target); `ISafeOutputs` intents with max/schema/staged mode, `lem.outputs.<kind>` bindings for the kinds a workflow declares; deterministic apply stage behind a `safeOutput.apply` grant; `lem.outputs.github` on the public SDK only, and a TypeScript test applier that passes the same tests.  Done: kinds and appliers in both SDKs; `outputs:` with max, target, staged, approval; `lem.outputs.<kind>` recorded in the run (slots keep max); resolve before nodes, validate all, preview, approval gate, idempotent apply, evidence; bundled `lem.outputs` and `lem.outputs.github`; one conformance suite on a TS forge and on GitHub over a fake gh. |
 | T406 | Templates | T214, T304b, T304d, T304e, T305a, T305b, T306a, T403, T405 | §8.6 | done | `ralph`, `implement-review-qa`, `implement-parallel` (planner → N implementers in their own worktrees → merge → review), `spec`, `fix-ci` templates.  Done: the `workflow` contribution type (extensions ship workflow files; the host's and a project's of a name replace one); `lem.workflow.templates` with the five as Markdown workflows; tested in the host suite (all validate; implement-review-qa, ralph and spec run end to end). `lem test`: T408. |
 | T408 | `lem test` | T406, T403 | §15, §21 | done | Agent and workflow unit tests on replayed or fake environments (spec §15): `lem test` runs test files (a workflow or agent, scripted model answers and fake commands, expectations on steps and results), deterministic, in CI; the bundled templates get theirs (implement-parallel and fix-ci included).  Done: `lem test` over `*.test.json` (workflow, inputs, files, fakes for commands/agents/goals/nodes, approvals, expectations on status, failure, result, ran/skipped/notRan, approvals asked); each test in a fresh git workspace and data directory, through `HostOptions.WorkflowFake`; the templates' tests. Left: T408b. |
