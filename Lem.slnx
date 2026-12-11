@@ -151,6 +151,7 @@
     <Project Path="tests/Lem.Ext.ModelAnthropic.Tests/Lem.Ext.ModelAnthropic.Tests.fsproj" />
     <Project Path="tests/Lem.Grants.Tests/Lem.Grants.Tests.fsproj" />
     <Project Path="tests/Lem.Grants.Host.Tests/Lem.Grants.Host.Tests.fsproj" />
+    <Project Path="tests/Lem.Ledger.Tests/Lem.Ledger.Tests.fsproj" />
     <Project Path="tests/Lem.Ext.EgressExclusions.Tests/Lem.Ext.EgressExclusions.Tests.fsproj" />
     <Project Path="tests/Lem.Ext.WorkflowMarkdown.Tests/Lem.Ext.WorkflowMarkdown.Tests.fsproj" />
     <Project Path="tests/Lem.Workflows.FSharp.Tests/Lem.Workflows.FSharp.Tests.fsproj" />

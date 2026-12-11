@@ -1,0 +1,149 @@
+{
+  "decision": {
+    "id": "d-ac34768c8a2ec589",
+    "opening": {
+      "key": "retry-policy",
+      "question": "How should billing retry failed charges?",
+      "context": "Charges fail transiently about 1% of the time.",
+      "response": "oneOf",
+      "scope": {
+        "kind": "session",
+        "session": "s1"
+      },
+      "anchors": [
+        {
+          "kind": "codeSpan",
+          "path": "src/billing/retry.fs",
+          "span": {
+            "start": 10,
+            "end": 24
+          },
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "kind": "symbol",
+          "lang": "fsharp",
+          "name": "Billing.Retry.policy"
+        },
+        {
+          "kind": "pathGlob",
+          "glob": "src/billing/**"
+        },
+        {
+          "kind": "commit",
+          "sha": "0123456789abcdef0123456789abcdef01234567"
+        },
+        {
+          "kind": "sessionAt",
+          "session": "s1",
+          "seq": 42
+        },
+        {
+          "kind": "runStep",
+          "run": "run1",
+          "step": "plan"
+        },
+        {
+          "kind": "related",
+          "decision": "d-00000000000000ff",
+          "relation": "refines"
+        },
+        {
+          "kind": "topic",
+          "topic": "billing"
+        }
+      ],
+      "by": {
+        "kind": "agent",
+        "agent": "build"
+      },
+      "origin": {
+        "kind": "session",
+        "session": "s1",
+        "turn": "turn-3"
+      }
+    },
+    "scope": {
+      "kind": "repo",
+      "repo": "r1",
+      "path": "src/billing"
+    },
+    "options": [
+      {
+        "key": "a",
+        "title": "Retry with backoff",
+        "body": "Exponential, capped at 30 s.",
+        "preview": "```diff\n+ retry 5\n```"
+      },
+      {
+        "key": "b",
+        "title": "Fail fast"
+      },
+      {
+        "key": "c",
+        "title": "Queue and retry later"
+      }
+    ],
+    "criteria": [
+      {
+        "key": "latency",
+        "title": "Latency",
+        "body": "p99 under 200 ms."
+      },
+      {
+        "key": "cost",
+        "title": "Cost"
+      }
+    ],
+    "suggestions": [
+      {
+        "answer": {
+          "kind": "choose",
+          "option": "a"
+        },
+        "rationale": "Fewer failed charges.",
+        "by": {
+          "kind": "agent",
+          "agent": "build"
+        }
+      }
+    ],
+    "findings": [
+      {
+        "finding": {
+          "id": "f1",
+          "text": "Backoff halves failed charges.",
+          "evidence": [
+            {
+              "label": "bench",
+              "text": "50% fewer over 10k charges"
+            }
+          ],
+          "option": "a",
+          "criterion": "cost",
+          "by": {
+            "kind": "agent",
+            "agent": "build"
+          }
+        },
+        "status": "confirmed"
+      }
+    ],
+    "status": "superseded",
+    "settlement": {
+      "answer": {
+        "kind": "choose",
+        "option": "c"
+      },
+      "by": "user:bob"
+    },
+    "settledSeq": 14,
+    "why": {
+      "text": "Backoff wins on cost; latency stays in budget.",
+      "by": "user:alice"
+    },
+    "supersededBy": "d-00000000000000ff"
+  },
+  "seq": 15,
+  "head": "sha256:c6fa61de519058e8d529c31ed17850ac26338ae820fc4c716546ad59d230cba9"
+}
