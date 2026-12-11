@@ -517,6 +517,7 @@ let createIn
             // Each host process gives its own (`start`).
             Jobs = Jobs.none
             Agents = Agents.none
+            Ledger = LedgerHands.none
         }
 
     let overrides = selections |> List.map fst

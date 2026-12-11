@@ -676,6 +676,28 @@ module Replay =
             Begin = Eff.unit
         }
 
+    /// The hands' ledger (T301e) answers as recorded: replay keeps no ledger. `enabled`: whether the
+    /// recorded session had the `ledger` bindings.
+    let ledger<'K when 'K :> IScope>
+        (segment: ReplaySegment)
+        (lane: string)
+        (enabled: bool)
+        : Lem.CodeAct.LedgerHands<'K> =
+        {
+            Enabled = enabled
+            Call =
+                fun caller call ->
+                    fun env ->
+                        answer
+                            segment
+                            lane
+                            Ops.LedgerCall
+                            (Inputs.json (Lem.CodeAct.LedgerCodecs.request.Encode(caller, call)))
+                            (string call)
+                            Lem.CodeAct.LedgerCodecs.outcome
+                            env.Scope.Cancellation
+        }
+
     /// The hands' background jobs (T143) answer as recorded: no process starts. A job's state and
     /// output depend on when they were asked, so those answers come in the order recorded.
     let jobs<'K when 'K :> IScope> (segment: ReplaySegment) (lane: string) : Lem.CodeAct.Jobs<'K> =

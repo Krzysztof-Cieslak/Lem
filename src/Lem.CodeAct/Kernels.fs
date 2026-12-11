@@ -78,6 +78,9 @@ type Hands<'K> =
         /// The agents the session may invoke and the bindings its own agent may use (T213): an agent's
         /// session declares only those (`Agents.none`: every binding, no agents).
         Agents: Agents<'K>
+        /// The decision ledger (T301e: `lem.ledger`), as the host gives it to sessions; a recording journals
+        /// what it answered, as for agents (`LedgerHands.none`: no ledger, no `ledger` bindings).
+        Ledger: LedgerHands<'K>
     }
 
     override this.ToString() = $"hands ({this.Workspace})"
@@ -701,6 +704,22 @@ type SessionKernel<'K
         lock gate (fun () ->
             settings <- Some core
             checks <- ensure)
+
+    /// Ends the running cell's turn waiting for a request (`lem.ledger.ask`, T301e): `NeedInput` with it,
+    /// after what earlier asks of the cell named. A `finish` the cell calls afterwards replaces it. False when
+    /// no cell runs.
+    member _.Await(request: string) : bool =
+        lock gate (fun () ->
+            match running with
+            | Some cell ->
+                cell.Finished <-
+                    match cell.Finished with
+                    | Some(TurnResult.NeedInput requests) when List.contains request requests -> cell.Finished
+                    | Some(TurnResult.NeedInput requests) -> Some(TurnResult.NeedInput(requests @ [ request ]))
+                    | _ -> Some(TurnResult.NeedInput [ request ])
+
+                true
+            | None -> false)
 
     /// The surface the bridge declares (for the interpreter's prompt), with these settings.
     member _.Surface(core: CoreSettings) : BindingSurface = Bridge.surface (bridge core)

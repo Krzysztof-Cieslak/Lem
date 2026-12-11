@@ -1,0 +1,700 @@
+namespace Lem.CodeAct
+
+open Lem.Contracts
+open Lem.Effects
+open Lem.Machines
+open Lem.Kernel
+open Lem.Interpreters
+open Lem.Sessions
+open Lem.Sessions.Host
+open Lem.Ledger
+open Lem.Ledger.Host
+
+/// What a session's cells ask of the decision ledger (spec §12.6, T301e: `lem.ledger.*`). There is no
+/// settle: only people settle, over the client protocol (`ledger/settle`) or the CLI.
+[<RequireQualifiedAccess>]
+type LedgerCall =
+    /// The decisions relevant to a query (`LedgerIndex.relevant`: anchors, path prefixes, topics, words).
+    | Relevant of LedgerQuery
+    /// The settled decisions that answer a check (`LedgerIndex.check`: an exact key or code-span digest).
+    | Check of CheckQuery
+    /// Opens a decision for people (idempotent per scope and key); nothing is delivered to the session.
+    | Open of OpenRequest
+    /// Opens a decision for the session that asks (its origin) and opens the session's `ledger.decision`
+    /// request for it (T301d's `Delivery.askOpen`), so the turn can end waiting for it.
+    | Ask of OpenRequest
+    | Suggest of decision: DecisionId * answer: Answer * rationale: string
+    | AddFinding of decision: DecisionId * finding: Finding
+
+    override this.ToString() =
+        match this with
+        | Relevant _ -> "relevant"
+        | Check q -> "check " + string q
+        | Open request -> "open " + string request
+        | Ask request -> "ask " + string request
+        | Suggest(decision, answer, _) -> "suggest " + string answer + " for " + decision.Value
+        | AddFinding(decision, finding) -> "add finding " + finding.Id.Value + " to " + decision.Value
+
+/// What the ledger answered a call.
+[<RequireQualifiedAccess>]
+type LedgerReply =
+    | Decisions of DecisionList
+    /// The decision as it is after the call.
+    | Decision of DecisionRecord
+
+    override this.ToString() =
+        match this with
+        | Decisions list -> string list
+        | Decision record -> string record
+
+/// The decision ledger as a session's hands reach it (T301e): a capability of the hands, like their agents,
+/// so a recording journals what it answered and replay answers from the journal without a ledger.
+[<NoEquality; NoComparison>]
+type LedgerHands<'K> =
+    {
+        /// Whether the host keeps a ledger: the `ledger` bindings are declared only then.
+        Enabled: bool
+        /// Sends a call to the ledger as `caller` (an agent, its principal and the call's key).
+        Call: LedgerCaller -> LedgerCall -> Eff<'K, Result<LedgerReply, LedgerError>>
+    }
+
+    override this.ToString() =
+        if this.Enabled then "ledger" else "no ledger"
+
+[<RequireQualifiedAccess>]
+module LedgerHands =
+    /// Hands without a ledger: no `ledger` bindings.
+    let none<'K> : LedgerHands<'K> =
+        {
+            Enabled = false
+            Call = fun _ _ -> EffResult.error (LedgerError.Unavailable "this session's host keeps no ledger")
+        }
+
+    /// The decision as it is now, after an append.
+    let private after<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
+        (service: LedgerService<'R>)
+        (decision: DecisionId)
+        (appended: Eff<'R, Result<Lem.Ledger.Appended, LedgerError>>)
+        : Eff<'R, Result<LedgerReply, LedgerError>> =
+        eff {
+            match! appended with
+            | Error e -> return Error e
+            | Ok _ ->
+                match! LedgerService.get service decision with
+                | Ok { Decision = Some record } -> return Ok(LedgerReply.Decision record)
+                | Ok _ -> return Error(LedgerError.UnknownDecision decision)
+                | Error e -> return Error e
+        }
+
+    /// The host's ledger (`LedgerService`), and its session host for `ask` (a getter: the host starts the
+    /// ledger before its sessions).
+    let ofService<'R, 'K when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R> and 'K :> IScope>
+        (service: LedgerService<'R>)
+        (sessions: unit -> SessionHost<'R> option)
+        : LedgerHands<'K> =
+        let run (caller: LedgerCaller) (call: LedgerCall) : Eff<'R, Result<LedgerReply, LedgerError>> =
+            match call with
+            | LedgerCall.Relevant q -> EffResult.ok (LedgerReply.Decisions(LedgerService.relevant service q))
+            | LedgerCall.Check q -> EffResult.ok (LedgerReply.Decisions(LedgerService.check service q))
+            | LedgerCall.Open request ->
+                LedgerService.openDecision service caller request
+                |> EffResult.map LedgerReply.Decision
+            | LedgerCall.Ask request ->
+                eff {
+                    match! LedgerService.openDecision service caller request with
+                    | Error e -> return Error e
+                    | Ok record ->
+                        match record.Status, record.Opening.Origin, request.Origin with
+                        | DecisionStatus.Open, Origin.Session(asked, _), Origin.Session(asking, _) when asked = asking ->
+                            match sessions () with
+                            | None -> return Error(LedgerError.Unavailable "the host's sessions have not started")
+                            | Some host ->
+                                match! Delivery.askOpen host service.Store asking record.Id with
+                                | Ok() -> return Ok(LedgerReply.Decision record)
+                                | Error reason -> return Error(LedgerError.Unavailable reason)
+                        | _ -> return Ok(LedgerReply.Decision record)
+                }
+            | LedgerCall.Suggest(decision, answer, rationale) ->
+                after service decision (LedgerService.suggest service caller decision answer rationale)
+            | LedgerCall.AddFinding(decision, finding) ->
+                after service decision (LedgerService.addFinding service caller decision finding)
+
+        {
+            Enabled = true
+            Call = fun caller call -> LedgerService.within service (run caller call)
+        }
+
+/// The JSON of the ledger's calls and answers: what recording journals and replay answers from.
+[<RequireQualifiedAccess>]
+module LedgerCodecs =
+    let check: Codec<CheckQuery> =
+        Codec.union "kind" {
+            let! byKey =
+                Codec.case2
+                    "key"
+                    (fun scope key -> CheckQuery.Key(scope, key))
+                    (Field.required "scope" Codecs.scope)
+                    (Field.required "key" Codecs.key)
+
+            and! byDigest =
+                Codec.case1 "digest" CheckQuery.Digest (Field.required "digest" Codec.string)
+
+            return
+                fun value ->
+                    match value with
+                    | CheckQuery.Key(scope, key) -> byKey scope key
+                    | CheckQuery.Digest digest -> byDigest digest
+        }
+
+    let call: Codec<LedgerCall> =
+        Codec.union "op" {
+            let! relevant =
+                Codec.case1 "relevant" LedgerCall.Relevant (Field.required "query" ProtocolCodecs.query)
+
+            and! checking = Codec.case1 "check" LedgerCall.Check (Field.required "check" check)
+
+            and! opening =
+                Codec.case1 "open" LedgerCall.Open (Field.required "request" Codecs.openRequest)
+
+            and! asking =
+                Codec.case1 "ask" LedgerCall.Ask (Field.required "request" Codecs.openRequest)
+
+            and! suggest =
+                Codec.case3
+                    "suggest"
+                    (fun decision answer rationale -> LedgerCall.Suggest(decision, answer, rationale))
+                    (Field.required "decision" Codecs.decisionId)
+                    (Field.required "answer" Codecs.answer)
+                    (Field.required "rationale" Codec.string)
+
+            and! addFinding =
+                Codec.case2
+                    "addFinding"
+                    (fun decision finding -> LedgerCall.AddFinding(decision, finding))
+                    (Field.required "decision" Codecs.decisionId)
+                    (Field.required "finding" Codecs.finding)
+
+            return
+                fun value ->
+                    match value with
+                    | LedgerCall.Relevant q -> relevant q
+                    | LedgerCall.Check q -> checking q
+                    | LedgerCall.Open request -> opening request
+                    | LedgerCall.Ask request -> asking request
+                    | LedgerCall.Suggest(decision, answer, rationale) -> suggest decision answer rationale
+                    | LedgerCall.AddFinding(decision, finding) -> addFinding decision finding
+        }
+
+    let caller: Codec<LedgerCaller> =
+        Codec.record {
+            let! actor = Codec.field "actor" (fun (c: LedgerCaller) -> c.Actor) Codecs.actor
+            and! principal = Codec.field "principal" (fun c -> c.By.Principal) Codec.string
+            and! via = Codec.field "via" (fun c -> c.By.Via) Codec.string
+            and! key = Codec.optionalField "key" (fun c -> c.Key) Codec.string
+
+            return
+                {
+                    Actor = actor
+                    By = Attribution.create principal via
+                    Key = key
+                }
+        }
+
+    /// A call with its caller: the journal's input.
+    let request: Codec<LedgerCaller * LedgerCall> =
+        Codec.record {
+            let! c = Codec.field "caller" fst caller
+            and! l = Codec.field "call" snd call
+            return c, l
+        }
+
+    let reply: Codec<LedgerReply> =
+        Codec.union "kind" {
+            let! decisions =
+                Codec.case1 "decisions" LedgerReply.Decisions (Field.required "list" ProtocolCodecs.decisionList)
+
+            and! decision =
+                Codec.case1 "decision" LedgerReply.Decision (Field.required "decision" Codecs.record)
+
+            return
+                fun value ->
+                    match value with
+                    | LedgerReply.Decisions list -> decisions list
+                    | LedgerReply.Decision record -> decision record
+        }
+
+    /// What a call came to: the reply, or the ledger's refusal.
+    let outcome: Codec<Result<LedgerReply, LedgerError>> =
+        Codec.union "result" {
+            let! ok = Codec.case1 "ok" Ok (Field.required "reply" reply)
+            and! error = Codec.case1 "error" Error (Field.required "error" Codecs.error)
+
+            return
+                fun value ->
+                    match value with
+                    | Ok r -> ok r
+                    | Error e -> error e
+        }
+
+/// A session's ledger as the strategy knows it: the hands' of the current turn, and that turn (the calls'
+/// keys derive from the event that started it).
+[<Sealed>]
+type SessionLedger<'K>() =
+    let gate = obj ()
+    let mutable hands: LedgerHands<'K> = LedgerHands.none
+    let mutable turn: TurnStart option = None
+
+    member _.Hands
+        with get () = lock gate (fun () -> hands)
+        and set (value: LedgerHands<'K>) = lock gate (fun () -> hands <- value)
+
+    member _.Turn
+        with get () = lock gate (fun () -> turn)
+        and set (value: TurnStart option) = lock gate (fun () -> turn <- value)
+
+    override _.ToString() = "session ledger"
+
+/// What a cell opens or asks: the decision's question, frozen once opened, and what it starts with.
+type LedgerOpening =
+    {
+        Key: string
+        Question: string
+        Context: string
+        Response: Response
+        Anchors: Anchor list
+        Options: Opt list
+        Criteria: Criterion list
+    }
+
+    override this.ToString() = this.Key + ": " + this.Question
+
+/// What a cell searches the ledger for (`ledger.relevant`).
+type LedgerSearch =
+    {
+        Paths: string list
+        Topics: string list
+        Text: string option
+        Statuses: DecisionStatus list
+        Limit: int option
+    }
+
+    override _.ToString() = "search"
+
+/// A finding a cell adds (`ledger.addFinding`): by the session's agent.
+type LedgerFindingInput =
+    {
+        Id: string
+        Text: string
+        Evidence: Evidence list
+        Option: string option
+        Criterion: string option
+    }
+
+    override this.ToString() = this.Id + ": " + this.Text
+
+/// The `ledger` bindings of the host bridge (spec §12.6: `lem.ledger`, brokered by the host; T301e):
+/// `relevant`, `check`, `open`, `ask`, `suggest` and `addFinding`. No settle: only people settle. Results
+/// are plain JSON. Every command is keyed `<turn EventRef>/ledger/<op>/<key>`, so a cell run again in the
+/// same turn changes nothing; opening is idempotent per scope and key besides. Cells open decisions in
+/// their session's scope (promotion to a repository is a person's).
+[<RequireQualifiedAccess>]
+module LedgerBindings =
+    let groups: (string * string) list =
+        [
+            "ledger",
+            "The decision ledger (spec §12): choices among alternatives, with their rationale. Look up what was decided before choosing (relevant, check); open a decision for people, or ask one and wait for its answer; suggest an answer and add findings. Only people settle decisions."
+        ]
+
+    /// The most decisions `relevant` gives by default.
+    [<Literal>]
+    let DefaultLimit = 20
+
+    let private text = Codec.string |> Codec.nonEmpty
+
+    let opening: Codec<LedgerOpening> =
+        Codec.record {
+            let! key =
+                Codec.field
+                    "key"
+                    (fun (o: LedgerOpening) -> o.Key)
+                    (text
+                     |> Codec.describe
+                         "What makes opening idempotent: the same key again in this session gives the same decision.")
+
+            and! question =
+                Codec.field
+                    "question"
+                    (fun o -> o.Question)
+                    (text |> Codec.describe "The question, frozen once opened.")
+
+            and! context =
+                Codec.defaultField
+                    "context"
+                    (fun o -> o.Context)
+                    ""
+                    (Codec.string |> Codec.describe "Markdown: what the person deciding should know.")
+
+            and! response = Codec.field "response" (fun o -> o.Response) Codecs.response
+
+            and! anchors =
+                Codec.defaultField "anchors" (fun o -> o.Anchors) [] (Codec.list Codecs.anchor)
+
+            and! options =
+                Codec.defaultField "options" (fun o -> o.Options) [] (Codec.list Codecs.opt)
+
+            and! criteria =
+                Codec.defaultField "criteria" (fun o -> o.Criteria) [] (Codec.list Codecs.criterion)
+
+            return
+                {
+                    Key = key
+                    Question = question
+                    Context = context
+                    Response = response
+                    Anchors = anchors
+                    Options = options
+                    Criteria = criteria
+                }
+        }
+        |> Codec.describe "A decision to open in this session: its question, what it is about and its options."
+        |> Codec.named "LedgerOpening"
+
+    let search: Codec<LedgerSearch> =
+        Codec.record {
+            let! paths =
+                Codec.defaultField
+                    "paths"
+                    (fun (s: LedgerSearch) -> s.Paths)
+                    []
+                    (Codec.list Codec.string
+                     |> Codec.describe
+                         "Repo-relative paths: decisions anchored to them, or whose path prefix covers them.")
+
+            and! topics =
+                Codec.defaultField "topics" (fun s -> s.Topics) [] (Codec.list Codec.string)
+
+            and! words =
+                Codec.optionalField
+                    "text"
+                    (fun s -> s.Text)
+                    (Codec.string
+                     |> Codec.describe "Words matched against questions, options and why.")
+
+            and! statuses =
+                Codec.defaultField "statuses" (fun s -> s.Statuses) [] (Codec.list Codecs.status)
+
+            and! limit =
+                Codec.optionalField
+                    "limit"
+                    (fun s -> s.Limit)
+                    (Codec.int
+                     |> Codec.atLeast 1
+                     |> Codec.describe $"At most this many decisions ({DefaultLimit} by default).")
+
+            return
+                {
+                    Paths = paths
+                    Topics = topics
+                    Text = words
+                    Statuses = statuses
+                    Limit = limit
+                }
+        }
+        |> Codec.describe "What to look for: decisions whose anchors, paths, topics or words match."
+        |> Codec.named "LedgerSearch"
+
+    let checking: Codec<string option * string option> =
+        Codec.record {
+            let! key =
+                Codec.optionalField "key" fst (text |> Codec.describe "A decision's key in this session.")
+
+            and! digest =
+                Codec.optionalField
+                    "digest"
+                    snd
+                    (text
+                     |> Codec.describe "The digest of a code span a decision is anchored to (sha256:<hex>).")
+
+            return key, digest
+        }
+        |> Codec.describe "What to check: a key, or a code span's digest (one of them)."
+        |> Codec.named "LedgerCheck"
+
+    let finding: Codec<LedgerFindingInput> =
+        Codec.record {
+            let! id =
+                Codec.field
+                    "id"
+                    (fun (f: LedgerFindingInput) -> f.Id)
+                    (text |> Codec.describe "The finding's id within its decision.")
+
+            and! body = Codec.field "text" (fun f -> f.Text) text
+
+            and! evidence =
+                Codec.defaultField "evidence" (fun f -> f.Evidence) [] (Codec.list Codecs.evidence)
+
+            and! option =
+                Codec.optionalField "option" (fun f -> f.Option) (text |> Codec.describe "The option it is about.")
+
+            and! criterion =
+                Codec.optionalField
+                    "criterion"
+                    (fun f -> f.Criterion)
+                    (text |> Codec.describe "The criterion it is about.")
+
+            return
+                {
+                    Id = id
+                    Text = body
+                    Evidence = evidence
+                    Option = option
+                    Criterion = criterion
+                }
+        }
+        |> Codec.describe "A fact about a decision's options or criteria, with evidence."
+        |> Codec.named "LedgerFindingInput"
+
+    let private failed (e: LedgerError) : HostCallError = HostBinding.failed Codecs.error e
+
+    let private noTurn: HostCallError =
+        HostCallError.Failed("noTurn", "no turn is running in this session", None)
+
+    /// The turn running in the session and who calls for it, the call keyed `<turn EventRef>/ledger/<op>/<key>`.
+    let private callerOf (ledger: SessionLedger<'K>) (op: string) (key: string) : (TurnStart * LedgerCaller) option =
+        ledger.Turn
+        |> Option.map (fun turn ->
+            let at = EventRef.create (Session.stream turn.Session) turn.Seq
+
+            turn,
+            {
+                Actor = Actor.Agent turn.Session
+                By = Attribution.system "codeact"
+                Key = Some $"{at}/ledger/{op}/{key}"
+            })
+
+    /// What a cell may see: repository decisions and its own session's.
+    let private visible (session: string) (list: DecisionList) : DecisionList =
+        {
+            Decisions =
+                list.Decisions
+                |> List.filter (fun d ->
+                    match d.Scope with
+                    | Scope.Repo _ -> true
+                    | Scope.Session s -> s = session)
+        }
+
+    let private decisions (session: string) (limit: int) (reply: Result<LedgerReply, LedgerError>) =
+        match reply with
+        | Ok(LedgerReply.Decisions list) ->
+            let seen = visible session list
+
+            Ok
+                { seen with
+                    Decisions = List.truncate limit seen.Decisions
+                }
+        | Ok(LedgerReply.Decision record) -> Error(failed (LedgerError.Invalid $"unexpected answer {record}"))
+        | Error e -> Error(failed e)
+
+    let private decision (reply: Result<LedgerReply, LedgerError>) : Result<DecisionRecord, HostCallError> =
+        match reply with
+        | Ok(LedgerReply.Decision record) -> Ok record
+        | Ok(LedgerReply.Decisions _) -> Error(failed (LedgerError.Invalid "unexpected answer: a list"))
+        | Error e -> Error(failed e)
+
+    let private requestOf (session: string) (origin: Origin) (o: LedgerOpening) : OpenRequest =
+        {
+            Key = Key o.Key
+            Question = o.Question
+            Context = o.Context
+            Response = o.Response
+            Scope = Scope.Session session
+            Anchors = o.Anchors
+            Origin = origin
+            Options = o.Options
+            Criteria = o.Criteria
+        }
+
+    /// `ledger.relevant(search?)`: decisions relevant to paths, topics or words (repository decisions and
+    /// this session's), best first.
+    let relevant<'K> (session: string) (ledger: SessionLedger<'K>) : HostBinding<'K> =
+        HostBinding.create1
+            "ledger.relevant"
+            "The decisions relevant to what you are about to do, best first: those anchored to the paths, under a path prefix that covers them, on the topics, or with the words. Read them before choosing, so you follow what was decided."
+            (Arg.optional "search" "" search)
+            ProtocolCodecs.decisionList
+            (fun s ->
+                let s =
+                    s
+                    |> Option.defaultValue
+                        {
+                            Paths = []
+                            Topics = []
+                            Text = None
+                            Statuses = []
+                            Limit = None
+                        }
+
+                let query =
+                    {
+                        Scope = None
+                        Paths = s.Paths
+                        Topics = s.Topics
+                        Text = s.Text
+                        Statuses = s.Statuses
+                        Limit = None
+                    }
+
+                match callerOf ledger "relevant" "" with
+                | None -> EffResult.error noTurn
+                | Some(_, caller) ->
+                    ledger.Hands.Call caller (LedgerCall.Relevant query)
+                    |> Eff.map (decisions session (s.Limit |> Option.defaultValue DefaultLimit)))
+
+    /// `ledger.check(check)`: the settled decisions that answer a key in this session, or a code span's digest.
+    let check<'K> (session: string) (ledger: SessionLedger<'K>) : HostBinding<'K> =
+        HostBinding.create1
+            "ledger.check"
+            "The settled decisions that already answer this: a decision's key in this session, or the digest of a code span decisions are anchored to. Reuse their answers instead of asking again."
+            (Arg.required "check" "" checking)
+            ProtocolCodecs.decisionList
+            (fun (key, digest) ->
+                let query =
+                    match key, digest with
+                    | Some key, None -> Ok(CheckQuery.Key(Scope.Session session, Key key))
+                    | None, Some digest -> Ok(CheckQuery.Digest digest)
+                    | _ ->
+                        Error(
+                            HostCallError.InvalidArguments [ Issue.create "check: give a key or a digest, not both" ]
+                        )
+
+                match query, callerOf ledger "check" "" with
+                | Error e, _ -> EffResult.error e
+                | _, None -> EffResult.error noTurn
+                | Ok query, Some(_, caller) ->
+                    ledger.Hands.Call caller (LedgerCall.Check query)
+                    |> Eff.map (decisions session System.Int32.MaxValue))
+
+    /// `ledger.open(opening)`: opens a decision for people in this session (the same key again gives the same
+    /// decision). The turn goes on; its answer is not delivered (`ledger.ask` waits for one).
+    let openDecision<'K> (session: string) (ledger: SessionLedger<'K>) : HostBinding<'K> =
+        HostBinding.create1
+            "ledger.open"
+            "Opens a decision for people to settle, in this session: the same key again gives the same decision. Your turn goes on, and its answer is not sent to you: find it later with ledger.check or ledger.relevant, or use ledger.ask to wait for it."
+            (Arg.required "opening" "" opening)
+            Codecs.record
+            (fun o ->
+                match callerOf ledger "open" o.Key with
+                | None -> EffResult.error noTurn
+                | Some(_, caller) ->
+                    ledger.Hands.Call caller (LedgerCall.Open(requestOf session Origin.Direct o))
+                    |> Eff.map decision)
+
+    /// `ledger.ask(opening)`: opens the decision for this session and ends the turn waiting for it
+    /// (`NeedInput` on its `decision/<id>` request): its settlement arrives as the next turn's input, once
+    /// (T301d). A decision already settled is returned as it is, and the turn goes on.
+    let ask<'K> (session: string) (ledger: SessionLedger<'K>) (await: string -> bool) : HostBinding<'K> =
+        HostBinding.create1
+            "ledger.ask"
+            "Asks people a decision and ends your turn when the cell ends, waiting for the answer: it arrives as your next input. The same key again gives the same decision; one already settled is returned with its answer, and your turn goes on."
+            (Arg.required "opening" "" opening)
+            Codecs.record
+            (fun o ->
+                match callerOf ledger "ask" o.Key with
+                | None -> EffResult.error noTurn
+                | Some(turn, caller) ->
+                    let request = requestOf session (Origin.Session(session, Some(string turn.Turn))) o
+
+                    eff {
+                        match! ledger.Hands.Call caller (LedgerCall.Ask request) with
+                        | Error e -> return Error(failed e)
+                        | Ok reply ->
+                            match decision (Ok reply) with
+                            | Error e -> return Error e
+                            | Ok record ->
+                                match record.Status, record.Opening.Origin with
+                                | DecisionStatus.Open, Origin.Session(asked, _) when asked = session ->
+                                    if await (DecisionRequest.id record.Id) then
+                                        return Ok record
+                                    else
+                                        return
+                                            Error(
+                                                HostCallError.Failed(
+                                                    "notInCell",
+                                                    "ledger.ask ends the turn: call it from the running cell",
+                                                    None
+                                                )
+                                            )
+                                | DecisionStatus.Open, _ ->
+                                    return
+                                        Error(
+                                            HostCallError.Failed(
+                                                "notAsked",
+                                                $"decision {record.Id} was opened without asking this session (ledger.open): its answer is not sent here; ask with another key, or check it later",
+                                                None
+                                            )
+                                        )
+                                | _ -> return Ok record
+                    })
+
+    /// `ledger.suggest(decision, answer, rationale)`: suggests an answer to an open decision.
+    let suggest<'K> (ledger: SessionLedger<'K>) : HostBinding<'K> =
+        HostBinding.create3
+            "ledger.suggest"
+            "Suggests an answer to an open decision, with why: people see it when they settle it."
+            (Arg.required "decision" "A decision's id." Codecs.decisionId,
+             Arg.required "answer" "" Codecs.answer,
+             Arg.required "rationale" "Why: Markdown." text)
+            Codecs.record
+            (fun (id, answer, rationale) ->
+                let digest =
+                    (Sha256.ofText (
+                        Json.serializeCanonical (
+                            Json.Object [ "answer", Codecs.answer.Encode answer; "rationale", Json.String rationale ]
+                        )
+                    ))
+                        .Substring(0, 16)
+
+                match callerOf ledger "suggest" $"{id.Value}/{digest}" with
+                | None -> EffResult.error noTurn
+                | Some(_, caller) ->
+                    ledger.Hands.Call caller (LedgerCall.Suggest(id, answer, rationale))
+                    |> Eff.map decision)
+
+    /// `ledger.addFinding(decision, finding)`: adds a finding to an open decision, by the session's agent.
+    let addFinding<'K> (ledger: SessionLedger<'K>) : HostBinding<'K> =
+        HostBinding.create2
+            "ledger.addFinding"
+            "Adds a finding to an open decision: a fact about its options or criteria, with evidence."
+            (Arg.required "decision" "A decision's id." Codecs.decisionId, Arg.required "finding" "" finding)
+            Codecs.record
+            (fun (id, f) ->
+                match callerOf ledger "addFinding" $"{id.Value}/{f.Id}" with
+                | None -> EffResult.error noTurn
+                | Some(_, caller) ->
+                    let finding =
+                        {
+                            Id = FindingId f.Id
+                            Text = f.Text
+                            Evidence = f.Evidence
+                            Option = f.Option |> Option.map Key
+                            Criterion = f.Criterion |> Option.map Key
+                            By = caller.Actor
+                        }
+
+                    ledger.Hands.Call caller (LedgerCall.AddFinding(id, finding))
+                    |> Eff.map decision)
+
+    /// The `ledger` bindings of a session whose hands reach a ledger (none otherwise). `await` ends the
+    /// running cell's turn waiting for a request (`SessionKernel.Await`), and says whether a cell runs.
+    let all<'K> (session: string) (ledger: SessionLedger<'K>) (await: string -> bool) : HostBinding<'K> list =
+        if ledger.Hands.Enabled then
+            [
+                relevant session ledger
+                check session ledger
+                openDecision session ledger
+                ask session ledger await
+                suggest ledger
+                addFinding ledger
+            ]
+        else
+            []

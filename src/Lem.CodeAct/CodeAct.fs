@@ -160,6 +160,19 @@ type CodeAct<'R, 'K
 
     let runs = ConcurrentDictionary<string, HandleTable<string>>(StringComparer.Ordinal)
 
+    let ledgers =
+        ConcurrentDictionary<string, SessionLedger<'K>>(StringComparer.Ordinal)
+
+    /// A session's ledger as the hands of its turn give it, and that turn (T301e: `lem.ledger`).
+    let ledgerOf (session: string) : SessionLedger<'K> =
+        ledgers.GetOrAdd(session, (fun _ -> SessionLedger<'K>()))
+
+    /// Ends the running cell's turn in a session waiting for a request (`lem.ledger.ask`).
+    let awaitIn (session: string) (request: string) : bool =
+        match kernels.TryGetValue session with
+        | true, kernel -> kernel.Await request
+        | _ -> false
+
     let runsOf (session: string) =
         AgentBindings.runKind (runs.GetOrAdd(session, (fun _ -> HandleTable<string>())))
 
@@ -328,7 +341,8 @@ type CodeAct<'R, 'K
                     HistoryBindings.groups
                     @ ContextBindings.groups
                     @ JobBindings.groups
-                    @ AgentBindings.groups,
+                    @ AgentBindings.groups
+                    @ LedgerBindings.groups,
                     fun settings ->
                         [
                             Recall.binding (journalOf id) config.Blobs
@@ -353,6 +367,7 @@ type CodeAct<'R, 'K
                         ]
                         @ JobBindings.all (jobsOf id) writer settings
                         @ AgentBindings.all id (agentsOf id) (runsOf id)
+                        @ LedgerBindings.all id (ledgerOf id) (awaitIn id)
                 )
         )
 
@@ -1948,6 +1963,8 @@ type CodeAct<'R, 'K
                 snapshotsAt[start.Session] <- hands.Snapshots
                 (agentsOf start.Session).Hands <- hands.Agents
                 (agentsOf start.Session).Begin()
+                (ledgerOf start.Session).Hands <- hands.Ledger
+                (ledgerOf start.Session).Turn <- Some start
                 kernel.Allowed <- hands.Agents.Allowed
                 let! held = kernel.Enter()
                 use _ = held
@@ -2022,6 +2039,8 @@ type CodeAct<'R, 'K
                         snapshotsAt[session] <- hands.Snapshots
                         (agentsOf session).Hands <- hands.Agents
                         (agentsOf session).Begin()
+                        (ledgerOf session).Hands <- hands.Ledger
+                        (ledgerOf session).Turn <- Some start
                         kernel.Allowed <- hands.Agents.Allowed
                         let! held = kernel.Enter()
                         use _ = held

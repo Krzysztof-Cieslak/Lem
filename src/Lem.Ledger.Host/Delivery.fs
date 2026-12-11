@@ -120,6 +120,48 @@ module Delivery =
             | _ -> return missing opened
         }
 
+    /// Opens the session's request for a decision's current generation (its last `Opened` or `Reopened`),
+    /// as `ask` does, keyed by that event: T301e's `lem.ledger.ask` calls it before its turn ends waiting for
+    /// the request, so the session holds the request when it reads the turn's `NeedInput`. `Ok` once the
+    /// request is open (now, or before: the reactor's own attempt, or a cell run again).
+    let askOpen<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
+        (sessions: SessionHost<'R>)
+        (store: WorkingStore)
+        (session: string)
+        (decision: DecisionId)
+        : Eff<'R, Result<unit, string>> =
+        eff {
+            let stream = LedgerMachine.stream store.Id decision
+            let! events = EventLog.readAll store.Log stream 0L
+
+            let opened =
+                events
+                |> List.filter (fun recorded ->
+                    match recorded.Event.Event with
+                    | DecisionEvent.Opened _
+                    | DecisionEvent.Reopened _ -> true
+                    | _ -> false)
+                |> List.tryLast
+
+            match opened with
+            | None -> return Error("decision " + decision.Value + " has not opened")
+            | Some recorded ->
+                match!
+                    ask
+                        sessions
+                        store
+                        session
+                        {
+                            Stream = stream.Value
+                            Seq = recorded.Seq
+                        }
+                with
+                | Accepted _ -> return Ok()
+                | Rejected rejection when rejection.Code = Rejections.RequestExists -> return Ok()
+                | Rejected rejection -> return Error rejection.Message
+                | Stopped -> return Error "the session stopped before it opened the request"
+        }
+
     /// Answers the session's request with the settlement at `settled`, keyed `<settled>/deliver`.
     let deliver<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
         (sessions: SessionHost<'R>)

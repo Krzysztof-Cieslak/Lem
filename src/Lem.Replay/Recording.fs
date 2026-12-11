@@ -237,6 +237,8 @@ type HandsInfo =
         Goal: GoalInfo option
         /// Whether its cells had `notify`: it worked for a run (T304j; absent when not).
         Notifies: bool
+        /// Whether its cells had the `ledger` bindings: the host kept a ledger (T301e; absent when not).
+        Ledger: bool
     }
 
     override this.ToString() =
@@ -342,6 +344,14 @@ module HandsInfo =
                     }
                     (fun (h: HandsInfo) -> h.Notifies)
 
+            // Added with the ledger's kernel API (T301e): absent when false, so earlier journals read the same.
+            and! ledger =
+                Codec.fieldOf
+                    { Field.withDefault "ledger" false Codec.bool with
+                        Encode = fun value -> if value then Some(Json.Bool true) else None
+                    }
+                    (fun (h: HandsInfo) -> h.Ledger)
+
             return
                 {
                     Workspace = workspace
@@ -359,6 +369,7 @@ module HandsInfo =
                     Workflows = workflows
                     Goal = goal
                     Notifies = notifies
+                    Ledger = ledger
                 }
         }
 
@@ -389,6 +400,7 @@ module HandsInfo =
             Workflows = hands.Agents.Workflows
             Goal = hands.Agents.Goal
             Notifies = hands.Agents.Notifies
+            Ledger = hands.Ledger.Enabled
         }
 
     /// The variables commands get, by name, with empty values (replay runs no command).
@@ -743,6 +755,23 @@ type RecordedCodeAct<'R, 'K
                                 fun () -> agents.Abandon(inner env)
                             )
                     Begin = fun env -> agents.Begin(inner env)
+                }
+            Ledger =
+                let inner (env: 'K) = original.WithScope env.Scope
+                let ledger = hands.Ledger
+
+                { ledger with
+                    Call =
+                        fun caller call ->
+                            fun env ->
+                                journal.RunActing(
+                                    lane,
+                                    Ops.LedgerCall,
+                                    Inputs.json (LedgerCodecs.request.Encode(caller, call)),
+                                    string call,
+                                    LedgerCodecs.outcome.Encode,
+                                    fun () -> ledger.Call caller call (inner env)
+                                )
                 }
             Guard =
                 fun call ->

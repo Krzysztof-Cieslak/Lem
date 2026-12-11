@@ -178,6 +178,7 @@
           "FSharp.Core": "[11.0.101, )",
           "Lem.Environments": "[0.0.0, )",
           "Lem.Interpreters": "[0.0.0, )",
+          "Lem.Ledger.Host": "[0.0.0, )",
           "Lem.Prompt": "[0.0.0, )",
           "Lem.Sessions.Host": "[0.0.0, )"
         }

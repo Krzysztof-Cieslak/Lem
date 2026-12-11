@@ -543,6 +543,7 @@ module SessionReplay =
                                                         info.Workflows
                                                         info.Goal
                                                         info.Notifies
+                                                Ledger = Replay.ledger segment Markers.Hands info.Ledger
                                             })
                                 }
                     Catalog = settings.Catalog
