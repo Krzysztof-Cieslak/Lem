@@ -436,6 +436,11 @@ export interface LedgerDiscardParams {
    * Matches /^d-[0-9a-f]{16}$/.
    */
   decision: string;
+  /**
+   * The client's idempotency key: the same key again, also on another connection, gets the first outcome; without one, the command is keyed by the decision's state.
+   * Non-empty.
+   */
+  key?: string;
 }
 
 /** Why the ledger refused a command. */
@@ -536,6 +541,12 @@ export interface LedgerNotice {
   event: StoredDecisionEvent;
 }
 
+/**
+ * Events seen per decision: each decision's id and the sequence number of the last of its events seen.
+ * Values: Integer, at least 0.
+ */
+export type LedgerPosition = { [key: string]: number };
+
 /** A person promotes a session decision to a repository. */
 export interface LedgerPromoteParams {
   /**
@@ -544,6 +555,11 @@ export interface LedgerPromoteParams {
    */
   decision: string;
   repo: LedgerRepoScope;
+  /**
+   * The client's idempotency key: the same key again, also on another connection, gets the first outcome; without one, the command is keyed by the decision's state.
+   * Non-empty.
+   */
+  key?: string;
 }
 
 /** Decisions whose anchors, path prefix, topics or words match. */
@@ -568,6 +584,11 @@ export interface LedgerReopenParams {
    */
   decision: string;
   reason?: string;
+  /**
+   * The client's idempotency key: the same key again, also on another connection, gets the first outcome; without one, the command is keyed by the decision's state.
+   * Non-empty.
+   */
+  key?: string;
 }
 
 /** A repository, or a repo-relative path prefix in it. */
@@ -593,15 +614,22 @@ export interface LedgerSettleParams {
    * @default 0
    */
   draftRevision?: number;
+  /**
+   * The client's idempotency key: the same key again, also on another connection, gets the first outcome; without one, the command is keyed by the decision's state.
+   * Non-empty.
+   */
+  key?: string;
 }
 
-/** One decision's events, or every decision's: replayed, then live. */
+/** One decision's events, or every decision's, after a position: replayed, then live. */
 export interface LedgerSubscribeParams {
   /**
    * A decision's id: `d-` and 16 hex digits of the SHA-256 of its scope and key.
    * Matches /^d-[0-9a-f]{16}$/.
    */
   decision?: string;
+  /** @default {} */
+  after?: LedgerPosition;
 }
 
 /** A person records that another decision supersedes this one. */
@@ -616,6 +644,11 @@ export interface LedgerSupersedeParams {
    * Matches /^d-[0-9a-f]{16}$/.
    */
   by: string;
+  /**
+   * The client's idempotency key: the same key again, also on another connection, gets the first outcome; without one, the command is keyed by the decision's state.
+   * Non-empty.
+   */
+  key?: string;
 }
 
 /** Lines of a file, 1-based and inclusive. */
