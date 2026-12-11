@@ -135,6 +135,7 @@
           "Lem.Ledger": "[0.0.0, )",
           "Lem.Machines": "[0.0.0, )",
           "Lem.Machines.Host": "[0.0.0, )",
+          "Lem.Rpc": "[0.0.0, )",
           "Lem.Sdk": "[0.0.0, )",
           "Lem.Store": "[0.0.0, )"
         }
@@ -166,6 +167,15 @@
         "type": "Project",
         "dependencies": {
           "FSharp.Core": "[11.0.101, )"
+        }
+      },
+      "lem.rpc": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Contracts": "[0.0.0, )",
+          "Lem.Effects": "[0.0.0, )",
+          "Lem.Prelude": "[0.0.0, )"
         }
       },
       "lem.sdk": {

@@ -544,6 +544,21 @@ module LedgerService =
                 | None -> return Error(LedgerError.Unavailable "the wait ended")
         }
 
+    /// Runs one of the service's effects in its environment, with the caller's cancellation.
+    let within<'R, 'S, 'T when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R> and 'S :> IScope>
+        (service: LedgerService<'R>)
+        (effect: Eff<'R, 'T>)
+        : Eff<'S, 'T> =
+        fun caller ->
+            let env = service.Env
+
+            effect (
+                env.WithScope
+                    { env.Scope with
+                        Cancellation = caller.Scope.Cancellation
+                    }
+            )
+
     // ---- The LedgerStore contract over the working store ----------------------------------------
 
     let private importInto<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
