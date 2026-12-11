@@ -290,6 +290,7 @@ let tests =
             }
 
             test "a settlement asks for its delivery, and again after a restart" {
+                // The opening asks first (Ask); this test follows the settlement's delivery.
                 let fakes = fakes ()
                 let log = InMemoryEventLog<Payload>()
 
@@ -306,7 +307,10 @@ let tests =
                         { LedgerSettings.create store with
                             Deliver =
                                 fun intent ->
-                                    signal.TrySetResult intent |> ignore
+                                    match intent with
+                                    | LedgerIntent.Deliver _ -> signal.TrySetResult intent |> ignore
+                                    | _ -> ()
+
                                     Eff.ret ()
                         }
 

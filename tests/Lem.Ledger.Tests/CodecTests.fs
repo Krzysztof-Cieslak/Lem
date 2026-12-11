@@ -417,6 +417,49 @@ let tests =
 
                 Expect.isTrue (roundTrips Codecs.intent deliver) "intent"
 
+                let at: LedgerRef =
+                    {
+                        Stream = Decision.streamName "local" id
+                        Seq = 1L
+                    }
+
+                Expect.isTrue (roundTrips Codecs.intent (LedgerIntent.Ask(Origin.RunStep("r1", "pick"), at))) "ask"
+
+                Expect.isTrue
+                    (roundTrips Codecs.intent (LedgerIntent.Withdraw(Origin.Session("s1", None), at, "discarded")))
+                    "withdraw"
+
+                let ask: DecisionAsk =
+                    {
+                        Decision = id
+                        Question = "Which?"
+                        Response = Response.OneOf
+                    }
+
+                let answer: DecisionSettled =
+                    {
+                        Decision = id
+                        Settlement =
+                            {
+                                Answer = Answer.Choose(Key "a")
+                                By = UserId "user:alice"
+                                Note = None
+                            }
+                        Settled = at
+                    }
+
+                Expect.isTrue (roundTrips DecisionRequest.payload ask) "the request's payload"
+                Expect.isTrue (roundTrips DecisionRequest.answer answer) "its answer"
+                Expect.equal (DecisionRequest.check ask answer) (Ok()) "it answers the request"
+
+                Expect.isError
+                    (DecisionRequest.check
+                        ask
+                        { answer with
+                            Decision = DecisionId "d-0000000000000000"
+                        })
+                    "another decision's settlement does not"
+
                 Expect.isTrue
                     (roundTrips
                         ProtocolCodecs.settleParams

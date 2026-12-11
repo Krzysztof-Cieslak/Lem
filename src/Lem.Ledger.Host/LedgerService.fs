@@ -116,6 +116,8 @@ module LedgerService =
             let spec (stream: StreamId) =
                 { ActorSpec.create stream (LedgerMachine.machine store.Id stream) store.Log interpret with
                     Recover = LedgerMachine.recover stream
+                    // In order: a session's request opens (Ask) before a settlement answers it (Deliver).
+                    Intents = IntentOrder.Sequential
                 }
 
             let! registry = ActorRegistry.create spec

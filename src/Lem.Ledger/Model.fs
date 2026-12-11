@@ -533,15 +533,23 @@ type LedgerRef =
 
     override this.ToString() = this.Stream + "#" + string this.Seq
 
-/// What a decision asks the host to do.
+/// What a decision asks the host to do (T301d: `Lem.Ledger.Host.Delivery`). Each names the event that
+/// caused it, so the host keys what it does by that event and does it once.
 [<RequireQualifiedAccess>]
 type LedgerIntent =
     /// Deliver the settlement at `settled` to where the decision came from, exactly once (T301d).
     | Deliver of origin: Origin * settled: LedgerRef
+    /// Ask where the decision came from: it opened (or reopened) at `opened` (a session gets a
+    /// `ledger.decision` request; a run step pulls, so nothing is pushed to it).
+    | Ask of origin: Origin * opened: LedgerRef
+    /// Withdraw what was asked: the decision was discarded or superseded at `ended`, for `reason`.
+    | Withdraw of origin: Origin * ended: LedgerRef * reason: string
 
     override this.ToString() =
         match this with
         | Deliver(origin, settled) -> "deliver " + string settled + " to " + string origin
+        | Ask(origin, opened) -> "ask " + string origin + " for " + string opened
+        | Withdraw(origin, ended, reason) -> "withdraw from " + string origin + " at " + string ended + ": " + reason
 
 /// The expected failures of the ledger: a command a decision refuses. `Code` is stable (`ledger.*`);
 /// clients match on it.
