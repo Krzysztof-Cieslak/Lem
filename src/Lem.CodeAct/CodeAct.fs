@@ -167,11 +167,20 @@ type CodeAct<'R, 'K
     let ledgerOf (session: string) : SessionLedger<'K> =
         ledgers.GetOrAdd(session, (fun _ -> SessionLedger<'K>()))
 
-    /// Ends the running cell's turn in a session waiting for a request (`lem.ledger.ask`).
-    let awaitIn (session: string) (request: string) : bool =
-        match kernels.TryGetValue session with
-        | true, kernel -> kernel.Await request
-        | _ -> false
+    /// The running cell's side of `lem.ledger.ask` in a session (`SessionKernel.AskRefusal`, `Await`).
+    let cellOf (session: string) : CellAwait =
+        {
+            Refusal =
+                fun () ->
+                    match kernels.TryGetValue session with
+                    | true, kernel -> kernel.AskRefusal()
+                    | _ -> Some("notInCell", "ledger.ask ends the turn: call it from the running cell")
+            Await =
+                fun request ->
+                    match kernels.TryGetValue session with
+                    | true, kernel -> kernel.Await request
+                    | _ -> false
+        }
 
     let runsOf (session: string) =
         AgentBindings.runKind (runs.GetOrAdd(session, (fun _ -> HandleTable<string>())))
@@ -367,7 +376,7 @@ type CodeAct<'R, 'K
                         ]
                         @ JobBindings.all (jobsOf id) writer settings
                         @ AgentBindings.all id (agentsOf id) (runsOf id)
-                        @ LedgerBindings.all id (ledgerOf id) (awaitIn id)
+                        @ LedgerBindings.all id (ledgerOf id) (cellOf id)
                 )
         )
 

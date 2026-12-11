@@ -86,38 +86,73 @@ module LedgerHands =
                 | Error e -> return Error e
         }
 
-    /// The host's ledger (`LedgerService`), and its session host for `ask` (a getter: the host starts the
-    /// ledger before its sessions).
+    /// Whether a session may see or touch a decision in `scope`: its own session's, or its repository's
+    /// (any path prefix in it). Other sessions' and other repositories' decisions stay hidden.
+    let visible (session: string) (repo: string option) (scope: Scope) : bool =
+        match scope with
+        | Scope.Session s -> s = session
+        | Scope.Repo r -> Some r.Repo = repo
+
+    /// The host's ledger (`LedgerService`) as `session` reaches it, in the repository `repo` (the host's
+    /// project, `HostRepo.id`; none: only the session's own decisions), and its session host for `ask` (a
+    /// getter: the host starts the ledger before its sessions). Lists keep only what the session may see;
+    /// a call on a decision it may not see is refused as unknown (`UnknownDecision`), revealing nothing.
     let ofService<'R, 'K when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R> and 'K :> IScope>
         (service: LedgerService<'R>)
         (sessions: unit -> SessionHost<'R> option)
+        (session: string)
+        (repo: string option)
         : LedgerHands<'K> =
+        let seen (list: DecisionList) : LedgerReply =
+            LedgerReply.Decisions
+                {
+                    Decisions = list.Decisions |> List.filter (fun d -> visible session repo d.Scope)
+                }
+
+        // The decision, if the session may see it.
+        let mine (decision: DecisionId) (then': Eff<'R, Result<LedgerReply, LedgerError>>) =
+            eff {
+                match! LedgerService.get service decision with
+                | Ok { Decision = Some record } when visible session repo record.Scope -> return! then'
+                | _ -> return Error(LedgerError.UnknownDecision decision)
+            }
+
+        let opening (request: OpenRequest) (then': Eff<'R, Result<LedgerReply, LedgerError>>) =
+            match request.Scope with
+            | Scope.Session s when s = session -> then'
+            | scope ->
+                EffResult.error (LedgerError.Invalid $"a session opens decisions only in its own scope, not {scope}")
+
         let run (caller: LedgerCaller) (call: LedgerCall) : Eff<'R, Result<LedgerReply, LedgerError>> =
             match call with
-            | LedgerCall.Relevant q -> EffResult.ok (LedgerReply.Decisions(LedgerService.relevant service q))
-            | LedgerCall.Check q -> EffResult.ok (LedgerReply.Decisions(LedgerService.check service q))
+            | LedgerCall.Relevant q -> EffResult.ok (seen (LedgerService.relevant service q))
+            | LedgerCall.Check q -> EffResult.ok (seen (LedgerService.check service q))
             | LedgerCall.Open request ->
-                LedgerService.openDecision service caller request
-                |> EffResult.map LedgerReply.Decision
+                opening
+                    request
+                    (LedgerService.openDecision service caller request
+                     |> EffResult.map LedgerReply.Decision)
             | LedgerCall.Ask request ->
-                eff {
-                    match! LedgerService.openDecision service caller request with
-                    | Error e -> return Error e
-                    | Ok record ->
-                        match record.Status, record.Opening.Origin, request.Origin with
-                        | DecisionStatus.Open, Origin.Session(asked, _), Origin.Session(asking, _) when asked = asking ->
-                            match sessions () with
-                            | None -> return Error(LedgerError.Unavailable "the host's sessions have not started")
-                            | Some host ->
-                                match! Delivery.askOpen host service.Store asking record.Id with
-                                | Ok() -> return Ok(LedgerReply.Decision record)
-                                | Error reason -> return Error(LedgerError.Unavailable reason)
-                        | _ -> return Ok(LedgerReply.Decision record)
-                }
+                opening
+                    request
+                    (eff {
+                        match! LedgerService.openDecision service caller request with
+                        | Error e -> return Error e
+                        | Ok record ->
+                            match record.Status, record.Opening.Origin with
+                            | DecisionStatus.Open, Origin.Session(asked, _) when asked = session ->
+                                match sessions () with
+                                | None -> return Error(LedgerError.Unavailable "the host's sessions have not started")
+                                | Some host ->
+                                    match! Delivery.askOpen host service.Store session record.Id with
+                                    | Ok() -> return Ok(LedgerReply.Decision record)
+                                    | Error reason -> return Error(LedgerError.Unavailable reason)
+                            | _ -> return Ok(LedgerReply.Decision record)
+                    })
             | LedgerCall.Suggest(decision, answer, rationale) ->
-                after service decision (LedgerService.suggest service caller decision answer rationale)
+                mine decision (after service decision (LedgerService.suggest service caller decision answer rationale))
             | LedgerCall.AddFinding(decision, finding) ->
-                after service decision (LedgerService.addFinding service caller decision finding)
+                mine decision (after service decision (LedgerService.addFinding service caller decision finding))
 
         {
             Enabled = true
@@ -235,6 +270,18 @@ module LedgerCodecs =
                     | Ok r -> ok r
                     | Error e -> error e
         }
+
+/// The running cell's side of `lem.ledger.ask` (`SessionKernel`): why a cell cannot end its turn waiting
+/// for a request now (no cell runs, or it called `finish`), as an error code and reason; and ending it so.
+[<NoEquality; NoComparison>]
+type CellAwait =
+    {
+        Refusal: unit -> (string * string) option
+        /// Ends the running cell's turn `NeedInput` on the request; false when no cell can.
+        Await: string -> bool
+    }
+
+    override _.ToString() = "cell await"
 
 /// A session's ledger as the strategy knows it: the hands' of the current turn, and that turn (the calls'
 /// keys derive from the event that started it).
@@ -472,25 +519,13 @@ module LedgerBindings =
                 Key = Some $"{at}/ledger/{op}/{key}"
             })
 
-    /// What a cell may see: repository decisions and its own session's.
-    let private visible (session: string) (list: DecisionList) : DecisionList =
-        {
-            Decisions =
-                list.Decisions
-                |> List.filter (fun d ->
-                    match d.Scope with
-                    | Scope.Repo _ -> true
-                    | Scope.Session s -> s = session)
-        }
-
-    let private decisions (session: string) (limit: int) (reply: Result<LedgerReply, LedgerError>) =
+    // The host's ledger keeps to what the session may see (`LedgerHands.visible`); this keeps the limit.
+    let private decisions (limit: int) (reply: Result<LedgerReply, LedgerError>) =
         match reply with
         | Ok(LedgerReply.Decisions list) ->
-            let seen = visible session list
-
             Ok
-                { seen with
-                    Decisions = List.truncate limit seen.Decisions
+                { list with
+                    Decisions = List.truncate limit list.Decisions
                 }
         | Ok(LedgerReply.Decision record) -> Error(failed (LedgerError.Invalid $"unexpected answer {record}"))
         | Error e -> Error(failed e)
@@ -514,13 +549,13 @@ module LedgerBindings =
             Criteria = o.Criteria
         }
 
-    /// `ledger.relevant(search?)`: decisions relevant to paths, topics or words (repository decisions and
+    /// `ledger.relevant(search?)`: decisions relevant to paths, topics or words (this repository's decisions and
     /// this session's), best first.
-    let relevant<'K> (session: string) (ledger: SessionLedger<'K>) : HostBinding<'K> =
+    let relevant<'K> (ledger: SessionLedger<'K>) : HostBinding<'K> =
         HostBinding.create1
             "ledger.relevant"
             "The decisions relevant to what you are about to do, best first: those anchored to the paths, under a path prefix that covers them, on the topics, or with the words. Read them before choosing, so you follow what was decided."
-            (Arg.optional "search" "" search)
+            (Arg.optional "search" "What to look for; every decision you may see by default." search)
             ProtocolCodecs.decisionList
             (fun s ->
                 let s =
@@ -548,14 +583,14 @@ module LedgerBindings =
                 | None -> EffResult.error noTurn
                 | Some(_, caller) ->
                     ledger.Hands.Call caller (LedgerCall.Relevant query)
-                    |> Eff.map (decisions session (s.Limit |> Option.defaultValue DefaultLimit)))
+                    |> Eff.map (decisions (s.Limit |> Option.defaultValue DefaultLimit)))
 
     /// `ledger.check(check)`: the settled decisions that answer a key in this session, or a code span's digest.
     let check<'K> (session: string) (ledger: SessionLedger<'K>) : HostBinding<'K> =
         HostBinding.create1
             "ledger.check"
             "The settled decisions that already answer this: a decision's key in this session, or the digest of a code span decisions are anchored to. Reuse their answers instead of asking again."
-            (Arg.required "check" "" checking)
+            (Arg.required "check" "A key or a digest." checking)
             ProtocolCodecs.decisionList
             (fun (key, digest) ->
                 let query =
@@ -572,7 +607,7 @@ module LedgerBindings =
                 | _, None -> EffResult.error noTurn
                 | Ok query, Some(_, caller) ->
                     ledger.Hands.Call caller (LedgerCall.Check query)
-                    |> Eff.map (decisions session System.Int32.MaxValue))
+                    |> Eff.map (decisions System.Int32.MaxValue))
 
     /// `ledger.open(opening)`: opens a decision for people in this session (the same key again gives the same
     /// decision). The turn goes on; its answer is not delivered (`ledger.ask` waits for one).
@@ -580,7 +615,7 @@ module LedgerBindings =
         HostBinding.create1
             "ledger.open"
             "Opens a decision for people to settle, in this session: the same key again gives the same decision. Your turn goes on, and its answer is not sent to you: find it later with ledger.check or ledger.relevant, or use ledger.ask to wait for it."
-            (Arg.required "opening" "" opening)
+            (Arg.required "opening" "The decision: key, question, response kind and options." opening)
             Codecs.record
             (fun o ->
                 match callerOf ledger "open" o.Key with
@@ -591,17 +626,20 @@ module LedgerBindings =
 
     /// `ledger.ask(opening)`: opens the decision for this session and ends the turn waiting for it
     /// (`NeedInput` on its `decision/<id>` request): its settlement arrives as the next turn's input, once
-    /// (T301d). A decision already settled is returned as it is, and the turn goes on.
-    let ask<'K> (session: string) (ledger: SessionLedger<'K>) (await: string -> bool) : HostBinding<'K> =
+    /// (T301d). A decision already settled is returned as it is, and the turn goes on. Refused before
+    /// anything opens outside a running cell, or in a cell that already called `finish` (`finished`); a
+    /// `finish` after it replaces its `NeedInput`, the request staying open (its answer then starts a turn).
+    let ask<'K> (session: string) (ledger: SessionLedger<'K>) (cell: CellAwait) : HostBinding<'K> =
         HostBinding.create1
             "ledger.ask"
-            "Asks people a decision and ends your turn when the cell ends, waiting for the answer: it arrives as your next input. The same key again gives the same decision; one already settled is returned with its answer, and your turn goes on."
-            (Arg.required "opening" "" opening)
+            "Asks people a decision and ends your turn when the cell ends, waiting for the answer: it arrives as your next input. The same key again gives the same decision; one already settled is returned with its answer, and your turn goes on. Do not call finish in the same cell."
+            (Arg.required "opening" "The decision: key, question, response kind and options." opening)
             Codecs.record
             (fun o ->
-                match callerOf ledger "ask" o.Key with
-                | None -> EffResult.error noTurn
-                | Some(turn, caller) ->
+                match cell.Refusal(), callerOf ledger "ask" o.Key with
+                | Some(code, reason), _ -> EffResult.error (HostCallError.Failed(code, reason, None))
+                | None, None -> EffResult.error noTurn
+                | None, Some(turn, caller) ->
                     let request = requestOf session (Origin.Session(session, Some(string turn.Turn))) o
 
                     eff {
@@ -613,17 +651,10 @@ module LedgerBindings =
                             | Ok record ->
                                 match record.Status, record.Opening.Origin with
                                 | DecisionStatus.Open, Origin.Session(asked, _) when asked = session ->
-                                    if await (DecisionRequest.id record.Id) then
-                                        return Ok record
-                                    else
-                                        return
-                                            Error(
-                                                HostCallError.Failed(
-                                                    "notInCell",
-                                                    "ledger.ask ends the turn: call it from the running cell",
-                                                    None
-                                                )
-                                            )
+                                    // The request is open: the turn ends waiting for it (the cell was checked
+                                    // above; if it ended meanwhile, its answer starts the next turn).
+                                    cell.Await(DecisionRequest.id record.Id) |> ignore
+                                    return Ok record
                                 | DecisionStatus.Open, _ ->
                                     return
                                         Error(
@@ -642,7 +673,7 @@ module LedgerBindings =
             "ledger.suggest"
             "Suggests an answer to an open decision, with why: people see it when they settle it."
             (Arg.required "decision" "A decision's id." Codecs.decisionId,
-             Arg.required "answer" "" Codecs.answer,
+             Arg.required "answer" "The answer you suggest, fitting the decision's response." Codecs.answer,
              Arg.required "rationale" "Why: Markdown." text)
             Codecs.record
             (fun (id, answer, rationale) ->
@@ -665,7 +696,8 @@ module LedgerBindings =
         HostBinding.create2
             "ledger.addFinding"
             "Adds a finding to an open decision: a fact about its options or criteria, with evidence."
-            (Arg.required "decision" "A decision's id." Codecs.decisionId, Arg.required "finding" "" finding)
+            (Arg.required "decision" "A decision's id." Codecs.decisionId,
+             Arg.required "finding" "The finding: id, text, evidence, and the option or criterion it is about." finding)
             Codecs.record
             (fun (id, f) ->
                 match callerOf ledger "addFinding" $"{id.Value}/{f.Id}" with
@@ -684,15 +716,15 @@ module LedgerBindings =
                     ledger.Hands.Call caller (LedgerCall.AddFinding(id, finding))
                     |> Eff.map decision)
 
-    /// The `ledger` bindings of a session whose hands reach a ledger (none otherwise). `await` ends the
-    /// running cell's turn waiting for a request (`SessionKernel.Await`), and says whether a cell runs.
-    let all<'K> (session: string) (ledger: SessionLedger<'K>) (await: string -> bool) : HostBinding<'K> list =
+    /// The `ledger` bindings of a session whose hands reach a ledger (none otherwise). `cell` is the running
+    /// cell's side of `ask` (`SessionKernel.Asking`).
+    let all<'K> (session: string) (ledger: SessionLedger<'K>) (cell: CellAwait) : HostBinding<'K> list =
         if ledger.Hands.Enabled then
             [
-                relevant session ledger
+                relevant ledger
                 check session ledger
                 openDecision session ledger
-                ask session ledger await
+                ask session ledger cell
                 suggest ledger
                 addFinding ledger
             ]
