@@ -425,6 +425,7 @@ let tests =
                             Answer = Answer.Choose(Key "a")
                             Note = None
                             DraftRevision = 0
+                            Key = Some "settle-1"
                         })
                     "settle"
 
@@ -434,8 +435,23 @@ let tests =
                         {
                             Decision = id
                             Repo = { Repo = "r1"; Path = Some "src" }
+                            Key = None
                         })
                     "promote"
+
+                Expect.isTrue
+                    (roundTrips
+                        ProtocolCodecs.subscribeParams
+                        {
+                            Decision = None
+                            After = Map.ofList [ id, 3L ]
+                        })
+                    "subscribe"
+
+                Expect.equal
+                    (Codec.decodeText ProtocolCodecs.subscribeParams "{}")
+                    (Ok { Decision = None; After = Map.empty })
+                    "from the start"
 
                 Expect.isTrue (roundTrips ProtocolCodecs.query LedgerQuery.all) "query"
 
@@ -462,6 +478,7 @@ let tests =
                             Answer = Answer.Confirm false
                             Note = None
                             DraftRevision = 0
+                            Key = None
                         })
                     "defaults"
 

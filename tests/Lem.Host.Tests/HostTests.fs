@@ -108,6 +108,10 @@ let private grantsCommand (options: HostOptions) (command: GrantsCommand) : stri
     | Ok lines -> lines
     | Error errors -> failtest (String.concat "\n" errors)
 
+let private ledgerCommand (options: HostOptions) (command: LedgerCommand) : Result<string list, string> =
+    waitFor 60.0 (LedgerClient.run options command)
+    |> Result.mapError (String.concat "\n")
+
 /// What the report says about lem.exthost.bun, unless it activated.
 let private exthostReport (host: Host) : string list =
     host.Extensions.Report
@@ -330,6 +334,156 @@ let tests =
 
                 try
                     Expect.stringContains (refused (GrantsCommand.List false)) "a host is running" "one writer"
+                finally
+                    stop host
+
+            testCase "lem ledger lists, shows, settles, reopens and discards decisions as the host's owner"
+            <| fun () ->
+                let p = place "ledger-command"
+                let opts = options p (Model()) []
+
+                // An agent opens a decision on a host, which then stops (the command line takes its lock).
+                let host = start opts
+
+                let decision =
+                    try
+                        (Decisions.openOn host "retry").Id.Value
+                    finally
+                        stop host
+
+                let ok (result: Result<string list, string>) =
+                    match result with
+                    | Ok lines -> lines
+                    | Error e -> failtest e
+
+                let refused (result: Result<string list, string>) =
+                    match result with
+                    | Ok lines -> failtest $"done: {lines}"
+                    | Error e -> e
+
+                match ok (ledgerCommand opts (LedgerCommand.List false)) with
+                | [ line ] ->
+                    Expect.stringStarts line $"{decision} (open): How should billing retry" "one open decision"
+                | other -> failtest $"{other}"
+
+                let shown = ok (ledgerCommand opts (LedgerCommand.Show decision))
+                Expect.contains shown "  option a: Retry with backoff" "its options"
+                Expect.contains shown "  option b: Fail fast" "its options"
+
+                Expect.stringContains
+                    (refused (ledgerCommand opts (LedgerCommand.Settle(decision, "c", None))))
+                    "no option c"
+                    "an answer that is not an option"
+
+                Expect.stringContains
+                    (refused (ledgerCommand opts (LedgerCommand.Show "d-unknown")))
+                    "d-unknown"
+                    "an unknown decision"
+
+                Expect.equal
+                    (ok (ledgerCommand opts (LedgerCommand.Settle(decision, "a", Some "transient"))))
+                    [ $"settled {decision}: a" ]
+                    "settled"
+
+                Expect.equal (ok (ledgerCommand opts (LedgerCommand.List false))) [ "no open decisions" ] "none open"
+
+                let settled = ok (ledgerCommand opts (LedgerCommand.Show decision))
+
+                Expect.exists
+                    settled
+                    (fun line -> line.StartsWith("  settled: a (by user:", StringComparison.Ordinal))
+                    $"settled by the person: {settled}"
+
+                Expect.contains settled "  note: transient" "the note"
+
+                Expect.stringContains
+                    (refused (ledgerCommand opts (LedgerCommand.Settle(decision, "b", None))))
+                    "settled"
+                    "settled once"
+
+                Expect.equal
+                    (ok (ledgerCommand opts (LedgerCommand.Reopen(decision, Some "new data"))))
+                    [ $"reopened {decision}" ]
+                    "reopened"
+
+                Expect.equal
+                    (ok (ledgerCommand opts (LedgerCommand.Discard decision)))
+                    [ $"discarded {decision}" ]
+                    "discarded"
+
+                match ok (ledgerCommand opts (LedgerCommand.List true)) with
+                | [ line ] -> Expect.stringStarts line $"{decision} (discarded)" "every decision, with its status"
+                | other -> failtest $"{other}"
+
+                // A running host that does not serve is the ledger's one writer: refused.
+                let host = start opts
+
+                try
+                    Expect.stringContains
+                        (refused (ledgerCommand opts (LedgerCommand.List false)))
+                        "a host is running"
+                        "one writer"
+
+                    Expect.equal
+                        ((Lem.Ledger.Host.LedgerService.query host.Ledger Lem.Ledger.LedgerQuery.all).Decisions
+                         |> List.map _.Status)
+                        [ Lem.Ledger.DecisionStatus.Discarded ]
+                        "the host reads what the command line did"
+
+                    // A serving host (`lem serve`): the command goes through its ledger, as the OS user.
+                    let served =
+                        match waitFor 60.0 (Serve.start host (Lem.Transport.Http.LocalServer.Loopback 0)) with
+                        | Ok served -> served
+                        | Error e -> failtest e
+
+                    try
+                        let other = (Decisions.openOn host "timeouts").Id.Value
+
+                        match ok (ledgerCommand opts (LedgerCommand.List false)) with
+                        | [ line ] -> Expect.stringStarts line $"{other} (open)" "listed by the serving host"
+                        | lines -> failtest $"{lines}"
+
+                        Expect.equal
+                            (ok (ledgerCommand opts (LedgerCommand.Settle(other, "b", None))))
+                            [ $"settled {other}: b" ]
+                            "settled through the serving host"
+
+                        Expect.equal
+                            (Lem.Ledger.Host.LedgerService.query
+                                host.Ledger
+                                { Lem.Ledger.LedgerQuery.all with
+                                    Statuses = [ Lem.Ledger.DecisionStatus.Settled ]
+                                })
+                                .Decisions.Length
+                            1
+                            "the host's ledger has it"
+
+                        Expect.stringContains
+                            (refused (ledgerCommand opts (LedgerCommand.Settle(other, "a", None))))
+                            "settled"
+                            "settled once"
+
+                        // A serving host that refuses the connection is the error, not a fallback.
+                        let token = File.ReadAllText opts.Paths.ListenerToken
+                        File.WriteAllText(opts.Paths.ListenerToken, "not-the-token-0123456789abcdefghijklmnopq")
+
+                        try
+                            let e = refused (ledgerCommand opts (LedgerCommand.List false))
+                            Expect.stringContains e "refused the connection" "the connection's error"
+                            Expect.stringContains e "401" "a wrong token"
+                        finally
+                            File.WriteAllText(opts.Paths.ListenerToken, token)
+                    finally
+                        (Serve.stop served).Wait(TimeSpan.FromSeconds 30.0) |> ignore
+
+                    // A stale listener file (nothing answers there): no host serves, so the command
+                    // falls back to the data directory's lock, which the running host holds.
+                    let info = File.ReadAllText opts.Paths.ListenerInfo
+
+                    Expect.stringContains
+                        (refused (ledgerCommand opts (LedgerCommand.List false)))
+                        "a host is running"
+                        ($"nothing answers at {info}")
                 finally
                     stop host
 

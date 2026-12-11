@@ -467,4 +467,46 @@ let tests =
                 Expect.equal (printed [ "grants"; "--help" ]).ExitCode 0 "help"
                 Expect.stringContains Cli.usage "grants list" "in the usage"
             }
+
+            test "ledger lists, shows, settles, reopens and discards" {
+                let parsed (args: string list) =
+                    match Cli.parse ("ledger" :: args) with
+                    | Cli.Ledger command -> command
+                    | other -> failtest $"{other}"
+
+                Expect.equal (parsed []) (Lem.Host.LedgerCommand.List false) "the open ones by default"
+                Expect.equal (parsed [ "list"; "--all" ]) (Lem.Host.LedgerCommand.List true) "every one"
+                Expect.equal (parsed [ "show"; "d-1" ]) (Lem.Host.LedgerCommand.Show "d-1") "show"
+
+                Expect.equal
+                    (parsed [ "settle"; "d-1"; "a" ])
+                    (Lem.Host.LedgerCommand.Settle("d-1", "a", None))
+                    "settle"
+
+                Expect.equal
+                    (parsed [ "settle"; "d-1"; "a,b"; "--note"; "both" ])
+                    (Lem.Host.LedgerCommand.Settle("d-1", "a,b", Some "both"))
+                    "with a note"
+
+                Expect.equal
+                    (parsed [ "reopen"; "d-1"; "--reason"; "new data" ])
+                    (Lem.Host.LedgerCommand.Reopen("d-1", Some "new data"))
+                    "reopen"
+
+                Expect.equal (parsed [ "discard"; "d-1" ]) (Lem.Host.LedgerCommand.Discard "d-1") "discard"
+
+                for bad in
+                    [
+                        [ "ledger"; "settle"; "d-1" ]
+                        [ "ledger"; "settle"; "d-1"; "a"; "--bogus"; "x" ]
+                        [ "ledger"; "show" ]
+                        [ "ledger"; "bogus" ]
+                    ] do
+                    let o = printed bad
+                    Expect.equal o.ExitCode 2 (String.concat " " bad)
+                    Expect.stringContains o.Stderr "ledger settle <decision> <answer>" "the usage"
+
+                Expect.equal (printed [ "ledger"; "--help" ]).ExitCode 0 "help"
+                Expect.stringContains Cli.usage "ledger list" "in the usage"
+            }
         ]

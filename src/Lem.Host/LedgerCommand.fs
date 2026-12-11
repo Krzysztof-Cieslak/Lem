@@ -1,0 +1,269 @@
+namespace Lem.Host
+
+open System
+open Lem.Effects
+open Lem.Ledger
+open Lem.Ledger.Host
+
+/// What `lem ledger` asks for: a person (the OS user, signed in through `local-os-user`, the host's
+/// owner) lists and shows decisions, and settles, reopens or discards them on this host's ledger (spec
+/// §12.2: only people settle).
+[<RequireQualifiedAccess>]
+type LedgerCommand =
+    /// The open decisions; `all`: every decision, with its status.
+    | List of all: bool
+    /// A decision: its question, options, suggestions, findings and settlement.
+    | Show of decision: string
+    /// Settles an open decision with an answer as a person types it, read against the decision's
+    /// response: an option's key, keys separated by commas, text, or yes or no.
+    | Settle of decision: string * answer: string * note: string option
+    | Reopen of decision: string * reason: string option
+    | Discard of decision: string
+
+    override this.ToString() =
+        match this with
+        | List true -> "list --all"
+        | List false -> "list"
+        | Show decision -> "show " + decision
+        | Settle(decision, answer, _) -> "settle " + decision + " " + answer
+        | Reopen(decision, _) -> "reopen " + decision
+        | Discard decision -> "discard " + decision
+
+/// What `lem ledger` works through: a ledger in this process (`LedgerOps.local`), or a serving host's
+/// over the client protocol (`LedgerOps.remote`). A record of functions, one argument each.
+[<NoEquality; NoComparison>]
+type LedgerOps<'R> =
+    {
+        List: ListParams -> Eff<'R, Result<DecisionList, LedgerError>>
+        Get: DecisionId -> Eff<'R, Result<DecisionState, LedgerError>>
+        Settle: SettleParams -> Eff<'R, Result<Appended, LedgerError>>
+        Reopen: ReopenParams -> Eff<'R, Result<Appended, LedgerError>>
+        Discard: DiscardParams -> Eff<'R, Result<Appended, LedgerError>>
+    }
+
+    override _.ToString() = "LedgerOps"
+
+[<RequireQualifiedAccess>]
+module LedgerOps =
+    /// A ledger in this process, as a person.
+    let local<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
+        (service: LedgerService<'R>)
+        (person: Person)
+        : LedgerOps<'R> =
+        {
+            List =
+                fun p ->
+                    Eff.ret (
+                        Ok(
+                            LedgerService.query
+                                service
+                                { LedgerQuery.all with
+                                    Scope = p.Scope
+                                    Statuses = p.Statuses
+                                }
+                        )
+                    )
+            Get = fun decision -> LedgerService.get service decision
+            Settle = fun p -> LedgerService.settle service person p.Decision p.Answer p.Note p.DraftRevision
+            Reopen = fun p -> LedgerService.reopen service person p.Decision p.Reason
+            Discard = fun p -> LedgerService.discard service person p.Decision
+        }
+
+    let private outcome (result: Result<'T, Lem.Rpc.CallError<LedgerError>>) : Result<'T, LedgerError> =
+        match result with
+        | Ok value -> Ok value
+        | Error(Lem.Rpc.CallError.Failed e) -> Error e
+        | Error other -> Error(LedgerError.Unavailable(string other))
+
+    /// A serving host's ledger, over a client connection (`ledger/*`).
+    let remote<'R when 'R :> IScope> (peer: Lem.Rpc.Peer) : LedgerOps<'R> =
+        {
+            List = fun p -> Lem.Rpc.Rpc.call peer LedgerProtocol.list p |> Eff.map outcome
+            Get =
+                fun decision ->
+                    Lem.Rpc.Rpc.call peer LedgerProtocol.get { Decision = decision }
+                    |> Eff.map outcome
+            Settle = fun p -> Lem.Rpc.Rpc.call peer LedgerProtocol.settle p |> Eff.map outcome
+            Reopen = fun p -> Lem.Rpc.Rpc.call peer LedgerProtocol.reopen p |> Eff.map outcome
+            Discard = fun p -> Lem.Rpc.Rpc.call peer LedgerProtocol.discard p |> Eff.map outcome
+        }
+
+[<RequireQualifiedAccess>]
+module LedgerCommand =
+    /// The command's lines in the usage, without the binary's name.
+    let usage: string list =
+        [
+            "ledger list [--all]"
+            "ledger show <decision>"
+            "ledger settle <decision> <answer> [--note <text>]"
+            "ledger reopen <decision> [--reason <text>]"
+            "ledger discard <decision>"
+        ]
+
+    /// The arguments after `ledger`.
+    let parse (args: string list) : Result<LedgerCommand, string> =
+        let flag (name: string) (rest: string list) : Result<string option, string> =
+            match rest with
+            | [] -> Ok None
+            | [ given; text ] when given = name && text.Trim() <> "" -> Ok(Some text)
+            | other -> Error $"""unknown ledger arguments: {String.concat " " other}"""
+
+        let plain (text: string) = not (text.StartsWith '-')
+
+        match args with
+        | []
+        | [ "list" ] -> Ok(LedgerCommand.List false)
+        | [ "list"; "--all" ] -> Ok(LedgerCommand.List true)
+        | [ "show"; decision ] when plain decision -> Ok(LedgerCommand.Show decision)
+        | "settle" :: decision :: answer :: rest when plain decision && answer.Trim() <> "" ->
+            flag "--note" rest
+            |> Result.map (fun note -> LedgerCommand.Settle(decision, answer, note))
+        | "reopen" :: decision :: rest when plain decision ->
+            flag "--reason" rest
+            |> Result.map (fun reason -> LedgerCommand.Reopen(decision, reason))
+        | [ "discard"; decision ] when plain decision -> Ok(LedgerCommand.Discard decision)
+        | _ ->
+            let given = String.concat " " args
+            Error $"ledger takes list, show, settle, reopen or discard; got: {given}"
+
+    /// An answer as a person types it, read against the decision's response: an option's key (one
+    /// of), keys separated by commas (many of), text, or yes or no.
+    let answer (record: DecisionRecord) (text: string) : Result<Answer, string> =
+        let keys = record.Options |> List.map (fun o -> o.Key.Value)
+
+        let known (key: string) =
+            if List.contains key keys then
+                Ok(Key key)
+            else
+                let offered = String.concat ", " keys
+                Error $"{record.Id.Value} has no option {key} (its options: {offered})"
+
+        match record.Opening.Response with
+        | Response.OneOf -> known (text.Trim()) |> Result.map Answer.Choose
+        | Response.ManyOf ->
+            let chosen =
+                text.Split(',', StringSplitOptions.RemoveEmptyEntries ||| StringSplitOptions.TrimEntries)
+                |> List.ofArray
+
+            match
+                chosen
+                |> List.tryPick (fun key ->
+                    match known key with
+                    | Ok _ -> None
+                    | Error e -> Some e)
+            with
+            | _ when chosen.IsEmpty -> Error "choose one or more options, separated by commas"
+            | Some e -> Error e
+            | None -> Ok(Answer.ChooseMany(chosen |> List.map Key))
+        | Response.Text -> Ok(Answer.Text text)
+        | Response.YesNo ->
+            match text.Trim().ToLowerInvariant() with
+            | "yes"
+            | "y" -> Ok(Answer.Confirm true)
+            | "no"
+            | "n" -> Ok(Answer.Confirm false)
+            | other -> Error $"{record.Id.Value} asks yes or no, not {other}"
+
+    /// What `lem ledger list` prints: one decision a line, in id order.
+    let render (all: bool) (decisions: DecisionList) : string list =
+        match decisions.Decisions with
+        | [] when all -> [ "no decisions" ]
+        | [] -> [ "no open decisions" ]
+        | summaries -> summaries |> List.map string
+
+    /// What `lem ledger show` prints.
+    let show (record: DecisionRecord) : string list =
+        let opening = record.Opening
+
+        [
+            string record
+            $"  scope: {record.Scope} · key: {opening.Key.Value} · answer: {opening.Response} · opened by {opening.By}"
+            if opening.Context.Trim() <> "" then
+                "  context: " + opening.Context
+            for o in record.Options do
+                $"  option {o}"
+            for c in record.Criteria do
+                $"  criterion {c}"
+            for s in record.Suggestions do
+                $"  suggested {s}: {s.Rationale}"
+            for f in record.Findings do
+                $"  finding {f}"
+            match record.Settlement with
+            | Some settlement ->
+                $"  settled: {settlement}"
+
+                match settlement.Note with
+                | Some note -> "  note: " + note
+                | None -> ()
+            | None -> ()
+            match record.Why with
+            | Some why -> "  why: " + why.Text
+            | None -> ()
+            match record.SupersededBy with
+            | Some by -> "  superseded by " + by.Value
+            | None -> ()
+        ]
+
+    let private message (e: LedgerError) : string list = [ e.Message ]
+
+    let private recordOf (ops: LedgerOps<'R>) (decision: string) : Eff<'R, Result<DecisionRecord, string list>> =
+        ops.Get(DecisionId decision)
+        |> Eff.map (fun result ->
+            match result with
+            | Ok { Decision = Some record } -> Ok record
+            | Ok _ -> Error(message (LedgerError.UnknownDecision(DecisionId decision)))
+            | Error e -> Error(message e))
+
+    /// Runs a command as a person: the lines to print. A command line is not retried, so its commands
+    /// carry no key (they are keyed by the decision's state: a second settle is refused).
+    let run (ops: LedgerOps<'R>) (command: LedgerCommand) : Eff<'R, Result<string list, string list>> =
+        effResult {
+            match command with
+            | LedgerCommand.List all ->
+                let statuses = if all then [] else [ DecisionStatus.Open ]
+
+                let! listed =
+                    ops.List { Scope = None; Statuses = statuses } |> EffResult.mapError message
+
+                return render all listed
+            | LedgerCommand.Show decision ->
+                let! record = recordOf ops decision
+                return show record
+            | LedgerCommand.Settle(decision, typed, note) ->
+                let! record = recordOf ops decision
+                let! chosen = answer record typed |> Result.mapError List.singleton
+
+                let! _ =
+                    ops.Settle
+                        {
+                            Decision = record.Id
+                            Answer = chosen
+                            Note = note
+                            DraftRevision = 0
+                            Key = None
+                        }
+                    |> EffResult.mapError message
+
+                return [ $"settled {record.Id.Value}: {chosen}" ]
+            | LedgerCommand.Reopen(decision, reason) ->
+                let! _ =
+                    ops.Reopen
+                        {
+                            Decision = DecisionId decision
+                            Reason = reason
+                            Key = None
+                        }
+                    |> EffResult.mapError message
+
+                return [ $"reopened {decision}" ]
+            | LedgerCommand.Discard decision ->
+                let! _ =
+                    ops.Discard
+                        {
+                            Decision = DecisionId decision
+                            Key = None
+                        }
+                    |> EffResult.mapError message
+
+                return [ $"discarded {decision}" ]
+        }

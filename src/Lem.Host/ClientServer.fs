@@ -967,6 +967,28 @@ module ClientServer =
                 derive host client ClientProtocol.runFork.Name p.Run p.Key (Some p.Step) None)
         ]
 
+    /// Who calls a `ledger/*` method: the connection's principal if it has the method's least role (a
+    /// viewer reads); the people's methods (settle, reopen, discard, supersede, promote) need an owner,
+    /// a person, whatever the table says. Else `NotAPerson` with why.
+    let private ledgerCaller
+        (host: Host)
+        (client: ClientState)
+        (context: RequestContext)
+        : Result<Attribution, Lem.Ledger.LedgerError> =
+        let least =
+            if List.contains context.Method Lem.Ledger.Host.LedgerProtocol.people then
+                Role.Owner
+            else
+                ClientProtocol.leastRole context.Method
+
+        IdentityServer.caller host.Authenticator least client.Connection
+        |> Result.mapError (fun failure -> Lem.Ledger.LedgerError.NotAPerson(string failure))
+
+    /// A person's `ledger/*` command with the client's key is keyed `client/<client id>/<key>`, as
+    /// every client command is: the same key again, on any of the client's connections, gets the
+    /// first outcome.
+    let private ledgerKey (by: Attribution) (key: string) : string = (clientKey by key).Value
+
     /// Every handler of the protocol for one connection.
     let handlers (host: Host) (client: ClientState) : Handler<HostEnv> list =
         let person (_: RequestContext) : Result<Attribution, GrantError> =
@@ -980,6 +1002,7 @@ module ClientServer =
         @ runHandlers host client
         @ deriveHandlers host client
         @ GrantsProtocol.handlers host.Grants person
+        @ Lem.Ledger.Host.LedgerProtocol.handlers host.Ledger (ledgerCaller host client) ledgerKey
 
     /// The capabilities a client offered (`answers`), if it said.
     let answersOf (members: Json) : string list =

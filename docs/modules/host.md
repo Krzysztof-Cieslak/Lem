@@ -1,11 +1,12 @@
-# Module spec: the host (`src/Lem.Host`, `lem run`, `lem serve`, `lem trust`, `lem variants`, `lem auth`, `lem replay`, `lem grants`)
+# Module spec: the host (`src/Lem.Host`, `lem run`, `lem serve`, `lem trust`, `lem variants`, `lem auth`, `lem replay`, `lem grants`, `lem ledger`)
 
 Spec: §3 (the host, embedded mode), §5 (sessions persist; reconnect; crash recovery), §11 (identity;
 service credentials, §11.3–11.5), §13 (grants), §15 (variants), §16.1 (bootstrap order), §16.4–16.5
 (built-ins, trust), §17 (the client protocol), §18 (trust before execution; credentials on the host),
 §19.5 (`lem run -p … --json`), §15 (recorded sessions, `lem replay`). Tasks: T129a (the composition,
 embedded mode, `lem run`, `lem auth`), T129b (the client protocol, `lem serve`), T131 (recording,
-`lem replay`), T132a (headless approvals, `lem grants`, running unattended).
+`lem replay`), T132a (headless approvals, `lem grants`, running unattended), T301c (the decision
+ledger on the host, `ledger/*`, `lem ledger`).
 Code: [`src/Lem.Host`](../../src/Lem.Host) (the composition root: pure apart from the capabilities it is
 handed; `Live.fs` builds the live interpreters), [`src/Lem.Cli`](../../src/Lem.Cli) (`Cli.parse` is pure,
 `Program` is the entry point).
@@ -31,7 +32,8 @@ else references the live interpreters and the built-in extensions together.
 | Signing in, creating and prompting sessions (`HostSessions`) | `HostSessions.fs` |
 | `lem run -p` (`Headless`) | `Headless.fs` |
 | `lem grants`' commands, the command that allows a request, its lines (`GrantsCommand`) | `GrantsCommand.fs` |
-| `lem trust`, `lem variants`, `lem auth`, `lem replay`, `lem grants` (`Commands`) | `Commands.fs` |
+| `lem ledger`'s commands: parsing, answers as typed, its lines (`LedgerCommand`) | `LedgerCommand.fs` |
+| `lem trust`, `lem variants`, `lem auth`, `lem replay`, `lem grants`, `lem ledger` (`Commands`) | `Commands.fs` |
 | The client protocol's messages (`ClientProtocol`) | `ClientProtocol.fs` |
 | Its handlers and serving a connection (`ClientServer`) | `ClientServer.fs` |
 | The local listener (`Listening`, `Serve`) and clients (`HostClient`) | `Clients.fs` |
@@ -235,6 +237,11 @@ ClientProtocol.prompt …`). The TypeScript types are generated from the codecs
 | `session/context` | `{session, after}` → runs until cancelled, sending `session/contextEvent` `{session, item}` (a context event with its envelope, after `after` of the context log, then live) and `session/streaming` `{session, turn, fresh, text, tool?}` as the running turn's model writes (T130) | viewer |
 | `run/*` | `list`, `get`, `subscribe` (`run/event`), `pause`, `resume`, `cancel`, `extendBudget` (a `budget.raise` grant the caller answers): [runs.md](runs.md#the-client-protocol-run-spec-17) | viewer / collaborator / owner |
 | `grants/*` | `GrantsProtocol` ([grants.md](grants.md)); answering, granting and revoking need an owner who is a person (`notAPerson` otherwise) | viewer / owner |
+| `ledger/list` | `{scope?, statuses}` → `DecisionList` (in id order) | viewer |
+| `ledger/get` | `{decision}` → `DecisionState`; `unknown-decision` | viewer |
+| `ledger/query` | `LedgerQuery` → `DecisionList`, best first (`LedgerService.relevant`: anchors, path prefixes, topics, words) | viewer |
+| `ledger/subscribe` | `{decision?, after}` (`after`: decision id → seq of the last event seen) → sends `ledger/event` `{seq, event}`: each selected decision's stored events after `after` (from its first for a decision left out), then live (decisions that open later included), each once. Cancelling it (or the connection ending) ends it with the cancelled error; the ledger's stop ends it with the position past the last event sent | viewer |
+| `ledger/settle`, `ledger/reopen`, `ledger/discard`, `ledger/supersede`, `ledger/promote` | `{…, key?}` → `{decision, events}` (`LedgerProtocol`, Lem.Ledger.Host): a person's command, attributed to the caller; with the client's `key`, keyed `client/<client id>/<key>`, so the same key again (also on a new connection of the same client) gets the first outcome; without one, keyed by the decision's state (a second settle is refused). A caller without the owner role gets `ledger.not-a-person` | owner |
 | `identity/whoami` | → `SessionInfo` (no token) | viewer |
 | `identity/sessions` | → the live client sessions | owner |
 | `identity/revoke` | `{id}` → revoked (its connections end) | owner |
@@ -260,7 +267,7 @@ ClientProtocol.prompt …`). The TypeScript types are generated from the codecs
 - behind the listener's token (a new one each start, in the owner-only `listener.token`), `Origin` and
   `Host` checks (spec §18); a session token the host issued is a valid bearer too, so a client resumes
   its session on reconnect without signing in;
-- `listener.json` says where; `HostClient.locate` reads it and the token, `HostClient.connect` dials.
+- `listener.json` says where; `HostClient.locate` reads it and the token, `HostClient.connect` dials (`HostClient.dial` tells a listener nothing answers at, `NotServing`, from a host that refused, `Refused`).
 
 Embedded mode is the same protocol in process: `HostClient.embedded host service answers` (the
 in-process transport, signed in as the OS user). The TUI ([tui.md](tui.md)) uses it (`lem`), or a
@@ -401,6 +408,35 @@ it, on this data directory's grants log ([grants.md](grants.md)):
   user:… — reason`); `--all` adds spent, revoked and expired ones with their status. `allow`/`deny`
   print the grant made; `revoke` prints `revoked <id>`. Errors (an unknown action, a pattern of the
   wrong kind, an unknown grant or session) exit 1 with the grants log's message; bad arguments exit 2.
+
+## `lem ledger`
+
+```
+lem ledger list [--all]
+lem ledger show <decision>
+lem ledger settle <decision> <answer> [--note <text>]
+lem ledger reopen <decision> [--reason <text>]
+lem ledger discard <decision>
+```
+
+`LedgerClient.run` lets the person who runs it settle the decisions agents asked (spec §12.2):
+
+- **A serving host** (`lem serve`, found through `listener.json`): the command goes over `ledger/*` as
+  the OS user (`HostClient.members`), so a host whose agent waits on a decision is settled in place;
+  only its owner settles. A host that answers but refuses the connection (a wrong token, a refused
+  sign-in) is reported as the error; only when nothing answers (no `listener.json`, or a stale one)
+  does the command fall back.
+- **Otherwise** `Commands.ledger`, like `lem grants` (`Commands.asOwner`, shared): the OS user signed
+  in through `local-os-user` (client `cli`), only the host's owner, under the data directory's lock.
+  It starts a working store and a ledger of its own on the host's event store, runs the command and
+  stops. A host that runs without serving (the TUI's) holds the lock: the command is refused, reads
+  included, since opening the event store from a second process beside its writer is not safe.
+
+`list` shows the open decisions (`--all`: every one, with its status); `show` a decision's question,
+options, suggestions, findings and settlement. `settle` reads the answer against the decision's
+response: an option's key (one of), keys separated by commas (many of), text, or yes/no. A command
+line is not retried, so its commands carry no key (keyed by the decision's state): a second settle is
+refused.
 
 ## Running unattended
 

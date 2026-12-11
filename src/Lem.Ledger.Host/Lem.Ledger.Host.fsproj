@@ -4,14 +4,15 @@
     the working store (one stream per decision on the host's event store, the index stream and the
     in-memory projection rebuilt from them, and the §12.5 LedgerStore adapter over it), and the service
     that agents open, suggest and add findings through and people settle, reopen, discard, supersede
-    and promote through, with queries, watches and awaits. Pure apart from the Eff capabilities and
-    event logs it is handed: the EFF analyzers apply to every file. Plan: docs/plans/t301-ledger-core.md.
+    and promote through, with queries, watches and awaits, and the `ledger/*` client protocol's methods
+    and handlers. Pure apart from the Eff capabilities and event logs it is handed: the EFF analyzers apply to every file. Plan: docs/plans/t301-ledger-core.md.
   -->
   <ItemGroup>
     <Compile Include="LedgerMachine.fs" />
     <Compile Include="LedgerIndex.fs" />
     <Compile Include="WorkingStore.fs" />
     <Compile Include="LedgerService.fs" />
+    <Compile Include="LedgerProtocol.fs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Lem.Ledger\Lem.Ledger.fsproj" />
@@ -19,5 +20,6 @@
     <ProjectReference Include="..\Lem.Machines\Lem.Machines.fsproj" />
     <ProjectReference Include="..\Lem.Machines.Host\Lem.Machines.Host.fsproj" />
     <ProjectReference Include="..\Lem.Store\Lem.Store.fsproj" />
+    <ProjectReference Include="..\Lem.Rpc\Lem.Rpc.fsproj" />
   </ItemGroup>
 </Project>

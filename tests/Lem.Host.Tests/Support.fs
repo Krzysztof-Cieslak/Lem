@@ -341,3 +341,49 @@ let stop (host: Host) =
 let modelId = "anthropic/claude-sonnet-5-5"
 
 let g = Product.kernelGlobal
+
+/// Decisions in the host's ledger for the tests: a session decision with two options (`a`, `b`).
+module Decisions =
+    let request (key: string) : Lem.Ledger.OpenRequest =
+        {
+            Key = Lem.Ledger.Key key
+            Question = "How should billing retry failed charges?"
+            Context = "Charges fail transiently about 1% of the time."
+            Response = Lem.Ledger.Response.OneOf
+            Scope = Lem.Ledger.Scope.Session "s1"
+            Anchors = []
+            Origin = Lem.Ledger.Origin.Direct
+            Options =
+                [
+                    {
+                        Key = Lem.Ledger.Key "a"
+                        Title = "Retry with backoff"
+                        Body = None
+                        Preview = None
+                    }
+                    {
+                        Key = Lem.Ledger.Key "b"
+                        Title = "Fail fast"
+                        Body = None
+                        Preview = None
+                    }
+                ]
+            Criteria = []
+        }
+
+    /// An agent opens a decision on a running host.
+    let openOn (host: Host) (key: string) : Lem.Ledger.DecisionRecord =
+        let caller: Lem.Ledger.Host.LedgerCaller =
+            {
+                Actor = Lem.Ledger.Actor.Agent "build"
+                By = Lem.Machines.Attribution.create "system" "kernel"
+                Key = Some("tests/" + key)
+            }
+
+        match
+            waitFor
+                60.0
+                (Eff.run host.Env (Lem.Ledger.Host.LedgerService.openDecision host.Ledger caller (request key)))
+        with
+        | Ok record -> record
+        | Error e -> failtest $"the decision did not open: {e}"

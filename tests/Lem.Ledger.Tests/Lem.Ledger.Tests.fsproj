@@ -6,6 +6,7 @@
     <Compile Include="PropertyTests.fs" />
     <Compile Include="HashTests.fs" />
     <Compile Include="CodecTests.fs" />
+    <Compile Include="DeclarationTests.fs" />
     <Compile Include="ArchitectureTests.fs" />
   </ItemGroup>
 
@@ -20,5 +21,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Lem.Ledger\Lem.Ledger.fsproj" />
+    <ProjectReference Include="..\..\src\Lem.Contracts.TypeScript\Lem.Contracts.TypeScript.fsproj" />
   </ItemGroup>
 </Project>

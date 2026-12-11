@@ -110,6 +110,8 @@ type Command =
     | Replay of Lem.Replay.ReplayArgs
     /// List, make or revoke grants as the person running the command (`grants …`).
     | Grants of GrantsCommand
+    /// List, show, settle, reopen or discard decisions as the person running the command (`ledger …`).
+    | Ledger of LedgerCommand
     /// The TUI on a host in this process (`lem` with no command), with the command line's selections.
     | Tui of TuiArgs * selections: (string * Json) list
     /// The TUI of the host `lem serve` runs for this data directory.
@@ -130,6 +132,7 @@ type Command =
         | Serve(Some port) -> $"serve --tcp {port}"
         | Replay args -> string args
         | Grants command -> "grants " + string command
+        | Ledger command -> "ledger " + string command
         | Tui(args, selections) -> $"{args} ({selections.Length} selections)"
         | Attach args -> "attach " + string args
 
@@ -175,6 +178,8 @@ let usage =
     + "      Replays a recorded session exactly and reports the first difference from the recording.\n"
     + $"  {bin} grants list [--all] | allow|deny <action> <pattern> [--scope host|session:<id>] | revoke <id>\n"
     + "      Lists the grants, or grants or revokes one beforehand (e.g. allow component.install bun@1.4.5).\n"
+    + $"  {bin} ledger list [--all] | show <decision> | settle <decision> <answer> [--note <text>] | reopen <decision> [--reason <text>] | discard <decision>\n"
+    + "      Lists the decisions agents asked, or settles, reopens or discards one as the host's owner.\n"
     + $"  {bin} --help | --version | --build-info\n"
 
 let private envdUsage =
@@ -193,6 +198,12 @@ let private authUsage =
 let private grantsUsage =
     "Usage:\n"
     + (GrantsCommand.usage
+       |> List.map (fun line -> $"  {bin} {line}\n")
+       |> String.concat "")
+
+let private ledgerUsage =
+    "Usage:\n"
+    + (LedgerCommand.usage
        |> List.map (fun line -> $"  {bin} {line}\n")
        |> String.concat "")
 
@@ -722,6 +733,18 @@ let parse (args: string list) : Command =
         | Ok args -> Replay args
         | Error e -> failure e Lem.Replay.ReplayCommand.usage
     | "grants" :: rest -> parseGrants rest
+    | [ "ledger"; "-h" ]
+    | [ "ledger"; "--help" ] ->
+        Print
+            {
+                ExitCode = 0
+                Stdout = ledgerUsage
+                Stderr = ""
+            }
+    | "ledger" :: rest ->
+        match LedgerCommand.parse rest with
+        | Ok command -> Ledger command
+        | Error e -> failure e ledgerUsage
     | "attach" :: rest -> parseTui true rest
     | first :: _ when first.StartsWith '-' -> parseTui false args
     | other ->

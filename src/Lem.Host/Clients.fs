@@ -177,6 +177,20 @@ module Serve =
 
 /// Clients of a host (a TUI, another process, a test): in this process (embedded mode, spec §3) or
 /// over the local listener, signed in as the OS user through `local-os-user`.
+/// Why a client did not connect to the host serving a data directory.
+[<RequireQualifiedAccess>]
+type DialError =
+    /// Nothing answers at the listener: no host is serving (a stale `listener.json`).
+    | NotServing of reason: string
+    /// A host answered but refused the connection: a wrong token (401), a refused sign-in, a failed
+    /// handshake.
+    | Refused of reason: string
+
+    override this.ToString() =
+        match this with
+        | NotServing reason
+        | Refused reason -> reason
+
 [<RequireQualifiedAccess>]
 module HostClient =
     /// The `initialize` members of a client of the OS user: its sign-in and what it can answer.
@@ -215,13 +229,14 @@ module HostClient =
             return listener, token.Trim()
         }
 
-    /// A client over the local listener, presenting its token (or a session token as the bearer).
-    let connect<'C when 'C :> IClock and 'C :> IScopeWith<'C>>
+    /// A client over the local listener, presenting its token (or a session token as the bearer); why
+    /// not, telling a listener that nothing answers at from a host that refused.
+    let dial<'C when 'C :> IClock and 'C :> IScopeWith<'C>>
         (listener: Listener)
         (bearer: string)
         (client: Service<'C>)
         (members: (string * Json) list)
-        : Eff<'C, Result<Peer, string>> =
+        : Eff<'C, Result<Peer, DialError>> =
         fun env ->
             task {
                 match!
@@ -232,7 +247,8 @@ module HostClient =
                         [ Protocol.webSocketSubprotocol ]
                         env.Scope.Cancellation
                 with
-                | Error e -> return Error(string e)
+                | Error(LocalClient.ConnectError.Unreachable _ as e) -> return Error(DialError.NotServing(string e))
+                | Error e -> return Error(DialError.Refused(string e))
                 | Ok socket ->
                     let transport =
                         WebSocketTransport.create (ConnectionLimits.frames ConnectionLimits.defaults) socket
@@ -241,5 +257,51 @@ module HostClient =
                     | Ok peer -> return Ok peer
                     | Error e ->
                         socket.Dispose()
-                        return Error(string e)
+                        return Error(DialError.Refused(string e))
             }
+
+    /// A client over the local listener, presenting its token (or a session token as the bearer).
+    let connect<'C when 'C :> IClock and 'C :> IScopeWith<'C>>
+        (listener: Listener)
+        (bearer: string)
+        (client: Service<'C>)
+        (members: (string * Json) list)
+        : Eff<'C, Result<Peer, string>> =
+        dial listener bearer client members |> Eff.map (Result.mapError string)
+
+/// `lem ledger …` (host.md): through the host that serves this data directory (`lem serve`), if one
+/// does, over the client protocol as the OS user (`ledger/*`: only the host's owner settles); else on
+/// the data directory's ledger under its lock (`Commands.ledger`), which a host that runs without
+/// serving (the TUI's) holds: there the command is refused, as two writers of one event store would
+/// not be safe. Only when no host serves (no `listener.json`, or nothing answers at it) does it fall
+/// back: a serving host that refuses the connection (a wrong token, a refused sign-in) is the error.
+[<RequireQualifiedAccess>]
+module LedgerClient =
+    let run (options: HostOptions) (command: LedgerCommand) : Task<Result<string list, string list>> =
+        task {
+            let env = Host.environment options Scope.root
+
+            let! served =
+                task {
+                    match! Eff.run env (HostClient.locate options.Paths) with
+                    | Error _ -> return None
+                    | Ok(listener, token) ->
+                        let client = Service.create ClientServer.info []
+
+                        match! Eff.run env (HostClient.dial listener token client (HostClient.members [])) with
+                        | Error(DialError.NotServing _) -> return None
+                        | Error(DialError.Refused reason) ->
+                            return
+                                Some(
+                                    Error [ $"the host serving {options.Paths.Data} refused the connection: {reason}" ]
+                                )
+                        | Ok peer ->
+                            let! result = Eff.run env (LedgerCommand.run (LedgerOps.remote peer) command)
+                            let! _ = peer.CloseAsync()
+                            return Some result
+                }
+
+            match served with
+            | Some result -> return result
+            | None -> return! Commands.ledger options command
+        }

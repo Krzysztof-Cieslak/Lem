@@ -29,13 +29,14 @@ type BundledPackage =
 [<RequireQualifiedAccess>]
 module Builtins =
     /// The contribution types the host knows besides the extension system's own (`Catalog.core`):
-    /// models (wires, providers, egress hooks), identity providers, grants, and service credentials
-    /// (auth methods, credential stores, secret sources).
+    /// models (wires, providers, egress hooks), identity providers, grants, the decision ledger's stores,
+    /// and service credentials (auth methods, credential stores, secret sources).
     let catalog: Catalog =
         Catalog.create (
             ModelAccess.contributionTypes
             @ IdentityProviders.contributionTypes
             @ GrantPolicy.contributionTypes
+            @ LedgerStores.contributionTypes
             @ AuthMethods.contributionTypes
         )
 
