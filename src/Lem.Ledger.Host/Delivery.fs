@@ -233,12 +233,20 @@ module Delivery =
                     | None -> Eff.ret ()
         }
 
-    /// A decision's intents since it last opened or reopened, from its stream: the latest `Ask` and what
-    /// followed it (its `Deliver` or `Withdraw`).
-    let private pending<'R when 'R :> IScope>
+    /// The key of the session command an intent makes (`ask`, `deliver`, `withdraw`), if it makes one.
+    let private keyOf (intent: LedgerIntent) : IdempotencyKey option =
+        match intent with
+        | LedgerIntent.Ask(Origin.Session _, opened) -> Some(key opened "ask")
+        | LedgerIntent.Deliver(Origin.Session _, settled) -> Some(key settled "deliver")
+        | LedgerIntent.Withdraw(Origin.Session _, ended, _) -> Some(key ended "withdraw")
+        | _ -> None
+
+    /// A decision's intents, from its stream, in generations: each opening or reopening (`Ask`) with
+    /// what followed it (its `Deliver` or `Withdraw`, if any).
+    let private generations<'R when 'R :> IScope>
         (store: WorkingStore)
         (decision: DecisionId)
-        : Eff<'R, LedgerIntent list> =
+        : Eff<'R, LedgerIntent list list> =
         eff {
             let stream = Decision.streamName store.Id decision
             let! events = EventLog.readAll store.Log (StreamId stream) 0L
@@ -251,24 +259,34 @@ module Delivery =
                         next, intents @ Decision.react stream next recorded.Event)
                     (Decision.initial, [])
 
-            let isAsk (intent: LedgerIntent) =
-                match intent with
-                | LedgerIntent.Ask _ -> true
-                | _ -> false
-
-            match List.tryFindIndexBack isAsk intents with
-            | Some index -> return List.skip index intents
-            | None -> return []
+            return
+                intents
+                |> List.fold
+                    (fun (generations: LedgerIntent list list) intent ->
+                        match intent, generations with
+                        | LedgerIntent.Ask _, _ -> [ intent ] :: generations
+                        | _, current :: rest -> (current @ [ intent ]) :: rest
+                        | _, [] -> generations)
+                    []
+                |> List.rev
         }
 
-    /// At the host's start, delivers what a stopped host missed (as `Gates.resume` waits again at gates):
-    /// for every decision opened from a session, a settled, discarded or superseded one whose request is
-    /// still open is answered or withdrawn, and an open one whose request is not open is asked (keyed by
-    /// its opening: a request asked before stays as the session left it). Every command is keyed by its
-    /// ledger event, so running it again changes nothing.
+    /// At the host's start, delivers what the ledger did not deliver (a host that stopped, or the CLI's
+    /// own ledger, which delivers nothing), as `Gates.resume` waits again at gates. For every decision
+    /// opened from a session the host knows (`known`, its session index) and in each generation of the
+    /// decision (an opening or reopening and its settlement, discard or supersession), whether the
+    /// session committed each keyed command is looked up in its log (`EventLog.findCommit`), without
+    /// starting its actor:
+    /// - a generation whose request was never opened is replayed whole: asked, then answered or withdrawn;
+    /// - a generation's missing answer or withdrawal is sent if the request it opened (origin: its
+    ///   `Ask`'s event) is still open, so every settlement is delivered, each to its own request.
+    /// A request the session settled otherwise (a client cancelled it) stays settled. Sessions that are
+    /// not open (closed, archived, never started) are skipped, as are unknown ones. Every command is keyed
+    /// by its ledger event, so running this again changes nothing.
     let recover<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
         (ledger: LedgerService<'R>)
         (sessions: SessionHost<'R>)
+        (known: string -> bool)
         : Eff<'R, unit> =
         eff {
             let store = ledger.Store
@@ -283,25 +301,74 @@ module Delivery =
                 |> List.groupBy fst
 
             for session, decisions in bySession do
-                let! snapshot = SessionHost.state sessions session
+                if not (known session) then
+                    do! Trace.debug "ledger.delivery-skipped" [ Attr.text "session" session; Attr.text "why" "unknown" ]
+                else
+                    let stream = Session.stream session
+                    // Read once, and only when something is missing: reading starts the session's actor.
+                    let mutable state: SessionState option = None
 
-                let asked = snapshot.State.Requests |> List.map _.Request.Id |> Set.ofList
+                    let current () =
+                        eff {
+                            match state with
+                            | Some s -> return s
+                            | None ->
+                                let! snapshot = SessionHost.state sessions session
+                                state <- Some snapshot.State
+                                return snapshot.State
+                        }
 
-                for _, record in decisions do
-                    let isAsked = asked.Contains(DecisionRequest.id record.Id)
+                    let committed (intent: LedgerIntent) =
+                        eff {
+                            match keyOf intent with
+                            | Some k ->
+                                let! found = EventLog.findCommit sessions.Log stream k
+                                return found.IsSome
+                            | None -> return true
+                        }
 
-                    let missed =
-                        match record.Status with
-                        | DecisionStatus.Open -> not isAsked
-                        | DecisionStatus.Settled
-                        | DecisionStatus.Discarded
-                        | DecisionStatus.Superseded -> isAsked
+                    for _, record in decisions do
+                        let! all = generations store record.Id
 
-                    if missed then
-                        let! intents = pending store record.Id
+                        for generation in all do
+                            match generation with
+                            | (LedgerIntent.Ask(_, opened) as ask) :: rest ->
+                                let! asked = committed ask
+                                let mutable missing = []
 
-                        for intent in intents do
-                            do! interpret sessions store intent
+                                for intent in rest do
+                                    let! done' = committed intent
+
+                                    if not done' then
+                                        missing <- missing @ [ intent ]
+
+                                let toSend = if asked then missing else generation
+
+                                if not toSend.IsEmpty then
+                                    let! s = current ()
+
+                                    // The request this generation opened (not a later one with the same id).
+                                    let origin =
+                                        RequestOrigin.Stream(EventRef.create (StreamId opened.Stream) opened.Seq)
+
+                                    let ownOpen =
+                                        s.Requests
+                                        |> List.exists (fun r ->
+                                            r.Request.Id = DecisionRequest.id record.Id && r.Request.Origin = origin)
+
+                                    if s.Status <> Status.Open then
+                                        do!
+                                            Trace.debug
+                                                "ledger.delivery-skipped"
+                                                [ Attr.text "session" session; Attr.text "why" (string s.Status) ]
+                                    elif asked && not ownOpen then
+                                        ()
+                                    else
+                                        for intent in toSend do
+                                            do! interpret sessions store intent
+
+                                        state <- None
+                            | _ -> ()
         }
 
     // ---- Run steps ------------------------------------------------------------------------------
