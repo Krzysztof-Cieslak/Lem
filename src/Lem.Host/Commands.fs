@@ -389,9 +389,9 @@ module Commands =
                             granting)
             })
 
-    /// `lem ledger …` (host.md): the person who runs it lists and shows decisions, and settles, reopens
-    /// or discards them, on the data directory's decision ledger (`asOwner`), with a ledger of its own
-    /// on the working store. Only a person who owns the host settles (spec §12.2); nothing here is
+    /// `lem ledger …` (host.md) with no host serving: the person who runs it lists and shows decisions,
+    /// and settles, reopens or discards them, on the data directory's decision ledger (`asOwner`), with a
+    /// ledger of its own on the working store (`LedgerClient.run` goes to a serving host first). Only a person who owns the host settles (spec §12.2); nothing here is
     /// reachable by an agent or extension. The lines to print.
     let ledger (options: HostOptions) (command: LedgerCommand) : Task<Result<string list, string list>> =
         asOwner options "only its owner settles decisions here" (fun owner ->
@@ -412,7 +412,7 @@ module Commands =
                         Eff.bracket
                             (Lem.Ledger.Host.LedgerService.start (Lem.Ledger.Host.LedgerSettings.create store))
                             Lem.Ledger.Host.LedgerService.stop
-                            (fun service -> LedgerCommand.run service person command)
+                            (fun service -> LedgerCommand.run (LedgerOps.local service person) command)
                 }))
 
     /// `lem auth …` (auth.md): runs the command against the service credentials the host would start

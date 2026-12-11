@@ -29,6 +29,65 @@ type LedgerCommand =
         | Reopen(decision, _) -> "reopen " + decision
         | Discard decision -> "discard " + decision
 
+/// What `lem ledger` works through: a ledger in this process (`LedgerOps.local`), or a serving host's
+/// over the client protocol (`LedgerOps.remote`). A record of functions, one argument each.
+[<NoEquality; NoComparison>]
+type LedgerOps<'R> =
+    {
+        List: ListParams -> Eff<'R, Result<DecisionList, LedgerError>>
+        Get: DecisionId -> Eff<'R, Result<DecisionState, LedgerError>>
+        Settle: SettleParams -> Eff<'R, Result<Appended, LedgerError>>
+        Reopen: ReopenParams -> Eff<'R, Result<Appended, LedgerError>>
+        Discard: DiscardParams -> Eff<'R, Result<Appended, LedgerError>>
+    }
+
+    override _.ToString() = "LedgerOps"
+
+[<RequireQualifiedAccess>]
+module LedgerOps =
+    /// A ledger in this process, as a person.
+    let local<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
+        (service: LedgerService<'R>)
+        (person: Person)
+        : LedgerOps<'R> =
+        {
+            List =
+                fun p ->
+                    Eff.ret (
+                        Ok(
+                            LedgerService.query
+                                service
+                                { LedgerQuery.all with
+                                    Scope = p.Scope
+                                    Statuses = p.Statuses
+                                }
+                        )
+                    )
+            Get = fun decision -> LedgerService.get service decision
+            Settle = fun p -> LedgerService.settle service person p.Decision p.Answer p.Note p.DraftRevision
+            Reopen = fun p -> LedgerService.reopen service person p.Decision p.Reason
+            Discard = fun p -> LedgerService.discard service person p.Decision
+        }
+
+    let private outcome (result: Result<'T, Lem.Rpc.CallError<LedgerError>>) : Result<'T, LedgerError> =
+        match result with
+        | Ok value -> Ok value
+        | Error(Lem.Rpc.CallError.Failed e) -> Error e
+        | Error other -> Error(LedgerError.Unavailable(string other))
+
+    /// A serving host's ledger, over a client connection (`ledger/*`).
+    let remote<'R when 'R :> IScope> (peer: Lem.Rpc.Peer) : LedgerOps<'R> =
+        {
+            List = fun p -> Lem.Rpc.Rpc.call peer LedgerProtocol.list p |> Eff.map outcome
+            Get =
+                fun decision ->
+                    Lem.Rpc.Rpc.call peer LedgerProtocol.get { Decision = decision }
+                    |> Eff.map outcome
+            Settle = fun p -> Lem.Rpc.Rpc.call peer LedgerProtocol.settle p |> Eff.map outcome
+            Reopen = fun p -> Lem.Rpc.Rpc.call peer LedgerProtocol.reopen p |> Eff.map outcome
+            Discard = fun p -> Lem.Rpc.Rpc.call peer LedgerProtocol.discard p |> Eff.map outcome
+        }
+
 [<RequireQualifiedAccess>]
 module LedgerCommand =
     /// The command's lines in the usage, without the binary's name.
@@ -147,57 +206,63 @@ module LedgerCommand =
 
     let private message (e: LedgerError) : string list = [ e.Message ]
 
-    let private recordOf
-        (service: LedgerService<'R>)
-        (decision: string)
-        : Eff<'R, Result<DecisionRecord, string list>> =
-        LedgerService.get service (DecisionId decision)
+    let private recordOf (ops: LedgerOps<'R>) (decision: string) : Eff<'R, Result<DecisionRecord, string list>> =
+        ops.Get(DecisionId decision)
         |> Eff.map (fun result ->
             match result with
             | Ok { Decision = Some record } -> Ok record
             | Ok _ -> Error(message (LedgerError.UnknownDecision(DecisionId decision)))
             | Error e -> Error(message e))
 
-    /// Runs a command as a person on a ledger: the lines to print.
-    let run<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
-        (service: LedgerService<'R>)
-        (person: Person)
-        (command: LedgerCommand)
-        : Eff<'R, Result<string list, string list>> =
+    /// Runs a command as a person: the lines to print. A command line is not retried, so its commands
+    /// carry no key (they are keyed by the decision's state: a second settle is refused).
+    let run (ops: LedgerOps<'R>) (command: LedgerCommand) : Eff<'R, Result<string list, string list>> =
         effResult {
             match command with
             | LedgerCommand.List all ->
                 let statuses = if all then [] else [ DecisionStatus.Open ]
 
-                return
-                    render
-                        all
-                        (LedgerService.query
-                            service
-                            { LedgerQuery.all with
-                                Statuses = statuses
-                            })
+                let! listed =
+                    ops.List { Scope = None; Statuses = statuses } |> EffResult.mapError message
+
+                return render all listed
             | LedgerCommand.Show decision ->
-                let! record = recordOf service decision
+                let! record = recordOf ops decision
                 return show record
             | LedgerCommand.Settle(decision, typed, note) ->
-                let! record = recordOf service decision
+                let! record = recordOf ops decision
                 let! chosen = answer record typed |> Result.mapError List.singleton
 
                 let! _ =
-                    LedgerService.settle service person record.Id chosen note 0
+                    ops.Settle
+                        {
+                            Decision = record.Id
+                            Answer = chosen
+                            Note = note
+                            DraftRevision = 0
+                            Key = None
+                        }
                     |> EffResult.mapError message
 
                 return [ $"settled {record.Id.Value}: {chosen}" ]
             | LedgerCommand.Reopen(decision, reason) ->
                 let! _ =
-                    LedgerService.reopen service person (DecisionId decision) reason
+                    ops.Reopen
+                        {
+                            Decision = DecisionId decision
+                            Reason = reason
+                            Key = None
+                        }
                     |> EffResult.mapError message
 
                 return [ $"reopened {decision}" ]
             | LedgerCommand.Discard decision ->
                 let! _ =
-                    LedgerService.discard service person (DecisionId decision)
+                    ops.Discard
+                        {
+                            Decision = DecisionId decision
+                            Key = None
+                        }
                     |> EffResult.mapError message
 
                 return [ $"discarded {decision}" ]

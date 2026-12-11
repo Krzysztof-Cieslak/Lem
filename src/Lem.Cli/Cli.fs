@@ -178,7 +178,7 @@ let usage =
     + "      Replays a recorded session exactly and reports the first difference from the recording.\n"
     + $"  {bin} grants list [--all] | allow|deny <action> <pattern> [--scope host|session:<id>] | revoke <id>\n"
     + "      Lists the grants, or grants or revokes one beforehand (e.g. allow component.install bun@1.4.5).\n"
-    + $"  {bin} ledger list [--all] | show <decision> | settle <decision> <answer> [--note <text>] | reopen <decision> | discard <decision>\n"
+    + $"  {bin} ledger list [--all] | show <decision> | settle <decision> <answer> [--note <text>] | reopen <decision> [--reason <text>] | discard <decision>\n"
     + "      Lists the decisions agents asked, or settles, reopens or discards one as the host's owner.\n"
     + $"  {bin} --help | --version | --build-info\n"
 
