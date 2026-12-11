@@ -55,7 +55,10 @@ events byte for byte (through the decisions' actors).
 
 `ledger/list`, `get`, `query`, `subscribe` (+ the `ledger/event` notification) for viewers;
 `ledger/settle`, `reopen`, `discard`, `supersede`, `promote` for the owner only, the caller made a person by
-`IdentityServer.caller`. The CLI does the same through a serving host, or its own ledger when none serves.
+`IdentityServer.caller`. `ledger/promote` puts a decision in the host's repository (`HostRepo.id`) when
+its params name none, and refuses another (`NotPromotable`): a host's agents see only its repository's
+decisions. That id is the workspace's absolute path, which T302 must replace by a portable identity before
+decisions travel through git. The CLI does the same through a serving host, or its own ledger when none serves.
 
 ## Delivery
 
