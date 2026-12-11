@@ -73,7 +73,7 @@ host; none elsewhere). Results are plain JSON, never handles. There is no settle
 
 | Binding | Capability | Does |
 |---|---|---|
-| `ledger.relevant(search?)` | `ledger.read` | decisions matching paths, topics, words, statuses (repository decisions and the session's own), best first, 20 by default |
+| `ledger.relevant(search?)` | `ledger.read` | decisions matching paths, topics, words, statuses, best first, 20 by default |
 | `ledger.check({key} or {digest})` | `ledger.read` | settled decisions with that key in the session, or anchored to that code-span digest |
 | `ledger.open(opening)` | `ledger.write` | opens a decision in the session's scope, `Origin.Direct`: nothing is delivered |
 | `ledger.ask(opening)` | `ledger.write` | opens it with `Origin.Session(session, turn)`, opens the session's request (`Delivery.askOpen`) and ends the turn `NeedInput [decision/<id>]` (`SessionKernel.Await`); the settlement is the next turn's input. A decision already settled is returned and the turn goes on; one opened by `open` is refused (`notAsked`) |
@@ -81,7 +81,23 @@ host; none elsewhere). Results are plain JSON, never handles. There is no settle
 | `ledger.addFinding(decision, finding)` | `ledger.write` | a finding by the session's agent |
 
 Cells open decisions only in their session's scope (promotion is a person's), as `Actor.Agent <session>`
-attributed to `system` via `codeact`. A `finish` after `ask` in the same cell replaces its `NeedInput`.
+attributed to `system` via `codeact`.
+
+**What a session sees.** The host gives each session's hands `LedgerHands.ofService ledger sessions
+<session> (Some <repo>)`, the repo being the host's project (`HostRepo.id`; a host serves one). Its lists
+(`relevant`, `check`) keep only decisions in `Session <session>` or `Repo` of that repository (any path
+prefix); `suggest` and `addFinding` on any other decision are refused as `unknownDecision`, the same as a
+decision that does not exist, so nothing of it is shown; `open` and `ask` take only the session's scope.
+The check is the host's, in the hands, so a recording journals what the session was allowed to see.
+
+**`ask` and the cell.** `ask` checks first that a cell runs and has not called `finish`
+(`SessionKernel.AskRefusal`: `notInCell`, `finished`) and opens nothing otherwise. After it, the cell's
+result is `NeedInput [decision/<id>]`; a `finish` later in the same cell replaces it (the request stays
+open, so its answer starts a turn). Several asks in one cell wait for all their requests.
+
+**Pinned text.** The group's declarations and the prompt's section of them are goldens:
+`tests/Lem.CodeAct.Tests/golden/ledger.d.ts` and `ledger-prompt.md` (`UPDATE_GOLDEN=1`, review the diff).
+
 `relevant` and `check` are reads (not in the step journal). A recording journals every call as
 `Ledger.Call` and records whether the hands had the bindings (`HandsInfo.ledger`, absent when false), so
 replay declares the same and answers from the journal without a ledger.
