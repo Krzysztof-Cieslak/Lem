@@ -1102,13 +1102,14 @@ let tests =
                             Answer = Lem.Ledger.Answer.Choose(Lem.Ledger.Key "a")
                             Note = Some "transient failures"
                             DraftRevision = 0
+                            Key = None
                         }
 
                     match viewer.Try(LedgerProtocol.settle, settle) with
                     | Error(CallError.Failed(Lem.Ledger.LedgerError.NotAPerson _)) -> ()
                     | other -> failtest $"ledger/settle by a viewer: {other}"
 
-                    match viewer.Try(LedgerProtocol.discard, { Decision = decision }) with
+                    match viewer.Try(LedgerProtocol.discard, { Decision = decision; Key = None }) with
                     | Error(CallError.Failed(Lem.Ledger.LedgerError.NotAPerson _)) -> ()
                     | other -> failtest $"ledger/discard by a viewer: {other}"
 
@@ -1140,7 +1141,16 @@ let tests =
                         (viewer.Call(LedgerProtocol.list, { Scope = None; Statuses = opened })).Decisions
                         "none open"
 
-                    match viewer.Try(LedgerProtocol.reopen, { Decision = decision; Reason = None }) with
+                    match
+                        viewer.Try(
+                            LedgerProtocol.reopen,
+                            {
+                                Decision = decision
+                                Reason = None
+                                Key = None
+                            }
+                        )
+                    with
                     | Error(CallError.Failed(Lem.Ledger.LedgerError.NotAPerson _)) -> ()
                     | other -> failtest $"ledger/reopen by a viewer: {other}"
 
@@ -1150,6 +1160,7 @@ let tests =
                             {
                                 Decision = decision
                                 Reason = Some "new data"
+                                Key = None
                             }
                         )
 
@@ -1171,6 +1182,81 @@ let tests =
                 finally
                     stop h
 
+            testCase
+                "ledger/settle with the client's key: retried on a new connection of the same client, it gets the first outcome"
+            <| fun () ->
+                let _, h = host "ledger-retry" []
+
+                try
+                    let decision = (Decisions.openOn h "retry").Id
+
+                    let served =
+                        match waitFor 60.0 (Serve.start h (Lem.Transport.Http.LocalServer.Loopback 0)) with
+                        | Ok served -> served
+                        | Error e -> failtest e
+
+                    try
+                        let found, token =
+                            match waitFor 30.0 (Eff.run h.Env (HostClient.locate h.Options.Paths)) with
+                            | Ok found -> found
+                            | Error e -> failtest e
+
+                        let settle: Lem.Ledger.SettleParams =
+                            {
+                                Decision = decision
+                                Answer = Lem.Ledger.Answer.Choose(Lem.Ledger.Key "a")
+                                Note = None
+                                DraftRevision = 0
+                                Key = Some "settle-retry-1"
+                            }
+
+                        let first =
+                            match remote found token (HostClient.members answers) with
+                            | Ok client -> client
+                            | Error e -> failtest e
+
+                        let session =
+                            match IdentityClient.session first.Peer with
+                            | Ok info -> info
+                            | Error issues -> failtest (Issue.render issues)
+
+                        let settled = first.Call(LedgerProtocol.settle, settle)
+                        Expect.equal settled.Events.Length 1 "settled"
+                        let seq = (first.Call(LedgerProtocol.get, { Decision = decision })).Seq
+                        first.Close()
+
+                        // The response was lost, say: the client connects again (its session token as
+                        // the bearer: the same client) and sends the request again.
+                        let second =
+                            match remote found session.Token.Value [] with
+                            | Ok client -> client
+                            | Error e -> failtest e
+
+                        Expect.equal (second.Call(LedgerProtocol.settle, settle)) settled "the first outcome"
+
+                        Expect.equal
+                            (second.Call(LedgerProtocol.get, { Decision = decision })).Seq
+                            seq
+                            "nothing appended again"
+
+                        // Another key is another command: refused, the decision is settled.
+                        match
+                            second.Try(
+                                LedgerProtocol.settle,
+                                { settle with
+                                    Key = Some "settle-retry-2"
+                                }
+                            )
+                        with
+                        | Error(CallError.Failed(Lem.Ledger.LedgerError.WrongStatus _)) -> ()
+                        | other -> failtest $"another key: {other}"
+
+                        second.Close()
+                    finally
+                        (Serve.stop served).Wait(TimeSpan.FromSeconds 30.0) |> ignore
+                finally
+                    stop h
+
             testCase "ledger/subscribe replays the decisions' events, then streams new ones"
             <| fun () ->
                 let _, h = host "ledger-subscribe" []
@@ -1181,7 +1267,9 @@ let tests =
                     let c = ledgerClient h notices
                     let replayed = (c.Call(LedgerProtocol.get, { Decision = first })).Seq
 
-                    Eff.run (clientEnv c.Lifetime.Token) (Rpc.call c.Peer LedgerProtocol.subscribe { Decision = None })
+                    Eff.run
+                        (clientEnv c.Lifetime.Token)
+                        (Rpc.call c.Peer LedgerProtocol.subscribe { Decision = None; After = Map.empty })
                     |> ignore
 
                     until "the decision's events are replayed" (fun () -> int64 notices.Count = replayed)
@@ -1206,6 +1294,7 @@ let tests =
                             Answer = Lem.Ledger.Answer.Choose(Lem.Ledger.Key "b")
                             Note = None
                             DraftRevision = 0
+                            Key = None
                         }
                     )
                     |> ignore
@@ -1220,9 +1309,42 @@ let tests =
 
                     let second = (Decisions.openOn h "timeouts").Id
 
-                    until "a new decision streams" (fun () ->
-                        notices |> Seq.exists (fun n -> n.Event.Decision = second && n.Seq = 1L))
+                    let opened = (c.Call(LedgerProtocol.get, { Decision = second })).Seq
 
+                    until "a new decision streams" (fun () -> int64 notices.Count = replayed + 1L + opened)
+                    Thread.Sleep 100
+
+                    // Each event once, in order: no duplicate where the replay ends and the stream starts.
+                    Expect.equal
+                        (notices |> Seq.map (fun n -> n.Event.Decision, n.Seq) |> List.ofSeq)
+                        ([ for seq in 1L .. replayed + 1L -> first, seq ]
+                         @ [ for seq in 1L .. opened -> second, seq ])
+                        "every event once"
+
+                    // A client resumes after what it saw: only the events after it.
+                    let resumed = ConcurrentQueue<Lem.Ledger.LedgerNotice>()
+                    let again = ledgerClient h resumed
+
+                    Eff.run
+                        (clientEnv again.Lifetime.Token)
+                        (Rpc.call
+                            again.Peer
+                            LedgerProtocol.subscribe
+                            {
+                                Decision = Some first
+                                After = Map.ofList [ first, replayed ]
+                            })
+                    |> ignore
+
+                    until "resumed" (fun () -> resumed.Count = 1)
+                    Thread.Sleep 100
+
+                    Expect.equal
+                        (resumed |> Seq.map (fun n -> n.Event.Decision, n.Seq) |> List.ofSeq)
+                        [ first, replayed + 1L ]
+                        "no gap, no duplicate"
+
+                    again.Close()
                     c.Close()
                 finally
                     stop h
