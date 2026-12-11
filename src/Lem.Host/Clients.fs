@@ -243,3 +243,34 @@ module HostClient =
                         socket.Dispose()
                         return Error(string e)
             }
+
+/// `lem ledger …` (host.md): through the host that serves this data directory (`lem serve`), if one
+/// does, over the client protocol as the OS user (`ledger/*`: only the host's owner settles); else on
+/// the data directory's ledger under its lock (`Commands.ledger`), which a host that runs without
+/// serving (the TUI's) holds: there the command is refused, as two writers of one event store would
+/// not be safe.
+[<RequireQualifiedAccess>]
+module LedgerClient =
+    let run (options: HostOptions) (command: LedgerCommand) : Task<Result<string list, string list>> =
+        task {
+            let env = Host.environment options Scope.root
+
+            let! served =
+                task {
+                    match! Eff.run env (HostClient.locate options.Paths) with
+                    | Error _ -> return None
+                    | Ok(listener, token) ->
+                        let client = Service.create ClientServer.info []
+
+                        match! Eff.run env (HostClient.connect listener token client (HostClient.members [])) with
+                        | Error _ -> return None
+                        | Ok peer ->
+                            let! result = Eff.run env (LedgerCommand.run (LedgerOps.remote peer) command)
+                            let! _ = peer.CloseAsync()
+                            return Some result
+                }
+
+            match served with
+            | Some result -> return result
+            | None -> return! Commands.ledger options command
+        }
