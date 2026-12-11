@@ -3,6 +3,10 @@ id: 01M9JW5R5AVYKE5G06CMCXA2XX
 anchor: '@file'
 created: 2026-12-11T15:40:00Z
 norm: '1'
+sig: 81590f63c7cc7524
+body_hash: e5c9899ff506fa34
+raw_hash: b35114ed9e60a0aa
+lines: 1-30
 supersedes: 01M9JQDBQSE8S4EYDJ7XNMRC8M
 ---
 
