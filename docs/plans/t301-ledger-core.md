@@ -1,0 +1,137 @@
+# T301: the decision ledger core 
+
+Spec §12. Drafted from the codebase (grants log as the template: Lem.Grants / Lem.Grants.Host; session requests; workflow wait gates). Split into lanes T301a–e (the docs step, f, is folded into each part, finished by T301e). The decisions below were approved as recommended.
+
+## 1. T301a: Lem.Ledger, the pure core (Fable-safe)
+Code map:
+- New src/Lem.Ledger/Lem.Ledger.fsproj, referencing only FSharp.Core, Lem.Machines and Lem.Contracts. Add it to Lem.slnx.
+- Model.fs:
+  - DecisionId, Key, Scope (Session of SessionId | Repo of RepoScope {Repo; Path option}), Anchor (every §12.4 case);
+  - Opt, Criterion, Answer, Finding/FindingId/FindingStatus, Settlement, Why;
+  - Origin (Session of sid * turn option | RunStep of run * step | Direct), Actor (Agent of id | Person of UserId);
+  - DecisionEvent (every §12.4 case) and StoredEvent {SchemaVersion; Hash; Parents; Decision; Event; By; At};
+  - DecisionStatus (Open | Settled | Discarded | Superseded; Conflicted is reserved for T302);
+  - DecisionState, LedgerCommand, LedgerError, LedgerIntent (Deliver of origin * settled EventRef).
+- Decision.fs, modelled on GrantLog.fs:
+  - decide: the question is frozen; options and criteria are append-only and idempotent by key; only a Person may Settle, Reopen, Discard, Supersede or Promote; Settle needs Open status; Reopen needs Settled; promotion goes only Session -> Repo; WhyDrafted, Reanchored, AnchorLost and ConflictResolved are refused (deferred);
+  - evolve; react (Settled with an origin gives Deliver); recover.
+- Hash.fs: hash = sha256 of Json.serializeCanonical of {schemaVersion, parents, decision, event, by, at}; in the working store the parents are the previous head (a linear chain).
+- Codecs.fs: hand-written schema v1 codecs for events, StoredEvent, state, commands and errors.
+- Protocol.fs: params and results for the ledger/* methods, plus ProtocolCodecs.
+Tests (new tests/Lem.Ledger.Tests, modelled on Lem.Grants.Tests):
+- DecisionTests: lifecycle; refusals by role; idempotent open and append; frozen question.
+- A property test: an Agent can never produce Settled, Reopened, Discarded, Superseded or Promoted.
+- CodecTests with golden/events-v1.jsonl and state.json, never regenerated later.
+- HashTests: stable hashes and parent chains.
+- ArchitectureTests: Fable-safe references only.
+Done when: the tests pass, the golden v1 files are committed and the role property holds.
+
+## 2. T301b: Lem.Ledger.Host, the machine, working store and service
+Code map:
+- New src/Lem.Ledger.Host, referencing Lem.Ledger, Lem.Machines.Host and Lem.Store.
+- LedgerMachine.fs: the Machine record; stream ledger/<store>/<decision-id>; EventSchema.create Codecs.storedEvent.
+- WorkingStore.fs:
+  - per-decision streams on the host EventLog (stores.Log);
+  - an index stream ledger/<store>/index with one entry per Opened, status change or Promoted, keyed by the causing EventRef (the SessionIndex pattern);
+  - an in-memory projection: scope, repo path prefix, anchor (PathGlob/CodeSpan path), topic and token indexes, rebuilt at start;
+  - the §12.5 LedgerStore adapter (Append, Read ScopeQuery, Watch ScopeQuery).
+- LedgerService.fs: one actor per decision via ActorRegistry (like GrantsService.start), with Recover = Decision.recover. Its functions:
+  - open: idempotent; the same scope and key return the existing decision;
+  - appendOption, appendCriterion, suggest, addFinding;
+  - settle, reopen, discard, supersede and promote, which take a Person;
+  - get, query, relevant, check;
+  - watch: replay, then live;
+  - await decision: until Settled, Discarded or Superseded; survives a restart.
+- New src/Lem.Sdk/Ledger.fs: the LedgerStore contribution type, mirroring Lem.Sdk/Grants.fs, so T302's lem.ledger.git plugs in.
+Tests (new tests/Lem.Ledger.Host.Tests):
+- ReplayTests: the same inputs on InMemoryEventLog + FakeClock give the same log.
+- ServiceTests: idempotent open; a second settle is refused; await sees a settle before or after it is called and across a restart.
+- QueryTests: scope, path prefix, anchors and topics.
+- StoreTests and SqliteTests.
+- Conformance/LedgerStoreConformance.fs, for T302 to reuse.
+Done when: conformance passes on the in-memory and the SQLite store, watch replays then goes live, and a restart rebuilds the indexes.
+
+## 3. T301c: host wiring, the ledger/* client RPC (owner-only settle) and the CLI
+Code map:
+- src/Lem.Host/Host.fs: start LedgerService after the stores open, next to GrantsService (L558-581), with cleanup.Push stop; add services.SetLedger, a field and a member.
+- New src/Lem.Ledger.Host/LedgerProtocol.fs:
+  - for any client: ledger/list, ledger/get, ledger/query, ledger/subscribe, and the notification ledger/event;
+  - owner only: ledger/settle, ledger/reopen, ledger/discard, ledger/supersede, ledger/promote. The caller becomes a Person through IdentityServer.caller with Role.Owner (ClientServer.fs:970).
+- src/Lem.Host/ClientServer.fs ~982: mount the handlers. src/Lem.Host/ClientProtocol.fs: method registry and owner gating, like run/answer (:1559).
+- Regenerate packages/sdk/src/generated/contracts.d.ts.
+- CLI: `lem ledger list|show|settle|reopen|discard` in Commands.fs plus a new LedgerCommand.fs, with its own service in Eff.bracket, like the grants CLI (L338-350).
+Tests:
+- tests/Lem.Host.Tests/ProtocolTests.fs:
+  - an owner settles over the client server;
+  - a viewer gets the typed error (the same shape as the grants test at L898);
+  - subscribe replays, then streams.
+- The TS contract golden.
+- A CLI test.
+Done when: a person can list and settle over RPC and from the CLI, and non-owners are refused.
+
+## 4. T301d: exactly-once delivery to the originating session or run step
+Code map:
+- New src/Lem.Ledger.Host/Delivery.fs: the reactor for LedgerIntent.Deliver.
+- For Origin.Session:
+  - when the decision opens, open a session request of kind ledger.decision, id decision/<decision-id>, Reply.AsInput, Lifetime.Session;
+  - on Settled, answer it with the idempotency key <Settled EventRef>/deliver, so the session's not-open refusal and the key dedupe make delivery exactly once;
+  - on Discarded or Superseded, cancel it with a reason;
+  - the answer then reaches the turn through Inbox and InputsDelivered.
+- New src/Lem.Ledger/RequestKind.fs: the ledger.decision RequestKind (payload and answer codecs, and no client Capabilities, so only ledger/settle answers it). Register it with Questions.kinds or the host's registry.
+- Recover at host startup: for every Settled decision whose origin request is still open, redeliver (the pattern of Gates.resume at Host.fs:1584).
+- For Origin.RunStep, the step pulls:
+  - the helper Ledger.awaitForStep wraps LedgerService.await;
+  - its ResumeStep and EndStep keys come from the terminal event: run/<run>/decision/<id>/<seq>/{resume,end};
+  - T306b wires the Choice gate to it.
+- docs/modules/sessions.md: list the decision request kind.
+Tests:
+- Ledger.Host DeliveryTests:
+  - settle, crash, restart: exactly one RequestResolved and one InputsDelivered;
+  - discard cancels the request;
+  - a settle while the session is idle starts the next turn;
+  - a run-step await resumes once across a restart.
+- A Lem.Host.Tests end-to-end test: a ScriptedTurnRunner opens a decision, the owner settles over RPC, and the next turn gets one Resolved input.
+Done when: the crash and replay tests show one delivery per settlement, for both sessions and run steps.
+
+## 5. T301e: the lem.ledger kernel API (no settle) and the ledger capabilities
+Code map:
+- New src/Lem.CodeAct/LedgerBindings.fs, a core HostBinding group like HistoryBindings:
+  - lem.ledger.relevant, open, ask, suggest, addFinding, check, with no settle-like binding;
+  - every call is keyed <turn EventRef>/ledger/<op>/<key>;
+  - ask = open with Origin.Session, then end the turn with NeedInput [decision/<id>] (as CodeAct.ask does at CodeAct.fs:480);
+  - results are JSON, or HandleIds if Q10 says so.
+- Wire it in CodeAct.fs:328-355 and in Kernels.fs's bridge building (:620-627).
+- src/Lem.Agents/Capabilities.fs:35-36:
+  - ledger.read -> [ledger.relevant; ledger.check];
+  - ledger.write -> [ledger.open; ledger.ask; ledger.suggest; ledger.addFinding].
+- The TS declarations are generated from the BindingSurface; update their goldens.
+Tests:
+- tests/Lem.CodeAct.Tests:
+  - each binding round-trips;
+  - ask ends the turn and the settled answer arrives as the next input;
+  - a re-run cell opens no duplicate decision;
+  - the surface has no settle.
+- tests/Lem.Agents.Tests: without ledger.write, attenuation hides open, ask and suggest.
+Done when: an agent opens or asks from a cell, a person settles over RPC, and the answer arrives once.
+
+## 6. T301f: docs, spec and task status
+Code map:
+- New docs/modules/ledger.md: machine, stores, service, client protocol, delivery, kernel API, and the plug-in points for T302 (LedgerStore conformance, hashes and parents), T303 (ledger/* plus subscribe), T306b (awaitForStep), T402 (relevant/check) and T404 (a watch on Settled). Link it from AGENTS.md.
+- spec.md §12: write down the answers to the decisions (settle via RPC, the delivery mechanism, ids and keys, hashing, core versus extension).
+- tasks.md:
+  - T301a..e done;
+  - follow-ups: agent.question as decisions, WhyDrafted, anchors and staleness (Reanchored/AnchorLost).
+Done when: the docs match the code, the task graph checks, and every T301 part is done.
+
+## Decisions (approved as recommended)
+Q1 Settle with no settle in lem.ledger: (a) owner-only ledger/settle|reopen|discard|supersede|promote RPCs like run/answer, plus a lem ledger CLI; (b) wait for the T303 panel. Recommend (a).
+Q2 agent.question requests as ledger decisions: (a) in T301; (b) later, as T301g, with T301 adding only lem.ledger.ask. Recommend (b).
+Q3 Session delivery: (a) a session request of kind ledger.decision, AsInput, Lifetime.Session, id decision/<id>; (b) a new InputContent case, which changes the session events and the golden. Recommend (a).
+Q4 Run-step delivery: (a) pull with LedgerService.await, keys derived from the terminal event, like Gates.outcome; (b) push ResumeStep from the ledger reactor. Recommend (a); T306b wires it.
+Q5 DecisionEvent cases in T301: (a) put every case in the v1 codec, but decide only Opened/OptionAppended/CriterionAppended/Suggested/FindingAdded/FindingSettled/Settled/WhySet/Promoted/Reopened/Superseded/Discarded and refuse WhyDrafted/Reanchored/AnchorLost/ConflictResolved; (b) only the implemented cases, adding the rest later. Recommend (a), so no upcaster is needed later.
+Q6 Ids and keys: (a) DecisionId = d- + 16 hex of sha256(canonical {scope,key}), with opening idempotent per (scope, key) and the id kept across promotion; (b) a random id plus a key index. Recommend (a). Command keys come from the causing event.
+Q7 Hashing in the working store: (a) a full StoredEvent with a canonical hash and parents = the previous head (linear), so T302 copies events byte for byte; (b) plain seq-ordered events, with T302 hashing at export. Recommend (a).
+Q8 RepoScope type: (a) Lem.Ledger's own {Repo; Path}, the repo id from HostRepo.id; (b) reuse Lem.Grants.RepoScope. Recommend (a), keeping the ledger independent of grants.
+Q9 Core or extension: (a) core, like grants (src/Lem.Ledger*), with LedgerStore an SDK contribution type so T302 is an extension; (b) a bundled extension, which first needs an event-store capability and kernel-binding contributions in the SDK. Recommend (a).
+Q10 relevant/check before judgments, and the result shape: (a) relevant = anchors, path prefix, topic and lexical tokens, and check = an exact key or digest match on settled decisions, returned as JSON; (b) the same, but returned as HandleIds (Values.fs:7). Recommend (a) for T301.
+verify: 
