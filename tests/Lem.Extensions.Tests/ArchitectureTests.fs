@@ -33,6 +33,7 @@ let sdkSurface =
             "Lem.Variants"
             "Lem.Models"
             "Lem.Grants"
+            "Lem.Ledger"
             "Lem.Identity"
             "FSharp.Core"
         ]
@@ -249,6 +250,7 @@ let tests =
                         "Lem.Effects"
                         "Lem.Grants"
                         "Lem.Identity"
+                        "Lem.Ledger"
                         "Lem.Models"
                         "Lem.Prelude"
                         "Lem.Variants"

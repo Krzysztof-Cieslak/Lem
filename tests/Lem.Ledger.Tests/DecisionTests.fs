@@ -3,7 +3,6 @@
 module Lem.Ledger.Tests.DecisionTests
 
 open Expecto
-open Lem.Machines
 open Lem.Ledger
 open Lem.Ledger.Tests.Support
 
@@ -23,7 +22,7 @@ let private decision (state: DecisionState) =
     | Some decision -> decision
     | None -> failtest "not opened"
 
-let private stream = Decision.stream "local" id
+let private stream = Decision.streamName "local" id
 
 [<Tests>]
 let tests =
@@ -462,20 +461,18 @@ let tests =
             }
 
             test "a settlement is delivered to where the decision came from, and again on recovery" {
-                let machine = Decision.machine stream
+                match Decision.handle (openState ()) (settle alice (Answer.Choose(Key "a"))) with
+                | Ok [ settled ] ->
+                    let state = Decision.evolve (openState ()) settled
+                    let intents = Decision.react stream state settled
 
-                let stepped =
-                    Machine.step machine (openState ()) (settle alice (Answer.Choose(Key "a")))
-
-                match stepped with
-                | Ok step ->
                     Expect.equal
-                        step.Intents
-                        [ LedgerIntent.Deliver(request.Origin, EventRef.create stream step.State.Seq) ]
+                        intents
+                        [ LedgerIntent.Deliver(request.Origin, { Stream = stream; Seq = state.Seq }) ]
                         "deliver"
 
-                    Expect.equal (Decision.recover stream step.State) step.Intents "recovered"
-                | Error rejection -> failtest (string rejection)
+                    Expect.equal (Decision.recover stream state) intents "recovered"
+                | other -> failtest (string other)
 
                 let direct =
                     { request with
@@ -493,10 +490,10 @@ let tests =
                             command (person alice) directId (at 2) (LedgerOp.Settle(Answer.Choose(Key "a"), None, 0))
                         ]
 
-                Expect.isEmpty (Decision.recover (Decision.stream "local" directId) state) "nothing to deliver"
+                Expect.isEmpty (Decision.recover (Decision.streamName "local" directId) state) "nothing to deliver"
 
-                match Machine.step machine (openState ()) (command agent id (at 2) LedgerOp.Discard) with
-                | Error rejection -> Expect.equal rejection.Code "ledger.not-a-person" "rejection code"
+                match Decision.handle (openState ()) (command agent id (at 2) LedgerOp.Discard) with
+                | Error e -> Expect.equal e.Code "ledger.not-a-person" "the refusal's code"
                 | Ok _ -> failtest "accepted"
             }
         ]

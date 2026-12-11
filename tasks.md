@@ -593,7 +593,7 @@ flowchart LR
   classDef done fill:#c8e6c9,stroke:#2e7d32
   classDef inprogress fill:#fff3c4,stroke:#f9a825
   classDef blocked fill:#ffcdd2,stroke:#c62828
-  class T001,T002,T003,T004,T005,T006,T007,T008,T009,T010,T010b,T101,T101b,T102,T103,T104,T105,T106,T107,T108,T109,T109b,T110,T111,T112,T113,T113b,T114,T115,T115b,T115c,T116,T117,T118,T119,T120,T121,T122,T123,T124,T125,T126,T127,T127b,T128,T129a,T129b,T129c,T130,T131,T132a,T132,T133a,T133d,T133c,T133b,T133e,T133f,T133g,T133h,T133i,T133j,T134,T134b,T135,T137,T138,T139,T140,T141,T142,T143,T144,T145,T146a,T146b,T146c,T148,T147,T149,T150,T151,T152,T153,T154,T155,T201a,T201b,T201c,T202,T203a,T203b,T204a,T204b,T205a,T205b,T205c,T205d,T206,T211a,T211b,T212a,T212b,T212c,T213,T213b,T213c,T214,T214b,T214c,T215,T215b,T215c,T216a,T216b,T216c,T216d,T301a,T304a,T304b,T304c,T304d,T304g,T304h,T304f,T304e,T304i,T304j,T304k,T305a,T305c,T305b,T306a,T403,T403b,T405,T406,T408,T408b,T407,T407b,T407c,T407d done
+  class T001,T002,T003,T004,T005,T006,T007,T008,T009,T010,T010b,T101,T101b,T102,T103,T104,T105,T106,T107,T108,T109,T109b,T110,T111,T112,T113,T113b,T114,T115,T115b,T115c,T116,T117,T118,T119,T120,T121,T122,T123,T124,T125,T126,T127,T127b,T128,T129a,T129b,T129c,T130,T131,T132a,T132,T133a,T133d,T133c,T133b,T133e,T133f,T133g,T133h,T133i,T133j,T134,T134b,T135,T137,T138,T139,T140,T141,T142,T143,T144,T145,T146a,T146b,T146c,T148,T147,T149,T150,T151,T152,T153,T154,T155,T201a,T201b,T201c,T202,T203a,T203b,T204a,T204b,T205a,T205b,T205c,T205d,T206,T211a,T211b,T212a,T212b,T212c,T213,T213b,T213c,T214,T214b,T214c,T215,T215b,T215c,T216a,T216b,T216c,T216d,T301a,T301b,T304a,T304b,T304c,T304d,T304g,T304h,T304f,T304e,T304i,T304j,T304k,T305a,T305c,T305b,T306a,T403,T403b,T405,T406,T408,T408b,T407,T407b,T407c,T407d done
 ```
 
 <!-- /tasks:generated -->
@@ -747,7 +747,7 @@ flowchart LR
 | ID | Task | Depends on | Spec | Status | Done when |
 |---|---|---|---|---|---|
 | T301a | Ledger model | T105, T125 | §12.2, §12.4 | done | Pure `Lem.Ledger` (Fable-safe): decisions, scopes, anchors, every §12.4 event in the v1 codec, role rules (only people settle/reopen/discard/supersede/promote), stored events with canonical hashes and parents, ids from scope + key; golden v1 events. Plan: docs/plans/t301-ledger-core.md. |
-| T301b | Ledger working store + service | T301a | §12.5, §12.6 | todo | `Lem.Ledger.Host`: decision machine, host-local working store (per-decision streams, index, scope/path/anchor/topic/word projections), `LedgerStore` SDK contribution type and conformance, service (idempotent open, await, watch). |
+| T301b | Ledger working store + service | T301a | §12.5, §12.6 | done | `Lem.Ledger.Host`: decision machine, host-local working store (per-decision streams, index, scope/path/anchor/topic/word projections), `LedgerStore` SDK contribution type and conformance, service (idempotent open, await, watch). |
 | T301c | Ledger RPC + CLI | T301b | §12.2, §12.6 | todo | Host wiring; `ledger/*` client methods (owner-only settle, reopen, discard, supersede, promote; subscribe); `lem ledger` CLI. |
 | T301d | Ledger delivery | T301c | §12.2 | todo | Exactly-once delivery of a settlement: a `ledger.decision` session request answered as the next turn's input; run steps await the service (wired by T306b); redelivery at startup. |
 | T301e | `lem.ledger` kernel API | T301d | §12.6 | todo | `lem.ledger.relevant/open/ask/suggest/addFinding/check` bindings (no settle), `ledger.read`/`ledger.write` capabilities, docs/modules/ledger.md and spec §12 updated. |

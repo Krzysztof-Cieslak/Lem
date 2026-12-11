@@ -1,0 +1,527 @@
+namespace Lem.Ledger.Host
+
+open System
+open Lem.Contracts
+open Lem.Machines
+open Lem.Store
+open Lem.Ledger
+
+/// What changed a decision's place in its store's index.
+[<RequireQualifiedAccess>]
+type IndexChange =
+    | Opened
+    | Settled
+    | Reopened
+    | Discarded
+    | Superseded
+    | Promoted
+
+    override this.ToString() =
+        match this with
+        | Opened -> "opened"
+        | Settled -> "settled"
+        | Reopened -> "reopened"
+        | Discarded -> "discarded"
+        | Superseded -> "superseded"
+        | Promoted -> "promoted"
+
+/// One entry of a store's index stream (`ledger/<store>/index`): a decision opened, changed status or
+/// was promoted, at an event of its stream (the entry's idempotency key is that event's `EventRef`).
+/// Kept forever: add fields as optional, never change an old entry's JSON without a new schema version
+/// and an upcaster (golden: tests/Lem.Ledger.Host.Tests/golden/index-events-v1.jsonl).
+type IndexEntry =
+    {
+        Decision: DecisionId
+        /// The sequence number of the event in the decision's stream.
+        Seq: int64
+        Change: IndexChange
+        /// The decision's scope after the event.
+        Scope: Scope
+        /// The decision's status after the event.
+        Status: DecisionStatus
+    }
+
+    override this.ToString() =
+        this.Decision.Value
+        + "#"
+        + string this.Seq
+        + " "
+        + string this.Change
+        + " ("
+        + string this.Status
+        + ", "
+        + string this.Scope
+        + ")"
+
+/// A decision as the projection holds it: its record, the sequence number it was folded to, and what
+/// the indexes look it up by.
+type DecisionEntry =
+    {
+        Record: DecisionRecord
+        Seq: int64
+        /// Lowercase words of its question, options and why.
+        Words: Set<string>
+        /// Lowercase topics (`Anchor.Topic`).
+        Topics: Set<string>
+        /// Paths of its code spans (`Anchor.CodeSpan`).
+        Paths: Set<string>
+        /// Its path globs (`Anchor.PathGlob`).
+        Globs: string list
+    }
+
+    override this.ToString() = string this.Record
+
+/// The in-memory projection of a store's decisions (spec §12.6): every decision, and indexes by scope,
+/// repository path prefix, code-span path, topic and word. Rebuilt from the index stream and the
+/// decisions' streams when the store starts; never persisted.
+type Projection =
+    {
+        Decisions: Map<DecisionId, DecisionEntry>
+        ByScope: Map<Scope, Set<DecisionId>>
+        /// Repository decisions by their path prefix.
+        ByPrefix: Map<string, Set<DecisionId>>
+        ByPath: Map<string, Set<DecisionId>>
+        ByTopic: Map<string, Set<DecisionId>>
+        ByWord: Map<string, Set<DecisionId>>
+        /// The decisions with path globs.
+        Globbed: Set<DecisionId>
+    }
+
+    override this.ToString() =
+        "Projection(" + string this.Decisions.Count + " decisions)"
+
+/// How a decision is checked for reuse (spec §12.6 `check`, before judgments): an exact key in a scope,
+/// or the digest of a code span it is anchored to.
+[<RequireQualifiedAccess>]
+type CheckQuery =
+    | Key of scope: Scope * key: Key
+    | Digest of digest: string
+
+    override this.ToString() =
+        match this with
+        | Key(scope, key) -> key.Value + " in " + string scope
+        | Digest digest -> digest
+
+/// The index stream's entries and the projection's pure functions.
+[<RequireQualifiedAccess>]
+module LedgerIndex =
+    /// The index stream of a store: `ledger/<store>/index`.
+    let stream (store: string) : StreamId = StreamId("ledger/" + store + "/index")
+
+    /// The index entry's key: the event it records, `stream#seq`.
+    let key (event: EventRef) : IdempotencyKey = IdempotencyKey(string event)
+
+    /// What an event changes in the index, if anything.
+    let change (event: DecisionEvent) : IndexChange option =
+        match event with
+        | DecisionEvent.Opened _ -> Some IndexChange.Opened
+        | DecisionEvent.Settled _ -> Some IndexChange.Settled
+        | DecisionEvent.Reopened _ -> Some IndexChange.Reopened
+        | DecisionEvent.Discarded _ -> Some IndexChange.Discarded
+        | DecisionEvent.Superseded _ -> Some IndexChange.Superseded
+        | DecisionEvent.Promoted _ -> Some IndexChange.Promoted
+        | DecisionEvent.OptionAppended _
+        | DecisionEvent.CriterionAppended _
+        | DecisionEvent.Suggested _
+        | DecisionEvent.FindingAdded _
+        | DecisionEvent.FindingSettled _
+        | DecisionEvent.WhyDrafted _
+        | DecisionEvent.WhySet _
+        | DecisionEvent.Reanchored _
+        | DecisionEvent.AnchorLost _
+        | DecisionEvent.ConflictResolved _ -> None
+
+    let private changeCodec: Codec<IndexChange> =
+        Codec.enum
+            [
+                IndexChange.Opened, "opened"
+                IndexChange.Settled, "settled"
+                IndexChange.Reopened, "reopened"
+                IndexChange.Discarded, "discarded"
+                IndexChange.Superseded, "superseded"
+                IndexChange.Promoted, "promoted"
+            ]
+
+    /// `{"decision", "seq", "change", "scope", "status"}`.
+    let entry: Codec<IndexEntry> =
+        Codec.record {
+            let! decision =
+                Codec.field "decision" (fun (e: IndexEntry) -> e.Decision) Codecs.decisionId
+
+            and! sq = Codec.field "seq" (fun e -> e.Seq) (Codec.int64 |> Codec.atLeast 1L)
+            and! change = Codec.field "change" (fun e -> e.Change) changeCodec
+            and! scope = Codec.field "scope" (fun e -> e.Scope) Codecs.scope
+            and! status = Codec.field "status" (fun e -> e.Status) Codecs.status
+
+            return
+                {
+                    Decision = decision
+                    Seq = sq
+                    Change = change
+                    Scope = scope
+                    Status = status
+                }
+        }
+
+    /// Version 1 of the index stream's schema.
+    let schema: EventSchema<IndexEntry> = EventSchema.create entry
+
+    // ---- The projection ---------------------------------------------------------------------------
+
+    let empty: Projection =
+        {
+            Decisions = Map.empty
+            ByScope = Map.empty
+            ByPrefix = Map.empty
+            ByPath = Map.empty
+            ByTopic = Map.empty
+            ByWord = Map.empty
+            Globbed = Set.empty
+        }
+
+    /// Words too common to retrieve by.
+    let private stopWords =
+        set
+            [
+                "the"
+                "and"
+                "for"
+                "how"
+                "should"
+                "what"
+                "which"
+                "with"
+                "this"
+                "that"
+                "are"
+                "from"
+                "not"
+                "but"
+                "use"
+                "can"
+                "our"
+                "its"
+            ]
+
+    /// The lowercase words of a text, of three letters or digits or more, without stop words.
+    let words (text: string) : Set<string> =
+        let parts = ResizeArray<string>()
+        let current = Text.StringBuilder()
+
+        let flush () =
+            if current.Length >= 3 then
+                let word = current.ToString()
+
+                if not (stopWords.Contains word) then
+                    parts.Add word
+
+            current.Clear() |> ignore
+
+        for c in text do
+            if Char.IsLetterOrDigit c then
+                current.Append(Char.ToLowerInvariant c) |> ignore
+            else
+                flush ()
+
+        flush ()
+        Set.ofSeq parts
+
+    let private topicOf (topic: string) = topic.Trim().ToLowerInvariant()
+
+    /// Whether a repo-relative path matches a glob: `**` matches any number of segments, `*` any
+    /// characters of one segment, `?` one character.
+    let globMatches (glob: string) (path: string) : bool =
+        let rec segment (pattern: string) (p: int) (text: string) (t: int) : bool =
+            if p = pattern.Length then
+                t = text.Length
+            else
+                match pattern[p] with
+                | '*' ->
+                    segment pattern (p + 1) text t
+                    || (t < text.Length && segment pattern p text (t + 1))
+                | '?' -> t < text.Length && segment pattern (p + 1) text (t + 1)
+                | c -> t < text.Length && text[t] = c && segment pattern (p + 1) text (t + 1)
+
+        let rec segments (pattern: string list) (text: string list) : bool =
+            match pattern, text with
+            | [], [] -> true
+            | [ "**" ], _ -> true
+            | "**" :: rest, _ ->
+                segments rest text
+                || (match text with
+                    | _ :: more -> segments pattern more
+                    | [] -> false)
+            | p :: ps, t :: ts -> segment p 0 t 0 && segments ps ts
+            | _ -> false
+
+        let split (value: string) =
+            value.Split('/', StringSplitOptions.RemoveEmptyEntries) |> List.ofArray
+
+        segments (split glob) (split path)
+
+    /// The path prefixes a path is under, itself included: `src`, `src/billing`, `src/billing/a.fs`.
+    let private prefixes (path: string) : string list =
+        let segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries)
+
+        [ for i in 1 .. segments.Length -> String.Join("/", segments, 0, i) ]
+
+    /// A decision's entry: its record at a sequence number, and what it is looked up by.
+    let entryOf (record: DecisionRecord) (seq: int64) : DecisionEntry =
+        let anchors = record.Opening.Anchors
+
+        let text =
+            [
+                yield record.Opening.Question
+                for opt in record.Options -> opt.Title
+                match record.Why with
+                | Some why -> yield why.Text
+                | None -> ()
+            ]
+
+        {
+            Record = record
+            Seq = seq
+            Words = text |> List.map words |> Set.unionMany
+            Topics =
+                anchors
+                |> List.choose (fun anchor ->
+                    match anchor with
+                    | Anchor.Topic topic -> Some(topicOf topic)
+                    | _ -> None)
+                |> Set.ofList
+            Paths =
+                anchors
+                |> List.choose (fun anchor ->
+                    match anchor with
+                    | Anchor.CodeSpan(path, _, _) -> Some path
+                    | _ -> None)
+                |> Set.ofList
+            Globs =
+                anchors
+                |> List.choose (fun anchor ->
+                    match anchor with
+                    | Anchor.PathGlob glob -> Some glob
+                    | _ -> None)
+        }
+
+    let private addTo (key: 'K) (id: DecisionId) (index: Map<'K, Set<DecisionId>>) =
+        index
+        |> Map.change key (fun ids -> Some(Set.add id (Option.defaultValue Set.empty ids)))
+
+    let private removeFrom (key: 'K) (id: DecisionId) (index: Map<'K, Set<DecisionId>>) =
+        index
+        |> Map.change key (fun ids ->
+            match ids with
+            | Some ids ->
+                let rest = Set.remove id ids
+                if rest.IsEmpty then None else Some rest
+            | None -> None)
+
+    let private prefixOf (entry: DecisionEntry) : string option =
+        match entry.Record.Scope with
+        | Scope.Repo { Path = Some path } -> Some path
+        | _ -> None
+
+    /// Adds a decision's keys to the indexes, or removes them.
+    let private index (adding: bool) (entry: DecisionEntry) (projection: Projection) : Projection =
+        let id = entry.Record.Id
+
+        let fold (keys: 'K seq) (map: Map<'K, Set<DecisionId>>) =
+            keys
+            |> Seq.fold (fun m k -> if adding then addTo k id m else removeFrom k id m) map
+
+        { projection with
+            ByScope = projection.ByScope |> fold [ entry.Record.Scope ]
+            ByPrefix = projection.ByPrefix |> fold (Option.toList (prefixOf entry))
+            ByPath = projection.ByPath |> fold entry.Paths
+            ByTopic = projection.ByTopic |> fold entry.Topics
+            ByWord = projection.ByWord |> fold entry.Words
+        }
+
+    /// The projection with a decision's entry, unless it holds a later one.
+    let upsert (entry: DecisionEntry) (projection: Projection) : Projection =
+        let id = entry.Record.Id
+
+        match projection.Decisions.TryFind id with
+        | Some existing when existing.Seq >= entry.Seq -> projection
+        | existing ->
+            let cleared =
+                match existing with
+                | Some old -> index false old projection
+                | None -> projection
+
+            { index true entry cleared with
+                Decisions = cleared.Decisions |> Map.add id entry
+                Globbed =
+                    if entry.Globs.IsEmpty then
+                        Set.remove id cleared.Globbed
+                    else
+                        Set.add id cleared.Globbed
+            }
+
+    /// A decision's summary for lists.
+    let summary (entry: DecisionEntry) : DecisionSummary =
+        let record = entry.Record
+
+        {
+            Id = record.Id
+            Key = record.Opening.Key
+            Question = record.Opening.Question
+            Scope = record.Scope
+            Status = record.Status
+            Seq = entry.Seq
+        }
+
+    let private lookup (index: Map<'K, Set<DecisionId>>) (key: 'K) : Set<DecisionId> =
+        index.TryFind key |> Option.defaultValue Set.empty
+
+    /// Whether one path prefix (`None`: the whole repository) is the other or above it: a decision
+    /// scoped at `src` applies to `src/billing`, and one at `src/billing` is within `src`.
+    let private related (a: string option) (b: string option) : bool =
+        let under (prefix: string) (path: string) =
+            path = prefix || path.StartsWith(prefix + "/", StringComparison.Ordinal)
+
+        match a, b with
+        | None, _
+        | _, None -> true
+        | Some a, Some b -> under a b || under b a
+
+    /// The decisions a scope concerns: the session's, or the repository's whose path prefix is related
+    /// to the scope's (every decision for `None`).
+    let private inScope (projection: Projection) (scope: Scope option) : Set<DecisionId> =
+        match scope with
+        | None -> projection.Decisions |> Map.keys |> Set.ofSeq
+        | Some(Scope.Session _ as session) -> lookup projection.ByScope session
+        | Some(Scope.Repo wanted) ->
+            projection.ByScope
+            |> Seq.choose (fun pair ->
+                match pair.Key with
+                | Scope.Repo repo when repo.Repo = wanted.Repo && related repo.Path wanted.Path -> Some pair.Value
+                | _ -> None)
+            |> Set.unionMany
+
+    /// The decisions anchored to a repo-relative path (by code span or glob), or whose path prefix
+    /// covers it.
+    let private byPath (projection: Projection) (path: string) : Set<DecisionId> =
+        let globbed =
+            projection.Globbed
+            |> Set.filter (fun id -> projection.Decisions[id].Globs |> List.exists (fun g -> globMatches g path))
+
+        Set.unionMany
+            [
+                lookup projection.ByPath path
+                globbed
+                prefixes path |> List.map (lookup projection.ByPrefix) |> Set.unionMany
+            ]
+
+    let private withStatus (statuses: DecisionStatus list) (entry: DecisionEntry) : bool =
+        statuses.IsEmpty || List.contains entry.Record.Status statuses
+
+    let private limited (limit: int option) (entries: DecisionEntry list) : DecisionSummary list =
+        let entries =
+            match limit with
+            | Some limit -> List.truncate limit entries
+            | None -> entries
+
+        entries |> List.map summary
+
+    /// The decisions a query selects, in id order: in its scope and with its statuses, anchored to or
+    /// covering one of its paths (if any), with one of its topics (if any), and with all its words.
+    let query (projection: Projection) (q: LedgerQuery) : DecisionList =
+        let candidates = inScope projection q.Scope
+
+        let pathed =
+            if q.Paths.IsEmpty then
+                candidates
+            else
+                q.Paths
+                |> List.map (byPath projection)
+                |> Set.unionMany
+                |> Set.intersect candidates
+
+        let topical =
+            if q.Topics.IsEmpty then
+                pathed
+            else
+                q.Topics
+                |> List.map (topicOf >> lookup projection.ByTopic)
+                |> Set.unionMany
+                |> Set.intersect pathed
+
+        let worded =
+            match q.Text |> Option.map words with
+            | Some ws when not ws.IsEmpty -> ws |> Seq.map (lookup projection.ByWord) |> Seq.fold Set.intersect topical
+            | _ -> topical
+
+        {
+            Decisions =
+                worded
+                |> Seq.map (fun id -> projection.Decisions[id])
+                |> Seq.filter (withStatus q.Statuses)
+                |> List.ofSeq
+                |> limited q.Limit
+        }
+
+    /// How many results `relevant` gives when the query sets no limit.
+    let DefaultRelevant = 20
+
+    /// The decisions relevant to a query (spec §12.6, before judgments), best first: in its scope and
+    /// with its statuses, scored by the paths they are anchored to or cover (3 each), the topics they
+    /// share (2 each) and the words they share (1 each). With no paths, topics or words, every decision
+    /// in scope, in id order.
+    let relevant (projection: Projection) (q: LedgerQuery) : DecisionList =
+        let candidates =
+            inScope projection q.Scope
+            |> Seq.map (fun id -> projection.Decisions[id])
+            |> Seq.filter (withStatus q.Statuses)
+            |> List.ofSeq
+
+        let wanted = q.Text |> Option.map words |> Option.defaultValue Set.empty
+        let topics = q.Topics |> List.map topicOf |> Set.ofList
+        let paths = q.Paths |> List.map (byPath projection)
+
+        let score (entry: DecisionEntry) =
+            let id = entry.Record.Id
+
+            3 * (paths |> List.filter (Set.contains id) |> List.length)
+            + 2 * (Set.intersect topics entry.Topics).Count
+            + (Set.intersect wanted entry.Words).Count
+
+        let ranked =
+            if wanted.IsEmpty && topics.IsEmpty && paths.IsEmpty then
+                candidates
+            else
+                candidates
+                |> List.map (fun entry -> entry, score entry)
+                |> List.filter (fun (_, s) -> s > 0)
+                |> List.sortBy (fun (entry, s) -> -s, entry.Record.Id)
+                |> List.map fst
+
+        {
+            Decisions = ranked |> limited (Some(Option.defaultValue DefaultRelevant q.Limit))
+        }
+
+    /// The settled decisions that answer a check (spec §12.6, before judgments), in id order: those
+    /// opened with the key whose scope is the check's now, or anchored to a code span with the digest.
+    let check (projection: Projection) (q: CheckQuery) : DecisionList =
+        let matches (entry: DecisionEntry) =
+            let record = entry.Record
+
+            record.Status = DecisionStatus.Settled
+            && (match q with
+                | CheckQuery.Key(scope, key) -> record.Opening.Key = key && record.Scope = scope
+                | CheckQuery.Digest digest ->
+                    record.Opening.Anchors
+                    |> List.exists (fun anchor ->
+                        match anchor with
+                        | Anchor.CodeSpan(_, _, d) -> d = digest
+                        | _ -> false))
+
+        {
+            Decisions =
+                projection.Decisions
+                |> Map.values
+                |> Seq.filter matches
+                |> Seq.map summary
+                |> List.ofSeq
+        }

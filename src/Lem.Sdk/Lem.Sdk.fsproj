@@ -4,7 +4,7 @@
     extensions (extensions/) reference this project and nothing else; the architecture tests in
     Lem.Extensions.Tests enforce it from the compiled metadata. It may expose only the projects it
     references here (Prelude, Contracts, Contracts.TypeScript, Effects, Variants, Models, Grants,
-    Identity): never the core (Lem.Extensions, Lem.Rpc, the machine host, the live interpreters).
+    Ledger, Identity): never the core (Lem.Extensions, Lem.Rpc, the machine host, the live interpreters).
     Contracts.TypeScript is there for interpreters, which generate their kernels' declarations from
     the bindings' schemas (docs/modules/interpreters.md). Pure: the EFF analyzers apply to every file.
     Spec: docs/modules/extensions.md.
@@ -40,6 +40,7 @@
     <Compile Include="Models\Egress.fs" />
     <Compile Include="Interpreter.fs" />
     <Compile Include="Grants.fs" />
+    <Compile Include="Ledger.fs" />
     <Compile Include="Environment.fs" />
     <Compile Include="Sandbox.fs" />
     <Compile Include="Identity.fs" />
@@ -54,6 +55,7 @@
     <ProjectReference Include="..\Lem.Variants\Lem.Variants.fsproj" />
     <ProjectReference Include="..\Lem.Models\Lem.Models.fsproj" />
     <ProjectReference Include="..\Lem.Grants\Lem.Grants.fsproj" />
+    <ProjectReference Include="..\Lem.Ledger\Lem.Ledger.fsproj" />
     <ProjectReference Include="..\Lem.Identity\Lem.Identity.fsproj" />
   </ItemGroup>
 </Project>

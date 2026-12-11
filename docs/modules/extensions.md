@@ -18,14 +18,14 @@ trust it, how it runs (in the binary, as data, or in another process), and how i
 
 | Assembly | Who references it | Contents |
 |---|---|---|
-| `Lem.Sdk` | extensions, the core, composition roots | manifests, contribution types, hooks and their algebra, extension methods, `Extension`, `ExtensionRuntime`, `IExtensionEnv`, `BasicExtensionEnv`, the `RemotePeer` shape, variant slots, interpreters ([interpreters.md](interpreters.md)), the wire contract and `ModelAccess`, the grants capability and contribution types ([grants.md](grants.md)) |
-| `Lem.Prelude`, `Lem.Contracts`, `Lem.Contracts.TypeScript`, `Lem.Effects`, `Lem.Variants`, `Lem.Models`, `Lem.Grants`, `Lem.Identity` | exposed by `Lem.Sdk` | `Product`, JSON and codecs, TypeScript declarations from schemas, `Eff` and capabilities, variant slots, the canonical model ([models.md](models.md)), the grants log's model ([grants.md](grants.md)), principals ([identity.md](identity.md)) |
+| `Lem.Sdk` | extensions, the core, composition roots | manifests, contribution types, hooks and their algebra, extension methods, `Extension`, `ExtensionRuntime`, `IExtensionEnv`, `BasicExtensionEnv`, the `RemotePeer` shape, variant slots, interpreters ([interpreters.md](interpreters.md)), the wire contract and `ModelAccess`, the grants capability and contribution types ([grants.md](grants.md)), `LedgerStore` and its contribution type |
+| `Lem.Prelude`, `Lem.Contracts`, `Lem.Contracts.TypeScript`, `Lem.Effects`, `Lem.Variants`, `Lem.Models`, `Lem.Grants`, `Lem.Ledger`, `Lem.Identity` | exposed by `Lem.Sdk` | `Product`, JSON and codecs, TypeScript declarations from schemas, `Eff` and capabilities, variant slots, the canonical model ([models.md](models.md)), the grants log's model ([grants.md](grants.md)), the decision ledger's model, principals ([identity.md](identity.md)) |
 | `Lem.Sdk.Process` (with `Lem.Rpc`, `Lem.Effects.Live`) | F# extension processes; the core, for the protocol's messages | `ExtensionProtocol`, `ExtensionServer`, `ExtensionProcess.run` |
 | `Lem.Extensions`, `Lem.Machines(.Host)`, … | the core and composition roots only | — |
 
 - **The rule:** a package under `extensions/` has exactly one project reference, `src/Lem.Sdk`, and no
   package references. Its compiled assembly references only the SDK surface (`Lem.Sdk`, `Lem.Prelude`,
-  `Lem.Contracts`, `Lem.Contracts.TypeScript`, `Lem.Effects`, `Lem.Variants`, `Lem.Models`, `Lem.Grants`, `Lem.Identity`, `FSharp.Core`) and the base class library
+  `Lem.Contracts`, `Lem.Contracts.TypeScript`, `Lem.Effects`, `Lem.Variants`, `Lem.Models`, `Lem.Grants`, `Lem.Ledger`, `Lem.Identity`, `FSharp.Core`) and the base class library
   (`System.*`).
   `ArchitectureTests` checks both, from the `.fsproj` and from the assembly's metadata
   (`System.Reflection.Metadata`), proves the check fails on an assembly that uses the core, checks that
