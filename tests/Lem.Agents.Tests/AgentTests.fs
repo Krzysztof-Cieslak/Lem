@@ -150,6 +150,43 @@ let tests =
                     "listed"
             }
 
+            test
+                "attenuation: ledger.write gives open, ask, suggest and addFinding; ledger.read, relevant and check; neither settles" {
+                let writes = [ "ledger.open"; "ledger.ask"; "ledger.suggest"; "ledger.addFinding" ]
+                let reads = [ "ledger.relevant"; "ledger.check" ]
+
+                let readOnly =
+                    Capabilities.attenuate Capabilities.all (Some [ "ledger.read" ]) SandboxOverrides.none
+
+                for path in writes do
+                    Expect.isFalse (Capabilities.allows readOnly.Bindings path) $"without ledger.write: no {path}"
+
+                for path in reads do
+                    Expect.isTrue (Capabilities.allows readOnly.Bindings path) $"ledger.read: {path}"
+
+                let writeOnly =
+                    Capabilities.attenuate Capabilities.all (Some [ "ledger.write" ]) SandboxOverrides.none
+
+                for path in writes do
+                    Expect.isTrue (Capabilities.allows writeOnly.Bindings path) $"ledger.write: {path}"
+
+                for path in reads do
+                    Expect.isFalse (Capabilities.allows writeOnly.Bindings path) $"without ledger.read: no {path}"
+
+                let caller =
+                    Capabilities.attenuate
+                        [ "ledger.read" ]
+                        (Some [ "ledger.read"; "ledger.write" ])
+                        SandboxOverrides.none
+
+                Expect.equal caller.Capabilities [ "ledger.read" ] "never more than the caller"
+                Expect.isFalse (Capabilities.allows caller.Bindings "ledger.ask") "so no ask"
+                let all = Capabilities.attenuate Capabilities.all None SandboxOverrides.none
+
+                for path in all.Bindings do
+                    Expect.isFalse (path.Contains "settle") $"{path}: only people settle"
+            }
+
             test "attenuation: never more than the caller, enforced by bindings and the sandbox" {
                 let caller = [ "fs.read"; "repo"; "llm" ]
 
