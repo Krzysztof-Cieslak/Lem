@@ -112,6 +112,13 @@
           "FSharp.Core": "[11.0.101, )"
         }
       },
+      "lem.contracts.typescript": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Contracts": "[0.0.0, )"
+        }
+      },
       "lem.identity": {
         "type": "Project",
         "dependencies": {

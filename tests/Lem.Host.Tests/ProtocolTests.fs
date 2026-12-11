@@ -22,6 +22,7 @@ open Lem.Identity
 open Lem.Identity.Host
 open Lem.Grants
 open Lem.Grants.Host
+open Lem.Ledger.Host
 open Lem.Sessions
 open Lem.Store
 open Lem.Extensions
@@ -619,6 +620,49 @@ let private viewerProvider: Extension =
             )
     }
 
+/// A client signed in through `test-viewer` (a viewer), over an in-process connection to the host.
+let private viewerOf (h: Host) : Client =
+    let events = ConcurrentQueue<SessionNotice>()
+    let frames = ConnectionLimits.frames ConnectionLimits.defaults
+    let clientEnd, serverEnd = InProcess.pair (1 <<< 20) frames frames
+
+    ClientServer.serve h ConnectionFacts.inProcess serverEnd CancellationToken.None
+    |> ignore
+
+    let members = IdentityClient.members (SignIn.Provider("test-viewer", Json.Null))
+
+    match
+        waitFor 60.0 (Eff.run (clientEnv CancellationToken.None) (Rpc.connect (clientService events) members clientEnd))
+    with
+    | Ok peer ->
+        {
+            Peer = peer
+            Events = events
+            Lifetime = new CancellationTokenSource()
+        }
+    | Error e -> failtest $"{e}"
+
+/// A client in the host's process (the OS user, its owner) that keeps the `ledger/event` notices it
+/// receives.
+let private ledgerClient (h: Host) (notices: ConcurrentQueue<Lem.Ledger.LedgerNotice>) : Client =
+    let lifetime = new CancellationTokenSource()
+
+    let service =
+        Service.create
+            { Name = "tests"; Version = "0" }
+            [
+                Handler.notification LedgerProtocol.event (fun _ notice -> Eff.ret (notices.Enqueue notice))
+            ]
+
+    match waitFor 60.0 (Eff.run (clientEnv lifetime.Token) (HostClient.embedded h service answers)) with
+    | Ok peer ->
+        {
+            Peer = peer
+            Events = ConcurrentQueue<SessionNotice>()
+            Lifetime = lifetime
+        }
+    | Error e -> failtest $"no connection: {e}"
+
 /// An extension with a method: `ext/tests.echo/echo`.
 let private echoExtension: Extension =
     let echo =
@@ -1013,6 +1057,173 @@ let tests =
 
                     viewer.Close()
                     owner.Close()
+                finally
+                    stop h
+
+            testCase
+                "ledger/*: the owner lists and settles a decision over the client server; a viewer reads, and settling is refused with the typed error"
+            <| fun () ->
+                let _, h =
+                    host "ledger" [ Candidate.create Source.Builtin (Package.Native viewerProvider) ]
+
+                try
+                    let owner = embedded h
+                    let viewer = viewerOf h
+                    let decision = (Decisions.openOn h "retry").Id
+                    let opened = [ Lem.Ledger.DecisionStatus.Open ]
+
+                    let listed = owner.Call(LedgerProtocol.list, { Scope = None; Statuses = opened })
+                    Expect.equal (listed.Decisions |> List.map _.Id) [ decision ] "the owner lists it"
+
+                    let seen =
+                        viewer.Call(
+                            LedgerProtocol.list,
+                            {
+                                Scope = Some(Lem.Ledger.Scope.Session "s1")
+                                Statuses = []
+                            }
+                        )
+
+                    Expect.equal (seen.Decisions |> List.map _.Id) [ decision ] "a viewer lists it"
+
+                    let queried =
+                        viewer.Call(
+                            LedgerProtocol.query,
+                            { Lem.Ledger.LedgerQuery.all with
+                                Text = Some "billing"
+                            }
+                        )
+
+                    Expect.equal (queried.Decisions |> List.map _.Id) [ decision ] "and finds it"
+
+                    let settle: Lem.Ledger.SettleParams =
+                        {
+                            Decision = decision
+                            Answer = Lem.Ledger.Answer.Choose(Lem.Ledger.Key "a")
+                            Note = Some "transient failures"
+                            DraftRevision = 0
+                        }
+
+                    match viewer.Try(LedgerProtocol.settle, settle) with
+                    | Error(CallError.Failed(Lem.Ledger.LedgerError.NotAPerson _)) -> ()
+                    | other -> failtest $"ledger/settle by a viewer: {other}"
+
+                    match viewer.Try(LedgerProtocol.discard, { Decision = decision }) with
+                    | Error(CallError.Failed(Lem.Ledger.LedgerError.NotAPerson _)) -> ()
+                    | other -> failtest $"ledger/discard by a viewer: {other}"
+
+                    Expect.equal
+                        (viewer.Call(LedgerProtocol.list, { Scope = None; Statuses = opened })).Decisions.Length
+                        1
+                        "still open"
+
+                    // The owner settles: a person, attributed.
+                    match (owner.Call(LedgerProtocol.settle, settle)).Events |> List.map _.Event with
+                    | [ Lem.Ledger.DecisionEvent.Settled(settlement, 0) ] ->
+                        Expect.stringStarts settlement.By.Value "user:" "settled by a person"
+                        Expect.equal settlement.Answer settle.Answer "the answer"
+                    | other -> failtest $"{other}"
+
+                    // Another request to settle is a new command: the decision is settled already.
+                    match owner.Try(LedgerProtocol.settle, settle) with
+                    | Error(CallError.Failed(Lem.Ledger.LedgerError.WrongStatus _)) -> ()
+                    | other -> failtest $"a second settle: {other}"
+
+                    let state = viewer.Call(LedgerProtocol.get, { Decision = decision })
+
+                    Expect.equal
+                        (state.Decision |> Option.map _.Status)
+                        (Some Lem.Ledger.DecisionStatus.Settled)
+                        "a viewer reads it settled"
+
+                    Expect.isEmpty
+                        (viewer.Call(LedgerProtocol.list, { Scope = None; Statuses = opened })).Decisions
+                        "none open"
+
+                    match viewer.Try(LedgerProtocol.reopen, { Decision = decision; Reason = None }) with
+                    | Error(CallError.Failed(Lem.Ledger.LedgerError.NotAPerson _)) -> ()
+                    | other -> failtest $"ledger/reopen by a viewer: {other}"
+
+                    let reopened =
+                        owner.Call(
+                            LedgerProtocol.reopen,
+                            {
+                                Decision = decision
+                                Reason = Some "new data"
+                            }
+                        )
+
+                    Expect.equal reopened.Events.Length 1 "reopened by the owner"
+
+                    match
+                        owner.Try(
+                            LedgerProtocol.get,
+                            {
+                                Decision = Lem.Ledger.DecisionId "d-0000000000000000"
+                            }
+                        )
+                    with
+                    | Error(CallError.Failed(Lem.Ledger.LedgerError.UnknownDecision _)) -> ()
+                    | other -> failtest $"an unknown decision: {other}"
+
+                    viewer.Close()
+                    owner.Close()
+                finally
+                    stop h
+
+            testCase "ledger/subscribe replays the decisions' events, then streams new ones"
+            <| fun () ->
+                let _, h = host "ledger-subscribe" []
+
+                try
+                    let first = (Decisions.openOn h "retry").Id
+                    let notices = ConcurrentQueue<Lem.Ledger.LedgerNotice>()
+                    let c = ledgerClient h notices
+                    let replayed = (c.Call(LedgerProtocol.get, { Decision = first })).Seq
+
+                    Eff.run (clientEnv c.Lifetime.Token) (Rpc.call c.Peer LedgerProtocol.subscribe { Decision = None })
+                    |> ignore
+
+                    until "the decision's events are replayed" (fun () -> int64 notices.Count = replayed)
+
+                    Expect.equal
+                        (notices |> Seq.map (fun n -> n.Event.Decision, n.Seq) |> List.ofSeq)
+                        [ for seq in 1L .. replayed -> first, seq ]
+                        "replayed in order"
+
+                    match List.ofSeq notices with
+                    | opening :: _ ->
+                        match opening.Event.Event with
+                        | Lem.Ledger.DecisionEvent.Opened _ -> ()
+                        | other -> failtest $"the first event: {other}"
+                    | [] -> failtest "nothing replayed"
+
+                    // Live: the settlement, and a decision opened after the subscription.
+                    c.Call(
+                        LedgerProtocol.settle,
+                        {
+                            Decision = first
+                            Answer = Lem.Ledger.Answer.Choose(Lem.Ledger.Key "b")
+                            Note = None
+                            DraftRevision = 0
+                        }
+                    )
+                    |> ignore
+
+                    until "the settlement streams" (fun () ->
+                        notices
+                        |> Seq.exists (fun n ->
+                            n.Seq = replayed + 1L
+                            && (match n.Event.Event with
+                                | Lem.Ledger.DecisionEvent.Settled _ -> true
+                                | _ -> false)))
+
+                    let second = (Decisions.openOn h "timeouts").Id
+
+                    until "a new decision streams" (fun () ->
+                        notices |> Seq.exists (fun n -> n.Event.Decision = second && n.Seq = 1L))
+
+                    c.Close()
                 finally
                     stop h
 
@@ -8266,6 +8477,10 @@ export function graph(w: any) {
                         ClientProtocol.runList.Name
                         ClientProtocol.runGet.Name
                         ClientProtocol.runSubscribe.Name
+                        LedgerProtocol.list.Name
+                        LedgerProtocol.get.Name
+                        LedgerProtocol.query.Name
+                        LedgerProtocol.subscribe.Name
                     ]
 
                 for name in viewers do
@@ -8297,7 +8512,19 @@ export function graph(w: any) {
                         ClientProtocol.setApprovals.Name
                         ClientProtocol.envDestroy.Name
                         ClientProtocol.runExtendBudget.Name
+                        LedgerProtocol.settle.Name
+                        LedgerProtocol.reopen.Name
+                        LedgerProtocol.discard.Name
+                        LedgerProtocol.supersede.Name
+                        LedgerProtocol.promote.Name
                     ] do
                     Expect.equal (ClientProtocol.leastRole name) Role.Owner name
+
+                Expect.equal
+                    (LedgerProtocol.reads @ LedgerProtocol.people
+                     |> List.map ClientProtocol.leastRole)
+                    ([ for _ in LedgerProtocol.reads -> Role.Viewer ]
+                     @ [ for _ in LedgerProtocol.people -> Role.Owner ])
+                    "every ledger method"
             }
         ]
