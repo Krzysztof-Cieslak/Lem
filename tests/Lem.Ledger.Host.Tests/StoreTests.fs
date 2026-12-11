@@ -1,6 +1,7 @@
 module Lem.Ledger.Host.Tests.StoreTests
 
 open Expecto
+open Lem.Effects
 open Lem.Machines
 open Lem.Machines.Host
 open Lem.Store
@@ -8,6 +9,38 @@ open Lem.Sdk
 open Lem.Ledger
 open Lem.Ledger.Host
 open Lem.Ledger.Host.Tests.Support
+
+/// Appends stored events to a decision's stream directly, as an actor does before the service
+/// refreshes the working store: what a host that stops at that moment leaves.
+let private appendRaw (log: InMemoryEventLog<Payload>) (decision: DecisionId) (events: StoredEvent list) =
+    let stream = LedgerMachine.stream storeId decision
+    let head = wait (log.Log.Head stream none)
+
+    let meta: EventMeta =
+        {
+            At = Instant.ofUnixMicroseconds (List.head events).At
+            By = Attribution.create (List.head events).By "test"
+            Key = IdempotencyKey("raw/" + (List.head events).Hash.Value)
+            Cause = None
+        }
+
+    match
+        wait (log.Log.Append stream head meta (events |> List.map (EventSchema.encode LedgerMachine.schema)) none)
+    with
+    | Ok _ -> ()
+    | Error e -> failtest (string e)
+
+let private openingOf (request: OpenRequest) : Opening =
+    {
+        Key = request.Key
+        Question = request.Question
+        Context = request.Context
+        Response = request.Response
+        Scope = request.Scope
+        Anchors = request.Anchors
+        By = agent.Actor
+        Origin = request.Origin
+    }
 
 /// The index stream's entries, decoded.
 let indexOf (log: InMemoryEventLog<Payload>) : IndexEntry list =
@@ -23,11 +56,7 @@ let tests =
         "Working store"
         [
             LedgerStoreConformance.tests "working store in memory" (fun () ->
-                let fakes = fakes ()
-
-                WorkingStore.ledgerStore (
-                    runIn fakes.Env (WorkingStore.start storeId (InMemoryEventLog<Payload>()).Log)
-                ))
+                LedgerService.ledgerStore (harness ()).Service)
 
             test "decisions live on their own streams, and the index records openings and status changes" {
                 let h = harness ()
@@ -169,7 +198,7 @@ let tests =
 
                 let target = harness ()
 
-                match wait ((WorkingStore.ledgerStore target.Store).Append stored none) with
+                match wait ((LedgerService.ledgerStore target.Service).Append stored none) with
                 | Ok _ -> ()
                 | Error e -> failtest (string e)
 
@@ -187,5 +216,163 @@ let tests =
                     (target.Run(LedgerService.get target.Service decision))
                     (source.Run(LedgerService.get source.Service decision))
                     "the same state"
+            }
+
+            test "an import through the LedgerStore goes through the decision's running actor" {
+                let h = harness ()
+                let decision = (h.Open request).Id
+                let state = ok (h.Run(LedgerService.get h.Service decision))
+
+                let suggested =
+                    Hash.chain
+                        state.Head
+                        decision
+                        "user:bob"
+                        h.Fakes.Clock.Now.UnixMicroseconds
+                        [
+                            DecisionEvent.Suggested
+                                {
+                                    Answer = Answer.Choose(Key "b")
+                                    Rationale = "from another store"
+                                    By = Actor.Agent "review"
+                                }
+                        ]
+
+                match wait ((LedgerService.ledgerStore h.Service).Append suggested none) with
+                | Ok hashes -> Expect.equal hashes (suggested |> List.map _.Hash) "imported"
+                | Error e -> failtest (string e)
+
+                // The actor knows the imported head: the service's next command follows it.
+                let settled = h.Settle(decision, Answer.Choose(Key "b"))
+
+                Expect.equal
+                    (settled.Events |> List.map _.Parents)
+                    [ [ suggested.Head.Hash ] ]
+                    "chained after the import"
+
+                let after = ok (h.Run(LedgerService.get h.Service decision))
+
+                Expect.equal
+                    (after.Decision.Value.Suggestions |> List.map _.Rationale)
+                    [ "from another store" ]
+                    "the suggestion"
+
+                Expect.equal after.Decision.Value.Status DecisionStatus.Settled "settled"
+
+                Expect.equal
+                    (LedgerService.query h.Service LedgerQuery.all).Decisions.Head.Status
+                    DecisionStatus.Settled
+                    "the projection"
+            }
+
+            test "an opening is indexed before it is appended" {
+                let inner = InMemoryEventLog<Payload>()
+                let appended = ResizeArray<string>()
+
+                let log =
+                    { inner.Log with
+                        Append =
+                            fun stream expected meta events cancellation ->
+                                lock appended (fun () -> appended.Add stream.Value)
+                                inner.Log.Append stream expected meta events cancellation
+                    }
+
+                let fakes = fakes ()
+                let store = runIn fakes.Env (WorkingStore.start storeId log)
+                let service = runIn fakes.Env (LedgerService.start (LedgerSettings.create store))
+
+                let decision =
+                    (ok (runIn fakes.Env (LedgerService.openDecision service agent request))).Id
+
+                Expect.equal
+                    (List.ofSeq appended |> List.distinct)
+                    [
+                        (LedgerIndex.stream storeId).Value
+                        (LedgerMachine.stream storeId decision).Value
+                    ]
+                    "the index first"
+
+                Expect.equal (indexOf inner |> List.map _.Change) [ IndexChange.Opened ] "once"
+
+                let refused =
+                    runIn
+                        fakes.Env
+                        (LedgerService.openDecision
+                            service
+                            agent
+                            { request with
+                                Key = Key "empty"
+                                Question = " "
+                            })
+
+                Expect.isError refused "an invalid opening"
+                Expect.equal (indexOf inner).Length 1 "leaves no entry"
+            }
+
+            test "a decision whose opening was indexed is found after a stop before its refresh" {
+                let h = harness ()
+                let decision = idOf request
+
+                let opened =
+                    Hash.chain None decision "user:alice" 1L [ DecisionEvent.Opened(openingOf request) ]
+
+                h.Run(WorkingStore.indexOpening h.Store decision request.Scope 1L "user:alice")
+                appendRaw h.Log decision opened
+                let restarted = restart h
+
+                Expect.equal
+                    ((LedgerService.query restarted.Service LedgerQuery.all).Decisions
+                     |> List.map _.Id)
+                    [ decision ]
+                    "found"
+
+                Expect.equal (indexOf h.Log |> List.map _.Change) [ IndexChange.Opened ] "indexed once"
+            }
+
+            test "a restart adds the index entries lost between an append and its refresh" {
+                let h = harness ()
+                let decision = (h.Open request).Id
+                let state = ok (h.Run(LedgerService.get h.Service decision))
+
+                let settled =
+                    Hash.chain
+                        state.Head
+                        decision
+                        "user:alice"
+                        h.Fakes.Clock.Now.UnixMicroseconds
+                        [
+                            DecisionEvent.Settled(
+                                {
+                                    Answer = Answer.Choose(Key "a")
+                                    By = UserId "user:alice"
+                                    Note = None
+                                },
+                                0
+                            )
+                            DecisionEvent.Promoted(Scope.Repo { Repo = "r1"; Path = None })
+                        ]
+
+                appendRaw h.Log decision settled
+                Expect.equal (indexOf h.Log |> List.map _.Change) [ IndexChange.Opened ] "lost"
+                let restarted = restart h
+
+                Expect.equal
+                    (indexOf h.Log |> List.map (fun e -> e.Change, e.Seq))
+                    [ IndexChange.Opened, 1L; IndexChange.Settled, 4L; IndexChange.Promoted, 5L ]
+                    "added again"
+
+                Expect.equal
+                    ((LedgerService.query
+                        restarted.Service
+                        { LedgerQuery.all with
+                            Statuses = [ DecisionStatus.Settled ]
+                        })
+                         .Decisions
+                     |> List.map (fun d -> d.Id, d.Scope))
+                    [ decision, Scope.Repo { Repo = "r1"; Path = None } ]
+                    "settled and promoted in the projection"
+
+                let again = restart restarted
+                Expect.equal (indexOf again.Log).Length 3 "once"
             }
         ]

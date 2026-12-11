@@ -16,6 +16,11 @@ type Person =
         User: UserId
         /// What delivered the command: a client connection, the CLI.
         Via: string
+        /// The key of the request that caused the command (T301c: the client's request), so a retried
+        /// request gets the first outcome. Without one, the key is the decision's head and the command:
+        /// a retry after the command took effect is a new command, refused if the state no longer allows
+        /// it (a second settle is `WrongStatus`).
+        Key: string option
     }
 
     override this.ToString() = this.User.Value + " via " + this.Via
@@ -23,8 +28,8 @@ type Person =
 /// Who sends a command that agents may send (open, append, suggest, add or settle a finding): the
 /// actor, the principal it acts for and through what, and the command's idempotency key. Derive the key
 /// from the event that caused the call (T301e: `<turn EventRef>/ledger/<op>/<key>`); without one, the
-/// key is derived from the decision, the actor and the command, so the same command again changes
-/// nothing.
+/// key is derived from the decision, the principal, the actor and the command, so the same command
+/// again changes nothing (a trace event, `ledger.key-derived`, marks such calls).
 type LedgerCaller =
     {
         Actor: Actor
@@ -73,8 +78,7 @@ module LedgerSettings =
 /// `LedgerService`.
 [<Sealed>]
 type LedgerService<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
-    internal (env: 'R, settings: LedgerSettings<'R>, registry: ActorRegistry<LedgerCommand, StoredEvent, DecisionState>)
-    =
+    internal (env: 'R, settings: LedgerSettings<'R>, registry: ActorRegistry<LedgerInput, StoredEvent, DecisionState>) =
     member _.Env = env
     member _.Settings = settings
     member _.Store = settings.Store
@@ -94,7 +98,7 @@ module LedgerService =
         eff {
             let store = settings.Store
 
-            let interpret (intent: LedgerIntent) : Eff<'R, LedgerCommand list> =
+            let interpret (intent: LedgerIntent) : Eff<'R, LedgerInput list> =
                 eff {
                     do! settings.Deliver intent
                     return []
@@ -102,7 +106,7 @@ module LedgerService =
 
             let spec (stream: StreamId) =
                 { ActorSpec.create stream (LedgerMachine.machine stream) store.Log interpret with
-                    Recover = Decision.recover stream
+                    Recover = LedgerMachine.recover stream
                 }
 
             let! registry = ActorRegistry.create spec
@@ -130,12 +134,19 @@ module LedgerService =
     let private digest (json: Json) : string =
         (Sha256.ofText (Json.serializeCanonical json)).Substring(0, 32)
 
-    /// The key of a command without one: its decision, and the digest of its actor and op.
-    let private keyOf (decision: DecisionId) (actor: Actor) (op: LedgerOp) : string =
+    /// The key of a command without one: its decision, and the digest of its principal, actor and op.
+    let private keyOf (decision: DecisionId) (principal: string) (actor: Actor) (op: LedgerOp) : string =
         "ledger/"
         + decision.Value
         + "/"
-        + digest (Json.Object [ "actor", Codecs.actor.Encode actor; "op", Codecs.op.Encode op ])
+        + digest (
+            Json.Object
+                [
+                    "principal", Json.String principal
+                    "actor", Codecs.actor.Encode actor
+                    "op", Codecs.op.Encode op
+                ]
+        )
 
     /// Sends a command to a decision's actor and brings the working store up to date. A refusal is
     /// read again from the decision's state as a typed error; if the state now accepts the command, the
@@ -161,7 +172,9 @@ module LedgerService =
                     At = now.UnixMicroseconds
                 }
 
-            match! ActorRegistry.send service.Registry stream (Envelope.create (IdempotencyKey key) by command) with
+            let envelope = Envelope.create (IdempotencyKey key) by (LedgerInput.Command command)
+
+            match! ActorRegistry.send service.Registry stream envelope with
             | Accepted appended when appended.Count = 0 -> return Ok { Decision = decision; Events = [] }
             | Accepted appended ->
                 let! _ = WorkingStore.refresh service.Store decision appended.After
@@ -189,14 +202,27 @@ module LedgerService =
         (decision: DecisionId)
         (op: LedgerOp)
         : Eff<'R, Result<Appended, LedgerError>> =
-        let key =
-            caller.Key |> Option.defaultWith (fun () -> keyOf decision caller.Actor op)
+        eff {
+            match caller.Key with
+            | Some key -> return! send service caller.By caller.Actor key decision op
+            | None ->
+                let key = keyOf decision caller.By.Principal caller.Actor op
 
-        send service caller.By caller.Actor key decision op
+                do!
+                    Trace.info
+                        "ledger.key-derived"
+                        [
+                            Attr.text "decision" decision.Value
+                            Attr.text "via" caller.By.Via
+                            Attr.text "key" key
+                        ]
 
-    /// A person's command, keyed by the decision's head and its content: the same command on the same
-    /// state deduplicates, and the same command after the decision changed (a settle after a reopen) is
-    /// a new one.
+                return! send service caller.By caller.Actor key decision op
+        }
+
+    /// A person's command, keyed by the request that caused it (`Person.Key`), else by the decision's
+    /// head and its content: the same command on the same state deduplicates, and the same command after
+    /// the decision changed (a settle after a reopen) is a new one.
     let private sendFor<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
         (service: LedgerService<'R>)
         (person: Person)
@@ -208,12 +234,14 @@ module LedgerService =
             let! head = EventLog.head service.Store.Log (streamOf service decision)
 
             let key =
-                "ledger/"
-                + decision.Value
-                + "/"
-                + string head
-                + "/"
-                + digest (Json.Object [ "actor", Codecs.actor.Encode actor; "op", Codecs.op.Encode op ])
+                person.Key
+                |> Option.defaultWith (fun () ->
+                    "ledger/"
+                    + decision.Value
+                    + "/"
+                    + string head
+                    + "/"
+                    + digest (Json.Object [ "actor", Codecs.actor.Encode actor; "op", Codecs.op.Encode op ]))
 
             return! send service (Attribution.create person.User.Value person.Via) actor key decision op
         }
@@ -230,6 +258,25 @@ module LedgerService =
         : Eff<'R, Result<DecisionRecord, LedgerError>> =
         eff {
             let decision = Hash.decisionId request.Scope request.Key
+            let! head = EventLog.head service.Store.Log (streamOf service decision)
+
+            if head = 0L then
+                // Index the opening first (a host that stops before the refresh still finds it), if it
+                // would be accepted: a refused opening leaves no entry.
+                let! now = Clock.now
+
+                let command =
+                    {
+                        Decision = decision
+                        Op = LedgerOp.Open request
+                        Actor = caller.Actor
+                        By = caller.By.Principal
+                        At = now.UnixMicroseconds
+                    }
+
+                match Decision.decide Decision.initial command with
+                | Ok _ -> do! WorkingStore.indexOpening service.Store decision request.Scope command.At command.By
+                | Error _ -> ()
 
             match! sendAs service caller decision (LedgerOp.Open request) with
             | Error e -> return Error e
@@ -399,7 +446,6 @@ module LedgerService =
         (handle: LedgerNotice -> Eff<'R, bool>)
         : Eff<'R, LedgerCursor> =
         eff {
-            let store = WorkingStore.ledgerStore service.Store
             let mutable cursor = after
             let mutable following = true
 
@@ -407,7 +453,8 @@ module LedgerService =
                 let position = cursor
 
                 let! page =
-                    fun (env: 'R) -> store.Watch query position EventLog.PageSize env.Scope.Cancellation
+                    fun (env: 'R) ->
+                        WorkingStore.watch service.Store query position EventLog.PageSize env.Scope.Cancellation
 
                 let mutable rest = page.Events
 
@@ -483,4 +530,70 @@ module LedgerService =
                 match found.Value with
                 | Some awaited -> return Ok awaited
                 | None -> return Error(LedgerError.Unavailable "the wait ended")
+        }
+
+    // ---- The LedgerStore contract over the working store ----------------------------------------
+
+    let private importInto<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
+        (service: LedgerService<'R>)
+        (events: StoredEvent list)
+        : Eff<'R, Result<EventHash list, LedgerAppendError>> =
+        eff {
+            match LedgerMachine.check events with
+            | Error reason -> return Error(LedgerAppendError.Invalid reason)
+            | Ok decision ->
+                let stream = streamOf service decision
+                let hashes = events |> List.map _.Hash
+                let! existing = EventLog.readAll service.Store.Log stream 0L
+                let known = existing |> List.map _.Event.Hash |> Set.ofList
+                let head = existing |> List.tryLast |> Option.map _.Event.Hash
+                let fresh = events |> List.skipWhile (fun e -> known.Contains e.Hash)
+
+                match fresh with
+                | [] -> return Ok hashes
+                | _ when fresh |> List.exists (fun e -> known.Contains e.Hash) ->
+                    return Error(LedgerAppendError.Invalid "a known event follows a new one")
+                | first :: _ when first.Parents <> Option.toList head ->
+                    return Error(LedgerAppendError.Conflict(decision, head))
+                | first :: _ ->
+                    match first.Event, existing with
+                    | DecisionEvent.Opened opening, [] ->
+                        do! WorkingStore.indexOpening service.Store decision opening.Scope first.At first.By
+                    | _ -> ()
+
+                    let envelope =
+                        Envelope.create
+                            (IdempotencyKey("import/" + first.Hash.Value))
+                            (Attribution.create first.By WorkingStore.Via)
+                            (LedgerInput.Import fresh)
+
+                    match! ActorRegistry.send service.Registry stream envelope with
+                    | Accepted appended ->
+                        if appended.Count > 0 then
+                            let! _ = WorkingStore.refresh service.Store decision appended.After
+                            ()
+
+                        return Ok hashes
+                    | Rejected rejection when rejection.Code = LedgerMachine.ImportConflict ->
+                        let! now = EventLog.readAll service.Store.Log stream 0L
+
+                        return
+                            Error(LedgerAppendError.Conflict(decision, now |> List.tryLast |> Option.map _.Event.Hash))
+                    | Rejected rejection -> return Error(LedgerAppendError.Invalid rejection.Message)
+                    | Stopped -> return raise (InvalidOperationException "The ledger stopped.")
+        }
+
+    /// The working store as a `LedgerStore` (spec §12.5): appends go through each decision's actor (an
+    /// import, so the actor stays its stream's single writer and later commands see the events), byte
+    /// for byte by hash; reads and watches select decisions by their current scope, from the projection.
+    let ledgerStore<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
+        (service: LedgerService<'R>)
+        : LedgerStore =
+        {
+            Id = service.Store.Id
+            Append =
+                fun events cancellation ->
+                    Eff.run (service.Env.WithScope(Scope.ofCancellation cancellation)) (importInto service events)
+            Read = WorkingStore.read service.Store
+            Watch = WorkingStore.watch service.Store
         }

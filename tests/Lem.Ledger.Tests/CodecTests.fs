@@ -409,7 +409,10 @@ let tests =
                 let deliver =
                     LedgerIntent.Deliver(
                         Origin.Session("s1", None),
-                        Lem.Machines.EventRef.create (Decision.stream "local" id) 7L
+                        {
+                            Stream = Decision.streamName "local" id
+                            Seq = 7L
+                        }
                     )
 
                 Expect.isTrue (roundTrips Codecs.intent deliver) "intent"

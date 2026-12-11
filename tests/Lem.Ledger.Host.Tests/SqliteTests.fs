@@ -44,15 +44,14 @@ let private openStore (path: string) : SqliteEventStore =
 let private newPath () =
     Path.Combine(root, Guid.NewGuid().ToString("N") + ".db")
 
-let private fresh () : LedgerStore =
-    let store = openStore (newPath ())
-    opened.Push store
-    let fakes = fakes ()
-    WorkingStore.ledgerStore (runIn fakes.Env (WorkingStore.start storeId store.Log))
-
 let private serviceOn (fakes: Fakes) (store: SqliteEventStore) =
     let working = runIn fakes.Env (WorkingStore.start storeId store.Log)
     runIn fakes.Env (LedgerService.start (LedgerSettings.create working))
+
+let private fresh () : LedgerStore =
+    let store = openStore (newPath ())
+    opened.Push store
+    LedgerService.ledgerStore (serviceOn (fakes ()) store)
 
 [<Tests>]
 let tests =

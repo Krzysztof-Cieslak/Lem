@@ -1,7 +1,5 @@
 namespace Lem.Ledger
 
-open Lem.Machines
-
 /// Identifies a decision: `d-` and 16 hex digits of the SHA-256 of its scope and key when it opened
 /// (`Hash.decisionId`), so opening is idempotent per (scope, key). It is kept across promotion.
 [<Struct>]
@@ -523,11 +521,23 @@ type LedgerCommand =
     override this.ToString() =
         this.Decision.Value + ": " + string this.Op + " by " + string this.Actor
 
+/// The position of a stored event in a store: its decision's stream (`ledger/<store>/<decision-id>`,
+/// `Decision.streamName`) and its sequence number there (1 for the first). Lem.Ledger's own type, so the
+/// ledger does not depend on the machine host; its JSON is the machine host's `EventRef`'s,
+/// `{"stream", "seq"}`, and it prints as `stream#seq` as that does.
+type LedgerRef =
+    {
+        Stream: string
+        Seq: int64
+    }
+
+    override this.ToString() = this.Stream + "#" + string this.Seq
+
 /// What a decision asks the host to do.
 [<RequireQualifiedAccess>]
 type LedgerIntent =
     /// Deliver the settlement at `settled` to where the decision came from, exactly once (T301d).
-    | Deliver of origin: Origin * settled: EventRef
+    | Deliver of origin: Origin * settled: LedgerRef
 
     override this.ToString() =
         match this with

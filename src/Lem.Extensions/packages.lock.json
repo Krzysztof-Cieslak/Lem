@@ -61,8 +61,7 @@
         "dependencies": {
           "FSharp.Core": "[11.0.101, )",
           "Lem.Contracts": "[0.0.0, )",
-          "Lem.Identity": "[0.0.0, )",
-          "Lem.Machines": "[0.0.0, )"
+          "Lem.Identity": "[0.0.0, )"
         }
       },
       "lem.machines": {
@@ -105,7 +104,6 @@
           "Lem.Grants": "[0.0.0, )",
           "Lem.Identity": "[0.0.0, )",
           "Lem.Ledger": "[0.0.0, )",
-          "Lem.Machines": "[0.0.0, )",
           "Lem.Models": "[0.0.0, )",
           "Lem.Prelude": "[0.0.0, )",
           "Lem.Variants": "[0.0.0, )"

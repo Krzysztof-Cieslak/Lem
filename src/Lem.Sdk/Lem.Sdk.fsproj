@@ -4,7 +4,7 @@
     extensions (extensions/) reference this project and nothing else; the architecture tests in
     Lem.Extensions.Tests enforce it from the compiled metadata. It may expose only the projects it
     references here (Prelude, Contracts, Contracts.TypeScript, Effects, Variants, Models, Grants,
-    Ledger, Machines, Identity): never the core (Lem.Extensions, Lem.Rpc, the machine host, the live interpreters).
+    Ledger, Identity): never the core (Lem.Extensions, Lem.Rpc, the machine host, the live interpreters).
     Contracts.TypeScript is there for interpreters, which generate their kernels' declarations from
     the bindings' schemas (docs/modules/interpreters.md). Pure: the EFF analyzers apply to every file.
     Spec: docs/modules/extensions.md.
@@ -56,7 +56,6 @@
     <ProjectReference Include="..\Lem.Models\Lem.Models.fsproj" />
     <ProjectReference Include="..\Lem.Grants\Lem.Grants.fsproj" />
     <ProjectReference Include="..\Lem.Ledger\Lem.Ledger.fsproj" />
-    <ProjectReference Include="..\Lem.Machines\Lem.Machines.fsproj" />
     <ProjectReference Include="..\Lem.Identity\Lem.Identity.fsproj" />
   </ItemGroup>
 </Project>

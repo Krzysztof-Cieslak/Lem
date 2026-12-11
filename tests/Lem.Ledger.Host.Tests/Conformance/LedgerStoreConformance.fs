@@ -185,6 +185,20 @@ let tests (name: string) (make: unit -> LedgerStore) : Test =
                 Expect.isEmpty (read store ScopeQuery.all).Events "nothing appended"
             }
 
+            test "a new decision's chain starts with its opening" {
+                let store = make ()
+                let decision, first = opened (repo None) "k1"
+                let headless = settled decision [] 1
+
+                match append store headless with
+                | Error(LedgerAppendError.Invalid _) -> ()
+                | result -> failtest ("expected invalid, got " + string result)
+
+                Expect.isEmpty (read store ScopeQuery.all).Events "nothing appended"
+                appended store first
+                Expect.equal (read store ScopeQuery.all).Events.Length 2 "the opening is still accepted"
+            }
+
             test "reads select decisions by scope and by id" {
                 let store = make ()
                 let whole, a = opened (repo None) "whole"

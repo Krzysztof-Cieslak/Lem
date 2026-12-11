@@ -1,7 +1,6 @@
 namespace Lem.Ledger
 
 open Lem.Identity
-open Lem.Machines
 
 /// The decision machine's functions (spec §12.2): one machine per decision, whose events are stored
 /// events in a linear chain. Questions are frozen; options and criteria are append-only and idempotent
@@ -25,9 +24,9 @@ module Decision =
             Head = None
         }
 
-    /// The stream of a decision in a store: `ledger/<store>/<decision-id>`.
-    let stream (store: string) (decision: DecisionId) : StreamId =
-        StreamId("ledger/" + store + "/" + decision.Value)
+    /// The name of a decision's stream in a store: `ledger/<store>/<decision-id>`.
+    let streamName (store: string) (decision: DecisionId) : string =
+        "ledger/" + store + "/" + decision.Value
 
     let private invalid (reason: string) : Result<'T, LedgerError> = Error(LedgerError.Invalid reason)
 
@@ -603,37 +602,25 @@ module Decision =
         decide state command
         |> Result.map (Hash.chain state.Head command.Decision command.By command.At)
 
-    let private deliver (stream: StreamId) (decision: DecisionRecord) : LedgerIntent list =
+    let private deliver (stream: string) (decision: DecisionRecord) : LedgerIntent list =
         match decision.Opening.Origin, decision.SettledSeq with
         | Origin.Direct, _
         | _, None -> []
-        | origin, Some seq -> [ LedgerIntent.Deliver(origin, EventRef.create stream seq) ]
+        | origin, Some seq -> [ LedgerIntent.Deliver(origin, { Stream = stream; Seq = seq }) ]
 
-    /// The machine's `React` for a decision on `stream`: a settlement goes to where the decision came
+    /// The machine's `React` for a decision on the stream named `stream`: a settlement goes to where the decision came
     /// from (not for decisions opened directly).
-    let react (stream: StreamId) (state: DecisionState) (stored: StoredEvent) : LedgerIntent list =
+    let react (stream: string) (state: DecisionState) (stored: StoredEvent) : LedgerIntent list =
         match stored.Event, state.Decision with
         | DecisionEvent.Settled _, Some decision -> deliver stream decision
         | _ -> []
 
     /// The machine's `Recover`: the delivery of the settlement in force, again (delivery is keyed by
     /// the settled event, so it happens once).
-    let recover (stream: StreamId) (state: DecisionState) : LedgerIntent list =
+    let recover (stream: string) (state: DecisionState) : LedgerIntent list =
         match state.Decision with
         | Some decision when decision.Status = DecisionStatus.Settled -> deliver stream decision
         | _ -> []
-
-    /// The decision machine on `stream`; refusals become rejections with the error's code.
-    let machine (stream: StreamId) : Machine<LedgerCommand, StoredEvent, DecisionState, LedgerIntent> =
-        {
-            Initial = initial
-            Evolve = evolve
-            Handle =
-                fun state command ->
-                    handle state command
-                    |> Result.mapError (fun e -> Rejection.create e.Code e.Message)
-            React = react stream
-        }
 
     /// The state of a decision: the fold of its stored events.
     let replay (events: StoredEvent list) : DecisionState = List.fold evolve initial events

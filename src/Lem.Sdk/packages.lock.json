@@ -53,14 +53,7 @@
         "dependencies": {
           "FSharp.Core": "[11.0.101, )",
           "Lem.Contracts": "[0.0.0, )",
-          "Lem.Identity": "[0.0.0, )",
-          "Lem.Machines": "[0.0.0, )"
-        }
-      },
-      "lem.machines": {
-        "type": "Project",
-        "dependencies": {
-          "FSharp.Core": "[11.0.101, )"
+          "Lem.Identity": "[0.0.0, )"
         }
       },
       "lem.models": {
