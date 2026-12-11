@@ -29,6 +29,7 @@
     <Compile Include="Jobs.fs" />
     <Compile Include="Agents.fs" />
     <Compile Include="Activities.fs" />
+    <Compile Include="LedgerBindings.fs" />
     <Compile Include="Kernels.fs" />
     <Compile Include="Recall.fs" />
     <Compile Include="History.fs" />
@@ -47,5 +48,6 @@
     <ProjectReference Include="..\Lem.Prompt\Lem.Prompt.fsproj" />
     <ProjectReference Include="..\Lem.Interpreters\Lem.Interpreters.fsproj" />
     <ProjectReference Include="..\Lem.Environments\Lem.Environments.fsproj" />
+    <ProjectReference Include="..\Lem.Ledger.Host\Lem.Ledger.Host.fsproj" />
   </ItemGroup>
 </Project>

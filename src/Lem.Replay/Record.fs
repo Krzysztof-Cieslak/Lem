@@ -172,6 +172,11 @@ module Ops =
     [<Literal>]
     let RunsAbandon = "Runs.Abandon"
 
+    /// A call of the decision ledger (T301e: `lem.ledger`), journaled with what it answered: replay keeps
+    /// no ledger.
+    [<Literal>]
+    let LedgerCall = "Ledger.Call"
+
     [<Literal>]
     let ReadFile = "Fs.ReadFile"
 
