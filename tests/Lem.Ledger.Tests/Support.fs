@@ -120,6 +120,9 @@ module Scripts =
                 1, Gen.constant (Actor.Agent "review")
                 3, Gen.constant (person alice)
                 1, Gen.constant (person bob)
+                // Tagged as people, but not `user:` principals: never people to the ledger.
+                1, Gen.constant (person (UserId "agent:x"))
+                1, Gen.constant (person (UserId "system"))
             ]
 
     let private key: Gen<Key> = Gen.elements [ Key "a"; Key "b"; Key "c" ]
@@ -133,9 +136,29 @@ module Scripts =
                 Gen.constant (Answer.Confirm true)
             ]
 
-    let private op: Gen<LedgerOp> =
+    let private findingId: Gen<FindingId> =
+        Gen.elements [ FindingId "f0"; FindingId "f1"; FindingId "f2" ]
+
+    let private op (by: Actor) : Gen<LedgerOp> =
         Gen.frequency
             [
+                2,
+                findingId
+                |> Gen.map (fun id ->
+                    LedgerOp.AddFinding
+                        {
+                            Id = id
+                            Text = "Found " + id.Value
+                            Evidence = []
+                            Option = None
+                            Criterion = None
+                            By = by
+                        })
+                3,
+                Gen.map2
+                    (fun id status -> LedgerOp.SettleFinding(id, status))
+                    findingId
+                    (Gen.elements [ FindingStatus.Confirmed; FindingStatus.Refuted; FindingStatus.Withdrawn ])
                 1, Gen.constant (LedgerOp.Open request)
                 2,
                 key
@@ -167,7 +190,7 @@ module Scripts =
                 |> List.map (fun i ->
                     gen {
                         let! a = actor
-                        let! o = op
+                        let! o = op a
                         return command a (idOf request) (at i) o
                     })
                 |> Gen.sequenceToList

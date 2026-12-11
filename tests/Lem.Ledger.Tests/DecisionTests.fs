@@ -69,7 +69,11 @@ let tests =
                         [
                             command agent id (at 2) (LedgerOp.Suggest(Answer.Choose(Key "a"), "fewer failures"))
                             command agent id (at 3) (LedgerOp.AddFinding finding)
-                            command agent id (at 4) (LedgerOp.SettleFinding(FindingId "f1", FindingStatus.Confirmed))
+                            command
+                                (person alice)
+                                id
+                                (at 4)
+                                (LedgerOp.SettleFinding(FindingId "f1", FindingStatus.Confirmed))
                             settle alice (Answer.Choose(Key "a"))
                         ]
 
@@ -173,6 +177,83 @@ let tests =
                     }
 
                 Expect.equal (decideError opened forged).Code "ledger.invalid" "forged"
+            }
+
+            test "a person is a user: principal, whatever the actor's tag" {
+                let opened = openState ()
+
+                for user in [ UserId "agent:x"; UserId "system"; UserId "device:device-pairing:k1" ] do
+                    for op in
+                        [
+                            LedgerOp.Settle(Answer.Choose(Key "a"), None, 0)
+                            LedgerOp.Discard
+                            LedgerOp.Promote { Repo = "r1"; Path = None }
+                            LedgerOp.SetWhy "because"
+                        ] do
+                        Expect.equal
+                            (decideError opened (command (person user) id (at 9) op))
+                            (LedgerError.NotAPerson user.Value)
+                            (user.Value + ": " + string op)
+
+                    Expect.isFalse (Decision.isPerson (person user)) user.Value
+
+                Expect.isTrue (Decision.isPerson (person alice)) "a user"
+                Expect.isFalse (Decision.isPerson agent) "an agent"
+            }
+
+            test "only people confirm or refute findings; a finding is withdrawn by its author or a person" {
+                let finding (n: string) (by: Actor) =
+                    command
+                        by
+                        id
+                        (at 2)
+                        (LedgerOp.AddFinding
+                            {
+                                Id = FindingId n
+                                Text = "Finding " + n
+                                Evidence = []
+                                Option = None
+                                Criterion = None
+                                By = by
+                            })
+
+                let state =
+                    through (openState ()) [ finding "f1" agent; finding "f2" agent; finding "f3" (person bob) ]
+
+                let settleFinding by n status =
+                    command by id (at 3) (LedgerOp.SettleFinding(FindingId n, status))
+
+                for status in [ FindingStatus.Confirmed; FindingStatus.Refuted ] do
+                    Expect.equal
+                        (decideError state (settleFinding agent "f1" status))
+                        (LedgerError.NotAPerson "agent build")
+                        ("the author agent may not mark its own finding " + string status)
+
+                    let events, _ = decideOk state (settleFinding (person alice) "f1" status)
+
+                    Expect.equal
+                        events
+                        [ DecisionEvent.FindingSettled(FindingId "f1", status) ]
+                        ("a person " + string status)
+
+                Expect.equal
+                    (decideError state (settleFinding (Actor.Agent "review") "f1" FindingStatus.Withdrawn))
+                    (LedgerError.NotAPerson "agent review")
+                    "another agent may not withdraw it"
+
+                Expect.equal
+                    (decideError state (settleFinding agent "f3" FindingStatus.Withdrawn))
+                    (LedgerError.NotAPerson "agent build")
+                    "nor a person's"
+
+                let withdrawn, _ = decideOk state (settleFinding agent "f1" FindingStatus.Withdrawn)
+
+                Expect.equal withdrawn.Length 1 "its author withdraws it"
+
+                let withdrawn, _ =
+                    decideOk state (settleFinding (person alice) "f2" FindingStatus.Withdrawn)
+
+                Expect.equal withdrawn.Length 1 "a person withdraws it"
             }
 
             test "agents open, suggest and add findings" {
