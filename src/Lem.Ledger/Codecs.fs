@@ -777,10 +777,27 @@ module Codecs =
                     (Field.required "origin" origin)
                     (Field.required "settled" ledgerRef)
 
+            and! ask =
+                Codec.case2
+                    "ask"
+                    (fun o opened -> LedgerIntent.Ask(o, opened))
+                    (Field.required "origin" origin)
+                    (Field.required "opened" ledgerRef)
+
+            and! withdraw =
+                Codec.case3
+                    "withdraw"
+                    (fun o ended reason -> LedgerIntent.Withdraw(o, ended, reason))
+                    (Field.required "origin" origin)
+                    (Field.required "ended" ledgerRef)
+                    (Field.required "reason" Codec.string)
+
             return
                 fun value ->
                     match value with
                     | LedgerIntent.Deliver(o, settled) -> deliver o settled
+                    | LedgerIntent.Ask(o, opened) -> ask o opened
+                    | LedgerIntent.Withdraw(o, ended, reason) -> withdraw o ended reason
         }
         |> Codec.describe "What a decision asks the host to do."
         |> Codec.named "LedgerIntent"

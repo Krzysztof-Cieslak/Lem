@@ -380,7 +380,9 @@
           "Lem.Machines": "[0.0.0, )",
           "Lem.Machines.Host": "[0.0.0, )",
           "Lem.Rpc": "[0.0.0, )",
+          "Lem.Runs.Host": "[0.0.0, )",
           "Lem.Sdk": "[0.0.0, )",
+          "Lem.Sessions.Host": "[0.0.0, )",
           "Lem.Store": "[0.0.0, )"
         }
       },
