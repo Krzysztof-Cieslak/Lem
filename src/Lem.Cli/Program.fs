@@ -613,7 +613,7 @@ let private ledger (command: LedgerCommand) : int =
     match hostOptions facts [] with
     | Error e -> fail [ e ]
     | Ok options ->
-        match (Commands.ledger options command).GetAwaiter().GetResult() with
+        match (LedgerClient.run options command).GetAwaiter().GetResult() with
         | Error errors -> fail errors
         | Ok lines ->
             for line in lines do

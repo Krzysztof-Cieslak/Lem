@@ -109,7 +109,7 @@ let private grantsCommand (options: HostOptions) (command: GrantsCommand) : stri
     | Error errors -> failtest (String.concat "\n" errors)
 
 let private ledgerCommand (options: HostOptions) (command: LedgerCommand) : Result<string list, string> =
-    waitFor 60.0 (Commands.ledger options command)
+    waitFor 60.0 (LedgerClient.run options command)
     |> Result.mapError (String.concat "\n")
 
 /// What the report says about lem.exthost.bun, unless it activated.
@@ -415,7 +415,7 @@ let tests =
                 | [ line ] -> Expect.stringStarts line $"{decision} (discarded)" "every decision, with its status"
                 | other -> failtest $"{other}"
 
-                // A running host is the ledger's one writer.
+                // A running host that does not serve is the ledger's one writer: refused.
                 let host = start opts
 
                 try
@@ -429,6 +429,41 @@ let tests =
                          |> List.map _.Status)
                         [ Lem.Ledger.DecisionStatus.Discarded ]
                         "the host reads what the command line did"
+
+                    // A serving host (`lem serve`): the command goes through its ledger, as the OS user.
+                    let served =
+                        match waitFor 60.0 (Serve.start host (Lem.Transport.Http.LocalServer.Loopback 0)) with
+                        | Ok served -> served
+                        | Error e -> failtest e
+
+                    try
+                        let other = (Decisions.openOn host "timeouts").Id.Value
+
+                        match ok (ledgerCommand opts (LedgerCommand.List false)) with
+                        | [ line ] -> Expect.stringStarts line $"{other} (open)" "listed by the serving host"
+                        | lines -> failtest $"{lines}"
+
+                        Expect.equal
+                            (ok (ledgerCommand opts (LedgerCommand.Settle(other, "b", None))))
+                            [ $"settled {other}: b" ]
+                            "settled through the serving host"
+
+                        Expect.equal
+                            (Lem.Ledger.Host.LedgerService.query
+                                host.Ledger
+                                { Lem.Ledger.LedgerQuery.all with
+                                    Statuses = [ Lem.Ledger.DecisionStatus.Settled ]
+                                })
+                                .Decisions.Length
+                            1
+                            "the host's ledger has it"
+
+                        Expect.stringContains
+                            (refused (ledgerCommand opts (LedgerCommand.Settle(other, "a", None))))
+                            "settled"
+                            "settled once"
+                    finally
+                        (Serve.stop served).Wait(TimeSpan.FromSeconds 30.0) |> ignore
                 finally
                     stop host
 
