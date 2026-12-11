@@ -608,11 +608,24 @@ module Decision =
         | _, None -> []
         | origin, Some seq -> [ LedgerIntent.Deliver(origin, { Stream = stream; Seq = seq }) ]
 
-    /// The machine's `React` for a decision on the stream named `stream`: a settlement goes to where the decision came
-    /// from (not for decisions opened directly).
+    /// The machine's `React` for a decision on the stream named `stream` (`state` is the state after the event,
+    /// so its `Seq` is the event's): a settlement goes to where the decision came from; an opening or a
+    /// reopening asks there, a discard or a supersession withdraws the question (T301d). Nothing for
+    /// decisions opened directly.
     let react (stream: string) (state: DecisionState) (stored: StoredEvent) : LedgerIntent list =
+        let at: LedgerRef = { Stream = stream; Seq = state.Seq }
+
         match stored.Event, state.Decision with
+        | _, Some { Opening = { Origin = Origin.Direct } } -> []
         | DecisionEvent.Settled _, Some decision -> deliver stream decision
+        | DecisionEvent.Opened _, Some decision
+        | DecisionEvent.Reopened _, Some decision -> [ LedgerIntent.Ask(decision.Opening.Origin, at) ]
+        | DecisionEvent.Discarded _, Some decision ->
+            [ LedgerIntent.Withdraw(decision.Opening.Origin, at, "discarded") ]
+        | DecisionEvent.Superseded by, Some decision ->
+            [
+                LedgerIntent.Withdraw(decision.Opening.Origin, at, "superseded by " + by.Value)
+            ]
         | _ -> []
 
     /// The machine's `Recover`: the delivery of the settlement in force, again (delivery is keyed by

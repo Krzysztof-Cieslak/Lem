@@ -7,6 +7,7 @@
     <Compile Include="QueryTests.fs" />
     <Compile Include="ReplayTests.fs" />
     <Compile Include="ProtocolTests.fs" />
+    <Compile Include="DeliveryTests.fs" />
     <Compile Include="SqliteTests.fs" />
   </ItemGroup>
 

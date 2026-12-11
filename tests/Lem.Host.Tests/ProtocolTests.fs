@@ -1181,6 +1181,198 @@ let tests =
                     owner.Close()
                 finally
                     stop h
+            testCase
+                "ledger delivery: a decision a session asked for opens a request no client answers; the owner settles over the protocol and the next turn gets one Resolved input; reopened and settled again, a second turn gets the new answer; once each over a restart"
+            <| fun () ->
+                let p, h = host "ledger-delivery" []
+                let mutable decision = Lem.Ledger.DecisionId ""
+
+                let eventsOf (c: Client) =
+                    c.Events
+                    |> Seq.choose (fun notice ->
+                        match notice.Item with
+                        | Feed.Next recorded -> Some recorded.Event
+                        | Feed.Reset _ -> None)
+                    |> List.ofSeq
+
+                let resolutions (c: Client) =
+                    eventsOf c
+                    |> List.choose (fun e ->
+                        match e with
+                        | Event.RequestResolved resolved when resolved.Request = Lem.Ledger.DecisionRequest.id decision ->
+                            Some resolved
+                        | _ -> None)
+
+                let startedWith (c: Client) (input: int64) =
+                    eventsOf c
+                    |> List.filter (fun e ->
+                        match e with
+                        | Event.TurnStarted(_, inputs, _, _)
+                        | Event.InputsDelivered(_, _, inputs) -> List.contains input inputs
+                        | _ -> false)
+
+                try
+                    let owner = embedded h
+
+                    owner.Call(ClientProtocol.create, { Session = Some "s1"; Title = None })
+                    |> ignore
+
+                    owner.Subscribe("s1", 0L)
+
+                    // The agent of s1 asks (T301e's lem.ledger.ask opens it so): the decision's request opens there.
+                    let caller: LedgerCaller =
+                        {
+                            Actor = Lem.Ledger.Actor.Agent "build"
+                            By = Lem.Machines.Attribution.create "system" "kernel"
+                            Key = Some "tests/asked"
+                        }
+
+                    let asked =
+                        { Decisions.request "asked" with
+                            Origin = Lem.Ledger.Origin.Session("s1", None)
+                        }
+
+                    match waitFor 60.0 (Eff.run h.Env (LedgerService.openDecision h.Ledger caller asked)) with
+                    | Ok record -> decision <- record.Id
+                    | Error e -> failtest $"the decision did not open: {e}"
+
+                    let requestId = Lem.Ledger.DecisionRequest.id decision
+
+                    until "the request opens" (fun () ->
+                        (owner.Call(ClientProtocol.get, { Session = "s1" })).State.Requests
+                        |> List.exists (fun r -> r.Request.Id = requestId))
+
+                    // No client answers it, whatever it says: only ledger/settle does.
+                    match
+                        owner.Try(
+                            ClientProtocol.answer,
+                            {
+                                Session = "s1"
+                                Key = "a1"
+                                Request = requestId
+                                Answer = Json.Object []
+                            }
+                        )
+                    with
+                    | Error(CallError.Failed(ClientError.CannotAnswer _)) -> ()
+                    | other -> failtest $"session/answer of a decision: {other}"
+
+                    let settle: Lem.Ledger.SettleParams =
+                        {
+                            Decision = decision
+                            Answer = Lem.Ledger.Answer.Choose(Lem.Ledger.Key "b")
+                            Note = None
+                            DraftRevision = 0
+                            Key = Some "settle-1"
+                        }
+
+                    owner.Call(LedgerProtocol.settle, settle) |> ignore
+                    until "delivered" (fun () -> not (resolutions owner).IsEmpty)
+
+                    let input =
+                        match resolutions owner with
+                        | [ { Input = Some input } ] -> input
+                        | other -> failtest $"one resolution: {other}"
+
+                    until "the next turn takes it" (fun () -> not (startedWith owner input).IsEmpty)
+                    owner.WaitFor isTurnEnded |> ignore
+
+                    match startedWith owner input with
+                    | [ Event.TurnStarted(1, _, _, _) ] -> ()
+                    | other -> failtest $"the next turn starts with it: {other}"
+
+                    // The owner reopens and settles again: the session is asked again, and the second,
+                    // different answer starts another turn.
+                    owner.Call(
+                        LedgerProtocol.reopen,
+                        {
+                            Decision = decision
+                            Reason = Some "new numbers"
+                            Key = Some "reopen-1"
+                        }
+                    )
+                    |> ignore
+
+                    owner.Call(
+                        LedgerProtocol.settle,
+                        { settle with
+                            Answer = Lem.Ledger.Answer.Choose(Lem.Ledger.Key "a")
+                            Key = Some "settle-2"
+                        }
+                    )
+                    |> ignore
+
+                    until "delivered again" (fun () -> (resolutions owner).Length = 2)
+
+                    let second =
+                        match resolutions owner with
+                        | [ _; { Input = Some second } ] -> second
+                        | other -> failtest $"two resolutions: {other}"
+
+                    Expect.notEqual second input "another input"
+
+                    // These test turns end at their hands, failed, which holds the session: the answer waits
+                    // in the inbox, and the next turn (the owner's prompt starts it) gets it with the prompt.
+                    if (owner.Call(ClientProtocol.get, { Session = "s1" })).State.Held then
+                        owner.Call(
+                            ClientProtocol.prompt,
+                            {
+                                Session = "s1"
+                                Key = "go-on"
+                                Text = "Go on"
+                                Mode = PromptMode.Steer
+                            }
+                        )
+                        |> ignore
+
+                    until "the turn after takes it" (fun () -> not (startedWith owner second).IsEmpty)
+
+                    match startedWith owner second with
+                    | [ Event.TurnStarted(2, _, _, _) ] -> ()
+                    | other -> failtest $"the turn after starts with it: {other}"
+
+                    until "turn 2 ends" (fun () ->
+                        (owner.Call(ClientProtocol.get, { Session = "s1" })).State.Turns = 2
+                        && (owner.Call(ClientProtocol.get, { Session = "s1" })).State.Running.IsNone)
+
+                    owner.Close()
+                finally
+                    stop h
+
+                // The host starts again (it delivers what it missed): nothing is delivered twice.
+                let h = start (options p (Model()) [])
+
+                try
+                    let c = embedded h
+                    c.Subscribe("s1", 0L)
+                    until "replayed" (fun () -> (eventsOf c) |> List.exists (fun e -> e.IsTurnEnded))
+                    let view = c.Call(ClientProtocol.get, { Session = "s1" })
+                    Expect.equal view.State.Turns 2 "two turns"
+
+                    let answered =
+                        resolutions c
+                        |> List.map (fun resolved ->
+                            match resolved.Resolution with
+                            | Resolution.Answered answer ->
+                                match Lem.Ledger.DecisionRequest.answer.Decode answer with
+                                | Ok settled ->
+                                    Expect.stringStarts settled.Settlement.By.Value "user:" "by a person"
+                                    settled.Settlement.Answer
+                                | Error issues -> failtest $"{issues}"
+                            | other -> failtest $"answered: {other}")
+
+                    Expect.equal
+                        answered
+                        [
+                            Lem.Ledger.Answer.Choose(Lem.Ledger.Key "b")
+                            Lem.Ledger.Answer.Choose(Lem.Ledger.Key "a")
+                        ]
+                        "one RequestResolved per settlement, in order"
+
+                    c.Close()
+                finally
+                    stop h
+
 
             testCase
                 "ledger/settle with the client's key: retried on a new connection of the same client, it gets the first outcome"

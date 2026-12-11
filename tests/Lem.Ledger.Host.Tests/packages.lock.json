@@ -136,7 +136,9 @@
           "Lem.Machines": "[0.0.0, )",
           "Lem.Machines.Host": "[0.0.0, )",
           "Lem.Rpc": "[0.0.0, )",
+          "Lem.Runs.Host": "[0.0.0, )",
           "Lem.Sdk": "[0.0.0, )",
+          "Lem.Sessions.Host": "[0.0.0, )",
           "Lem.Store": "[0.0.0, )"
         }
       },
@@ -178,6 +180,22 @@
           "Lem.Prelude": "[0.0.0, )"
         }
       },
+      "lem.runs": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Contracts": "[0.0.0, )",
+          "Lem.Machines": "[0.0.0, )"
+        }
+      },
+      "lem.runs.host": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Runs": "[0.0.0, )",
+          "Lem.Store": "[0.0.0, )"
+        }
+      },
       "lem.sdk": {
         "type": "Project",
         "dependencies": {
@@ -190,6 +208,23 @@
           "Lem.Ledger": "[0.0.0, )",
           "Lem.Models": "[0.0.0, )",
           "Lem.Prelude": "[0.0.0, )",
+          "Lem.Variants": "[0.0.0, )"
+        }
+      },
+      "lem.sessions": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Contracts": "[0.0.0, )",
+          "Lem.Machines": "[0.0.0, )"
+        }
+      },
+      "lem.sessions.host": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Sessions": "[0.0.0, )",
+          "Lem.Store": "[0.0.0, )",
           "Lem.Variants": "[0.0.0, )"
         }
       },

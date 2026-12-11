@@ -14,6 +14,8 @@ let private file: DeclarationFile =
                 Codecs.storedEvent.Schema
                 Codecs.state.Schema
                 Codecs.error.Schema
+                DecisionRequest.payload.Schema
+                DecisionRequest.answer.Schema
                 ProtocolCodecs.listParams.Schema
                 ProtocolCodecs.decisionList.Schema
                 ProtocolCodecs.getParams.Schema

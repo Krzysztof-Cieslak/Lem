@@ -588,10 +588,16 @@ module Host =
             let! ledgerStore =
                 Eff.provide env2 (Lem.Ledger.Host.WorkingStore.start Name stores.Log)
 
+            // The session host, once it starts (below): decisions opened from a session are delivered there
+            // (T301d: its `ledger.decision` request), and background jobs' ends are told to it.
+            let sessionHost: SessionHost<HostEnv> option ref = ref None
+
             let! ledger =
                 Eff.provide
                     env2
-                    (Lem.Ledger.Host.LedgerService.start (Lem.Ledger.Host.LedgerSettings.create ledgerStore))
+                    (Lem.Ledger.Host.LedgerService.start (
+                        Lem.Ledger.Host.Delivery.settings ledgerStore (fun () -> sessionHost.Value)
+                    ))
 
             cleanup.Push(fun () -> Eff.run env2 (Lem.Ledger.Host.LedgerService.stop ledger) :> Task)
 
@@ -979,8 +985,7 @@ module Host =
 
             // Background jobs (T143): the environments' processes started for sessions' cells. When one
             // ends on its own its session is told (a `NotifyJob` keyed by the job, so once); they die with
-            // the host, and the next host reports them lost.
-            let sessionHost: SessionHost<HostEnv> option ref = ref None
+            // the host, and the next host reports them lost. (`sessionHost` is set once sessions start.)
 
             let notifyJob (notice: JobNotice) : Task<unit> =
                 task {
@@ -1144,7 +1149,7 @@ module Host =
 
             let settings =
                 { SessionSettings.defaults with
-                    Kinds = Questions.kinds
+                    Kinds = Lem.Ledger.Host.Delivery.register Questions.kinds
                     SnapshotEvery = int64 (Setup.value HostSlots.snapshotEvery variants)
                     MaxGap = int64 (Setup.value HostSlots.subscribeMaxGap variants)
                     ProfileAttempts = Setup.value HostSlots.profileAttempts variants
@@ -1172,6 +1177,13 @@ module Host =
 
                 for notice in JobNotices.lostAll snapshot.State do
                     do! Eff.ofTask (fun () -> notifyJob notice)
+
+            // Decisions sessions asked for (T301d): what the ledger delivered while no session host ran, or
+            // missed when the host stopped, is delivered now (keyed by the ledger's events, so once).
+            // Only sessions in the index: a decision from a session the host never created is skipped.
+            let indexedSessions = indexed |> List.map _.Session |> Set.ofList
+
+            do! Eff.provide env (Lem.Ledger.Host.Delivery.recover ledger sessions indexedSessions.Contains)
 
             // Runs (spec §8.1): programs come with goals and workflows (T214, T304); until then runs
             // are driven from outside. Runs with work in flight are woken: their actors recover.
