@@ -8,7 +8,7 @@ declare namespace lem {
     /**
      * Adds a finding to an open decision: a fact about its options or criteria, with evidence.
      *
-     * @param decision A decision's id. A decision's id: `d-` and 16 hex digits of the SHA-256 of its scope and key. Matches /^d-[0-9a-f]{16}$/.
+     * @param decision A decision's id: `d-` and 16 hex digits of the SHA-256 of its scope and key. Matches /^d-[0-9a-f]{16}$/.
      * @param finding The finding: id, text, evidence, and the option or criterion it is about.
      */
     addFinding(decision: string, finding: LedgerFindingInput): Promise<Decision>;
@@ -39,7 +39,7 @@ declare namespace lem {
     /**
      * Suggests an answer to an open decision, with why: people see it when they settle it.
      *
-     * @param decision A decision's id. A decision's id: `d-` and 16 hex digits of the SHA-256 of its scope and key. Matches /^d-[0-9a-f]{16}$/.
+     * @param decision A decision's id: `d-` and 16 hex digits of the SHA-256 of its scope and key. Matches /^d-[0-9a-f]{16}$/.
      * @param answer The answer you suggest, fitting the decision's response.
      * @param rationale Why: Markdown. Non-empty.
      */
