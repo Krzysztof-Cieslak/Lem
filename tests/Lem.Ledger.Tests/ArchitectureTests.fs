@@ -121,6 +121,8 @@ let private allowedTypes =
             "System.Reflection.AssemblyTitleAttribute"
             "System.Reflection.AssemblyVersionAttribute"
             "System.Reflection.AssemblyMetadataAttribute"
+            // The package's description (Lem.Ledger is an SDK package).
+            "System.Reflection.AssemblyDescriptionAttribute"
         ]
 
 [<Tests>]

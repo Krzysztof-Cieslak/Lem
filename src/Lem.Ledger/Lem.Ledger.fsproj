@@ -6,9 +6,14 @@
     protocol's messages. Clients fold decisions with the same `Decision.evolve` (Fable, spec §17), so
     this project references only FSharp.Core, Lem.Machines, Lem.Contracts and Lem.Identity (a
     principal's kind, from its id: only `user:` principals act as people), and hashes with its own
-    SHA-256 (`Sha256`); Lem.Ledger.Tests checks the compiled assembly. The actor, the working store
-    and the service are Lem.Ledger.Host (T301b). Plan: docs/plans/t301-ledger-core.md.
+    SHA-256 (`Sha256`); Lem.Ledger.Tests checks the compiled assembly. Lem.Sdk exposes it (the LedgerStore
+    contribution type is there); the actor, the working store and the service are Lem.Ledger.Host. Plan: docs/plans/t301-ledger-core.md.
   -->
+  <PropertyGroup Label="Package">
+    <IsPackable>true</IsPackable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <Description>The decision ledger's model: decisions, scopes, anchors, stored events with their hashes, the decision machine and their codecs.</Description>
+  </PropertyGroup>
 
   <ItemGroup>
     <Compile Include="Model.fs" />
