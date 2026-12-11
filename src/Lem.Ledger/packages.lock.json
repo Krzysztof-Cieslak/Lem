@@ -20,6 +20,13 @@
           "FSharp.Core": "[11.0.101, )"
         }
       },
+      "lem.identity": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Contracts": "[0.0.0, )"
+        }
+      },
       "lem.machines": {
         "type": "Project",
         "dependencies": {

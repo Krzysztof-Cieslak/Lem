@@ -490,7 +490,13 @@ module Codecs =
     let storedEvent: Codec<StoredEvent> =
         Codec.record {
             let! version =
-                Codec.field "schemaVersion" (fun (s: StoredEvent) -> s.SchemaVersion) (Codec.int |> Codec.atLeast 1)
+                Codec.field
+                    "schemaVersion"
+                    (fun (s: StoredEvent) -> s.SchemaVersion)
+                    (Codec.int
+                     |> Codec.atLeast 1
+                     // A later version's events need an upcaster before this version reads them.
+                     |> Codec.atMost SchemaVersion)
 
             and! hash = Codec.field "hash" (fun s -> s.Hash) eventHash
             and! parents = Codec.field "parents" (fun s -> s.Parents) (Codec.list eventHash)
