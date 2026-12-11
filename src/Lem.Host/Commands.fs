@@ -207,12 +207,27 @@ module Commands =
                     return! Eff.bracket (Setup.bootstrap options config) ExtensionHost.stop (replayed config)
             })
 
-    /// `lem grants …` (host.md): the person who runs it — the OS user, signed in in process through
-    /// `local-os-user`, as embedded mode signs them in — lists, makes or revokes grants on the data
-    /// directory's grants log, under its lock (as `lem auth`: beside a running host it fails). Only a
-    /// person who owns the host grants (spec §13); nothing here is reachable by an agent or extension.
-    /// The lines to print.
-    let grants (options: HostOptions) (command: GrantsCommand) : Task<Result<string list, string list>> =
+    /// What a person's command on the data directory's logs (`lem grants`, `lem ledger`) runs with: the
+    /// environment with the host's variants, the person who runs it, the stores (open until the command
+    /// ends) and the extensions in effect.
+    type private Owner =
+        {
+            Env: HostEnv
+            By: Lem.Machines.Attribution
+            Stores: HostStores
+            Extensions: Lem.Extensions.Host
+        }
+
+        override this.ToString() = "Owner(" + string this.By + ")"
+
+    /// Runs a person's command (`act`) as the person who runs it — the OS user, signed in in process
+    /// through `local-os-user`, as embedded mode signs them in — if they own the host (else `refusal`),
+    /// on the data directory's stores, under its lock (as `lem auth`: beside a running host it fails).
+    let private asOwner
+        (options: HostOptions)
+        (refusal: string)
+        (act: Owner -> Eff<HostEnv, Result<string list, string list>>)
+        : Task<Result<string list, string list>> =
         let paths = options.Paths
 
         let withExtensions (config: HostConfig) (extensions: Lem.Extensions.Host) =
@@ -222,12 +237,6 @@ module Commands =
                 let variants = Variants.ofResolution resolution
                 let! env0 = Eff.ask<HostEnv>
                 let env = { env0 with Variants = variants }
-
-                let! actions =
-                    Lem.Grants.Actions.withContributed (
-                        ExtensionHost.contributions Lem.Sdk.GrantActions.contributionType extensions
-                        |> List.map _.Value
-                    )
 
                 // Who runs this: the person embedded mode signs in.
                 let! machine = Host.machineId paths.MachineId |> EffResult.mapError List.singleton
@@ -262,10 +271,7 @@ module Commands =
                     if Lem.Identity.Role.allows Lem.Identity.Role.Owner session.Roles then
                         Ok()
                     else
-                        Error
-                            [
-                                $"{session.Principal.Id.Value} does not own this host: only its owner grants here"
-                            ]
+                        Error [ $"{session.Principal.Id.Value} does not own this host: {refusal}" ]
 
                 let by = Lem.Identity.Host.ClientSession.attribution session
 
@@ -280,6 +286,41 @@ module Commands =
                 let! stores =
                     options.OpenStores paths (Setup.value HostSlots.durability variants)
                     |> Result.mapError List.singleton
+
+                return!
+                    Eff.bracket (Eff.ret stores) (fun stores -> eff { stores.Close() }) (fun stores ->
+                        act
+                            {
+                                Env = env
+                                By = by
+                                Stores = stores
+                                Extensions = extensions
+                            })
+            }
+
+        underLock
+            options
+            (effResult {
+                let! config = Setup.readConfig options
+
+                return! Eff.bracket (Setup.bootstrap options config) ExtensionHost.stop (withExtensions config)
+            })
+
+    /// `lem grants …` (host.md): the person who runs it lists, makes or revokes grants on the data
+    /// directory's grants log (`asOwner`). Only a person who owns the host grants (spec §13); nothing
+    /// here is reachable by an agent or extension. The lines to print.
+    let grants (options: HostOptions) (command: GrantsCommand) : Task<Result<string list, string list>> =
+        asOwner options "only its owner grants here" (fun owner ->
+            effResult {
+                let! actions =
+                    Lem.Grants.Actions.withContributed (
+                        ExtensionHost.contributions Lem.Sdk.GrantActions.contributionType owner.Extensions
+                        |> List.map _.Value
+                    )
+
+                let env = owner.Env
+                let by = owner.By
+                let stores = owner.Stores
 
                 let granting
                     (service: Lem.Grants.Host.GrantsService<HostEnv>)
@@ -335,27 +376,44 @@ module Commands =
                     }
 
                 return!
-                    Eff.bracket (Eff.ret stores) (fun stores -> eff { stores.Close() }) (fun _ ->
-                        Eff.provide
-                            env
-                            (Eff.bracket
-                                (Lem.Grants.Host.GrantsService.start
-                                    { Lem.Grants.Host.GrantsSettings.create (
-                                          Lem.Grants.Host.GrantStoreLog.hostLocal stores.Log
-                                      ) with
-                                        Actions = actions
-                                    })
-                                Lem.Grants.Host.GrantsService.stop
-                                granting))
-            }
-
-        underLock
-            options
-            (effResult {
-                let! config = Setup.readConfig options
-
-                return! Eff.bracket (Setup.bootstrap options config) ExtensionHost.stop (withExtensions config)
+                    Eff.provide
+                        env
+                        (Eff.bracket
+                            (Lem.Grants.Host.GrantsService.start
+                                { Lem.Grants.Host.GrantsSettings.create (
+                                      Lem.Grants.Host.GrantStoreLog.hostLocal stores.Log
+                                  ) with
+                                    Actions = actions
+                                })
+                            Lem.Grants.Host.GrantsService.stop
+                            granting)
             })
+
+    /// `lem ledger …` (host.md): the person who runs it lists and shows decisions, and settles, reopens
+    /// or discards them, on the data directory's decision ledger (`asOwner`), with a ledger of its own
+    /// on the working store. Only a person who owns the host settles (spec §12.2); nothing here is
+    /// reachable by an agent or extension. The lines to print.
+    let ledger (options: HostOptions) (command: LedgerCommand) : Task<Result<string list, string list>> =
+        asOwner options "only its owner settles decisions here" (fun owner ->
+            let person: Lem.Ledger.Host.Person =
+                {
+                    User = Lem.Ledger.UserId owner.By.Principal
+                    Via = owner.By.Via
+                    // A command line is not retried: keyed by the decision's head.
+                    Key = None
+                }
+
+            Eff.provide
+                owner.Env
+                (eff {
+                    let! store = Lem.Ledger.Host.WorkingStore.start Host.Name owner.Stores.Log
+
+                    return!
+                        Eff.bracket
+                            (Lem.Ledger.Host.LedgerService.start (Lem.Ledger.Host.LedgerSettings.create store))
+                            Lem.Ledger.Host.LedgerService.stop
+                            (fun service -> LedgerCommand.run service person command)
+                }))
 
     /// `lem auth …` (auth.md): runs the command against the service credentials the host would start
     /// with, under the data directory's lock (one writer of the credential stores at a time). The exit

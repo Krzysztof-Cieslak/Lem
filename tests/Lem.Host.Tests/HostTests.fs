@@ -108,6 +108,10 @@ let private grantsCommand (options: HostOptions) (command: GrantsCommand) : stri
     | Ok lines -> lines
     | Error errors -> failtest (String.concat "\n" errors)
 
+let private ledgerCommand (options: HostOptions) (command: LedgerCommand) : Result<string list, string> =
+    waitFor 60.0 (Commands.ledger options command)
+    |> Result.mapError (String.concat "\n")
+
 /// What the report says about lem.exthost.bun, unless it activated.
 let private exthostReport (host: Host) : string list =
     host.Extensions.Report
@@ -330,6 +334,101 @@ let tests =
 
                 try
                     Expect.stringContains (refused (GrantsCommand.List false)) "a host is running" "one writer"
+                finally
+                    stop host
+
+            testCase "lem ledger lists, shows, settles, reopens and discards decisions as the host's owner"
+            <| fun () ->
+                let p = place "ledger-command"
+                let opts = options p (Model()) []
+
+                // An agent opens a decision on a host, which then stops (the command line takes its lock).
+                let host = start opts
+
+                let decision =
+                    try
+                        (Decisions.openOn host "retry").Id.Value
+                    finally
+                        stop host
+
+                let ok (result: Result<string list, string>) =
+                    match result with
+                    | Ok lines -> lines
+                    | Error e -> failtest e
+
+                let refused (result: Result<string list, string>) =
+                    match result with
+                    | Ok lines -> failtest $"done: {lines}"
+                    | Error e -> e
+
+                match ok (ledgerCommand opts (LedgerCommand.List false)) with
+                | [ line ] ->
+                    Expect.stringStarts line $"{decision} (open): How should billing retry" "one open decision"
+                | other -> failtest $"{other}"
+
+                let shown = ok (ledgerCommand opts (LedgerCommand.Show decision))
+                Expect.contains shown "  option a: Retry with backoff" "its options"
+                Expect.contains shown "  option b: Fail fast" "its options"
+
+                Expect.stringContains
+                    (refused (ledgerCommand opts (LedgerCommand.Settle(decision, "c", None))))
+                    "no option c"
+                    "an answer that is not an option"
+
+                Expect.stringContains
+                    (refused (ledgerCommand opts (LedgerCommand.Show "d-unknown")))
+                    "d-unknown"
+                    "an unknown decision"
+
+                Expect.equal
+                    (ok (ledgerCommand opts (LedgerCommand.Settle(decision, "a", Some "transient"))))
+                    [ $"settled {decision}: a" ]
+                    "settled"
+
+                Expect.equal (ok (ledgerCommand opts (LedgerCommand.List false))) [ "no open decisions" ] "none open"
+
+                let settled = ok (ledgerCommand opts (LedgerCommand.Show decision))
+
+                Expect.exists
+                    settled
+                    (fun line -> line.StartsWith("  settled: a (by user:", StringComparison.Ordinal))
+                    $"settled by the person: {settled}"
+
+                Expect.contains settled "  note: transient" "the note"
+
+                Expect.stringContains
+                    (refused (ledgerCommand opts (LedgerCommand.Settle(decision, "b", None))))
+                    "settled"
+                    "settled once"
+
+                Expect.equal
+                    (ok (ledgerCommand opts (LedgerCommand.Reopen(decision, Some "new data"))))
+                    [ $"reopened {decision}" ]
+                    "reopened"
+
+                Expect.equal
+                    (ok (ledgerCommand opts (LedgerCommand.Discard decision)))
+                    [ $"discarded {decision}" ]
+                    "discarded"
+
+                match ok (ledgerCommand opts (LedgerCommand.List true)) with
+                | [ line ] -> Expect.stringStarts line $"{decision} (discarded)" "every decision, with its status"
+                | other -> failtest $"{other}"
+
+                // A running host is the ledger's one writer.
+                let host = start opts
+
+                try
+                    Expect.stringContains
+                        (refused (ledgerCommand opts (LedgerCommand.List false)))
+                        "a host is running"
+                        "one writer"
+
+                    Expect.equal
+                        ((Lem.Ledger.Host.LedgerService.query host.Ledger Lem.Ledger.LedgerQuery.all).Decisions
+                         |> List.map _.Status)
+                        [ Lem.Ledger.DecisionStatus.Discarded ]
+                        "the host reads what the command line did"
                 finally
                     stop host
 

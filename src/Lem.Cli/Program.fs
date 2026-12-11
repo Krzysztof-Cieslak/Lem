@@ -605,6 +605,22 @@ let private grants (command: GrantsCommand) : int =
 
             0
 
+/// `ledger`: the person running it lists, shows, settles, reopens or discards decisions on the data
+/// directory's decision ledger.
+let private ledger (command: LedgerCommand) : int =
+    let facts = facts ()
+
+    match hostOptions facts [] with
+    | Error e -> fail [ e ]
+    | Ok options ->
+        match (Commands.ledger options command).GetAwaiter().GetResult() with
+        | Error errors -> fail errors
+        | Ok lines ->
+            for line in lines do
+                stdout.WriteLine line
+
+            0
+
 /// `serve`: the host for the current directory, serving clients until Ctrl+C.
 let private serve (tcp: int option) : int =
     let facts = facts ()
@@ -694,5 +710,6 @@ let main argv =
     | Cli.Serve tcp -> serve tcp
     | Cli.Replay args -> replay args
     | Cli.Grants command -> grants command
+    | Cli.Ledger command -> ledger command
     | Cli.Tui(args, selections) -> tui (argv.Length = 0) args selections
     | Cli.Attach args -> attach args
