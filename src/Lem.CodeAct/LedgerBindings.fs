@@ -672,7 +672,7 @@ module LedgerBindings =
         HostBinding.create3
             "ledger.suggest"
             "Suggests an answer to an open decision, with why: people see it when they settle it."
-            (Arg.required "decision" "A decision's id." Codecs.decisionId,
+            (Arg.required "decision" "" Codecs.decisionId,
              Arg.required "answer" "The answer you suggest, fitting the decision's response." Codecs.answer,
              Arg.required "rationale" "Why: Markdown." text)
             Codecs.record
@@ -696,7 +696,7 @@ module LedgerBindings =
         HostBinding.create2
             "ledger.addFinding"
             "Adds a finding to an open decision: a fact about its options or criteria, with evidence."
-            (Arg.required "decision" "A decision's id." Codecs.decisionId,
+            (Arg.required "decision" "" Codecs.decisionId,
              Arg.required "finding" "The finding: id, text, evidence, and the option or criterion it is about." finding)
             Codecs.record
             (fun (id, f) ->

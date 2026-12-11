@@ -406,6 +406,7 @@ let tests =
                             | _ :: asked :: late :: _ ->
                                 Expect.isTrue asked.IsError (text asked)
                                 Expect.stringContains (text asked) "notAsked" "opened without asking"
+                                Expect.isTrue late.IsError (text late)
                                 Expect.stringContains (text late) "finished" "ask after finish is refused"
                             | other -> failtest $"receipts: {other}"
 
