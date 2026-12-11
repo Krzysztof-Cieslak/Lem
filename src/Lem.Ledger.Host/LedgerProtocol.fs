@@ -163,17 +163,11 @@ module LedgerProtocol =
                     // its side lets handlers finish: the watch would wait for the next event).
                     fun (env: 'S) ->
                         task {
+                            // Linked to the connection's end: disposing it when the watch ends drops both links.
                             use following =
-                                CancellationTokenSource.CreateLinkedTokenSource env.Scope.Cancellation
-
-                            let _ =
-                                context.Peer.Ended.ContinueWith(
-                                    (fun (_: Task<CloseReason>) ->
-                                        try
-                                            following.Cancel()
-                                        with :? ObjectDisposedException ->
-                                            ()),
-                                    TaskContinuationOptions.ExecuteSynchronously
+                                CancellationTokenSource.CreateLinkedTokenSource(
+                                    env.Scope.Cancellation,
+                                    context.Peer.Ending
                                 )
 
                             let service' = service.Env
