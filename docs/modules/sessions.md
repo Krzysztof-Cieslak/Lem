@@ -121,6 +121,15 @@ A request is opened with `OpenRequest spec` (a `RequestSpec`):
   can answer it (its id unless `answerableBy` says otherwise). `RequestKind.info` erases it for the machine;
   `RequestKinds.builtIn` has `confirm` and `choice`. Decision cards (T301), grant requests (T123), gates
   (T306), auth flows (T121) and installs are kinds their owners register, as extensions do theirs.
+- **Registered kinds** besides the built-ins: `agent.question` and `decision.outcomeUnknown` (CodeAct,
+  `Questions.kinds`), and `ledger.decision` (T301d, `Lem.Ledger.Host.Delivery.kind`, added by
+  `Delivery.register`): a ledger decision a session asked for, `decision/<decision-id>`, `Reply.AsInput`,
+  `Lifetime.Session`, origin `Stream <the Opened event>`. Its payload is `{decision, question, response}`, its
+  answer `{decision, settlement, settled}` (`DecisionRequest`). It has **no client capability**: no client
+  answers it with `session/answer` (the client error `cannotAnswer`); the ledger answers it when a person settles
+  the decision (`ledger/settle`) and cancels it when the decision is discarded or superseded, each keyed
+  `<ledger stream>#<seq>/{ask,deliver,withdraw}` by the ledger event, so it happens once; the host's start
+  delivers what a stopped host missed (`Delivery.recover`).
 - **Answered exactly once.** `Answer(id, response)` is checked against the kind (`session.invalid-answer`) and
   the deadline (`session.expired`); a second answer is refused `session.not-open`, and a resent answer (same
   key) gets its first outcome. `CancelRequest` withdraws one. `RequestResolved` records the resolution
@@ -256,7 +265,7 @@ type TurnRunner<'R> =
 |---|---|
 | Epoch-fenced takeover (each method's least role is the host's: [host.md](host.md)) | T507 |
 | The strategy behind `TurnRunner` and `TurnResult` validation (`Ensure`) are the CodeAct strategy's ([codeact.md](codeact.md)); richer `Evidence` | T201, T205c |
-| Decision cards, grant requests, gates, auth flows, installs as request kinds | T301, T123, T306, T121, T110 |
+| Grant requests, gates, auth flows, installs as request kinds (decisions: `ledger.decision`, T301d) | T123, T306, T121, T110 |
 | Attachments (blob references) in prompts | when the TUI sends files |
 | Whether queued prompts run one per turn or together, and whether a session holds after an interrupt, as variants | when evals or users ask |
 | Generated TypeScript for clients in the SDK package | T109 |
