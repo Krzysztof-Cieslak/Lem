@@ -1,5 +1,6 @@
 namespace Lem.Ledger
 
+open Lem.Identity
 open Lem.Machines
 
 /// The decision machine's functions (spec §12.2): one machine per decision, whose events are stored
@@ -91,7 +92,7 @@ module Decision =
                  | Some path ->
                      let segments = split '/' path
 
-                     if path = "" || path.StartsWith "/" || path.EndsWith "/" then
+                     if path = "" || path[0] = '/' || path[path.Length - 1] = '/' then
                          invalid "a path prefix is repo-relative, without a leading or trailing /"
                      elif segments |> List.exists (fun s -> s = "" || s = "." || s = "..") then
                          invalid "a path prefix has no empty, . or .. segments"
@@ -163,8 +164,15 @@ module Decision =
         | Origin.Direct -> Ok()
 
     /// Who sent a command as a person: the actor must be a person, and the sender's principal theirs.
+    /// Whether a principal id names a person (`user:…`): the kind is read from the id, as the grants
+    /// log does, so a `Person` actor tag alone does not make an agent, a device or the host a person.
+    let isPersonId (id: string) : bool = PrincipalId.isPerson id
+
+    /// Who sent a command as a person: the actor must be a person, their id a `user:` principal, and
+    /// the sender's principal theirs.
     let private person (command: LedgerCommand) : Result<UserId, LedgerError> =
         match command.Actor with
+        | Actor.Person user when not (isPersonId user.Value) -> Error(LedgerError.NotAPerson user.Value)
         | Actor.Person user when user.Value = command.By -> Ok user
         | Actor.Person user -> invalid ("the person " + user.Value + " is not the sender " + command.By)
         | Actor.Agent agent -> Error(LedgerError.NotAPerson("agent " + agent))
@@ -387,8 +395,15 @@ module Decision =
                 | Some entry when entry.Status <> FindingStatus.Open -> Error(LedgerError.FindingNotOpen id)
                 | Some _ when status = FindingStatus.Open ->
                     invalid "a finding settles as confirmed, refuted or withdrawn"
-                | Some _ ->
-                    isOpen decision
+                | Some entry ->
+                    // Confirming or refuting judges the evidence: people only. A finding is withdrawn by
+                    // its author or by a person.
+                    let allowed =
+                        match status with
+                        | FindingStatus.Withdrawn when entry.Finding.By = command.Actor -> Ok()
+                        | _ -> person command |> Result.map ignore
+
+                    all [ allowed; isOpen decision ]
                     |> Result.map (fun () -> [ DecisionEvent.FindingSettled(id, status) ]))
         | LedgerOp.Settle(answer, note, revision) ->
             person command
@@ -623,8 +638,8 @@ module Decision =
     /// The state of a decision: the fold of its stored events.
     let replay (events: StoredEvent list) : DecisionState = List.fold evolve initial events
 
-    /// Whether an actor is a person.
+    /// Whether an actor is a person: tagged so, with a `user:` principal id.
     let isPerson (actor: Actor) : bool =
         match actor with
-        | Actor.Person _ -> true
+        | Actor.Person user -> isPersonId user.Value
         | Actor.Agent _ -> false

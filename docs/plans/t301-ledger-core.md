@@ -4,7 +4,7 @@ Spec §12. Drafted from the codebase (grants log as the template: Lem.Grants / L
 
 ## 1. T301a: Lem.Ledger, the pure core (Fable-safe)
 Code map:
-- New src/Lem.Ledger/Lem.Ledger.fsproj, referencing only FSharp.Core, Lem.Machines and Lem.Contracts. Add it to Lem.slnx.
+- New src/Lem.Ledger/Lem.Ledger.fsproj, referencing only FSharp.Core, Lem.Machines, Lem.Contracts and Lem.Identity (Fable-compatible; `PrincipalId.isPerson` reads a principal's kind from its id, as Lem.Grants does). Add it to Lem.slnx.
 - Model.fs:
   - DecisionId, Key, Scope (Session of SessionId | Repo of RepoScope {Repo; Path option}), Anchor (every §12.4 case);
   - Opt, Criterion, Answer, Finding/FindingId/FindingStatus, Settlement, Why;
@@ -13,9 +13,9 @@ Code map:
   - DecisionStatus (Open | Settled | Discarded | Superseded; Conflicted is reserved for T302);
   - DecisionState, LedgerCommand, LedgerError, LedgerIntent (Deliver of origin * settled EventRef).
 - Decision.fs, modelled on GrantLog.fs:
-  - decide: the question is frozen; options and criteria are append-only and idempotent by key; only a Person may Settle, Reopen, Discard, Supersede or Promote; Settle needs Open status; Reopen needs Settled; promotion goes only Session -> Repo; WhyDrafted, Reanchored, AnchorLost and ConflictResolved are refused (deferred);
+  - decide: the question is frozen; options and criteria are append-only and idempotent by key; only a Person may Settle, Reopen, Discard, Supersede or Promote (and SetWhy), and a Person is an `Actor.Person` whose id is a `user:` principal (`PrincipalId.isPerson`) and the command's sender; only people confirm or refute a finding, and a finding is withdrawn by its author or by a person; Settle needs Open status; Reopen needs Settled; promotion goes only Session -> Repo; WhyDrafted, Reanchored, AnchorLost and ConflictResolved are refused (deferred);
   - evolve; react (Settled with an origin gives Deliver); recover.
-- Hash.fs: hash = sha256 of Json.serializeCanonical of {schemaVersion, parents, decision, event, by, at}; in the working store the parents are the previous head (a linear chain).
+- Hash.fs: hash = sha256 of Json.serializeCanonical of {schemaVersion, parents, decision, event, by, at}; in the working store the parents are the previous head (a linear chain). SHA-256 is Lem.Ledger's own plain F# `Sha256` (no System.Security.Cryptography under Fable); follow-up for T508: a JS-side vector test that Fable's build gives the same digests, ids and event hashes (the module could move to Lem.Contracts for the next Fable-shared component). Stored events with a schemaVersion above `Codecs.SchemaVersion` are refused until an upcaster reads them.
 - Codecs.fs: hand-written schema v1 codecs for events, StoredEvent, state, commands and errors.
 - Protocol.fs: params and results for the ledger/* methods, plus ProtocolCodecs.
 Tests (new tests/Lem.Ledger.Tests, modelled on Lem.Grants.Tests):
@@ -23,7 +23,7 @@ Tests (new tests/Lem.Ledger.Tests, modelled on Lem.Grants.Tests):
 - A property test: an Agent can never produce Settled, Reopened, Discarded, Superseded or Promoted.
 - CodecTests with golden/events-v1.jsonl and state.json, never regenerated later.
 - HashTests: stable hashes and parent chains.
-- ArchitectureTests: Fable-safe references only.
+- ArchitectureTests: Fable-safe references only (FSharp.Core, Lem.Contracts, Lem.Machines, Lem.Identity).
 Done when: the tests pass, the golden v1 files are committed and the role property holds.
 
 ## 2. T301b: Lem.Ledger.Host, the machine, working store and service
