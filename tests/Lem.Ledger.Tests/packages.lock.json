@@ -112,11 +112,19 @@
           "FSharp.Core": "[11.0.101, )"
         }
       },
+      "lem.identity": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Contracts": "[0.0.0, )"
+        }
+      },
       "lem.ledger": {
         "type": "Project",
         "dependencies": {
           "FSharp.Core": "[11.0.101, )",
           "Lem.Contracts": "[0.0.0, )",
+          "Lem.Identity": "[0.0.0, )",
           "Lem.Machines": "[0.0.0, )"
         }
       },

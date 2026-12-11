@@ -72,7 +72,7 @@ let private first: LedgerCommand list =
                     Criterion = Some(Key "cost")
                     By = agent
                 })
-        command agent id (at 6) (LedgerOp.SettleFinding(FindingId "f1", FindingStatus.Confirmed))
+        command (person alice) id (at 6) (LedgerOp.SettleFinding(FindingId "f1", FindingStatus.Confirmed))
         command (person alice) id (at 7) (LedgerOp.Settle(Answer.Choose(Key "a"), Some "Go with backoff.", 0))
         command (person alice) id (at 8) (LedgerOp.SetWhy "Backoff wins on cost; latency stays in budget.")
         command
@@ -149,6 +149,46 @@ let private fourth: LedgerCommand list =
         command (person alice) id (at 41) (LedgerOp.Settle(Answer.Confirm true, None, 0))
     ]
 
+let private fallbackRequest =
+    { request with
+        Key = Key "fallback"
+        Question = "What happens when every retry fails?"
+        Scope = Scope.Session "s3"
+        Anchors =
+            [
+                Anchor.Related(DecisionId "d-00000000000000a1", Relation.DependsOn)
+                Anchor.Related(DecisionId "d-00000000000000a2", Relation.Conflicts)
+                Anchor.Related(DecisionId "d-00000000000000a3", Relation.Relates)
+            ]
+        Origin = Origin.Session("s3", None)
+        Criteria = []
+    }
+
+/// Added after the first four (the kept file grows only at its end): the other relations, a finding
+/// refuted by a person and one withdrawn by its author, a session origin without a turn, and a
+/// settlement after a drafted why (a non-zero draft revision).
+let private fifth: LedgerCommand list =
+    let id = idOf fallbackRequest
+
+    let finding (n: string) =
+        {
+            Id = FindingId n
+            Text = "Finding " + n
+            Evidence = []
+            Option = Some(Key "b")
+            Criterion = None
+            By = agent
+        }
+
+    [
+        command agent id (at 50) (LedgerOp.Open fallbackRequest)
+        command agent id (at 51) (LedgerOp.AddFinding(finding "f1"))
+        command (person alice) id (at 52) (LedgerOp.SettleFinding(FindingId "f1", FindingStatus.Refuted))
+        command agent id (at 53) (LedgerOp.AddFinding(finding "f2"))
+        command agent id (at 54) (LedgerOp.SettleFinding(FindingId "f2", FindingStatus.Withdrawn))
+        command (person alice) id (at 55) (LedgerOp.Settle(Answer.Choose(Key "b"), None, 2))
+    ]
+
 let private stored (commands: LedgerCommand list) =
     let state, events, outcomes = run Decision.initial commands
 
@@ -177,7 +217,9 @@ let private scenario =
     let _, e2 = stored second
     let s3, e3 = stored third
     let _, e4 = stored fourth
-    s1, e1 @ e2 @ e3 @ deferred s3 @ e4
+    let _, e5 = stored fifth
+    // Appended at the end, so the kept lines before stay as written.
+    s1, e1 @ e2 @ e3 @ deferred s3 @ e4 @ e5
 
 let private final = fst scenario
 let private events = snd scenario
@@ -201,6 +243,23 @@ let private tag (json: Json) =
     | Json.Object(("kind", Json.String tag) :: _) -> tag
     | other -> failtest (Json.serialize other)
 
+/// The values of an enum codec's schema.
+let private values (schema: Schema) : string list =
+    let rec find (schema: Schema) =
+        match schema.Kind with
+        | SchemaKind.Named named -> find named.Body
+        | SchemaKind.Enum values -> values
+        | _ -> []
+
+    find schema
+
+/// Every object member in a JSON value, at any depth.
+let rec private members (json: Json) : (string * Json) list =
+    match json with
+    | Json.Object fields -> fields @ (fields |> List.collect (snd >> members))
+    | Json.Array items -> items |> List.collect members
+    | _ -> []
+
 let private roundTrips (codec: Codec<'T>) (value: 'T) =
     Codec.decodeText codec (Json.serialize (codec.Encode value)) = Ok value
 
@@ -209,7 +268,7 @@ let tests =
     testList
         "Ledger codecs"
         [
-            test "the scenario stores every kind of event, anchor and answer" {
+            test "the scenario stores every kind of event, anchor, answer and enum value" {
                 let seen =
                     events
                     |> List.map (fun e -> tag (Codecs.event.Encode e.Event))
@@ -234,6 +293,69 @@ let tests =
                     |> List.sort
 
                 Expect.equal answers (tags Codecs.answer.Schema |> List.sort) "every answer"
+
+                let stored = events |> List.collect (fun e -> members (Codecs.storedEvent.Encode e))
+
+                let strings (name: string) =
+                    stored
+                    |> List.choose (fun (n, v) ->
+                        match v with
+                        | Json.String s when n = name -> Some s
+                        | _ -> None)
+                    |> List.distinct
+                    |> List.sort
+
+                Expect.equal (strings "relation") (values Codecs.relation.Schema |> List.sort) "every relation"
+                Expect.equal (strings "response") (values Codecs.response.Schema |> List.sort) "every response"
+
+                // A finding opens as `open`: only the other statuses are stored.
+                Expect.equal
+                    (strings "status")
+                    (values Codecs.findingStatus.Schema |> List.filter ((<>) "open") |> List.sort)
+                    "every settled finding status"
+
+                let origins =
+                    stored
+                    |> List.choose (fun (n, v) ->
+                        match n, v with
+                        | "origin", Json.Object fields ->
+                            match List.tryFind (fst >> (=) "kind") fields with
+                            | Some(_, Json.String kind) when kind = "session" ->
+                                Some(
+                                    if List.exists (fst >> (=) "turn") fields then
+                                        "session+turn"
+                                    else
+                                        "session"
+                                )
+                            | Some(_, Json.String kind) -> Some kind
+                            | _ -> None
+                        | _ -> None)
+                    |> List.distinct
+                    |> List.sort
+
+                Expect.equal origins [ "direct"; "runStep"; "session"; "session+turn" ] "every origin"
+
+                Expect.isTrue
+                    (events
+                     |> List.exists (fun e ->
+                         match e.Event with
+                         | DecisionEvent.Settled(_, revision) -> revision > 0
+                         | _ -> false))
+                    "a non-zero draft revision"
+
+                Expect.isTrue
+                    (events
+                     |> List.exists (fun e ->
+                         e.Event =
+                             DecisionEvent.Promoted(
+                                 Scope.Repo
+                                     {
+                                         Repo = "r1"
+                                         Path = Some "src/billing"
+                                     }
+                             )))
+                    "a repository scope with a path"
+
                 Expect.equal (final.Decision |> Option.map _.Status) (Some DecisionStatus.Superseded) "superseded"
             }
 
@@ -253,7 +375,7 @@ let tests =
                 Expect.isTrue (read |> List.forall Hash.verify) "every hash is its event's"
 
                 let decisions = read |> List.map _.Decision |> List.distinct
-                Expect.equal decisions.Length 4 "four decisions"
+                Expect.equal decisions.Length 5 "five decisions"
 
                 let replayed =
                     read
@@ -343,6 +465,16 @@ let tests =
                 Expect.isError
                     (Codec.decodeText ProtocolCodecs.getParams "{\"decision\":\"D-1\"}")
                     "decision ids are d- and 16 hex digits"
+            }
+
+            test "a later schema version is refused until there is an upcaster" {
+                let line = Json.serializeCanonical (Codecs.storedEvent.Encode(List.head events))
+
+                Expect.isOk (Codec.decodeText Codecs.storedEvent line) "version 1"
+
+                Expect.isError
+                    (Codec.decodeText Codecs.storedEvent (line.Replace("\"schemaVersion\":1", "\"schemaVersion\":2")))
+                    "version 2"
             }
 
             test "errors keep their codes" {
