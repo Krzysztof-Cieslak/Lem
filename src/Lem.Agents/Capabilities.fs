@@ -32,8 +32,10 @@ module Capabilities =
             "history", [ "history.*"; "context.*" ], "The session's history and context pins."
             "agents", [ "agents.*" ], "Invoke other agents."
             "llm", [], "Model calls (every agent's session makes them)."
-            "ledger.read", [], "Read the ledger (T301)."
-            "ledger.write", [], "Propose ledger decisions (T301)."
+            "ledger.read", [ "ledger.relevant"; "ledger.check" ], "Read the decision ledger."
+            "ledger.write",
+            [ "ledger.open"; "ledger.ask"; "ledger.suggest"; "ledger.addFinding" ],
+            "Open and ask decisions in the ledger, suggest answers and add findings (never settle)."
         ]
 
     /// Every capability: what a session that is no agent may use.

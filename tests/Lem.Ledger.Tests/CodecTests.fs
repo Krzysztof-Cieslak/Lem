@@ -477,10 +477,22 @@ let tests =
                         ProtocolCodecs.promoteParams
                         {
                             Decision = id
-                            Repo = { Repo = "r1"; Path = Some "src" }
+                            Repo = Some "r1"
+                            Path = Some "src"
                             Key = None
                         })
                     "promote"
+
+                Expect.isTrue
+                    (roundTrips
+                        ProtocolCodecs.promoteParams
+                        {
+                            Decision = id
+                            Repo = None
+                            Path = None
+                            Key = None
+                        })
+                    "promote to the host's repository"
 
                 Expect.isTrue
                     (roundTrips

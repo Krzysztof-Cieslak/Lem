@@ -416,7 +416,7 @@ let baseSelections: (string * Json) list =
 
 /// A fixture on the host's clock `clock` (the session host's and the turns'), with these variant
 /// selections (on top of `baseSelections`) and the hands `handsOf` gives for its root and workspace.
-let createOnClock<'K
+let createOnClockWith<'K
     when 'K :> IShell
     and 'K :> IFs
     and 'K :> IFsOps
@@ -424,13 +424,14 @@ let createOnClock<'K
     and 'K :> IIds
     and 'K :> IClock
     and 'K :> IScopeWith<'K>>
+    (withLedger: bool)
     (clock: Clock)
     (name: string)
     (selections: (string * Json) list)
     (handsOf: string -> string -> ResizeArray<unit -> Task> -> Hands<'K>)
     (llm: Llm option)
     (catalog: ModelRef -> ModelInfo option)
-    : Fixture =
+    : Fixture * (unit -> Lem.Ledger.Host.LedgerService<HostEnv> option) =
     let root = scratch name
     let workspace = Path.Combine(root, "workspace")
     Directory.CreateDirectory workspace |> ignore
@@ -460,8 +461,15 @@ let createOnClock<'K
 
     let settings =
         { SessionSettings.defaults with
-            Kinds = Questions.kinds
+            Kinds =
+                if withLedger then
+                    Lem.Ledger.Host.Delivery.register Questions.kinds
+                else
+                    Questions.kinds
         }
+
+    // The decision ledger of the host process running now, when the fixture has one (T301e).
+    let ledger: Lem.Ledger.Host.LedgerService<HostEnv> option ref = ref None
 
     let start () : Process =
         // The process's background jobs: they tell the session host when they end, and die with it.
@@ -487,6 +495,30 @@ let createOnClock<'K
 
         let jobs = LiveJobs<'K>(notify)
 
+        // The ledger on the fixture's store, delivering to this process's sessions (T301d).
+        ledger.Value <-
+            if withLedger then
+                let working =
+                    (Eff.run env (Lem.Ledger.Host.WorkingStore.start "working" store.Log)).GetAwaiter().GetResult()
+
+                Some(
+                    (Eff.run
+                        env
+                        (Lem.Ledger.Host.LedgerService.start (
+                            Lem.Ledger.Host.Delivery.settings working (fun () -> host.Value)
+                        )))
+                        .GetAwaiter()
+                        .GetResult()
+                )
+            else
+                None
+
+        // Each session reaches it in the fixture's repository, `repo-a`.
+        let ledgerHands (session: string) =
+            match ledger.Value with
+            | Some service -> LedgerHands.ofService service (fun () -> host.Value) session (Some "repo-a")
+            | None -> hands.Ledger
+
         let codeact =
             CodeAct.create
                 {
@@ -495,7 +527,15 @@ let createOnClock<'K
                     Steps = StepJournal.typed store.Log
                     Blobs = Some blobs.Blobs
                     Profile = fun _ -> Eff.ret variants
-                    Hands = fun _ -> Eff.ret (Ok { hands with Jobs = jobs.Jobs })
+                    Hands =
+                        fun turn ->
+                            Eff.ret (
+                                Ok
+                                    { hands with
+                                        Jobs = jobs.Jobs
+                                        Ledger = ledgerHands turn.Session
+                                    }
+                            )
                     Catalog = catalog
                 }
 
@@ -512,6 +552,10 @@ let createOnClock<'K
                     task {
                         do! codeact.Close()
                         do! jobs.Close()
+
+                        match ledger.Value with
+                        | Some service -> do! Eff.run env (Lem.Ledger.Host.LedgerService.stop service)
+                        | None -> ()
                     }
                     :> Task
         }
@@ -527,7 +571,27 @@ let createOnClock<'K
         Workspace = workspace
         Variants = variants
         Cleanup = cleanup
-    }
+    },
+    (fun () -> ledger.Value)
+
+/// A fixture on the host's clock `clock` (the session host's and the turns'), with these variant
+/// selections (on top of `baseSelections`) and the hands `handsOf` gives for its root and workspace.
+let createOnClock<'K
+    when 'K :> IShell
+    and 'K :> IFs
+    and 'K :> IFsOps
+    and 'K :> IBlobs
+    and 'K :> IIds
+    and 'K :> IClock
+    and 'K :> IScopeWith<'K>>
+    (clock: Clock)
+    (name: string)
+    (selections: (string * Json) list)
+    (handsOf: string -> string -> ResizeArray<unit -> Task> -> Hands<'K>)
+    (llm: Llm option)
+    (catalog: ModelRef -> ModelInfo option)
+    : Fixture =
+    fst (createOnClockWith false clock name selections handsOf llm catalog)
 
 /// A fixture with these variant selections (on top of `baseSelections`) and the hands `handsOf` gives
 /// for its root and workspace, on the system clock.
@@ -590,6 +654,7 @@ let localHands
         // Each host process gives its own (`createOn`).
         Jobs = Jobs.none
         Agents = Agents.none
+        Ledger = LedgerHands.none
     }
 
 /// A fixture on local hands, with the interpreter `make` gives for its root.
@@ -614,6 +679,21 @@ let kernelOptions =
 /// A fixture with the script kernel.
 let create (name: string) (selections: (string * Json) list) : Fixture =
     createWith name selections (fun _ -> scriptKernel kernelOptions)
+
+/// A fixture with the script kernel and a decision ledger on its store (T301e): its sessions' hands reach
+/// it, and settlements are delivered to them (T301d). The getter gives the running process's ledger.
+let createLedger
+    (name: string)
+    (selections: (string * Json) list)
+    : Fixture * (unit -> Lem.Ledger.Host.LedgerService<HostEnv> option) =
+    createOnClockWith
+        true
+        SystemClock.clock
+        name
+        selections
+        (localHands (fun _ -> scriptKernel kernelOptions))
+        None
+        (fun _ -> None)
 
 let run (f: Fixture) (effect: Eff<HostEnv, 'T>) : Task<'T> =
     (Eff.run f.Env effect).WaitAsync(TimeSpan.FromSeconds 60.0)

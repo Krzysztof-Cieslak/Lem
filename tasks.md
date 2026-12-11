@@ -30,7 +30,7 @@ Earliest wave in which each task can start (longest dependency chain). Tasks in 
 - **Wave 7:** T115 lem.exthost.bun, T117 bun-ts kernel, T144 Prompt cache across pauses, T209 Sign in with ChatGPT, T210 Copilot provider, T211b Install methods: script and package, T211c Mirrors and offline bundles, T216c Docker provider core, T216d Components on other machines, T301c Ledger RPC + CLI, T302 Ledger git store, T512 Sandbox: copy-on-write home, T601 Egress redaction
 - **Wave 8:** T115b Bun extension host in the host, T127 CodeAct strategy, T201a Values: blobs and output overflow, T301d Ledger delivery, T501 SSH provider, T502 Docker provider, T503 Materialize/export, T602 fsi interpreter, T603 python + monty, T607 LSP components
 - **Wave 9:** T115c Extension packages in the CLI host, T127b CodeAct grants, T128 Crash recovery, T131 Record + replay, T135 CodeAct: a kernel that stays, T150 Refusals end the turn, T201b Values: handles and history, T203a Readable results, T205a Step snapshots and per-cell diffs, T206 Steering + compaction, T301e `lem.ledger` kernel API, T510 First cloud env (E2B), T604 Memory, T605 MCP bridge
-- **Wave 10:** T129a Host composition + headless run, T138 Environments: chosen variables, T139 Cells: large arguments, T141 Cells: outcomes that say why, T143 Background jobs, T151 File bindings without a sandbox, T201c Values: context pins, T203b Smart previews, T204a Anchored edits, T205b Diffs and two-phase undo, T205c Activity events, T212a Run machine, T213 Agents, T221 Replay: partial, forks, full-host, T402 Judgments
+- **Wave 10:** T129a Host composition + headless run, T138 Environments: chosen variables, T139 Cells: large arguments, T141 Cells: outcomes that say why, T143 Background jobs, T151 File bindings without a sandbox, T201c Values: context pins, T203b Smart previews, T204a Anchored edits, T205b Diffs and two-phase undo, T205c Activity events, T212a Run machine, T213 Agents, T221 Replay: partial, forks, full-host, T301g Agent questions as decisions, T301h Drafted why, T301i Anchors and staleness, T402 Judgments
 - **Wave 11:** T129b Client protocol + `lem serve`, T140 Cells: text without escaping, T142 Shell results with structure, T145 Jobs: notices for ends nobody saw, T155 A turn's time budget, T202 Repo search, T212b Run host, T213b Agent runs after a host restart, T216a Harbor baseline, T608 Agent teams
 - **Wave 12:** T129c Client protocol: session/context under load, T130 Minimal TUI, T132a Headless approvals, T146b Retyped-text hint, T153 Cells: slips caught before they run, T204b Edit guard, T205d Partial output of commands in doubt, T212c `run/*` protocol, T214 Goals, T217 Evals on Harbor, T507 Multi-client + inbox, T606 ACP adapter
 - **Wave 13:** T132 Milestone: lem builds lem, T133a TUI: ask once, T133d TUI: colours and themes, T134 Approval modes, T146a Kernel-first prompting, T147 A cell's working directory, T152 Edit guard: text the model typed, T154 Retyped-text hint: not for an edit's old text, T214b Goals: progress plan and commits, T214c Goals: protected paths in the sandbox, T215 Runs panel (timeline), T218 Terminal-Bench 4 + 4.1, T219 Capability tests, T220 Public dashboard, T303 Decisions panel, T304a Workflow IR + executor, T508 Web client
@@ -187,6 +187,9 @@ flowchart LR
     T301c["T301c Ledger RPC + CLI"]
     T301d["T301d Ledger delivery"]
     T301e["T301e `lem.ledger` kernel API"]
+    T301g["T301g Agent questions as decisions"]
+    T301h["T301h Drafted why"]
+    T301i["T301i Anchors and staleness"]
     T302["T302 Ledger git store"]
     T303["T303 Decisions panel"]
     T304a["T304a Workflow IR + executor"]
@@ -489,6 +492,9 @@ flowchart LR
   T301b --> T301c
   T301c --> T301d
   T301d --> T301e
+  T301e --> T301g
+  T301e --> T301h
+  T301e --> T301i
   T301b --> T302
   T130 --> T303
   T301c --> T303
@@ -593,7 +599,7 @@ flowchart LR
   classDef done fill:#c8e6c9,stroke:#2e7d32
   classDef inprogress fill:#fff3c4,stroke:#f9a825
   classDef blocked fill:#ffcdd2,stroke:#c62828
-  class T001,T002,T003,T004,T005,T006,T007,T008,T009,T010,T010b,T101,T101b,T102,T103,T104,T105,T106,T107,T108,T109,T109b,T110,T111,T112,T113,T113b,T114,T115,T115b,T115c,T116,T117,T118,T119,T120,T121,T122,T123,T124,T125,T126,T127,T127b,T128,T129a,T129b,T129c,T130,T131,T132a,T132,T133a,T133d,T133c,T133b,T133e,T133f,T133g,T133h,T133i,T133j,T134,T134b,T135,T137,T138,T139,T140,T141,T142,T143,T144,T145,T146a,T146b,T146c,T148,T147,T149,T150,T151,T152,T153,T154,T155,T201a,T201b,T201c,T202,T203a,T203b,T204a,T204b,T205a,T205b,T205c,T205d,T206,T211a,T211b,T212a,T212b,T212c,T213,T213b,T213c,T214,T214b,T214c,T215,T215b,T215c,T216a,T216b,T216c,T216d,T301a,T301b,T301c,T301d,T304a,T304b,T304c,T304d,T304g,T304h,T304f,T304e,T304i,T304j,T304k,T305a,T305c,T305b,T306a,T403,T403b,T405,T406,T408,T408b,T407,T407b,T407c,T407d done
+  class T001,T002,T003,T004,T005,T006,T007,T008,T009,T010,T010b,T101,T101b,T102,T103,T104,T105,T106,T107,T108,T109,T109b,T110,T111,T112,T113,T113b,T114,T115,T115b,T115c,T116,T117,T118,T119,T120,T121,T122,T123,T124,T125,T126,T127,T127b,T128,T129a,T129b,T129c,T130,T131,T132a,T132,T133a,T133d,T133c,T133b,T133e,T133f,T133g,T133h,T133i,T133j,T134,T134b,T135,T137,T138,T139,T140,T141,T142,T143,T144,T145,T146a,T146b,T146c,T148,T147,T149,T150,T151,T152,T153,T154,T155,T201a,T201b,T201c,T202,T203a,T203b,T204a,T204b,T205a,T205b,T205c,T205d,T206,T211a,T211b,T212a,T212b,T212c,T213,T213b,T213c,T214,T214b,T214c,T215,T215b,T215c,T216a,T216b,T216c,T216d,T301a,T301b,T301c,T301d,T301e,T304a,T304b,T304c,T304d,T304g,T304h,T304f,T304e,T304i,T304j,T304k,T305a,T305c,T305b,T306a,T403,T403b,T405,T406,T408,T408b,T407,T407b,T407c,T407d done
 ```
 
 <!-- /tasks:generated -->
@@ -750,8 +756,11 @@ flowchart LR
 | T301b | Ledger working store + service | T301a | §12.5, §12.6 | done | `Lem.Ledger.Host`: decision machine, host-local working store (per-decision streams, index, scope/path/anchor/topic/word projections), `LedgerStore` SDK contribution type and conformance, service (idempotent open, await, watch). |
 | T301c | Ledger RPC + CLI | T301b | §12.2, §12.6 | done | Host wiring; `ledger/*` client methods (owner-only settle, reopen, discard, supersede, promote; subscribe); `lem ledger` CLI. |
 | T301d | Ledger delivery | T301c | §12.2 | done | Exactly-once delivery of a settlement: a `ledger.decision` session request answered as the next turn's input; run steps await the service (wired by T306b); redelivery at startup. |
-| T301e | `lem.ledger` kernel API | T301d | §12.6 | todo | `lem.ledger.relevant/open/ask/suggest/addFinding/check` bindings (no settle), `ledger.read`/`ledger.write` capabilities, docs/modules/ledger.md and spec §12 updated. |
-| T302 | Ledger git store | T301b | §12.5 | todo | `lem.ledger.git`: one file per event, causal parents, follows branches, Conflicted detection, opt-in `.lem/ledger/`, schema upcasters, history-rewrite warnings; merge tests. |
+| T301e | `lem.ledger` kernel API | T301d | §12.6 | done | `lem.ledger.relevant/open/ask/suggest/addFinding/check` bindings (no settle), `ledger.read`/`ledger.write` capabilities, docs/modules/ledger.md and spec §12 updated. |
+| T301g | Agent questions as decisions | T301e | §12.1, §12.2 | todo | `agent.question` requests (CodeAct's text-only question) opened as ledger decisions with `Origin.Session`, answered through `ledger/settle` and delivered as T301d does; clients show them in the decisions view. |
+| T301h | Drafted why | T301e | §12.2, §12.4 | todo | `WhyDrafted` decided: agents draft a settled decision's why (generations, `draftRevision` checked at settle); a person's `WhySet` wins. |
+| T301i | Anchors and staleness | T301e | §12.4, §12.6 | todo | `Reanchored`/`AnchorLost` decided: code-span anchors followed across edits (digests), lost anchors flagged, stale decisions surfaced by `relevant`/`check`. |
+| T302 | Ledger git store | T301b | §12.5 | todo | `lem.ledger.git`: one file per event, causal parents, follows branches, Conflicted detection, opt-in `.lem/ledger/`, schema upcasters, history-rewrite warnings; merge tests. Repo identity: the working store's repo scopes are the host's absolute workspace path (`HostRepo.id`), which does not carry over to other clones; give repo scopes a portable identity before decisions travel through git. |
 | T303 | Decisions panel | T130, T301c | §19.4 | todo | Decisions panel (open/settled/Conflicted/history-lost), promote, resolve; grants view polish. |
 | T304a | Workflow IR + executor | T212b, T213, T214 | §8.3 | done | The workflow IR as JSON (inputs, budget, instructions, nodes, outputs), `${{ }}` expressions and `when` predicates, load-time validation (unknown nodes, cycles, references only to upstream nodes, typed edges against inputs' types and nodes' output schemas), the executor (runs of kind `workflow`: ready nodes in waves, each a durable step or child run; `run`, `agent` and `goal` nodes; `needs`, `when`, `retry`, `continueOnError`, per-node budgets; outputs), resume by replay; `workflow/start`, `lem workflow run|validate`; kinds of later tasks rejected at load naming them. `workflow/validate`; docs/modules/workflows.md. Plan: [docs/plans/t304-workflows.md](docs/plans/t304-workflows.md). Left: T304b-e, T213b (agent runs after a restart). |
 | T304b | Workflow control flow | T304a | §8.3 | done | `fanOut` with a number of items decided at run time (`items: ${{ plan.steps }}`, checked at load against the list's type): a body (a node, or nodes) run per item with `item` and `index` in scope, `concurrency`, `join` (`all`, `any`, or `{ atLeast }`), a list value; each item its own steps and child runs, so a restart resumes only unfinished items. `loop` (a body run until `until` holds, at most `max` times, with `iteration` and `previous` in scope) and `sub` (a workflow as a child run with a carved budget). Plan: [docs/plans/t304b-control-flow.md](docs/plans/t304b-control-flow.md). |

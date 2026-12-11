@@ -150,4 +150,6 @@ module EnvHands =
             // The composition root gives the host's jobs (`LiveJobs`), which outlive the turn's hands.
             Jobs = Jobs.none
             Agents = Agents.none
+            // The composition root gives the host's ledger (T301e).
+            Ledger = LedgerHands.none
         }

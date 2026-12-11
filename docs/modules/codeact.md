@@ -31,6 +31,7 @@ surface, by calling a few direct tools; a turn ends only with a result the harne
 | Cells' values kept for `recall` (`Recall`: keep, restore, the `recall` binding) | `Recall.fs` |
 | The hybrid tools over the bridge's bindings (`Hybrid`) | `Hybrid.fs` |
 | What cells ask of the history: `history.compact`, `history.list`, `history.read`, `history.open` (`HistoryAsks`, `HistoryBindings`) | `History.fs` |
+| What cells ask of the decision ledger: `ledger.relevant`, `check`, `open`, `ask`, `suggest`, `addFinding`, no settle (`LedgerHands` on the hands, `SessionLedger`, `LedgerBindings`; `ask` ends the turn through `SessionKernel.Await`; docs/modules/ledger.md) | `LedgerBindings.fs` |
 | Background jobs: the hands' `Jobs`, their interpreter `LiveJobs`, notices (`JobNotices`), a session's jobs (`SessionJobs`) and the `jobs` bindings (`JobBindings`) | `Jobs.fs` |
 | The turn runner (`CodeAct`, `CodeActConfig`) | `CodeAct.fs` |
 | The sandbox's policy for the file bindings (`SandboxGuard`) | `SandboxGuard.fs` |
@@ -736,7 +737,7 @@ never regenerated), one entry at a time per session (`JournalWriter`), every ent
 | `kernelEnded {launch, how}` | when the host learns how a kernel ended, before the next launch (key `kernel/<launch>/ended`); `how` is `exited {code?, stderr}`, `notStarted {reason}`, `killed` or `hostStopped` (T135; `golden/step-events-kernel-ended-v1.jsonl` is what it wrote first) | |
 | `jobStarted {job, name, command, cwd?, call?}` | before a background job's process starts (key `jobs/<job>/started`; T143, `golden/step-events-jobs-v1.jsonl`) | |
 | `jobEnded {job, how, bytes?}` | when the strategy learns how a job ended (key `jobs/<job>/ended`); `how` is `exited {code}`, `killed`, `failed {reason}`, `lost` or `reported {note}` ("Background jobs" above) | |
-| `hostCallStarted {call, index, binding, args, approved?}` | before a host call of the running call runs (not the reads: `fs.read`, `fs.list`, `fs.stat`, `recall`, and `jobs.list`, `status`, `output`, `wait`); `approved`: how it ran that no grant in force allowed (auto approvals, a person's answer; T134, absent when none) | `/host/<i>` |
+| `hostCallStarted {call, index, binding, args, approved?}` | before a host call of the running call runs (not the reads: `fs.read`, `fs.list`, `fs.stat`, `recall`, `jobs.list`, `status`, `output`, `wait`, and `ledger.relevant`, `ledger.check`); `approved`: how it ran that no grant in force allowed (auto approvals, a person's answer; T134, absent when none) | `/host/<i>` |
 | `hostCallEnded {call, index, failed, summary}` | after it | `/host/<i>/ended` |
 | `printed {call, text}` | as the running cell streams output (at most 64 entries and 16000 characters per call) | `/output/<j>` |
 | `valueKept {call, cell, value, type}` / `valueLost {call, cell, type, reason}` | after a cell returned a value | `/value` |

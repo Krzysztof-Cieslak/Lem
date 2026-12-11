@@ -913,6 +913,14 @@ type LedgerStore =
 - Baseline without judgments: anchors/paths/lexical retrieval, exact digest reuse, explicit capture, anchor-based staleness.
 - Settled decisions can trigger runs.
 
+### 12.7 Decisions taken (T301)
+
+- **Settle via RPC:** `lem.ledger` has no settle; people settle, reopen, discard, supersede and promote through owner-only `ledger/*` client methods and the `lem ledger` CLI.
+- **Delivery:** a session gets a `ledger.decision` request (`decision/<id>`, answered as input), keyed by the ledger event, so a settlement reaches it exactly once; `lem.ledger.ask` ends the turn waiting for that request. Run steps pull with `await`, keyed by the terminal event.
+- **Ids and keys:** decision id = `d-` + 16 hex of SHA-256 of canonical `{scope, key}` (idempotent opening, kept across promotion); commands keyed by their cause (`<turn EventRef>/ledger/<op>/<key>` from cells).
+- **Hashing:** the working store keeps full stored events with canonical hashes and linear parents, so the git store copies them byte for byte.
+- **Core versus extension:** the ledger is core (`Lem.Ledger*`); stores are extensions through the `LedgerStore` contribution type. Module spec: docs/modules/ledger.md.
+
 ---
 
 ## 13. Grants log (permissions)

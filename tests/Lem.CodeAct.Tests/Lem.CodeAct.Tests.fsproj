@@ -35,6 +35,7 @@
     <Compile Include="PermissionTests.fs" />
     <Compile Include="WorkingDirTests.fs" />
     <Compile Include="GrantTests.fs" />
+    <Compile Include="LedgerTests.fs" />
   </ItemGroup>
 
   <ItemGroup>
