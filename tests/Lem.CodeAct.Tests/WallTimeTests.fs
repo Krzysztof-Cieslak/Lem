@@ -24,13 +24,22 @@ let private reviewer: AgentInfo =
         Output = Codec.json.Schema
     }
 
-/// Agents whose invocations never end on their own: they wait until their call is cancelled.
+/// Agents whose invocations never end on their own: they wait until their call is cancelled. `Invoked`
+/// completes once an invocation reached the agent, `Cancelled` once its call was cancelled: `Abandon`
+/// names the run whether or not one did, so only these tell a call that never came from one that was
+/// never cancelled.
 [<Sealed>]
 type private Blocking() =
-    let mutable cancelled = 0
     let mutable abandoned = 0
 
-    member _.Cancelled = cancelled
+    let invoked =
+        TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+
+    let cancelled =
+        TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+
+    member _.Invoked: Task = invoked.Task
+    member _.Cancelled: Task = cancelled.Task
     member _.Abandoned = abandoned
 
     member this.Agents<'K when 'K :> IScope>() : Agents<'K> =
@@ -40,10 +49,12 @@ type private Blocking() =
                 fun _ ->
                     fun env ->
                         task {
+                            invoked.TrySetResult() |> ignore
+
                             try
                                 do! Task.Delay(Timeout.Infinite, env.Scope.Cancellation)
                             with :? OperationCanceledException ->
-                                Interlocked.Increment(&cancelled) |> ignore
+                                cancelled.TrySetResult() |> ignore
 
                             return Error "stopped waiting"
                         }
@@ -146,9 +157,14 @@ let tests =
 
                 do!
                     task {
+                        // The wall time counts from the cell's start, before the call reaches the guard:
+                        // short (it was 300 ms), it could run out on a slow machine before the call
+                        // reached the agent at all (T156b).
                         f.Model.AddAll
                             [
-                                cellWithTimeout "// intent: review\ncall r = agents.reviewer [{\"diff\": \"d\"}]\nr" 300
+                                cellWithTimeout
+                                    "// intent: review\ncall r = agents.reviewer [{\"diff\": \"d\"}]\nr"
+                                    2000
                                 Say.finish "Left it running"
                             ]
 
@@ -169,7 +185,16 @@ let tests =
                         | other -> failtest $"receipts: {other}"
 
                         Expect.equal agents.Abandoned 1 "abandoned once"
-                        Expect.equal agents.Cancelled 1 "the host call stopped waiting"
+
+                        // `Abandon` names the run whether or not the call reached the agent: these tell
+                        // a call that never came (the wall time ran out first) from one never cancelled.
+                        Expect.isTrue agents.Invoked.IsCompleted "the host call was never invoked"
+
+                        let! stopped = Task.WhenAny(agents.Cancelled, Task.Delay(TimeSpan.FromSeconds 10.0))
+
+                        Expect.isTrue
+                            (obj.ReferenceEquals(stopped, agents.Cancelled))
+                            "the host call was invoked but not cancelled within 10 s"
                     }
                     |> fun t -> t.WaitAsync(TimeSpan.FromSeconds 120.0)
 
