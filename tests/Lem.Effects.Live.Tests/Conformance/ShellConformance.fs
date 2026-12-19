@@ -94,7 +94,7 @@ let private alive (pid: int) : Eff<Env, bool> =
     let probe =
         script
             $"cat /proc/{pid}/stat 2>/dev/null || ps -o stat= -p {pid} 2>/dev/null; exit 0"
-            $"if (Get-Process -Id {pid} -ErrorAction SilentlyContinue) {{ 'R' }}"
+            $"$p = Get-Process -Id {pid} -ErrorAction SilentlyContinue; if ($p -and -not $p.HasExited) {{ 'R' }}"
 
     eff {
         match! Shell.run probe with
@@ -295,6 +295,9 @@ let tests (name: string) (create: string -> Shell) (release: Shell -> unit) : Te
                             Env = Inherit []
                         }
 
+                    // The child's id once it is known, to end it if the test fails before its kill.
+                    let seen = ref None
+
                     let program =
                         eff {
                             match! Shell.spawn spec with
@@ -320,10 +323,13 @@ let tests (name: string) (create: string -> Shell) (release: Shell -> unit) : Te
                                     | Some(Stderr _) -> ()
                                     | None -> failtest $"it ended first: {output}"
 
+                                seen.Value <- child
+
                                 // The probe sees the child run, in the shell's PID namespace.
                                 let! running = alive child.Value
 
                                 if not running then
+                                    do! Shell.kill proc
                                     failtest $"the probe does not see the child ({child.Value}) run"
 
                                 do! Shell.kill proc
@@ -344,6 +350,13 @@ let tests (name: string) (create: string -> Shell) (release: Shell -> unit) : Te
                         try
                             runWithin (TimeSpan.FromSeconds 60.0) env program
                         with :? TimeoutException ->
+                            // The kill missed the child: end it, so it does not outlive the test.
+                            match seen.Value with
+                            | Some pid ->
+                                runIn env (Shell.run (script $"kill -9 {pid}" $"Stop-Process -Id {pid} -Force"))
+                                |> ignore
+                            | None -> ()
+
                             failtest "the output did not end after the kill: a process it started holds it open"
 
                     match ran with
