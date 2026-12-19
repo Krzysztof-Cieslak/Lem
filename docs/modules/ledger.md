@@ -159,12 +159,15 @@ codeact.md "Questions"). Run steps pull: `Delivery.awaitForStep` and
 
 **One request per question (T301j).** An asker (`lem.ledger.ask`, a reply's question) opens the decision,
 then its request at once (`Delivery.askOpen`), so the turn can end waiting for it. If the decision opened for
-the asking session but its request could not open (the session stopped, the host's sessions have not started,
-the session refused it), the hands return `LedgerError.AskPending(decision, reason)` (`ledger.ask-pending`), not
-`Unavailable`: the decision's `Ask` intent, or `recover` at the next start, still opens that request, keyed
-`<opened>/ask` as `askOpen` keys it, so the asker waits for `decision/<id>` and never asks another way. A turn
-that ends `NeedInput` on a request not open yet leaves the session idle (it keeps only open requests); the
-settlement answers the request once it opens and starts the next turn.
+the asking session but its request could not open for a transient reason (`AskFailure.Stopped`: the session
+stopped; or the host's sessions have not started), the hands return `LedgerError.AskPending(decision, reason)`
+(`ledger.ask-pending`, traced as a warning), not `Unavailable`: the decision's `Ask` intent, or `recover` at the
+next start, still opens that request, keyed `<opened>/ask` as `askOpen` keys it, so the asker waits for
+`decision/<id>` and never asks another way. A turn that ends `NeedInput` on a request not open yet leaves the
+session idle (it keeps only open requests); the settlement answers the request once it opens and starts the next
+turn. A session's refusal (`AskFailure.Refused`, e.g. `session.unknown-kind` or an invalid payload) is
+deterministic: the `Ask` intent and `recover` are refused too (only traced, never retried), so the hands return
+`Unavailable` and the asker asks another way.
 
 ## Kernel API (`lem.ledger`)
 
