@@ -1072,7 +1072,16 @@ let tests =
                     let decision = (Decisions.openOn h "retry").Id
                     let opened = [ Lem.Ledger.DecisionStatus.Open ]
 
-                    let listed = owner.Call(LedgerProtocol.list, { Scope = None; Statuses = opened })
+                    let listed =
+                        owner.Call(
+                            LedgerProtocol.list,
+                            {
+                                Scope = None
+                                Statuses = opened
+                                Stale = None
+                            }
+                        )
+
                     Expect.equal (listed.Decisions |> List.map _.Id) [ decision ] "the owner lists it"
 
                     let seen =
@@ -1081,6 +1090,7 @@ let tests =
                             {
                                 Scope = Some(Lem.Ledger.Scope.Session "s1")
                                 Statuses = []
+                                Stale = None
                             }
                         )
 
@@ -1114,7 +1124,15 @@ let tests =
                     | other -> failtest $"ledger/discard by a viewer: {other}"
 
                     Expect.equal
-                        (viewer.Call(LedgerProtocol.list, { Scope = None; Statuses = opened })).Decisions.Length
+                        (viewer.Call(
+                            LedgerProtocol.list,
+                            {
+                                Scope = None
+                                Statuses = opened
+                                Stale = None
+                            }
+                        ))
+                            .Decisions.Length
                         1
                         "still open"
 
@@ -1138,7 +1156,15 @@ let tests =
                         "a viewer reads it settled"
 
                     Expect.isEmpty
-                        (viewer.Call(LedgerProtocol.list, { Scope = None; Statuses = opened })).Decisions
+                        (viewer.Call(
+                            LedgerProtocol.list,
+                            {
+                                Scope = None
+                                Statuses = opened
+                                Stale = None
+                            }
+                        ))
+                            .Decisions
                         "none open"
 
                     match

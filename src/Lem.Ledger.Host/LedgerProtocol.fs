@@ -160,6 +160,7 @@ module LedgerProtocol =
                                 { LedgerQuery.all with
                                     Scope = p.Scope
                                     Statuses = p.Statuses
+                                    Stale = p.Stale
                                 }
                         )
                     )))

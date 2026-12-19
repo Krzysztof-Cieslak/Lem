@@ -474,8 +474,9 @@ let tests =
                     | Cli.Ledger command -> command
                     | other -> failtest $"{other}"
 
-                Expect.equal (parsed []) (Lem.Host.LedgerCommand.List false) "the open ones by default"
-                Expect.equal (parsed [ "list"; "--all" ]) (Lem.Host.LedgerCommand.List true) "every one"
+                Expect.equal (parsed []) (Lem.Host.LedgerCommand.List(false, false)) "the open ones by default"
+                Expect.equal (parsed [ "list"; "--all" ]) (Lem.Host.LedgerCommand.List(true, false)) "every one"
+                Expect.equal (parsed [ "list"; "--stale" ]) (Lem.Host.LedgerCommand.List(false, true)) "the stale ones"
                 Expect.equal (parsed [ "show"; "d-1" ]) (Lem.Host.LedgerCommand.Show "d-1") "show"
 
                 Expect.equal

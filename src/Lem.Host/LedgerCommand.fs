@@ -24,8 +24,9 @@ type DraftChoice =
 /// §12.2: only people settle).
 [<RequireQualifiedAccess>]
 type LedgerCommand =
-    /// The open decisions; `all`: every decision, with its status.
-    | List of all: bool
+    /// The open decisions; `all`: every decision, with its status; `stale`: only stale ones (settled, with a
+    /// code span lost), whatever their status filter.
+    | List of all: bool * stale: bool
     /// A decision: its question, options, suggestions, findings and settlement.
     | Show of decision: string
     /// Settles an open decision with an answer as a person types it, read against the decision's
@@ -39,8 +40,7 @@ type LedgerCommand =
 
     override this.ToString() =
         match this with
-        | List true -> "list --all"
-        | List false -> "list"
+        | List(all, stale) -> "list" + (if all then " --all" else "") + (if stale then " --stale" else "")
         | Show decision -> "show " + decision
         | Settle(decision, answer, _, _) -> "settle " + decision + " " + answer
         | Why(decision, _) -> "why " + decision
@@ -79,6 +79,7 @@ module LedgerOps =
                                 { LedgerQuery.all with
                                     Scope = p.Scope
                                     Statuses = p.Statuses
+                                    Stale = p.Stale
                                 }
                         )
                     )
@@ -114,7 +115,7 @@ module LedgerCommand =
     /// The command's lines in the usage, without the binary's name.
     let usage: string list =
         [
-            "ledger list [--all]"
+            "ledger list [--all] [--stale]"
             "ledger show <decision>"
             "ledger settle <decision> <answer> [--note <text>] [--adopt-draft[=<generation>]]"
             "ledger why <decision> <text>"
@@ -134,8 +135,11 @@ module LedgerCommand =
 
         match args with
         | []
-        | [ "list" ] -> Ok(LedgerCommand.List false)
-        | [ "list"; "--all" ] -> Ok(LedgerCommand.List true)
+        | [ "list" ] -> Ok(LedgerCommand.List(false, false))
+        | [ "list"; "--all" ] -> Ok(LedgerCommand.List(true, false))
+        | [ "list"; "--stale" ] -> Ok(LedgerCommand.List(false, true))
+        | [ "list"; "--all"; "--stale" ]
+        | [ "list"; "--stale"; "--all" ] -> Ok(LedgerCommand.List(true, true))
         | [ "show"; decision ] when plain decision -> Ok(LedgerCommand.Show decision)
         | "settle" :: decision :: answer :: rest when plain decision && answer.Trim() <> "" ->
             let rec flags (note: string option) (adopt: DraftChoice) (rest: string list) =
@@ -197,12 +201,15 @@ module LedgerCommand =
             | "n" -> Ok(Answer.Confirm false)
             | other -> Error $"{record.Id.Value} asks yes or no, not {other}"
 
-    /// What `lem ledger list` prints: one decision a line, in id order.
-    let render (all: bool) (decisions: DecisionList) : string list =
+    /// What `lem ledger list` prints: one decision a line, in id order, stale ones marked `[stale]`.
+    let render (all: bool) (stale: bool) (decisions: DecisionList) : string list =
         match decisions.Decisions with
+        | [] when stale -> [ "no stale decisions" ]
         | [] when all -> [ "no decisions" ]
         | [] -> [ "no open decisions" ]
-        | summaries -> summaries |> List.map string
+        | summaries ->
+            summaries
+            |> List.map (fun s -> if s.Stale then string s + " [stale]" else string s)
 
     /// What `lem ledger show` prints.
     let show (record: DecisionRecord) : string list =
@@ -238,6 +245,13 @@ module LedgerCommand =
             match record.SupersededBy with
             | Some by -> "  superseded by " + by.Value
             | None -> ()
+            for a in record.Anchors do
+                if List.contains a record.Lost then
+                    $"  anchor {a} (lost)"
+                else
+                    $"  anchor {a}"
+            if record.Stale then
+                "  stale: what it is anchored to changed since it was settled"
         ]
 
     let private message (e: LedgerError) : string list = [ e.Message ]
@@ -255,13 +269,19 @@ module LedgerCommand =
     let run (ops: LedgerOps<'R>) (command: LedgerCommand) : Eff<'R, Result<string list, string list>> =
         effResult {
             match command with
-            | LedgerCommand.List all ->
-                let statuses = if all then [] else [ DecisionStatus.Open ]
+            | LedgerCommand.List(all, stale) ->
+                let statuses = if all || stale then [] else [ DecisionStatus.Open ]
 
                 let! listed =
-                    ops.List { Scope = None; Statuses = statuses } |> EffResult.mapError message
+                    ops.List
+                        {
+                            Scope = None
+                            Statuses = statuses
+                            Stale = if stale then Some true else None
+                        }
+                    |> EffResult.mapError message
 
-                return render all listed
+                return render all stale listed
             | LedgerCommand.Show decision ->
                 let! record = recordOf ops decision
                 return show record
