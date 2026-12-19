@@ -379,8 +379,9 @@ workflow with no inputs starts at once. It has the keyboard until `Esc` closes i
 
 The first open card has the keyboard; `(1 of N)` says more wait (batched, oldest first). Permissions
 come first (a tool call waits on them), then the session's open requests the TUI can answer
-(`initialize` offers `confirm`, `choice`, `agent.question`, `decision.outcomeUnknown`); requests only
-another client can answer are listed as waiting.
+(`initialize` offers `confirm`, `choice`, `agent.question`, `decision.outcomeUnknown`), and the ledger's
+decisions (`ledger.decision`) when the person owns the host (`Setup.Owner`: embedded and `lem attach`); requests
+only another client can answer (or decisions, for a viewer) are listed as waiting.
 
 | Card | Shows | Answers |
 |---|---|---|
@@ -389,6 +390,7 @@ another client can answer are listed as waiting.
 | Confirm | the message | `[y]` `[n]` |
 | Choice | the question | `[1]`…`[n]` |
 | Question (`agent.question`) | that the agent waits for an answer (the question itself only when the transcript does not show it) | the prompt's text and `Enter` |
+| Decision of the ledger (`ledger.decision`: `lem.ledger.ask`, or the agent's question, T301g; owners only) | the question (an agent's question only when the transcript does not show it), the options | `ledger/settle` keyed `<request id>/<request seq>`: text: the prompt's text and `Enter`; yes/no: `[y]` `[n]`; one of: `[1]`…`[n]`; many of: `[1]`…`[n]` mark, `[s]` sends; `[x]` (`Ctrl+X` for text) discards (`ledger/discard`) |
 
 `←` `→` (or `Tab`, `Shift+Tab`) select an option and `Enter` answers with it. An answer being sent
 shows as sending and is not sent twice; one the host refuses can be given again.

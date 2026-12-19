@@ -37,6 +37,13 @@ Done when: a TUI user answers both `lem.ledger.ask` decisions and text-only ques
 
 Check: `dotnet test --project tests/Lem.Tui.Tests`, `tests/Lem.CodeAct.Tests`, `tests/Lem.Host.Tests`, `tests/Lem.Replay.Tests`.
 
+### As built (T301g)
+- The TUI card is `Card.Ledger` (`Card.Decision` was taken by `decision.outcomeUnknown`). Owners only: `Setup.Owner` (true embedded and for `lem attach`, which signs in as the host's OS user); a viewer sees the request among the waiting ones. Keys: yes/no `y`/`n`, one of `1`…`n`, many of `1`…`n` to mark and `s` to send, `x` (or `Ctrl+X` on a text card) to discard; settle keyed `<request id>/<request seq>`, discard `…/discard`. Lem.Tui now references Lem.Ledger (Fable-safe).
+- `DecisionAsk` gained optional `context`, `options` and `reason`; `reason` (from the anchors: topic `agent-question` and the reason's topic, `DecisionRequest.reasonOf`) marks an agent's question. The input rendering lives in the prompt's transcript (`Transcript.Questions`, from the request's payload): a Resolved text answer to such a request renders as a JSON string of the text plus `\n\nNote: <note>`, as `agent.question`'s; other decisions render as before.
+- `codeact.questions` is read lazily (`CodeActSettings.questions`, from the turn's variants kept in `CodeActSettings.Profile`), only for a reply's question with a ledger in the hands: reading it with the other settings shifted the journaled variant reads and broke the replay golden `session-v1.jsonl`; read lazily, the golden replays unchanged.
+- `lem run` (headless): the decision counts in `RunOutcome.Questions` (the agent's question in full, the request's context), exit code 3, and the CLI prints `lem ledger settle <id> <answer>`. It does not settle at the terminal: the run ends with its turn, and the settlement starts the next one, so settling is `lem ledger settle` or the TUI.
+- A question whose decision the ledger refuses, or that is not open after asking (settled already), falls back to an `agent.question` request.
+
 ## T301h: drafted why
 Code map:
 - Lem.Ledger Decision/Model/Codecs:

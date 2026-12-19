@@ -66,7 +66,12 @@ A decision opened from a session (`Origin.Session`) gets a session request of ki
 (`decision/<id>`, `Reply.AsInput`, `Lifetime.Session`, no client capability answers it). A settlement
 answers it, so it reaches the turn as an input exactly once (the session's key dedupe and its
 `session.not-open` refusal); a discard or supersession cancels it. `Delivery.recover` at the host's start
-delivers what was missed, from the session's log. Run steps pull: `Delivery.awaitForStep` and
+delivers what was missed, from the session's log. The request's payload (`DecisionAsk`) has the question,
+the response and, optional (T301g), the context, the options, and `reason` when the agent's question opened
+it (`DecisionRequest.reasonOf`: the topic `agent-question`); clients show it as a card for owners (the TUI's
+decision card settles with `ledger/settle`, keyed `<request id>/<request seq>`, or discards), and `lem run`
+lists it and points to `lem ledger settle`. CodeAct opens one for a reply's question (`codeact.questions`,
+codeact.md "Questions"). Run steps pull: `Delivery.awaitForStep` and
 `resumeStep`, keyed `run/<run>/decision/<id>/<seq>/{resume,end}`.
 
 ## Kernel API (`lem.ledger`)
