@@ -1,0 +1,17 @@
+────────────────────────
+  ▸ 1 c… [Ctrl+O expand]
+
+  ? Needs input
+  ▣ lem · anthropic/cla…
+
+┃ Decision
+┃ Which cache should the
+┃ billing service use?
+┃ [1] Redis
+┃ [2] In-process memory
+┃ [x] discard
+┃ ›
+┃ anthropic/claude-sonn…
+lem · …/s… ● needs input
+────────────────────────
+cursor hidden

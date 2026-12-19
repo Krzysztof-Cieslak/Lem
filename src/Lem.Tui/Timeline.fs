@@ -328,14 +328,21 @@ module Timeline =
 
     let private atOf (meta: EventMeta) = meta.At.UnixMicroseconds
 
-    /// The text of the agent's question (`agent.question`): the request's payload.
+    /// The text of the agent's question (`agent.question`), or of a decision (`ledger.decision`: its question;
+    /// the context, the agent's question in full, when the agent's question opened it, T301g): the request's
+    /// payload.
     let question (request: PendingRequest) : string option =
-        if request.Request.Kind = "agent.question" then
-            match Json.tryField "question" request.Request.Payload with
+        let field (name: string) =
+            match Json.tryField name request.Request.Payload with
             | Some(Json.String text) when not (String.IsNullOrWhiteSpace text) -> Some text
             | _ -> None
-        else
-            None
+
+        match request.Request.Kind with
+        | "agent.question" -> field "question"
+        | Lem.Ledger.DecisionRequest.KindId when (field "reason").IsSome ->
+            field "context" |> Option.orElse (field "question")
+        | Lem.Ledger.DecisionRequest.KindId -> field "question"
+        | _ -> None
 
     /// What a request asks, as a person reads it: the agent's question itself, else its title.
     let asks (request: PendingRequest) : string =

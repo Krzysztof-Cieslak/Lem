@@ -976,6 +976,156 @@ let tests =
                         Expect.isTrue (Editor.isEmpty model.Editor) "cleared"
                     }
 
+                    testList
+                        "decisions of the ledger (T301g)"
+                        [
+                            let opened (response: Lem.Ledger.Response) =
+                                let s, model = ready ()
+
+                                let model, _ =
+                                    play
+                                        model
+                                        (s.Open(
+                                            Script.decisionAsk
+                                                "d-00000000000000c3"
+                                                "Which ones?"
+                                                response
+                                                [ "a", "Alpha"; "b", "Beta" ]
+                                                None
+                                                None
+                                        ))
+
+                                model
+
+                            let generation (model: Model) =
+                                (model.Timeline.State.Requests |> List.exactlyOne).Seq
+
+                            let settled (model: Model) (answer: Lem.Ledger.Answer) =
+                                Cmd.Settle(
+                                    "decision/d-00000000000000c3",
+                                    {
+                                        Decision = Lem.Ledger.DecisionId "d-00000000000000c3"
+                                        Answer = answer
+                                        Note = None
+                                        DraftRevision = 0
+                                        Key = Some $"decision/d-00000000000000c3/{generation model}"
+                                    }
+                                )
+
+                            test "a card per response, with its keys" {
+                                let keys response =
+                                    let model = opened response
+
+                                    match App.cards model with
+                                    | [ Card.Ledger _ as card ] ->
+                                        App.choices model card |> List.map (fun (k, _, _) -> k)
+                                    | other -> failtest $"{other}"
+
+                                Expect.equal (keys Lem.Ledger.Response.YesNo) [ "y"; "n"; "x" ] "yes or no"
+                                Expect.equal (keys Lem.Ledger.Response.OneOf) [ "1"; "2"; "x" ] "one of"
+                                Expect.equal (keys Lem.Ledger.Response.ManyOf) [ "1"; "2"; "s"; "x" ] "many of"
+                                Expect.equal (keys Lem.Ledger.Response.Text) [] "text: the editor answers"
+                                Expect.isTrue (App.typed (App.cards (opened Lem.Ledger.Response.Text)).Head) "typed"
+                            }
+
+                            test "keys send one ledger/settle with the answer, keyed by the request and its generation" {
+                                let model = opened Lem.Ledger.Response.YesNo
+                                let next, cmds = play model [ key (KeyCode.Char "n") ]
+                                Expect.equal cmds [ settled model (Lem.Ledger.Answer.Confirm false) ] "no"
+                                let _, again = play next [ key (KeyCode.Char "y") ]
+                                Expect.isEmpty again "sent once"
+
+                                let model = opened Lem.Ledger.Response.OneOf
+                                let _, cmds = play model [ key (KeyCode.Char "2") ]
+
+                                Expect.equal
+                                    cmds
+                                    [ settled model (Lem.Ledger.Answer.Choose(Lem.Ledger.Key "b")) ]
+                                    "the second option"
+
+                                let model = opened Lem.Ledger.Response.ManyOf
+                                let marked, cmds = play model [ key (KeyCode.Char "2"); key (KeyCode.Char "1") ]
+                                Expect.isEmpty cmds "marking sends nothing"
+                                Expect.equal marked.Marked (set [ "a"; "b" ]) "both marked"
+                                let _, cmds = play marked [ key (KeyCode.Char "s") ]
+
+                                Expect.equal
+                                    cmds
+                                    [
+                                        settled
+                                            model
+                                            (Lem.Ledger.Answer.ChooseMany [ Lem.Ledger.Key "a"; Lem.Ledger.Key "b" ])
+                                    ]
+                                    "in the options' order"
+
+                                let model = opened Lem.Ledger.Response.Text
+                                let next, cmds = play model (typing "staging" @ [ key KeyCode.Enter ])
+                                Expect.equal cmds [ settled model (Lem.Ledger.Answer.Text "staging") ] "the text typed"
+                                Expect.isTrue (Editor.isEmpty next.Editor) "cleared"
+                            }
+
+                            test "a discard key sends ledger/discard" {
+                                let model = opened Lem.Ledger.Response.OneOf
+                                let _, cmds = play model [ key (KeyCode.Char "x") ]
+
+                                let discarded =
+                                    Cmd.Discard(
+                                        "decision/d-00000000000000c3",
+                                        {
+                                            Decision = Lem.Ledger.DecisionId "d-00000000000000c3"
+                                            Key = Some $"decision/d-00000000000000c3/{generation model}/discard"
+                                        }
+                                    )
+
+                                Expect.equal cmds [ discarded ] "x"
+                                let model = opened Lem.Ledger.Response.Text
+                                let _, cmds = play model [ ctrl 'x' ]
+                                Expect.equal cmds [ discarded ] "Ctrl+X on a decision that takes text"
+                            }
+
+                            test "the agent's question as a decision is answered from its card, the question shown once" {
+                                let model = Screens.ledgerQuestion 120 30
+                                let screen = Frame.text (View.view model)
+
+                                Expect.equal
+                                    (screen.Split("Deploy to staging or production?").Length - 1)
+                                    1
+                                    "the reply's text, once"
+
+                                let _, cmds = play model (typing "staging" @ [ key KeyCode.Enter ])
+
+                                match cmds with
+                                | [ Cmd.Settle("decision/d-00000000000000a1", settle) ] ->
+                                    Expect.equal settle.Answer (Lem.Ledger.Answer.Text "staging") "the text"
+                                    Expect.equal settle.DraftRevision 0 "no draft"
+                                | other -> failtest $"{other}"
+                            }
+
+                            test "a viewer sees the decision under the others" {
+                                let model = opened Lem.Ledger.Response.OneOf
+
+                                let viewer =
+                                    { model with
+                                        Setup = { model.Setup with Owner = false }
+                                    }
+
+                                Expect.isEmpty (App.cards viewer) "no card"
+
+                                Expect.equal
+                                    (App.others viewer |> List.map _.Request.Id)
+                                    [ "decision/d-00000000000000c3" ]
+                                    "waiting for another client"
+
+                                let _, cmds = play viewer [ key (KeyCode.Char "1") ]
+
+                                Expect.isFalse
+                                    (cmds |> List.exists (fun c -> c.ToString().StartsWith "settle"))
+                                    "no settle"
+
+                                Expect.stringContains (Frame.text (View.view viewer)) "Which ones?" "shown"
+                            }
+                        ]
+
                     test "a key that answers nothing on a card does nothing" {
                         let model = Screens.grant 80 24
                         let next, cmds = play model (typing "zq")

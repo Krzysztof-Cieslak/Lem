@@ -21,6 +21,9 @@ let start = 1_795_600_800_000_000L
 let person = Attribution.create "user:local-os-user:alice" "tui"
 let host = Attribution.system "host"
 
+/// The kinds a host's sessions have: CodeAct's, and the ledger's decisions.
+let kinds = Lem.Ledger.Host.Delivery.register Questions.kinds
+
 /// A session as a host would record it: commands handled by the session machine, events numbered
 /// and stamped; the turn runner's context events placed after the last session event.
 [<Sealed>]
@@ -45,7 +48,7 @@ type Session(id: string) =
     member _.Send(command: Command, ?by: Attribution) : Msg list =
         let by = defaultArg by person
 
-        match Session.handle Questions.kinds state { Command = command; By = by; At = now } with
+        match Session.handle kinds state { Command = command; By = by; At = now } with
         | Error rejection -> failwith $"rejected: {rejection}"
         | Ok events ->
             keys <- keys + 1
@@ -211,6 +214,43 @@ let call (id: string) (name: string) (arguments: (string * Json) list) : Part =
 let cell (id: string) (code: string) : Part =
     call id "cell" [ "code", Json.String code ]
 
+/// A decision of the ledger the session asked for (`ledger.decision`, as `Delivery.ask` opens it): with
+/// `reason`, the agent's own question (T301g).
+let decisionAsk
+    (decision: string)
+    (question: string)
+    (response: Lem.Ledger.Response)
+    (options: (string * string) list)
+    (context: string option)
+    (reason: string option)
+    : RequestSpec =
+    let ask: Lem.Ledger.DecisionAsk =
+        {
+            Decision = Lem.Ledger.DecisionId decision
+            Question = question
+            Response = response
+            Context = context
+            Options =
+                options
+                |> List.map (fun (key, title) ->
+                    {
+                        Key = Lem.Ledger.Key key
+                        Title = title
+                        Body = None
+                        Preview = None
+                    })
+            Reason = reason
+        }
+
+    RequestKind.request
+        Lem.Ledger.Host.Delivery.kind
+        (Lem.Ledger.DecisionRequest.id ask.Decision)
+        (Lem.Ledger.Host.Delivery.title question)
+        (RequestOrigin.Stream(EventRef.create (StreamId "ledger/decision/x") 1L))
+        Reply.AsInput
+        Lifetime.Session
+        ask
+
 /// The agent's question, as CodeAct opens it.
 let question (turn: int) (step: int) (text: string) : RequestSpec =
     RequestKind.request
@@ -318,6 +358,7 @@ let setup: Setup =
         Keys = "tui/run1"
         Terminal = Terminal.basic
         Theme = ThemeChoice.Auto
+        Owner = true
     }
 
 /// An environment the host left unsandboxed (the default, T137): `sandbox: off`, no banner.

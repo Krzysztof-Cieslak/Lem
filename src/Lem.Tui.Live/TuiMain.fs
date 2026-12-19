@@ -156,6 +156,8 @@ module TuiMain =
                         Keys = "tui/" + string (options.Ids.NewId())
                         Terminal = Terminal.detect options.Variables (OperatingSystem.IsWindows())
                         Theme = Setup.value TuiSlots.theme variants
+                        // Embedded, the person signs in as the host's owner.
+                        Owner = true
                     }
 
                 let connect (inbox: Inbox<Msg>) (following: Following) (env: TuiEnv) =
@@ -202,6 +204,8 @@ module TuiMain =
                     Terminal = Terminal.detect variables (OperatingSystem.IsWindows())
                     // The serving host's resolution is not this process's: the default.
                     Theme = TuiSlots.theme.Default
+                    // The listener's token (`HostClient.locate`) is the host owner's.
+                    Owner = true
                 }
 
             let connect (inbox: Inbox<Msg>) (following: Following) (env: TuiEnv) =
