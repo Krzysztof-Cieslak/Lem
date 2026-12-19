@@ -341,6 +341,82 @@ let tests =
                         })
             }
 
+            testTask "relevant({stale: true}) finds written-stale decisions past the first 20 matches" {
+                do!
+                    withLedger "ledger-stale-many" (fun f ledger ->
+                        task {
+                            f.Write("src/db.fs", "let a = 1\nlet b = 2\n")
+                            let digest = Anchors.spanDigest "let a = 1\nlet b = 2\n"
+                            let anchor = Anchor.CodeSpan("src/db.fs", { Start = 1; End = 2 }, digest)
+                            let service = ledger ()
+
+                            let! ids =
+                                [ 1..25 ]
+                                |> List.map (fun n ->
+                                    seed f service (Scope.Session "s1") $"many-{n}" "Which values?" digest)
+                                |> Task.WhenAll
+
+                            // Three are stale as written (the reactor lost their span); the file is as anchored.
+                            let stale = ids |> Array.sort |> Array.take 3
+
+                            for id in stale do
+                                match!
+                                    run f (LedgerService.loseAnchor service (Anchoring.caller $"lose/{id}") id anchor)
+                                with
+                                | Ok _ -> ()
+                                | Error e -> failtest $"lose: {e}"
+
+                            let files: WorkspaceFiles<HostEnv> = fun path -> Eff.ret (Ok(Some(f.Read path)))
+
+                            let hands: LedgerHands<HostEnv> =
+                                LedgerHands.ofService service (Some files) (fun () -> None) "s1" None
+
+                            let caller: LedgerCaller =
+                                {
+                                    Actor = Actor.Agent "s1"
+                                    By = Lem.Machines.Attribution.system "test"
+                                    Key = None
+                                }
+
+                            let relevant (q: LedgerQuery) =
+                                task {
+                                    match! run f (hands.Call caller (LedgerCall.Relevant q)) with
+                                    | Ok(LedgerReply.Decisions list) -> return list.Decisions
+                                    | other -> return failtest $"relevant: {other}"
+                                }
+
+                            let! found =
+                                relevant
+                                    { LedgerQuery.all with
+                                        Text = Some "values"
+                                        Stale = Some true
+                                    }
+
+                            Expect.equal
+                                (found |> List.map _.Id |> List.sort)
+                                (List.ofArray stale)
+                                "all three stale ones"
+
+                            let! fresh =
+                                relevant
+                                    { LedgerQuery.all with
+                                        Text = Some "values"
+                                        Stale = Some false
+                                    }
+
+                            Expect.equal fresh.Length LedgerIndex.DefaultRelevant "the limit applies after the filter"
+                            Expect.isFalse (fresh |> List.exists _.Stale) "none stale"
+
+                            let! all =
+                                relevant
+                                    { LedgerQuery.all with
+                                        Text = Some "values"
+                                    }
+
+                            Expect.equal all.Length LedgerIndex.DefaultRelevant "capped without a filter"
+                        })
+            }
+
             testTask
                 "relevant and check report a span edited outside a turn as stale, and one moved as moved, writing nothing; the session replays" {
                 do!
