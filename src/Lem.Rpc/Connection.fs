@@ -300,7 +300,9 @@ and [<Sealed>] Peer
     // Once the connection failed (transport, protocol, handshake), the peer must see `Disconnected`,
     // not the `cancelled` replies of the handlers the failure cancelled. A transport may still take
     // frames for a moment after its failure shows, so the connection stops answering by itself.
-    // A closing connection (`Local`, `Peer`) still answers.
+    // A closing connection (`Local`, `Peer`) still answers. The check and the send are not atomic: a
+    // handler that finished just before the failure may still queue its result. That is a real
+    // answer, not a cancelled one, and the transport drops it if its output already stopped.
     let answers () =
         lock gate (fun () ->
             match closeReason with

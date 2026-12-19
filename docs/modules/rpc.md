@@ -173,7 +173,7 @@ Three loops per connection, plus the handlers:
 |---|---|---|---|
 | `CloseAsync` / the opening scope is cancelled (`Local`) | `Disconnected` | cancelled; queued requests answered `ShuttingDown` | flush, close the output, wait (≤ `CloseTimeout`) for the peer to close its side |
 | The peer closed its side (`Peer`: end of input, WebSocket close) | `Disconnected` | received requests still run and are answered (`echo request \| program`), for at most `CloseTimeout`, then cancelled | flush, close the output |
-| Transport failure, protocol violation, handshake timeout | `Disconnected` | cancelled | abort (a violation first tries a WebSocket close code) |
+| Transport failure, protocol violation, handshake timeout | `Disconnected` | cancelled; they send no answer, so the peer's calls end `Disconnected` | abort (a violation first tries a WebSocket close code) |
 
 Channels fail with `ConnectionClosed` in every case. `Peer.Completion` resolves once everything the
 connection started has finished; `Peer.Ended` as soon as the connection ends (once, on every path: a local close, the peer
