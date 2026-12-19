@@ -516,7 +516,20 @@ let createOnClockWith<'K
         // Each session reaches it in the fixture's repository, `repo-a`.
         let ledgerHands (session: string) =
             match ledger.Value with
-            | Some service -> LedgerHands.ofService service None (fun () -> host.Value) session (Some "repo-a")
+            | Some service ->
+                // The lazy check of code spans reads the fixture's workspace on disk (T301i).
+                let files: WorkspaceFiles<HostEnv> =
+                    fun path ->
+                        let file = Path.Combine(workspace, path)
+
+                        Eff.ret (
+                            if File.Exists file then
+                                Ok(Some(File.ReadAllText file))
+                            else
+                                Ok None
+                        )
+
+                LedgerHands.ofService service (Some files) (fun () -> host.Value) session (Some "repo-a")
             | None -> hands.Ledger
 
         let codeact =

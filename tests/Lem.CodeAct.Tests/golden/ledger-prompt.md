@@ -44,6 +44,13 @@ declare namespace lem {
      */
     relevant(search?: LedgerSearch): Promise<DecisionList>;
     /**
+     * The digest of the lines of a range (from fs.read with lines, or a match of repo.grep), as decisions anchored to them record it: give it to ledger.check to find settled decisions about these lines. A range can also be given as an anchor when opening a decision.
+     *
+     * @param range Lines of a file.
+     * @returns sha256:<hex>
+     */
+    spanDigest(range: FileRange): Promise<string>;
+    /**
      * Suggests an answer to an open decision, with why: people see it when they settle it.
      *
      * @param decision A decision's id: `d-` and 16 hex digits of the SHA-256 of its scope and key. Matches /^d-[0-9a-f]{16}$/.
@@ -52,6 +59,18 @@ declare namespace lem {
      */
     suggest(decision: string, answer: DecisionAnswer, rationale: string): Promise<Decision>;
   };
+
+  /** A code span and what a check of the workspace now found for it. */
+  interface AnchorCheck {
+    anchor: DecisionAnchor;
+    freshness: AnchorFreshness;
+  }
+
+  /** What a check of a code span against the workspace now found. */
+  type AnchorFreshness =
+    | { kind: "fresh" }
+    | { kind: "moved"; span: LineSpan }
+    | { kind: "stale" };
 
   /** An opened decision: the fold of its events. */
   interface Decision {
@@ -79,6 +98,10 @@ declare namespace lem {
     drafts?: DecisionDraftedWhy[];
     /** Integer, at least 1. */
     adoptedDraft?: number;
+    /** The current anchors, when code spans moved; the opening's otherwise. */
+    anchors?: DecisionAnchor[];
+    /** The code spans that were lost: their lines changed, or their file is gone. */
+    lost?: DecisionAnchor[];
   }
 
   /** What a decision is about. */
@@ -339,6 +362,12 @@ declare namespace lem {
      */
     seq: number;
     why?: DecisionEffectiveWhy;
+    /** Settled with a code span lost: what it was anchored to changed. */
+    stale?: boolean;
+    /** Its lost code spans. */
+    lost?: DecisionAnchor[];
+    /** Its code spans as the workspace has them now, when checked. */
+    checks?: AnchorCheck[];
   }
 
   /** Why a decision was settled, as a person wrote it. */
@@ -362,6 +391,33 @@ declare namespace lem {
     summary: string;
     /** @default null */
     detail?: unknown;
+  }
+
+  /** Lines of a file, as fs.read gives them or an edit left them (digest and lines are the whole file's). */
+  interface FileRange {
+    path: string;
+    /**
+     * The first line, 1-based.
+     * Integer, at least 1.
+     */
+    start: number;
+    /**
+     * The last line, inclusive; start - 1 when there are none.
+     * Integer, at least 0.
+     */
+    end: number;
+    /** The lines, with their line endings. */
+    text: string;
+    /**
+     * SHA-256 of the content: sha256:<hex>.
+     * Matches /^sha256:[0-9a-fA-F]{64}$/.
+     */
+    digest: string;
+    /**
+     * The whole file's line count.
+     * Integer, at least 0.
+     */
+    lines: number;
   }
 
   /** A finding and where it stands. */
@@ -453,7 +509,7 @@ declare namespace lem {
     context?: string;
     response: DecisionResponse;
     /** @default [] */
-    anchors?: DecisionAnchor[];
+    anchors?: (DecisionAnchor | FileRange)[];
     /** @default [] */
     options?: DecisionOption[];
     /** @default [] */
@@ -479,6 +535,8 @@ declare namespace lem {
      * Integer, at least 1.
      */
     limit?: number;
+    /** Only stale decisions (true: settled, and what they were anchored to changed), or only others (false). */
+    stale?: boolean;
   }
 
   /** Lines of a file, 1-based and inclusive. */

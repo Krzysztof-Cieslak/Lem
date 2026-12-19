@@ -147,6 +147,7 @@ let tests =
                     [
                         "ledger.relevant"
                         "ledger.check"
+                        "ledger.spanDigest"
                         "ledger.open"
                         "ledger.ask"
                         "ledger.suggest"
@@ -335,6 +336,60 @@ let tests =
                                 (record.Drafts |> List.map (fun d -> d.Generation, d.Text))
                                 [ 1, "Postgres scales."; 2, "Postgres has many writers." ]
                                 "two drafts, though the cell ran twice and its first draft was no longer the latest"
+
+                            do! expectReplays f "s1"
+                        })
+            }
+
+            testTask
+                "relevant and check report a span edited outside a turn as stale, and one moved as moved, writing nothing; the session replays" {
+                do!
+                    withLedger "ledger-lazy-anchors" (fun f ledger ->
+                        task {
+                            f.Write("src/db.fs", "let a = 1\nlet b = 2\nlet c = 3\n")
+                            let digest = Anchors.spanDigest "let a = 1\nlet b = 2\n"
+                            let! id = seed f (ledger ()) (Scope.Session "s1") "anchored" "Which values?" digest
+
+                            let cell =
+                                String.concat
+                                    "\n"
+                                    [
+                                        "// intent: what was decided about these lines"
+                                        $"call c = ledger.check [{{\"digest\":\"{digest}\"}}]"
+                                        "call r = ledger.relevant [{\"paths\":[\"src/db.fs\"]}]"
+                                        "c"
+                                    ]
+
+                            // Moved: a line inserted above, outside any turn.
+                            f.Write("src/db.fs", "// header\nlet a = 1\nlet b = 2\nlet c = 3\n")
+                            f.Model.AddAll [ Say.cell cell; Say.finish "Checked" ]
+                            do! start f "s1"
+                            do! prompt f "s1" "p1" "Check"
+                            let! _ = ended f "s1" 1
+
+                            match receipts f "s1" with
+                            | first :: _ ->
+                                Expect.isFalse first.IsError (text first)
+                                Expect.stringContains (text first) id.Value "check finds it by its digest"
+                                Expect.stringContains (text first) "\"checks\"" "its spans were checked"
+                                Expect.isFalse ((text first).Contains "\"stale\": true") "moved is not stale"
+                            | other -> failtest $"receipts: {other}"
+
+                            // Edited inside the span, outside any turn: stale, and nothing is written.
+                            f.Write("src/db.fs", "// header\nlet a = 10\nlet b = 2\nlet c = 3\n")
+                            f.Model.AddAll [ Say.cell cell; Say.finish "Checked" ]
+                            do! prompt f "s1" "p2" "Check again"
+                            let! _ = ended f "s1" 2
+
+                            match receipts f "s1" |> List.rev with
+                            | _ :: last :: _ ->
+                                Expect.isFalse last.IsError (text last)
+                                Expect.stringContains (text last) "\"stale\": true" "stale"
+                            | other -> failtest $"receipts: {other}"
+
+                            let! record = stateOf f (ledger ()) id
+                            Expect.isEmpty record.Lost "the lazy check writes nothing"
+                            Expect.equal record.Anchors record.Opening.Anchors "nor moves anything"
 
                             do! expectReplays f "s1"
                         })
