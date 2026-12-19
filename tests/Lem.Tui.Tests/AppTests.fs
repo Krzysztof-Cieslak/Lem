@@ -1076,6 +1076,65 @@ let tests =
                                 Expect.isTrue (Editor.isEmpty next.Editor) "cleared"
                             }
 
+                            test
+                                "the card asks for its decision's drafted why once, shows it, and adopts it with the settlement" {
+                                let s, model = ready ()
+
+                                let model, cmds =
+                                    play
+                                        model
+                                        (s.Open(
+                                            Script.decisionAsk
+                                                "d-00000000000000c3"
+                                                "Which ones?"
+                                                Lem.Ledger.Response.YesNo
+                                                []
+                                                None
+                                                None
+                                        ))
+
+                                let card = $"decision/d-00000000000000c3/{generation model}"
+
+                                Expect.contains
+                                    cmds
+                                    (Cmd.GetDraft(card, Lem.Ledger.DecisionId "d-00000000000000c3"))
+                                    "asks for the draft"
+
+                                let keys (model: Model) =
+                                    App.choices model (App.cards model).Head |> List.map (fun (k, _, _) -> k)
+
+                                Expect.equal (keys model) [ "y"; "n"; "x" ] "no draft yet: nothing to adopt"
+
+                                let draft: Lem.Ledger.DraftedWhy =
+                                    {
+                                        Generation = 2
+                                        Text = "Beta is cheaper."
+                                        By = "user:alice"
+                                    }
+
+                                let drafted, again = play model [ Msg.Drafted(card, Some draft) ]
+                                Expect.isEmpty again "asked once"
+                                Expect.equal (keys drafted) [ "y"; "n"; "a"; "x" ] "adopt"
+                                let screen = Frame.text (View.view drafted)
+                                Expect.stringContains screen "Drafted why 2" "the draft's generation"
+                                Expect.stringContains screen "Beta is cheaper." "its text"
+
+                                let _, cmds = play drafted [ key (KeyCode.Char "y") ]
+
+                                match cmds with
+                                | [ Cmd.Settle(_, settle) ] -> Expect.equal settle.DraftRevision 0 "not adopted"
+                                | other -> failtest $"{other}"
+
+                                let adopting, cmds = play drafted [ key (KeyCode.Char "a") ]
+                                Expect.isEmpty cmds "adopting sends nothing"
+                                Expect.stringContains (Frame.text (View.view adopting)) "(adopted)" "marked"
+                                let _, cmds = play adopting [ key (KeyCode.Char "y") ]
+
+                                match cmds with
+                                | [ Cmd.Settle(_, settle) ] -> Expect.equal settle.DraftRevision 2 "adopted"
+                                | other -> failtest $"{other}"
+                            }
+
                             test "a discard key pressed twice in a row sends ledger/discard" {
                                 let model = opened Lem.Ledger.Response.OneOf
                                 let armed, cmds = play model [ key (KeyCode.Char "x") ]

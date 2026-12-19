@@ -215,7 +215,8 @@ let tests =
                 let decision = (h.Open request).Id
                 let peer = connect h aliceCalls
 
-                ok (h.Run(LedgerService.draftWhy h.Service agent decision 1 "Backoff wins on cost.")) |> ignore
+                ok (h.Run(LedgerService.draftWhy h.Service agent decision 1 "Backoff wins on cost."))
+                |> ignore
 
                 let whyOf () =
                     match call h peer LedgerProtocol.get { Decision = decision } with

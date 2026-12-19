@@ -152,7 +152,15 @@ let tests =
 
             test
                 "attenuation: ledger.write gives open, ask, suggest and addFinding; ledger.read, relevant and check; neither settles" {
-                let writes = [ "ledger.open"; "ledger.ask"; "ledger.suggest"; "ledger.addFinding" ]
+                let writes =
+                    [
+                        "ledger.open"
+                        "ledger.ask"
+                        "ledger.suggest"
+                        "ledger.addFinding"
+                        "ledger.draftWhy"
+                    ]
+
                 let reads = [ "ledger.relevant"; "ledger.check" ]
 
                 let readOnly =

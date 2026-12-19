@@ -172,8 +172,7 @@ module LedgerHands =
                                 Key = caller.Key |> Option.map (fun key -> key + "/" + string generation)
                             }
 
-                        return!
-                            after service decision (LedgerService.draftWhy service keyed decision generation text)
+                        return! after service decision (LedgerService.draftWhy service keyed decision generation text)
                     | _ -> return Error(LedgerError.UnknownDecision decision)
                 }
 

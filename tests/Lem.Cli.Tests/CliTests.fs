@@ -500,10 +500,7 @@ let tests =
 
                 Expect.isError (Lem.Host.LedgerCommand.parse [ "settle"; "d-1"; "a"; "--adopt-draft=0" ]) "draft 0"
 
-                Expect.equal
-                    (parsed [ "why"; "d-1"; "Cheaper." ])
-                    (Lem.Host.LedgerCommand.Why("d-1", "Cheaper."))
-                    "why"
+                Expect.equal (parsed [ "why"; "d-1"; "Cheaper." ]) (Lem.Host.LedgerCommand.Why("d-1", "Cheaper.")) "why"
 
                 Expect.equal
                     (parsed [ "reopen"; "d-1"; "--reason"; "new data" ])

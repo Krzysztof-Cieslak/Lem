@@ -376,12 +376,24 @@ let tests =
                     "an answer that is not an option"
 
                 Expect.stringContains
+                    (refused (ledgerCommand opts (LedgerCommand.Settle(decision, "a", None, DraftChoice.Latest))))
+                    "no drafted why"
+                    "no draft to adopt"
+
+                Expect.stringContains
+                    (refused (ledgerCommand opts (LedgerCommand.Settle(decision, "a", None, DraftChoice.Generation 1))))
+                    "draft revision 1"
+                    "a draft that does not exist"
+
+                Expect.stringContains
                     (refused (ledgerCommand opts (LedgerCommand.Show "d-unknown")))
                     "d-unknown"
                     "an unknown decision"
 
                 Expect.equal
-                    (ok (ledgerCommand opts (LedgerCommand.Settle(decision, "a", Some "transient", DraftChoice.NoDraft))))
+                    (ok (
+                        ledgerCommand opts (LedgerCommand.Settle(decision, "a", Some "transient", DraftChoice.NoDraft))
+                    ))
                     [ $"settled {decision}: a" ]
                     "settled"
 
@@ -395,6 +407,16 @@ let tests =
                     $"settled by the person: {settled}"
 
                 Expect.contains settled "  note: transient" "the note"
+
+                Expect.equal
+                    (ok (ledgerCommand opts (LedgerCommand.Why(decision, "Transient failures dominate."))))
+                    [ $"why set for {decision}" ]
+                    "why"
+
+                Expect.contains
+                    (ok (ledgerCommand opts (LedgerCommand.Show decision)))
+                    "  why (person): Transient failures dominate."
+                    "the why and its source"
 
                 Expect.stringContains
                     (refused (ledgerCommand opts (LedgerCommand.Settle(decision, "b", None, DraftChoice.NoDraft))))
