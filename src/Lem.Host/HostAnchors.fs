@@ -29,11 +29,9 @@ module HostAnchors =
         (turn: int)
         : Eff<HostEnv, Result<ChangedFile list, SnapshotError>> =
         effResult {
-            match AgentChanges.spans (Some turn) journal with
-            | [] -> return []
-            | spans ->
-                let first = (List.head spans).Before
-                let last = (List.last spans).After
+            match AgentChanges.net (Some turn) journal with
+            | None -> return []
+            | Some(first, last) ->
                 let! changes = AgentChanges.diff snapshots first last
 
                 let anchored =

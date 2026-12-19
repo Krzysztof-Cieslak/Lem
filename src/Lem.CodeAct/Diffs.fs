@@ -101,6 +101,30 @@ module AgentChanges =
                 | _ -> ()
         ]
 
+    /// A turn's net change (of every turn with `None`): from the snapshot before the changing call that
+    /// started first to the snapshot after the one that finished last; calls of a cell may run at once,
+    /// so the first to finish need not be the first to start. `None` when no call changed the workspace.
+    let net (turn: int option) (journal: StepEvent list) : (SnapshotRef * SnapshotRef) option =
+        match spans turn journal with
+        | [] -> None
+        | changed ->
+            let started = Dictionary<int * int * int * int, int>()
+
+            journal
+            |> List.iteri (fun position event ->
+                match event with
+                | StepEvent.CallStarted s when not (started.ContainsKey(key s.Call)) -> started[key s.Call] <- position
+                | _ -> ())
+
+            let first =
+                changed
+                |> List.minBy (fun span ->
+                    match started.TryGetValue(key span.Call) with
+                    | true, position -> position
+                    | _ -> Int32.MaxValue)
+
+            Some(first.Before, (List.last changed).After)
+
     /// The files two snapshots differ in (none for equal trees, without asking git).
     let diff
         (snapshots: Snapshots)
