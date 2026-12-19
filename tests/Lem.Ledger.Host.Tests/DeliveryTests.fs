@@ -390,6 +390,56 @@ let tests =
                 Expect.equal (opened w).Length 1 "asked once"
             }
 
+            test
+                "an ask whose request did not open (askOpen: the session stopped; the Ask intent lost) is opened once at the start, and its settlement starts one turn (T301j)" {
+                let asks (intent: LedgerIntent) =
+                    match intent with
+                    | LedgerIntent.Ask _ -> true
+                    | _ -> false
+
+                // Turn 1 ends waiting for the decision, as CodeAct ends a turn on `LedgerError.AskPending`.
+                let w = world [ 1, [ TurnStep.Finish(TurnResult.NeedInput [ requestId ]) ] ] asks
+
+                startSession w
+                w.Run(LedgerService.openDecision w.Ledger agent request) |> ok |> ignore
+                prompt w "p1"
+                idle w 1
+                Expect.isEmpty (stateOf w).Requests "nothing open: the session keeps only open requests"
+
+                // The hands' askOpen meets a stopped session host.
+                w.Run(SessionHost.stop w.Sessions)
+
+                match w.Run(Delivery.askOpen w.Sessions w.Store session (idOf request)) with
+                | Error _ -> ()
+                | Ok() -> failtest "opened through a stopped host"
+
+                Expect.isEmpty (opened w) "not asked"
+
+                // The next host's recovery asks, once, also when it starts again.
+                w.Run(LedgerService.stop w.Ledger)
+                w.Run(RunHost.stop w.Runs)
+                let w = startOn w.Fakes w.Log w.Snapshots w.Runner deliversAll
+                w.Run(Delivery.recover w.Ledger w.Sessions known)
+                Expect.equal (opened w).Length 1 "asked at the start"
+                let w = restart w
+                Expect.equal (opened w).Length 1 "asked once"
+
+                settleA w
+                eventually "delivered" (fun () -> not (resolutions w).IsEmpty)
+                let input = theInput w
+                idle w 2
+                let w = restart w
+                w.Run(LedgerService.get w.Ledger (idOf request)) |> ok |> ignore
+
+                match deliveries w input with
+                | [ Event.TurnStarted(2, _, _, _) ] -> ()
+                | other -> failtest ("turn 2 starts with it: " + string other)
+
+                Expect.equal (resolutions w).Length 1 "one RequestResolved"
+                Expect.equal (opened w).Length 1 "one request"
+                Expect.equal (stateOf w).Turns 2 "one turn more"
+            }
+
             test "reopen, then settle again: two requests and two distinct answers, each starting a turn the agent sees" {
                 let w = world [] deliversAll
                 startSession w

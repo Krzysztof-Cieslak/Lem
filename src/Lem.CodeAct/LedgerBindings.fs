@@ -21,7 +21,8 @@ type LedgerCall =
     /// Opens a decision for people (idempotent per scope and key); nothing is delivered to the session.
     | Open of OpenRequest
     /// Opens a decision for the session that asks (its origin) and opens the session's `ledger.decision`
-    /// request for it (T301d's `Delivery.askOpen`), so the turn can end waiting for it.
+    /// request for it (T301d's `Delivery.askOpen`), so the turn can end waiting for it. When the decision
+    /// opened but the request could not, `LedgerError.AskPending` (T301j): the host opens it later.
     | Ask of OpenRequest
     | Suggest of decision: DecisionId * answer: Answer * rationale: string
     | AddFinding of decision: DecisionId * finding: Finding
@@ -276,12 +277,17 @@ module LedgerHands =
                         | Ok record ->
                             match record.Status, record.Opening.Origin with
                             | DecisionStatus.Open, Origin.Session(asked, _) when asked = session ->
+                                // The decision is open for this session: its `Ask` intent (now, or
+                                // `Delivery.recover` at the next start) opens the request if this cannot, so
+                                // a failure here is `AskPending`, never a reason to ask another way (T301j).
                                 match sessions () with
-                                | None -> return Error(LedgerError.Unavailable "the host's sessions have not started")
+                                | None ->
+                                    return
+                                        Error(LedgerError.AskPending(record.Id, "the host's sessions have not started"))
                                 | Some host ->
                                     match! Delivery.askOpen host service.Store session record.Id with
                                     | Ok() -> return Ok(LedgerReply.Decision record)
-                                    | Error reason -> return Error(LedgerError.Unavailable reason)
+                                    | Error reason -> return Error(LedgerError.AskPending(record.Id, reason))
                             | _ -> return Ok(LedgerReply.Decision record)
                     })
             | LedgerCall.Suggest(decision, answer, rationale) ->
@@ -867,6 +873,11 @@ module LedgerBindings =
 
                     eff {
                         match! ledger.Hands.Call caller (LedgerCall.Ask request) with
+                        | Error(LedgerError.AskPending(decision, _) as e) ->
+                            // Open for this session, its request not yet: the host opens it later (T301j),
+                            // so the turn still ends waiting for it, and the cell hears not to ask again.
+                            cell.Await(DecisionRequest.id decision) |> ignore
+                            return Error(failed e)
                         | Error e -> return Error(failed e)
                         | Ok reply ->
                             match decision (Ok reply) with

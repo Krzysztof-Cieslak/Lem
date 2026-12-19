@@ -844,6 +844,162 @@ let tests =
                             })
             }
 
+            testTask
+                "a reply's question whose request cannot open now (the session stopped) ends on its decision, never an agent.question; the host opens the request once and its settlement starts the next turn (T301j)" {
+                do!
+                    withLedgerOn
+                        "ledger-question-pending"
+                        [ "codeact.policy.textOnly", Json.String "ask" ]
+                        (fun f ledger ->
+                            task {
+                                // The hands ask through a host process that stopped: `Delivery.askOpen` gets
+                                // `Stopped`. The running process's ledger still asks (its `Ask` intent).
+                                let stale = f.Host
+                                do! restart f
+                                f.AskThrough.Value <- fun _ -> Some stale
+
+                                f.Model.AddAll [ Say.text "Deploy to staging or production?"; Say.finish "Deployed" ]
+                                do! start f "s1"
+                                do! prompt f "s1" "p1" "deploy it"
+                                let! ending = ended f "s1" 1
+
+                                let request =
+                                    match completed ending with
+                                    | TurnResult.NeedInput [ request ] when request.StartsWith "decision/" -> request
+                                    | other -> failtest $"not a decision: {other}"
+
+                                let decisions = (LedgerService.query (ledger ()) LedgerQuery.all).Decisions
+                                Expect.equal decisions.Length 1 "one decision"
+                                let id = decisions.Head.Id
+                                Expect.equal request (DecisionRequest.id id) "its request"
+
+                                let openedRequests () =
+                                    events f "s1"
+                                    |> List.choose (fun r ->
+                                        match r.Event with
+                                        | Event.RequestOpened o -> Some o.Request
+                                        | _ -> None)
+
+                                do!
+                                    until "the ledger opens the request" (fun () ->
+                                        openedRequests () |> List.exists (fun r -> r.Id = request))
+
+                                match!
+                                    run f (LedgerService.settle (ledger ()) person id (Answer.Text "staging") None 0)
+                                with
+                                | Ok _ -> ()
+                                | Error e -> failtest $"settle: {e}"
+
+                                let! ending = ended f "s1" 2
+                                Expect.equal (completed ending) (TurnResult.Done("Deployed", [], None)) "done"
+
+                                // A restart (the host's recovery) asks nothing again.
+                                do! restart f
+                                let! s = state f "s1"
+                                Expect.equal s.Turns 2 "no other turn"
+
+                                Expect.equal
+                                    (openedRequests () |> List.map (fun r -> r.Id, r.Kind))
+                                    [ request, DecisionRequest.KindId ]
+                                    "one request: the decision's, no agent.question"
+
+                                let! opened = openedEvents (ledger ()) f id
+                                Expect.equal opened 1 "one decision"
+
+                                Expect.equal
+                                    (events f "s1"
+                                     |> List.filter (fun r ->
+                                         match r.Event with
+                                         | Event.RequestResolved resolved -> resolved.Request = request
+                                         | _ -> false)
+                                     |> List.length)
+                                    1
+                                    "answered once"
+                            })
+            }
+
+            testTask "a reply's question whose decision does not open falls back to an agent.question (T301j)" {
+                do!
+                    withLedgerOn
+                        "ledger-question-refused"
+                        [ "codeact.policy.textOnly", Json.String "ask" ]
+                        (fun f ledger ->
+                            task {
+                                // Every key the turn could use holds another question: the open is refused
+                                // (`questionFrozen`), so nothing opened and nothing will ask.
+                                for step in 0..4 do
+                                    let request =
+                                        { Questions.decision
+                                              "s1"
+                                              1
+                                              step
+                                              {
+                                                  Question = "Another question?"
+                                                  Reason = "reply"
+                                              } with
+                                            Origin = Origin.Direct
+                                        }
+
+                                    match! run f (LedgerService.openDecision (ledger ()) other request) with
+                                    | Ok _ -> ()
+                                    | Error e -> failtest $"seed: {e}"
+
+                                f.Model.AddAll [ Say.text "Which one?" ]
+                                do! start f "s1"
+                                do! prompt f "s1" "p1" "pick"
+                                let! ending = ended f "s1" 1
+
+                                match completed ending with
+                                | TurnResult.NeedInput [ id ] ->
+                                    let! s = state f "s1"
+
+                                    Expect.equal
+                                        (s.Requests |> List.map (fun r -> r.Request.Id, r.Request.Kind))
+                                        [ id, Questions.KindId ]
+                                        "only an agent.question"
+                                | other -> failtest $"{other}"
+                            })
+            }
+
+            testTask
+                "ledger.ask whose request cannot open now fails askPending, and the turn still ends waiting for the decision (T301j)" {
+                do!
+                    withLedger "ledger-ask-pending" (fun f ledger ->
+                        task {
+                            let stale = f.Host
+                            do! restart f
+                            f.AskThrough.Value <- fun _ -> Some stale
+
+                            let id = idOf "s1" "db"
+                            let request = DecisionRequest.id id
+
+                            f.Model.AddAll [ Say.cell $"// intent: ask people\ncall d = ledger.ask [{dbOpening}]\nd" ]
+
+                            do! start f "s1"
+                            do! prompt f "s1" "p1" "Pick a database"
+                            let! ending = ended f "s1" 1
+                            Expect.equal (completed ending) (TurnResult.NeedInput [ request ]) "waits for the decision"
+
+                            match receipts f "s1" with
+                            | [ receipt ] ->
+                                Expect.isTrue receipt.IsError (text receipt)
+                                Expect.stringContains (text receipt) "askPending" "the code"
+                                Expect.stringContains (text receipt) "do not ask again" "what to do"
+                            | other -> failtest $"receipts: {other}"
+
+                            do!
+                                until "the ledger opens the request" (fun () ->
+                                    events f "s1"
+                                    |> List.exists (fun r ->
+                                        match r.Event with
+                                        | Event.RequestOpened o -> o.Request.Id = request
+                                        | _ -> false))
+
+                            let! opened = openedEvents (ledger ()) f id
+                            Expect.equal opened 1 "one decision"
+                        })
+            }
+
             testTask "cells may not open or ask under the agent's questions' keys" {
                 do!
                     withLedger "ledger-reserved" (fun f _ ->
