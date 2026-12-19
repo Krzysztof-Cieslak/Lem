@@ -89,6 +89,7 @@ let private tui (host: Host) (choice: SessionChoice) : Running =
             Keys = "tui/" + Guid.NewGuid().ToString("N")
             Terminal = Terminal.basic
             Theme = ThemeChoice.Auto
+            Owner = true
         }
 
     let model = App.init setup 100 30 (SystemClock.clock.Now()).UnixMicroseconds

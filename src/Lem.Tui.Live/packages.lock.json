@@ -592,6 +592,7 @@
           "Lem.Contracts": "[0.0.0, )",
           "Lem.Effects": "[0.0.0, )",
           "Lem.Grants": "[0.0.0, )",
+          "Lem.Ledger": "[0.0.0, )",
           "Lem.Machines": "[0.0.0, )",
           "Lem.Machines.Host": "[0.0.0, )",
           "Lem.Models": "[0.0.0, )",

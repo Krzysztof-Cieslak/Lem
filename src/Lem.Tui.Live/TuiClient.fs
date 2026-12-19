@@ -280,6 +280,14 @@ module TuiClient =
                 with
                 | Ok _ -> ()
                 | Error e -> inbox.Post(Msg.AnswerFailed(request, string e))
+            | Cmd.Settle(card, settle) ->
+                match! Rpc.call peer Lem.Ledger.Host.LedgerProtocol.settle settle with
+                | Ok _ -> ()
+                | Error e -> inbox.Post(Msg.AnswerFailed(card, string e))
+            | Cmd.Discard(card, discard) ->
+                match! Rpc.call peer Lem.Ledger.Host.LedgerProtocol.discard discard with
+                | Ok _ -> ()
+                | Error e -> inbox.Post(Msg.AnswerFailed(card, string e))
             | Cmd.AnswerGrant(request, answer) ->
                 match! Rpc.call peer GrantsProtocol.answer { Request = request; Answer = answer } with
                 | Ok _ -> ()

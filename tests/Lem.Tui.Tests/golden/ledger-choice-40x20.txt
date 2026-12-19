@@ -1,0 +1,23 @@
+────────────────────────────────────────
+
+┃ add a cache
+
+  ◇ Cell     await lem.ledger.as… ✓ 0.0s
+  ? Which cache should the billing
+    service use?
+  ▸ 1 cell (1 lines)     [Ctrl+O expand]
+
+  ? Needs input
+  ▣ lem · anthropic/claude-sonnet-5-5 ·…
+
+
+┃ Decision
+┃ Which cache should the billing service
+┃ use?
+┃ [1] Redis  [2] In-process memory
+┃ [x] discard
+┃ ›
+┃ anthropic/claude-sonnet-5-5 · env: de…
+lem · …/src/billing:main … ● needs input
+────────────────────────────────────────
+cursor hidden

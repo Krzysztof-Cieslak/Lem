@@ -29,6 +29,9 @@ type Setup =
         Terminal: Terminal
         /// The theme asked for (`tui.theme`).
         Theme: ThemeChoice
+        /// Whether the person signed in owns the host: only owners settle and discard decisions
+        /// (`ledger/settle`, `ledger/discard`), so only their TUI shows decision cards (T301g).
+        Owner: bool
     }
 
     override this.ToString() = $"setup {this.Workspace}"
@@ -124,6 +127,10 @@ type Card =
     | Choice of PendingRequest * question: string * options: string list
     /// The agent's question (`agent.question`), answered with text.
     | Question of PendingRequest * question: string
+    /// A decision of the ledger the session waits for (`ledger.decision`: `lem.ledger.ask`, or the agent's
+    /// question, T301g), for owners: settled with `ledger/settle` (text from the editor, yes or no, or option
+    /// keys), or discarded.
+    | Ledger of PendingRequest * Lem.Ledger.DecisionAsk
 
     member this.Id: string =
         match this with
@@ -131,7 +138,8 @@ type Card =
         | Decision(request, _, _, _, _)
         | Confirm(request, _)
         | Choice(request, _, _)
-        | Question(request, _) -> request.Request.Id
+        | Question(request, _)
+        | Ledger(request, _) -> request.Request.Id
 
     override this.ToString() = this.Id
 
@@ -526,6 +534,10 @@ type Cmd =
     | Interrupt of session: string * key: string
     | Answer of session: string * key: string * request: string * answer: Json
     | AnswerGrant of RequestId * GrantAnswer
+    /// Settle a decision (`ledger/settle`): the card it answers, and the params.
+    | Settle of card: string * Lem.Ledger.SettleParams
+    /// Discard a decision (`ledger/discard`): the card, and the params.
+    | Discard of card: string * Lem.Ledger.DiscardParams
     /// Variant overrides of the session (`session/overrides`): slots and their values.
     | Override of session: string * key: string * set: (string * Json) list
     /// Leave the session shown for a new one in this workspace.
@@ -585,6 +597,8 @@ type Cmd =
         | Interrupt(_, key) -> $"interrupt ({key})"
         | Answer(_, key, request, _) -> $"answer {request} ({key})"
         | AnswerGrant(request, answer) -> $"grant {request.Value}: {answer}"
+        | Settle(_, settle) -> $"{settle} ({settle.Key})"
+        | Discard(_, discard) -> $"{discard} ({discard.Key})"
         | StartGoal(_, key, _, _) -> $"start a goal ({key})"
         | ListRuns -> "list runs"
         | FollowRun run -> "follow " + run
@@ -609,6 +623,12 @@ type CardAnswer =
     | No
     | Pick of option: string
     | Text of string
+    /// Marks or unmarks an option of a decision that takes many (`ManyOf`).
+    | Toggle of option: string
+    /// Settles a decision that takes many with the options marked.
+    | Send
+    /// Discards a decision.
+    | Discard
 
     override this.ToString() =
         match this with
@@ -619,6 +639,9 @@ type CardAnswer =
         | No -> "no"
         | Pick option -> "pick " + option
         | Text text -> $"text ({text.Length} chars)"
+        | Toggle option -> "toggle " + option
+        | Send -> "send"
+        | Discard -> "discard"
 
 /// What the palette offers.
 [<RequireQualifiedAccess>]
@@ -749,6 +772,8 @@ type Model =
         Form: WorkflowForm option
         /// The option selected in the first card.
         Selected: int
+        /// The options marked on the first card, when it is a decision that takes many.
+        Marked: Set<string>
         /// How the session's commands are decided, once the host said.
         Approvals: ApprovalsInfo option
         /// The runs panel (`/runs`, T215), while it is open: it has the keyboard.
@@ -809,6 +834,7 @@ module App =
             Count = 0
             Answering = Set.empty
             Selected = 0
+            Marked = Set.empty
             Approvals = None
             RunsPanel = None
             HostRuns = []
@@ -910,6 +936,10 @@ module App =
                 | None -> ""
 
             Some(Card.Decision(request, field "question" payload, action, output, options))
+        | Lem.Ledger.DecisionRequest.KindId ->
+            match Codec.decode Lem.Ledger.DecisionRequest.payload payload with
+            | Ok ask -> Some(Card.Ledger(request, ask))
+            | Error _ -> None
         | "confirm" ->
             match Codec.decode RequestKinds.confirm.Payload payload with
             | Ok confirmation -> Some(Card.Confirm(request, confirmation.Message))
@@ -928,18 +958,24 @@ module App =
         | Some session, Some current -> session = current.Id
         | Some _, None -> false
 
+    /// Whether the TUI answers an open request: one of the kinds it answers, or a decision of the ledger
+    /// when the person owns the host (only owners settle, T301g).
+    let private answerable (model: Model) (request: PendingRequest) : bool =
+        request.Capabilities |> List.exists (fun c -> List.contains c answers)
+        || (model.Setup.Owner && request.Request.Kind = Lem.Ledger.DecisionRequest.KindId)
+
     /// What the person is asked now, in order: permissions first (a tool call waits on them), then
     /// the session's open requests the TUI can answer.
     let cards (model: Model) : Card list =
         (model.Grants |> List.filter (relevant model) |> List.map Card.Grant)
         @ (model.Timeline.State.Requests
-           |> List.filter (fun r -> r.Capabilities |> List.exists (fun c -> List.contains c answers))
+           |> List.filter (answerable model)
            |> List.choose requestCard)
 
-    /// The open requests nobody here can answer (another client's kinds).
+    /// The open requests nobody here can answer (another client's kinds, or decisions for a person who
+    /// does not own the host).
     let others (model: Model) : PendingRequest list =
-        model.Timeline.State.Requests
-        |> List.filter (fun r -> not (r.Capabilities |> List.exists (fun c -> List.contains c answers)))
+        model.Timeline.State.Requests |> List.filter (answerable model >> not)
 
     /// The keys that answer a card with choices, and what each answers.
     let choices (model: Model) (card: Card) : (string * string * CardAnswer) list =
@@ -986,6 +1022,33 @@ module App =
             options
             |> List.mapi (fun i option -> string (i + 1), option, CardAnswer.Pick option)
         | Card.Question _ -> []
+        | Card.Ledger(_, ask) ->
+            let options =
+                match ask.Response with
+                | Lem.Ledger.Response.YesNo -> [ "y", "yes", CardAnswer.Yes; "n", "no", CardAnswer.No ]
+                | Lem.Ledger.Response.OneOf ->
+                    ask.Options
+                    |> List.mapi (fun i o -> string (i + 1), o.Title, CardAnswer.Option o.Key.Value)
+                | Lem.Ledger.Response.ManyOf ->
+                    (ask.Options
+                     |> List.mapi (fun i o ->
+                         let mark = if model.Marked.Contains o.Key.Value then "[x] " else "[ ] "
+                         string (i + 1), mark + o.Title, CardAnswer.Toggle o.Key.Value))
+                    @ [ "s", "send", CardAnswer.Send ]
+                // The editor answers it.
+                | Lem.Ledger.Response.Text -> []
+
+            if options.IsEmpty then
+                []
+            else
+                options @ [ "x", "discard", CardAnswer.Discard ]
+
+    /// Whether a card is answered with the editor's text (a question, a decision that takes text).
+    let typed (card: Card) : bool =
+        match card with
+        | Card.Question _
+        | Card.Ledger(_, { Response = Lem.Ledger.Response.Text }) -> true
+        | _ -> false
 
     // ---- sending --------------------------------------------------------------------------------
 
@@ -993,7 +1056,7 @@ module App =
         let key = $"{model.Setup.Keys}/{what}/{model.Count + 1}"
         key, { model with Count = model.Count + 1 }
 
-    let private answer (card: Card) (choice: CardAnswer) (model: Model) : Model * Cmd list =
+    let private sendAnswer (card: Card) (choice: CardAnswer) (model: Model) : Model * Cmd list =
         if model.Answering.Contains card.Id then
             model, []
         else
@@ -1059,11 +1122,72 @@ module App =
                         Json.String text
                     )
                 ]
+            | Card.Ledger(request, ask), _, _ ->
+                // Keyed by the request and the event that opened it (the decision's generation): the same
+                // answer sent again, also from another run of the TUI, settles once.
+                let key = $"{request.Request.Id}/{request.Seq}"
+
+                let settle (answer: Lem.Ledger.Answer) =
+                    [
+                        Cmd.Settle(
+                            card.Id,
+                            {
+                                Decision = ask.Decision
+                                Answer = answer
+                                Note = None
+                                DraftRevision = 0
+                                Key = Some key
+                            }
+                        )
+                    ]
+
+                let marked =
+                    ask.Options
+                    |> List.map _.Key
+                    |> List.filter (fun k -> model.Marked.Contains k.Value)
+
+                match choice with
+                | CardAnswer.Yes -> model, settle (Lem.Ledger.Answer.Confirm true)
+                | CardAnswer.No -> model, settle (Lem.Ledger.Answer.Confirm false)
+                | CardAnswer.Option option -> model, settle (Lem.Ledger.Answer.Choose(Lem.Ledger.Key option))
+                | CardAnswer.Text text -> model, settle (Lem.Ledger.Answer.Text text)
+                | CardAnswer.Send when not marked.IsEmpty ->
+                    { model with Marked = Set.empty }, settle (Lem.Ledger.Answer.ChooseMany marked)
+                | CardAnswer.Discard ->
+                    { model with Marked = Set.empty },
+                    [
+                        Cmd.Discard(
+                            card.Id,
+                            {
+                                Decision = ask.Decision
+                                Key = Some(key + "/discard")
+                            }
+                        )
+                    ]
+                | _ ->
+                    { model with
+                        Answering = model.Answering.Remove card.Id
+                    },
+                    []
             | _ ->
                 { model with
                     Answering = model.Answering.Remove card.Id
                 },
                 []
+
+    /// Answers a card; marking an option of a decision that takes many only marks it.
+    let private answer (card: Card) (choice: CardAnswer) (model: Model) : Model * Cmd list =
+        match card, choice with
+        | Card.Ledger _, CardAnswer.Toggle option ->
+            { model with
+                Marked =
+                    if model.Marked.Contains option then
+                        model.Marked.Remove option
+                    else
+                        model.Marked.Add option
+            },
+            []
+        | _ -> sendAnswer card choice model
 
     let private running (model: Model) = model.Timeline.State.Running.IsSome
 
@@ -2231,8 +2355,15 @@ module App =
                 let model = { model with ExitArmed = None }
 
                 match cards model with
-                | (Card.Question _ as card) :: _ ->
+                | card :: _ when typed card ->
                     match key.Code, key.Ctrl, key.Alt, key.Shift with
+                    // A decision that takes text is discarded with Ctrl+X (the editor has the other keys).
+                    | KeyCode.Char "x", true, false, false when
+                        (match card with
+                         | Card.Ledger _ -> true
+                         | _ -> false)
+                        ->
+                        answer card CardAnswer.Discard model
                     | KeyCode.Enter, false, false, false ->
                         let text = model.Editor.Text.Trim()
 

@@ -145,6 +145,67 @@ let grant (width: int) (height: int) : Model =
 
     ready s width height msgs
 
+/// The agent's question as a decision of the ledger (T301g, `codeact.questions = decision`): the reply's
+/// text once, and a decision card the editor answers.
+let ledgerQuestion (width: int) (height: int) : Model =
+    let s = Session "01JD2W7Z9Q000000000000000A"
+    let question = "I can deploy now. Deploy to staging or production?"
+
+    let msgs =
+        [
+            yield! s.Start None
+            yield! s.Prompt "deploy it"
+            yield! s.Boundary 1
+            s.Advance 1.5
+            yield s.Reply(1, [ text question ])
+            yield!
+                s.Open(
+                    Script.decisionAsk
+                        "d-00000000000000a1"
+                        question
+                        Lem.Ledger.Response.Text
+                        []
+                        (Some question)
+                        (Some "reply")
+                )
+            yield! s.End(TurnResult.NeedInput [ "decision/d-00000000000000a1" ])
+        ]
+
+    ready s width height msgs
+
+/// A decision a cell asked (`lem.ledger.ask`, one of its options): a card with option keys.
+let ledgerChoice (width: int) (height: int) : Model =
+    let s = Session "01JD2W7Z9Q000000000000000B"
+
+    let msgs =
+        [
+            yield! s.Start None
+            yield! s.Prompt "add a cache"
+            yield! s.Boundary 1
+            s.Advance 2.0
+            yield
+                s.Reply(
+                    1,
+                    [
+                        cell "toolu_1" "await lem.ledger.ask({ key: \"cache\", question: \"Which cache?\" })"
+                    ]
+                )
+            yield!
+                s.Open(
+                    Script.decisionAsk
+                        "d-00000000000000b2"
+                        "Which cache should the billing service use?"
+                        Lem.Ledger.Response.OneOf
+                        [ "redis", "Redis"; "memory", "In-process memory" ]
+                        None
+                        None
+                )
+            yield s.Receipt(1, "toolu_1", "cell", "asked d-00000000000000b2")
+            yield! s.End(TurnResult.NeedInput [ "decision/d-00000000000000b2" ])
+        ]
+
+    ready s width height msgs
+
 /// A decision about a call that was running when the host stopped.
 let decision (width: int) (height: int) : Model =
     let s = Session "01JD2W7Z9Q0000000000000003"
@@ -885,6 +946,8 @@ let all: (string * (int -> int -> Model)) list =
         "stuck", stuck
         "grant", grant
         "decision", decision
+        "ledger-question", ledgerQuestion
+        "ledger-choice", ledgerChoice
         "wide", wide
         "compacted", compacted
         "restarted", restarted

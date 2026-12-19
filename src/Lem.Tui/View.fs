@@ -170,6 +170,7 @@ module View =
                 match App.selected model with
                 | Some item when Items.isOpen model.Folds item -> [ "↑↓ move"; "Enter collapse"; "Esc done" ]
                 | _ -> [ "↑↓ move"; "Enter expand"; "Esc done" ]
+            | Card.Ledger _ as card :: _ when App.typed card -> [ "Enter answer"; "Ctrl+X discard"; "Esc interrupt" ]
             | Card.Question _ :: _ -> [ "Enter answer"; "Esc interrupt" ]
             | _ :: _ -> [ "keys in [ ] answer"; "←→ Enter" ]
             | [] ->
@@ -1127,6 +1128,25 @@ module View =
                     yield! text c (bold t) question
                 Row.fit width [ bar c; s t.Muted "Type the answer below; Enter sends it." ]
             ]
+        | Card.Ledger(request, ask) ->
+            let c = t.Accent
+            let question = Timeline.asks request
+
+            [
+                Row.fit width [ bar c; s (Style.withBold c) "Decision"; of' ]
+                // The transcript shows the agent's question where it asked: not again here.
+                if ask.Reason.IsNone || not (Timeline.shows request.Request.Id model.Timeline) then
+                    yield! text c (bold t) question
+                if App.typed card then
+                    Row.fit
+                        width
+                        [
+                            bar c
+                            s t.Muted "Type the answer below; Enter sends it, Ctrl+X discards it."
+                        ]
+                else
+                    yield! options c
+            ]
 
     let asked (model: Model) : Row list =
         let t = theme model
@@ -1868,7 +1888,7 @@ module View =
             | card :: _ when
                 (match card with
                  | Card.Question _ -> false
-                 | _ -> true)
+                 | other -> not (App.typed other))
                 ->
                 None
             | _ when editorTop >= 0 && editorTop + cursorRow < height -> Some(editorTop + cursorRow, cursorColumn)

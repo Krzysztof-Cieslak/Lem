@@ -38,6 +38,7 @@
     <ProjectReference Include="..\Lem.Sessions\Lem.Sessions.fsproj" />
     <ProjectReference Include="..\Lem.Runs\Lem.Runs.fsproj" />
     <ProjectReference Include="..\Lem.Grants\Lem.Grants.fsproj" />
+    <ProjectReference Include="..\Lem.Ledger\Lem.Ledger.fsproj" />
     <ProjectReference Include="..\Lem.Variants\Lem.Variants.fsproj" />
   </ItemGroup>
 </Project>

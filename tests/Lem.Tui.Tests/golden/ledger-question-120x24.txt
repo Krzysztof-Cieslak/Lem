@@ -1,0 +1,27 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                      │
+┃ deploy it                                                                           │ billing
+                                                                                      │
+  I can deploy now. Deploy to staging or production?                                  │ Context
+                                                                                      │ nothing yet
+  ? Needs input                                                                       │
+  ▣ lem · anthropic/claude-sonnet-5-5 · 1.5s                                          │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+┃ Decision                                                                            │
+┃ Type the answer below; Enter sends it, Ctrl+X discards it.                          │
+┃ ›                                                                                   │
+┃ anthropic/claude-sonnet-5-5 · env: default (local) · sandbox: off                   │ …/src/billing:main
+lem · …/src/billing:main · session …0000000A               Enter answer  ● needs input│
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+cursor 21,4

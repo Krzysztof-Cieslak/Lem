@@ -1,0 +1,27 @@
+────────────────────────────────────────────────────────────────────────────────
+
+┃ add a cache
+
+  ◇ Cell     await lem.ledger.ask({ key: "cache", question: "Which cache… ✓ 0.0s
+  ? Which cache should the billing service use?
+  ▸ 1 cell (1 lines)                            [Ctrl+O expand · Shift+↑ select]
+
+  ? Needs input
+  ▣ lem · anthropic/claude-sonnet-5-5 · 2.0s
+
+
+
+
+
+
+
+
+
+┃ Decision
+┃ Which cache should the billing service use?
+┃ [1] Redis  [2] In-process memory  [x] discard
+┃ ›
+┃ anthropic/claude-sonnet-5-5 · env: default (local) · sandbox: off
+lem · …/src/billing:main · session …0000000B   keys in [ ] answer  ● needs input
+────────────────────────────────────────────────────────────────────────────────
+cursor hidden
