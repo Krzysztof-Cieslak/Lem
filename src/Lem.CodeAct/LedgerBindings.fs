@@ -232,15 +232,27 @@ module LedgerHands =
                 | None -> EffResult.ok (seen (LedgerService.relevant service q))
                 | Some files ->
                     // The stale filter and ranking take the lazy check's findings too: an edit outside a
-                    // turn makes a decision stale here before anything is written.
+                    // turn makes a decision stale here before anything is written. With a stale filter,
+                    // the index's cap is lifted (stale ones rank last, so the cap would cut them before
+                    // the filter) and the limit applies after it.
+                    let uncapped (q: LedgerQuery) =
+                        match q.Stale with
+                        | Some _ ->
+                            { q with
+                                Stale = None
+                                Limit = Some System.Int32.MaxValue
+                            }
+                        | None -> { q with Stale = None }
+
                     eff {
                         let! checkedList =
-                            freshen service files (visibleOnly (LedgerService.relevant service { q with Stale = None }))
+                            freshen service files (visibleOnly (LedgerService.relevant service (uncapped q)))
 
                         let kept =
                             checkedList.Decisions
                             |> List.filter (fun d -> q.Stale |> Option.forall (fun wanted -> d.Stale = wanted))
                             |> List.sortBy _.Stale
+                            |> List.truncate (Option.defaultValue LedgerIndex.DefaultRelevant q.Limit)
 
                         return Ok(LedgerReply.Decisions { Decisions = kept })
                     }
