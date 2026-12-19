@@ -67,7 +67,7 @@ Notes record **constraints that must stay true**, not summaries of changes. With
 
 | Area | Choice |
 |---|---|
-| Core language | **F# 11 on .NET 11**, compiled with **Native AOT** into a single `lem` binary. SDK version pinned in `global.json` |
+| Core language | **F# 11 on .NET 11**, compiled with **Native AOT** into a single `lem` binary. SDK version pinned exactly in `global.json` (`rollForward: disable`: `setup-dotnet` and the host would otherwise take a newer patch SDK, whose implicit `Microsoft.NET.ILLink.Tasks` version no longer matches the lock files, and `--locked-mode` restore fails with NU1004; bump the version and the lock files together, with the Alpine SDK image in `ci.yml`) |
 | Second language | **TypeScript**: the `@lem/sdk` package, the CodeAct kernel and Bun-hosted extensions |
 | Script runtime | **Bun**, pinned and managed by lem itself (`lem.runtime.bun`). Never rely on a user-installed Bun |
 | Targets | Linux (glibc + musl), macOS, **Windows** (x64 and arm64). All three are first-class from v1 |
