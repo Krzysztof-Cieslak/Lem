@@ -10,6 +10,13 @@ type DecisionAsk =
         Decision: DecisionId
         Question: string
         Response: Response
+        /// The decision's context (Markdown), when it has one: an agent's question in full (T301g).
+        Context: string option
+        /// The options to choose from (`OneOf`, `ManyOf`), as the decision had them when the request opened.
+        Options: Opt list
+        /// Why the agent asked, when the decision is the agent's own question (T301g, `codeact.questions =
+        /// decision`): `reply`. Its settlement reaches the agent as the answer's text.
+        Reason: string option
     }
 
     override this.ToString() =
@@ -39,6 +46,28 @@ module DecisionRequest =
     /// The id of a decision's request in its session: `decision/<decision-id>`.
     let id (decision: DecisionId) : string = "decision/" + decision.Value
 
+    /// The topic anchoring the decisions an agent's question opened (T301g); another topic says why it asked.
+    [<Literal>]
+    let QuestionTopic = "agent-question"
+
+    /// Why the agent asked, if a decision with these anchors is an agent's question: its topic besides
+    /// `QuestionTopic` (`reply` when it has none).
+    let reasonOf (anchors: Anchor list) : string option =
+        let topics =
+            anchors
+            |> List.choose (fun anchor ->
+                match anchor with
+                | Anchor.Topic topic -> Some topic
+                | _ -> None)
+
+        if List.contains QuestionTopic topics then
+            topics
+            |> List.tryFind (fun topic -> topic <> QuestionTopic)
+            |> Option.defaultValue "reply"
+            |> Some
+        else
+            None
+
     let payload: Codec<DecisionAsk> =
         Codec.record {
             let! decision =
@@ -48,15 +77,25 @@ module DecisionRequest =
                 Codec.field "question" (fun a -> a.Question) (Codec.string |> Codec.nonEmpty)
 
             and! response = Codec.field "response" (fun a -> a.Response) Codecs.response
+            and! context = Codec.optionalField "context" (fun a -> a.Context) Codec.string
+
+            and! options =
+                Codec.defaultField "options" (fun a -> a.Options) [] (Codec.list Codecs.opt)
+
+            and! reason = Codec.optionalField "reason" (fun a -> a.Reason) Codec.string
 
             return
                 {
                     Decision = decision
                     Question = question
                     Response = response
+                    Context = context
+                    Options = options
+                    Reason = reason
                 }
         }
-        |> Codec.describe "A decision the session asked for: its id, question and the response it takes."
+        |> Codec.describe
+            "A decision the session asked for: its id, question and the response it takes, its context and options, and why the agent asked when it is the agent's question."
         |> Codec.named "DecisionAsk"
 
     let answer: Codec<DecisionSettled> =
