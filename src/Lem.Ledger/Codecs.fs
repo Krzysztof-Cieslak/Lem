@@ -626,6 +626,25 @@ module Codecs =
             and! adopted =
                 Codec.optionalField "adoptedDraft" (fun d -> d.AdoptedDraft) (Codec.int |> Codec.atLeast 1)
 
+            // Optional (T301i): the current anchors only when a code span moved, the lost ones only when any.
+            and! anchors =
+                Codec.optionalField
+                    "anchors"
+                    (fun d ->
+                        if d.Anchors = d.Opening.Anchors then
+                            None
+                        else
+                            Some d.Anchors)
+                    (Codec.list anchor
+                     |> Codec.describe "The current anchors, when code spans moved; the opening's otherwise.")
+
+            and! lost =
+                Codec.optionalField
+                    "lost"
+                    (fun d -> if d.Lost.IsEmpty then None else Some d.Lost)
+                    (Codec.list anchor
+                     |> Codec.describe "The code spans that were lost: their lines changed, or their file is gone.")
+
             return
                 {
                     Id = id
@@ -642,6 +661,8 @@ module Codecs =
                     Drafts = Option.defaultValue [] drafts
                     AdoptedDraft = adopted
                     SupersededBy = supersededBy
+                    Anchors = Option.defaultValue o.Anchors anchors
+                    Lost = Option.defaultValue [] lost
                 }
         }
         |> Codec.describe "An opened decision: the fold of its events."

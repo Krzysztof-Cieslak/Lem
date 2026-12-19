@@ -1,5 +1,17 @@
 // Generated from F# codecs by Lem.Contracts.TypeScript. Do not edit: change the codecs and regenerate.
 
+/** A code span and what a check of the workspace now found for it. */
+export interface AnchorCheck {
+  anchor: DecisionAnchor;
+  freshness: AnchorFreshness;
+}
+
+/** What a check of a code span against the workspace now found. */
+export type AnchorFreshness =
+  | { kind: "fresh" }
+  | { kind: "moved"; span: LineSpan }
+  | { kind: "stale" };
+
 /** An opened decision: the fold of its events. */
 export interface Decision {
   /**
@@ -26,6 +38,10 @@ export interface Decision {
   drafts?: DecisionDraftedWhy[];
   /** Integer, at least 1. */
   adoptedDraft?: number;
+  /** The current anchors, when code spans moved; the opening's otherwise. */
+  anchors?: DecisionAnchor[];
+  /** The code spans that were lost: their lines changed, or their file is gone. */
+  lost?: DecisionAnchor[];
 }
 
 /** What a decision is about. */
@@ -429,6 +445,12 @@ export interface DecisionSummary {
    */
   seq: number;
   why?: DecisionEffectiveWhy;
+  /** Settled with a code span lost: what it was anchored to changed. */
+  stale?: boolean;
+  /** Its lost code spans. */
+  lost?: DecisionAnchor[];
+  /** Its code spans as the workspace has them now, when checked. */
+  checks?: AnchorCheck[];
 }
 
 /** A decision's state, and its effective why with its source. */
@@ -445,6 +467,8 @@ export interface DecisionView {
    */
   head?: string;
   why?: DecisionEffectiveWhy;
+  /** Settled with a code span lost: what it was anchored to changed. */
+  stale?: boolean;
 }
 
 /** Why a decision was settled, as a person wrote it. */
@@ -611,6 +635,8 @@ export interface LedgerListParams {
   scope?: DecisionScope;
   /** @default [] */
   statuses?: DecisionStatus[];
+  /** Only stale decisions (true: settled with a code span lost), or only others (false). */
+  stale?: boolean;
 }
 
 /** A decision's stored event and its sequence number. */
@@ -656,6 +682,8 @@ export interface LedgerQuery {
   statuses?: DecisionStatus[];
   /** Integer, at least 1. */
   limit?: number;
+  /** Only stale decisions (true: settled with a code span lost), or only others (false). */
+  stale?: boolean;
 }
 
 export interface LedgerRef {
