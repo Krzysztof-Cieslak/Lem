@@ -2778,6 +2778,128 @@ let tests =
 
 
             testCase
+                "anchors follow a turn's edits: an insert above gives Reanchored; an edit inside, AnchorLost and a stale decision in ledger/list"
+            <| fun () ->
+                match waitFor 600.0 (Lem.Kernel.Tests.PinnedBun.executable ()) with
+                | Ok _ -> ()
+                | Error reason when Environment.GetEnvironmentVariable "CI" = "true" ->
+                    failtest $"Bun is not available: {reason}"
+                | Error reason -> skiptest $"Bun is not available: {reason}"
+
+                let p = place "protocol-anchors"
+                p.Write("a.txt", "one\ntwo\nthree\nfour\n")
+                let model = Model()
+
+                model.AddAll
+                    [
+                        $"// intent: decide about lines 2-3, then insert above them\nconst r = await {g}.fs.read(\"a.txt\", {{ lines: [2, 3] }})\nawait {g}.ledger.open({{ key: \"k\", question: \"Keep two and three?\", response: \"yesNo\", anchors: [r] }})\nawait {g}.fs.write(\"a.txt\", \"zero\\none\\ntwo\\nthree\\nfour\\n\")\nawait {g}.finish({{ kind: \"done\", summary: \"moved\" }})"
+                        $"// intent: edit inside the span\nawait {g}.fs.write(\"a.txt\", \"zero\\none\\nTWO\\nthree\\nfour\\n\")\nawait {g}.finish({{ kind: \"done\", summary: \"edited\" }})"
+                    ]
+
+                let h = start (options p model [ "model.role.main", Json.String modelId ])
+
+                try
+                    let c = embedded h
+
+                    let creating =
+                        Task.Run(fun () -> c.Try(ClientProtocol.create, { Session = Some "s1"; Title = None }))
+
+                    let deadline = DateTime.UtcNow.AddSeconds 120.0
+                    let mutable answered = false
+
+                    while not answered && not creating.IsCompleted do
+                        match (c.Call(GrantsProtocol.pending, ())).Requests with
+                        | request :: _ ->
+                            c.Call(
+                                GrantsProtocol.answer,
+                                {
+                                    Request = request.Id
+                                    Answer =
+                                        {
+                                            Effect = GrantEffect.Allow
+                                            Scope = ScopeChoice.Host
+                                            Resource = None
+                                            Expires = None
+                                            Reason = None
+                                        }
+                                }
+                            )
+                            |> ignore
+
+                            answered <- true
+                        | [] when DateTime.UtcNow > deadline -> failtest "no grant request"
+                        | [] -> Thread.Sleep 20
+
+                    match waitFor 300.0 creating with
+                    | Ok entry -> Expect.equal entry.Session "s1" "created"
+                    | other -> failtest $"{other}"
+
+                    c.Subscribe("s1", 0L)
+
+                    let turn (key: string) =
+                        c.Call(
+                            ClientProtocol.prompt,
+                            {
+                                Session = "s1"
+                                Key = key
+                                Text = "Go"
+                                Mode = PromptMode.Steer
+                            }
+                        )
+                        |> ignore
+
+                        c.WaitFor isTurnEnded |> ignore
+
+                    turn "p1"
+                    let decision = Lem.Ledger.Hash.decisionId (Lem.Ledger.Scope.Session "s1") (Lem.Ledger.Key "k")
+                    let digest = Lem.Ledger.Anchors.spanDigest "two\nthree\n"
+                    let moved = Lem.Ledger.Anchor.CodeSpan("a.txt", { Start = 3; End = 4 }, digest)
+
+                    let record () =
+                        match (c.Call(LedgerProtocol.get, { Decision = decision })).Decision with
+                        | Some record -> record
+                        | None -> failtest "no decision"
+
+                    Expect.equal (record ()).Anchors [ moved ] "reanchored at the turn's end"
+
+                    c.Call(
+                        LedgerProtocol.settle,
+                        {
+                            Decision = decision
+                            Answer = Lem.Ledger.Answer.Confirm true
+                            Note = None
+                            DraftRevision = 0
+                            Key = Some "settle-anchored"
+                        }
+                    )
+                    |> ignore
+
+                    // The next turn edits a line of the span.
+                    turn "p2"
+                    let until = DateTime.UtcNow.AddSeconds 30.0
+
+                    while (record ()).Lost.IsEmpty && DateTime.UtcNow < until do
+                        Thread.Sleep 50
+
+                    Expect.equal (record ()).Lost [ moved ] "lost"
+                    Expect.isTrue (record ()).Stale "settled and lost: stale"
+
+                    let stale =
+                        c.Call(
+                            LedgerProtocol.list,
+                            {
+                                Scope = None
+                                Statuses = []
+                                Stale = Some true
+                            }
+                        )
+
+                    Expect.equal (stale.Decisions |> List.map _.Id) [ decision ] "listed as stale"
+                    c.Close()
+                finally
+                    stop h
+
+            testCase
                 "session/changes and session/undo: what the agent changed in a turn, previewed, then put back unless the workspace moved"
             <| fun () ->
                 match waitFor 600.0 (Lem.Kernel.Tests.PinnedBun.executable ()) with
