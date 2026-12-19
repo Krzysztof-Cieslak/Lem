@@ -2851,7 +2851,10 @@ let tests =
                         c.WaitFor isTurnEnded |> ignore
 
                     turn "p1"
-                    let decision = Lem.Ledger.Hash.decisionId (Lem.Ledger.Scope.Session "s1") (Lem.Ledger.Key "k")
+
+                    let decision =
+                        Lem.Ledger.Hash.decisionId (Lem.Ledger.Scope.Session "s1") (Lem.Ledger.Key "k")
+
                     let digest = Lem.Ledger.Anchors.spanDigest "two\nthree\n"
                     let moved = Lem.Ledger.Anchor.CodeSpan("a.txt", { Start = 3; End = 4 }, digest)
 
