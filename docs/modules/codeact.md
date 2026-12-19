@@ -571,7 +571,7 @@ edit guard's pieces:
 
 | Situation | Slot | Behaviour |
 |---|---|---|
-| A reply without a tool call | `codeact.policy.textOnly` = `nudge` (default) \| `ask` \| `done` | `nudge`: the next call carries a note on how a turn ends; a second such reply in the turn is a question. `ask`: a question at once. `done`: `Done` with the text as its summary, if it passes `Ensure` (else a question) |
+| A reply without a tool call | `codeact.policy.textOnly` = `nudge` (default) \| `ask` \| `done`; where its question goes: `codeact.questions` = `decision` (default) \| `request` (T301g, "Questions" below) | `nudge`: the next call carries a note on how a turn ends; a second such reply in the turn is a question. `ask`: a question at once. `done`: `Done` with the text as its summary, if it passes `Ensure` (else a question) |
 | A reply cut at the output limit (`maxTokens`) | `codeact.policy.lengthCut` = `continue` \| `fail`, `codeact.policy.lengthRetries` (2) | its calls run if their arguments decode (a cut call does not), the next call says to go on in smaller steps; more cuts in a row than the retries fail the turn |
 | An empty reply (no text, no call; reasoning alone counts as empty) and not refused | `codeact.policy.emptyRetries` (2) | asked for again, unrecorded (the same request); then the turn fails |
 | A retryable model error (rate limit, overload, server, transport, invalid response) | `codeact.policy.modelRetries` (4), `codeact.policy.retryDelayMs` (1000) | retried after the provider's `Retry-After`, else a doubling delay (at most a minute) |
@@ -602,6 +602,21 @@ summary. After a host restart between the reply and its receipts, recovery canno
 (`{question, reason}`, answered with text; reply as input, open across turns), opened through
 `TurnContext.Open` with id `q-<turn>-<step>`. The answer is the next turn's input (`Request q-1-2 was
 answered: …`). The loop guard fingerprints the tool, its canonical arguments and the receipt.
+
+With `codeact.questions = decision` (T301g, the default) and a ledger in the hands (`Hands.Ledger`), the
+question of a reply (reason `reply`) is a decision of the ledger instead, asked as `lem.ledger.ask` asks:
+a `Text` decision in the session's scope keyed `question/<turn>/<step>` (`Questions.decision`; a turn
+run again, or a host that restarted, asks the same one), its first line the question and all of it
+(`MaxChars`) the context, anchored to the topics `agent-question` and the reason, `Origin.Session(session,
+turn)`, called through the hands (`LedgerCall.Ask` keyed `<turn EventRef>/ledger/ask/question/…`, so a
+recording journals it as `Ledger.Call` and replay answers it without a ledger), which opens its
+`ledger.decision` request (`Delivery.askOpen`). The turn ends `NeedInput [decision/<id>]`; a person settles it
+from the TUI's decision card or `lem ledger settle`. The next turn reads the settlement as it reads an
+`agent.question`'s answer (`Request decision/<id> was answered: "<text>"`, the note after `Note:`): the
+transcript knows the request from its payload's `reason` (`Transcript.Questions`). The loop guard's and
+budgets' questions stay `agent.question` (operational stops, D2), as does every question with `request`,
+without a ledger, or when the ledger refuses. The slot is read only when a ledger could take the question,
+so recordings made before it replay unchanged.
 
 ### The time budget (spec §5; T155)
 
@@ -1086,6 +1101,7 @@ recorded and replayable (spec §15): `agent.actionSurface`, `model.role.main`, t
 | Slot | Default |
 |---|---|
 | `codeact.policy.textOnly`, `.lengthCut`, `.lengthRetries`, `.emptyRetries`, `.refusalRetries`, `.modelRetries`, `.retryDelayMs` | `nudge`, `continue`, 2, 2, 2, 4, 1000 |
+| `codeact.questions` (T301g) | `decision` (`request`: always `agent.question`) |
 | `codeact.loopGuard.repeats` | 3 |
 | `codeact.budget.steps`, `codeact.budget.tokens`, `codeact.budget.seconds` (T155; `lem run --time-limit`) | 100, none, none |
 | `codeact.maxOutputTokens` | none (the model's) |
