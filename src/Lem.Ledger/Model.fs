@@ -645,6 +645,10 @@ type LedgerError =
     | Conflict of code: string * message: string
     /// The ledger is not running.
     | Unavailable of reason: string
+    /// The decision opened for the asking session, but its `ledger.decision` request could not open now
+    /// (T301j): the host opens it later (the decision's `Ask` intent, or `Delivery.recover` at its next
+    /// start), so the asker waits for `decision/<id>` and asks no other way.
+    | AskPending of decision: DecisionId * reason: string
 
     member this.Code =
         match this with
@@ -664,6 +668,7 @@ type LedgerError =
         | Deferred _ -> "ledger.deferred"
         | Conflict _ -> "ledger.conflict"
         | Unavailable _ -> "ledger.unavailable"
+        | AskPending _ -> "ledger.ask-pending"
 
     member this.Message =
         match this with
@@ -697,5 +702,11 @@ type LedgerError =
         | Deferred what -> what + " is not supported yet."
         | Conflict(code, message) -> code + ": " + message
         | Unavailable reason -> "The ledger is unavailable: " + reason + "."
+        | AskPending(decision, reason) ->
+            "Decision "
+            + decision.Value
+            + " is open, but its request could not open yet ("
+            + reason
+            + "); the host opens it later: wait for its answer, and do not ask again."
 
     override this.ToString() = this.Code + ": " + this.Message
