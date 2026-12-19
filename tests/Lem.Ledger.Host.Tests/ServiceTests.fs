@@ -135,10 +135,17 @@ let tests =
                 let h = harness ()
                 let decision = (h.Open request).Id
 
-                let drafted = ok (h.Run(LedgerService.draftWhy h.Service agent decision 1 "Backoff wins on cost."))
-                Expect.equal (drafted.Events |> List.map _.Event) [ DecisionEvent.WhyDrafted(1, "Backoff wins on cost.") ] "drafted"
+                let drafted =
+                    ok (h.Run(LedgerService.draftWhy h.Service agent decision 1 "Backoff wins on cost."))
 
-                let again = ok (h.Run(LedgerService.draftWhy h.Service agent decision 1 "Backoff wins on cost."))
+                Expect.equal
+                    (drafted.Events |> List.map _.Event)
+                    [ DecisionEvent.WhyDrafted(1, "Backoff wins on cost.") ]
+                    "drafted"
+
+                let again =
+                    ok (h.Run(LedgerService.draftWhy h.Service agent decision 1 "Backoff wins on cost."))
+
                 Expect.equal again drafted "the same draft again: the first outcome"
 
                 let state = ok (h.Run(LedgerService.get h.Service decision))
@@ -156,7 +163,8 @@ let tests =
 
                 Expect.equal (whyOf () |> Option.map _.Source) (Some WhySource.Draft) "an unreviewed draft"
 
-                ok (h.Run(LedgerService.settle h.Service alice decision (Answer.Choose(Key "a")) None 1)) |> ignore
+                ok (h.Run(LedgerService.settle h.Service alice decision (Answer.Choose(Key "a")) None 1))
+                |> ignore
 
                 Expect.equal
                     (whyOf ())
@@ -173,10 +181,19 @@ let tests =
                     "ledger.invalid"
                     "an empty why"
 
-                ok (h.Run(LedgerService.setWhy h.Service bob decision "Cheaper, says bob.")) |> ignore
+                ok (h.Run(LedgerService.setWhy h.Service bob decision "Cheaper, says bob."))
+                |> ignore
+
                 Expect.equal (whyOf () |> Option.map _.Source) (Some WhySource.Person) "a person's why wins"
 
-                let words = (LedgerService.relevant h.Service { LedgerQuery.all with Text = Some "bob" }).Decisions
+                let words =
+                    (LedgerService.relevant
+                        h.Service
+                        { LedgerQuery.all with
+                            Text = Some "bob"
+                        })
+                        .Decisions
+
                 Expect.equal (words |> List.map _.Id) [ decision ] "found by the effective why's words"
             }
 

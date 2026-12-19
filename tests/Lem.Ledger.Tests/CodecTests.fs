@@ -416,7 +416,11 @@ let tests =
                         (snd (decideOk Decision.initial (command agent (idOf request) (at 60) (LedgerOp.Open request))))
                         [
                             command agent (idOf request) (at 61) (LedgerOp.DraftWhy(1, "Backoff wins on cost."))
-                            command (person bob) (idOf request) (at 62) (LedgerOp.DraftWhy(2, "Cheaper, and p99 holds."))
+                            command
+                                (person bob)
+                                (idOf request)
+                                (at 62)
+                                (LedgerOp.DraftWhy(2, "Cheaper, and p99 holds."))
                             command
                                 (person alice)
                                 (idOf request)

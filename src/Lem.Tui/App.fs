@@ -2737,7 +2737,9 @@ module App =
                     | _ -> None)
 
             { model with
-                Drafts = unasked |> List.fold (fun drafts (key, _) -> Map.add key None drafts) model.Drafts
+                Drafts =
+                    unasked
+                    |> List.fold (fun drafts (key, _) -> Map.add key None drafts) model.Drafts
             },
             changes @ (unasked |> List.map Cmd.GetDraft)
         | Msg.Context recorded ->
@@ -2850,7 +2852,11 @@ module App =
                 },
                 []
             | _ -> model, []
-        | Msg.Drafted(card, draft) -> { model with Drafts = model.Drafts.Add(card, draft) }, []
+        | Msg.Drafted(card, draft) ->
+            { model with
+                Drafts = model.Drafts.Add(card, draft)
+            },
+            []
         | Msg.Disconnected reason ->
             error
                 $"disconnected: {reason}"

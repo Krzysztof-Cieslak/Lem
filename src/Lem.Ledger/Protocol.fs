@@ -349,7 +349,9 @@ module ProtocolCodecs =
             let! decision =
                 Codec.field "decision" (fun (p: SetWhyParams) -> p.Decision) Codecs.decisionId
 
-            and! text = Codec.field "text" (fun p -> p.Text) (Codec.string |> Codec.describe "Markdown.")
+            and! text =
+                Codec.field "text" (fun p -> p.Text) (Codec.string |> Codec.describe "Markdown.")
+
             and! key = Codec.optionalField "key" (fun (p: SetWhyParams) -> p.Key) clientKey
 
             return

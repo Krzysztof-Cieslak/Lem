@@ -182,7 +182,9 @@ module Scripts =
                     (fun generation text -> LedgerOp.DraftWhy(generation, text))
                     (Gen.choose (0, 3))
                     (Gen.elements [ "draft"; "another draft" ])
-                2, Gen.choose (0, 3) |> Gen.map (fun revision -> LedgerOp.Settle(Answer.Choose(Key "a"), None, revision))
+                2,
+                Gen.choose (0, 3)
+                |> Gen.map (fun revision -> LedgerOp.Settle(Answer.Choose(Key "a"), None, revision))
             ]
 
     /// A script that opens the decision first, then does anything.

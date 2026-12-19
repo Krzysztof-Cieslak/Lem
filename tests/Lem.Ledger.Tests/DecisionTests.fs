@@ -446,6 +446,7 @@ let tests =
 
             test "drafts: generations go up by one, the same draft again changes nothing, another text is refused" {
                 let state = openState ()
+
                 let draft (actor: Actor) (generation: int) (text: string) =
                     command actor id (at 3) (LedgerOp.DraftWhy(generation, text))
 
@@ -487,15 +488,45 @@ let tests =
 
                 // Drafting goes on after settling; not once discarded.
                 let settled = through state [ settle alice (Answer.Choose(Key "a")) ]
-                Expect.equal (fst (decideOk settled (draft agent 3 "After the fact."))) [ DecisionEvent.WhyDrafted(3, "After the fact.") ] "settled"
+
+                Expect.equal
+                    (fst (decideOk settled (draft agent 3 "After the fact.")))
+                    [ DecisionEvent.WhyDrafted(3, "After the fact.") ]
+                    "settled"
+
                 let discarded = through state [ command (person alice) id (at 6) LedgerOp.Discard ]
                 Expect.equal (decideError discarded (draft agent 3 "Too late.")).Code "ledger.wrong-status" "discarded"
             }
 
+            test "a delivered settlement invites a draft only when no why was adopted or written" {
+                let draftedState =
+                    through (openState ()) [ command agent id (at 2) (LedgerOp.DraftWhy(1, "Cheaper.")) ]
+
+                let settleWith (revision: int) =
+                    command (person alice) id (at 5) (LedgerOp.Settle(Answer.Choose(Key "a"), None, revision))
+
+                let plain = decision (through draftedState [ settleWith 0 ])
+                Expect.isSome (DecisionRequest.invite plain) "nothing adopted: invited"
+                Expect.stringContains (DecisionRequest.invite plain).Value "ledger.draftWhy" "names the binding"
+                Expect.isNone (DecisionRequest.invite (decision (through draftedState [ settleWith 1 ]))) "adopted"
+
+                let written =
+                    through draftedState [ settleWith 0; command (person alice) id (at 6) (LedgerOp.SetWhy "Mine.") ]
+
+                Expect.isNone (DecisionRequest.invite (decision written)) "a person's why"
+            }
+
             test "agents draft why but never write it" {
                 let state = settledState ()
-                Expect.equal (decideError state (command agent id (at 6) (LedgerOp.SetWhy "because"))) (LedgerError.NotAPerson "agent build") "set why"
-                Expect.isOk (Decision.handle state (command agent id (at 6) (LedgerOp.DraftWhy(1, "because")))) "draft why"
+
+                Expect.equal
+                    (decideError state (command agent id (at 6) (LedgerOp.SetWhy "because")))
+                    (LedgerError.NotAPerson "agent build")
+                    "set why"
+
+                Expect.isOk
+                    (Decision.handle state (command agent id (at 6) (LedgerOp.DraftWhy(1, "because"))))
+                    "draft why"
             }
 
             test "a settlement adopts a draft of at most the latest generation" {
@@ -533,35 +564,67 @@ let tests =
 
                 Expect.equal
                     (why state)
-                    (Some { Text = "Second."; Source = WhySource.Draft; Generation = 2 })
+                    (Some
+                        {
+                            Text = "Second."
+                            Source = WhySource.Draft
+                            Generation = 2
+                        })
                     "the latest draft, unreviewed"
 
                 let settled =
-                    through state [ command (person alice) id (at 5) (LedgerOp.Settle(Answer.Choose(Key "a"), None, 1)) ]
+                    through
+                        state
+                        [
+                            command (person alice) id (at 5) (LedgerOp.Settle(Answer.Choose(Key "a"), None, 1))
+                        ]
 
                 Expect.equal
                     (why settled)
-                    (Some { Text = "First."; Source = WhySource.Adopted; Generation = 1 })
+                    (Some
+                        {
+                            Text = "First."
+                            Source = WhySource.Adopted
+                            Generation = 1
+                        })
                     "the adopted draft"
 
-                let later = through settled [ command agent id (at 6) (LedgerOp.DraftWhy(3, "Third.")) ]
-                Expect.equal (why later |> Option.map _.Source) (Some WhySource.Adopted) "a later draft does not replace the adopted one"
+                let later =
+                    through settled [ command agent id (at 6) (LedgerOp.DraftWhy(3, "Third.")) ]
 
-                let written = through later [ command (person bob) id (at 7) (LedgerOp.SetWhy "Bob's.") ]
+                Expect.equal
+                    (why later |> Option.map _.Source)
+                    (Some WhySource.Adopted)
+                    "a later draft does not replace the adopted one"
+
+                let written =
+                    through later [ command (person bob) id (at 7) (LedgerOp.SetWhy "Bob's.") ]
 
                 Expect.equal
                     (why written)
-                    (Some { Text = "Bob's."; Source = WhySource.Person; Generation = 0 })
+                    (Some
+                        {
+                            Text = "Bob's."
+                            Source = WhySource.Person
+                            Generation = 0
+                        })
                     "a person's why wins"
 
-                let reopened = through later [ command (person bob) id (at 8) (LedgerOp.Reopen None) ]
+                let reopened =
+                    through later [ command (person bob) id (at 8) (LedgerOp.Reopen None) ]
+
                 let d = decision reopened
                 Expect.equal d.AdoptedDraft None "the adoption is cleared"
                 Expect.equal (d.Drafts |> List.map _.Generation) [ 1; 2; 3 ] "the drafts are kept"
 
                 Expect.equal
                     (why reopened)
-                    (Some { Text = "Third."; Source = WhySource.Draft; Generation = 3 })
+                    (Some
+                        {
+                            Text = "Third."
+                            Source = WhySource.Draft
+                            Generation = 3
+                        })
                     "the latest draft again"
             }
 

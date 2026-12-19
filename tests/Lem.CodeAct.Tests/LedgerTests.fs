@@ -238,6 +238,71 @@ let tests =
                         })
             }
 
+            testTask
+                "draftWhy round-trips: a cell run again drafts once, another text drafts the next generation, and the session replays" {
+                do!
+                    withLedger "ledger-draft-why" (fun f ledger ->
+                        task {
+                            let id = idOf "s1" "db"
+
+                            let cell =
+                                String.concat
+                                    "\n"
+                                    [
+                                        "// intent: record the decision and why"
+                                        $"call o = ledger.open [{dbOpening}]"
+                                        $"call w = ledger.draftWhy [\"{id}\", \"Postgres scales past one writer.\"]"
+                                        "w"
+                                    ]
+
+                            f.Model.AddAll
+                                [
+                                    Say.cell cell
+                                    // The same cell again: the same draft, so nothing changes.
+                                    Say.cell cell
+                                    Say.cell
+                                        $"// intent: a better why\ncall w = ledger.draftWhy [\"{id}\", \"Postgres: many writers.\"]\nw"
+                                    Say.finish "Drafted"
+                                ]
+
+                            do! start f "s1"
+                            do! prompt f "s1" "p1" "Record the database choice and why"
+                            let! ending = ended f "s1" 1
+                            Expect.equal (completed ending) (TurnResult.Done("Drafted", [], None)) "done"
+
+                            for receipt in receipts f "s1" do
+                                Expect.isFalse receipt.IsError (text receipt)
+
+                            let! record = stateOf f (ledger ()) id
+
+                            Expect.equal
+                                (record.Drafts |> List.map (fun d -> d.Generation, d.Text))
+                                [ 1, "Postgres scales past one writer."; 2, "Postgres: many writers." ]
+                                "two drafts, though the first cell ran twice"
+
+                            Expect.equal
+                                (Decision.why record |> Option.map (fun w -> w.Source, w.Generation))
+                                (Some(WhySource.Draft, 2))
+                                "the latest draft, unreviewed"
+
+                            // A person adopts the first draft when settling.
+                            match!
+                                run f (LedgerService.settle (ledger ()) person id (Answer.Choose(Key "pg")) None 1)
+                            with
+                            | Ok _ -> ()
+                            | Error e -> failtest $"settle: {e}"
+
+                            let! settled = stateOf f (ledger ()) id
+
+                            Expect.equal
+                                (Decision.why settled |> Option.map (fun w -> w.Source, w.Generation))
+                                (Some(WhySource.Adopted, 1))
+                                "adopted"
+
+                            do! expectReplays f "s1"
+                        })
+            }
+
             testTask "ask ends the turn waiting for the decision; the settlement arrives once as the next turn's input" {
                 do!
                     withLedger "ledger-ask" (fun f ledger ->
