@@ -35,8 +35,9 @@ module InProcess =
     /// stays readable by the peer, then the end (if the output was closed first) or a reset, as on a
     /// pipe whose writer exited or crashed.
     let private abort (incoming: BoundedQueue<Frame>) (outgoing: BoundedQueue<Frame>) =
-        incoming.Fail()
+        // Sending stops first: once this end's reads fail, its connection must not get frames through.
         outgoing.CompleteFailed()
+        incoming.Fail()
 
     let private endpoint
         (name: string)

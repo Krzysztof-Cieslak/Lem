@@ -297,10 +297,25 @@ and [<Sealed>] Peer
                 text
         | _ -> text
 
+    // Once the connection failed (transport, protocol, handshake), the peer must see `Disconnected`,
+    // not the `cancelled` replies of the handlers the failure cancelled. A transport may still take
+    // frames for a moment after its failure shows, so the connection stops answering by itself.
+    // A closing connection (`Local`, `Peer`) still answers.
+    let answers () =
+        lock gate (fun () ->
+            match closeReason with
+            | None
+            | Some CloseReason.Local
+            | Some CloseReason.Peer -> true
+            | Some(CloseReason.TransportFailed _)
+            | Some(CloseReason.ProtocolViolation _)
+            | Some(CloseReason.HandshakeFailed _) -> false)
+
     let sendResponse (message: Message) : Task =
         task {
-            let! _ = sendText (responseText message) CancellationToken.None
-            ()
+            if answers () then
+                let! _ = sendText (responseText message) CancellationToken.None
+                ()
         }
 
     let sendBatch (messages: Message list) : Task =
@@ -322,8 +337,9 @@ and [<Sealed>] Peer
                     |> Wire.serializeBatch
                 | _ -> text
 
-            let! _ = sendText text CancellationToken.None
-            ()
+            if answers () then
+                let! _ = sendText text CancellationToken.None
+                ()
         }
 
     let reply (target: ReplyTo) (message: Message) : Task =

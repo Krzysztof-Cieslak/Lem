@@ -1164,7 +1164,8 @@ let tests (name: string) (connect: unit -> Task<Link>) : Test =
 
                                     match outcome with
                                     | Error(CallError.Disconnected _) -> ()
-                                    | other -> failtest ("expected Disconnected: " + string other)
+                                    | Ok() -> failtest "expected Disconnected: the call was answered"
+                                    | Error other -> failtest ("expected Disconnected: " + string other)
 
                                     let! reason = within s.Peer.Completion
 
@@ -1183,7 +1184,8 @@ let tests (name: string) (connect: unit -> Task<Link>) : Test =
 
                                     match later with
                                     | Error(CallError.Disconnected _) -> ()
-                                    | other -> failtest ("expected Disconnected: " + string other)
+                                    | Ok _ -> failtest "expected Disconnected: the call was answered"
+                                    | Error other -> failtest ("expected Disconnected: " + string other)
                                 })
                     }
 
