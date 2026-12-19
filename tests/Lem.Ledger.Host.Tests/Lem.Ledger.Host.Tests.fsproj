@@ -5,6 +5,7 @@
     <Compile Include="StoreTests.fs" />
     <Compile Include="ServiceTests.fs" />
     <Compile Include="QueryTests.fs" />
+    <Compile Include="AnchoringTests.fs" />
     <Compile Include="ReplayTests.fs" />
     <Compile Include="ProtocolTests.fs" />
     <Compile Include="DeliveryTests.fs" />
