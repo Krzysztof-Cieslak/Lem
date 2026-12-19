@@ -261,6 +261,8 @@ module Decision =
         let candidates =
             decision.Anchors
             |> List.filter (fun a -> (byPerson || not (lost a)) && not (List.contains a anchors))
+            // A person's move pairs with a lost span before a current one of the same path and digest.
+            |> List.sortBy (fun a -> not (lost a))
 
         anchors
         |> List.fold

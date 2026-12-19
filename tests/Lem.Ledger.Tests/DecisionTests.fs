@@ -842,6 +842,34 @@ let tests =
                 Expect.equal (decision resettled).Opening.Anchors anchored.Anchors "the opening is frozen"
             }
 
+            test "a person's reanchor pairs with a lost span before a current one of the same path and digest" {
+                let lostSpan = Anchor.CodeSpan("src/a.fs", { Start = 10; End = 12 }, "sha256:aa")
+                let current = Anchors.moveTo { Start = 30; End = 32 } lostSpan
+                let target = Anchors.moveTo { Start = 20; End = 22 } lostSpan
+
+                let anchored =
+                    { request with
+                        Key = Key "copies"
+                        Anchors = [ current; lostSpan ]
+                    }
+
+                let aid = idOf anchored
+                let cmd actor n op = command actor aid (at n) op
+
+                let state =
+                    through
+                        Decision.initial
+                        [
+                            cmd agent 1 (LedgerOp.Open anchored)
+                            cmd (person alice) 2 (LedgerOp.Settle(Answer.Choose(Key "a"), None, 0))
+                            cmd (Actor.Agent Decision.Anchorer) 3 (LedgerOp.LoseAnchor lostSpan)
+                            cmd (person bob) 4 (LedgerOp.Reanchor [ target ])
+                        ]
+
+                Expect.equal (decision state).Anchors [ current; target ] "the lost one moved, the current one stays"
+                Expect.isEmpty (decision state).Lost "restored"
+            }
+
             test "a settlement is delivered to where the decision came from, and again on recovery" {
                 match Decision.handle (openState ()) (settle alice (Answer.Choose(Key "a"))) with
                 | Ok [ settled ] ->
