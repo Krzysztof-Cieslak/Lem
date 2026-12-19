@@ -24,19 +24,19 @@ Earliest wave in which each task can start (longest dependency chain). Tasks in 
 - **Wave 1:** T002 Analyzers, T003 AOT gates, T009 Spike: Bun kernel
 - **Wave 2:** T004 Spike: Kestrel/WS/SSE, T005 Spike: PTY, T006 Spike: SQLite, T007 Spike: keychains, T008 Spike: tree-sitter, T010 Spike: envd bootstrap, T101 Codecs + JSON, T103 Eff + capabilities
 - **Wave 3:** T010b Static Linux envd, T101b Codec AOT limits, T102 Schema→TS gen, T104 Machine host, T105 Event + blob store, T106 Variants + profiles, T107 JSON-RPC
-- **Wave 4:** T108 Extension system, T111 envd core, T116 Kernel protocol, T125 Session machine
+- **Wave 4:** T108 Extension system, T111 envd core, T116 Kernel protocol, T125 Session machine, T156c Flake: RPC crashed-peer conformance
 - **Wave 5:** T109 Public SDKs, T110 Component installer, T112 Env provider + local, T113 Sandbox drivers, T118 Canonical model, T121 Auth + credential stores, T122 Identity + tokens, T123 Grants log, T301a Ledger model, T504 Relay + Dialback
 - **Wave 6:** T109b Extension host capabilities, T113b envd paths beneath roots, T114 lem.runtime.bun, T119 anthropic.messages, T120 openai.responses, T124 Egress hooks, T126 Prompt render, T137 Sandbox opt-in, T207 openai.chat, T208 Catalog + probes + roles, T211a Install methods: release index and system, T216b envd on other machines, T301b Ledger working store + service, T401 Decision adapters, T505 Device pairing, T506 GitHub OAuth + OIDC, T509 Cloud model routes, T511 AppContainer sandbox
-- **Wave 7:** T115 lem.exthost.bun, T117 bun-ts kernel, T144 Prompt cache across pauses, T209 Sign in with ChatGPT, T210 Copilot provider, T211b Install methods: script and package, T211c Mirrors and offline bundles, T216c Docker provider core, T216d Components on other machines, T301c Ledger RPC + CLI, T302 Ledger git store, T512 Sandbox: copy-on-write home, T601 Egress redaction
-- **Wave 8:** T115b Bun extension host in the host, T127 CodeAct strategy, T201a Values: blobs and output overflow, T301d Ledger delivery, T501 SSH provider, T502 Docker provider, T503 Materialize/export, T602 fsi interpreter, T603 python + monty, T607 LSP components
+- **Wave 7:** T115 lem.exthost.bun, T117 bun-ts kernel, T144 Prompt cache across pauses, T209 Sign in with ChatGPT, T210 Copilot provider, T211b Install methods: script and package, T211c Mirrors and offline bundles, T216c Docker provider core, T216d Components on other machines, T301c Ledger RPC + CLI, T512 Sandbox: copy-on-write home, T601 Egress redaction
+- **Wave 8:** T115b Bun extension host in the host, T127 CodeAct strategy, T156a Flake: envd-in-Docker kill test, T201a Values: blobs and output overflow, T301d Ledger delivery, T501 SSH provider, T502 Docker provider, T503 Materialize/export, T602 fsi interpreter, T603 python + monty, T607 LSP components
 - **Wave 9:** T115c Extension packages in the CLI host, T127b CodeAct grants, T128 Crash recovery, T131 Record + replay, T135 CodeAct: a kernel that stays, T150 Refusals end the turn, T201b Values: handles and history, T203a Readable results, T205a Step snapshots and per-cell diffs, T206 Steering + compaction, T301e `lem.ledger` kernel API, T510 First cloud env (E2B), T604 Memory, T605 MCP bridge
 - **Wave 10:** T129a Host composition + headless run, T138 Environments: chosen variables, T139 Cells: large arguments, T141 Cells: outcomes that say why, T143 Background jobs, T151 File bindings without a sandbox, T201c Values: context pins, T203b Smart previews, T204a Anchored edits, T205b Diffs and two-phase undo, T205c Activity events, T212a Run machine, T213 Agents, T221 Replay: partial, forks, full-host, T301g Agent questions as decisions, T301h Drafted why, T301i Anchors and staleness, T402 Judgments
-- **Wave 11:** T129b Client protocol + `lem serve`, T140 Cells: text without escaping, T142 Shell results with structure, T145 Jobs: notices for ends nobody saw, T155 A turn's time budget, T202 Repo search, T212b Run host, T213b Agent runs after a host restart, T216a Harbor baseline, T608 Agent teams
-- **Wave 12:** T129c Client protocol: session/context under load, T130 Minimal TUI, T132a Headless approvals, T146b Retyped-text hint, T153 Cells: slips caught before they run, T204b Edit guard, T205d Partial output of commands in doubt, T212c `run/*` protocol, T214 Goals, T217 Evals on Harbor, T507 Multi-client + inbox, T606 ACP adapter
+- **Wave 11:** T129b Client protocol + `lem serve`, T140 Cells: text without escaping, T142 Shell results with structure, T145 Jobs: notices for ends nobody saw, T155 A turn's time budget, T202 Repo search, T212b Run host, T213b Agent runs after a host restart, T216a Harbor baseline, T301j Questions never asked twice, T302a Portable repository id, T608 Agent teams
+- **Wave 12:** T129c Client protocol: session/context under load, T130 Minimal TUI, T132a Headless approvals, T146b Retyped-text hint, T153 Cells: slips caught before they run, T204b Edit guard, T205d Partial output of commands in doubt, T212c `run/*` protocol, T214 Goals, T217 Evals on Harbor, T302 Ledger git store, T507 Multi-client + inbox, T606 ACP adapter
 - **Wave 13:** T132 Milestone: lem builds lem, T133a TUI: ask once, T133d TUI: colours and themes, T134 Approval modes, T146a Kernel-first prompting, T147 A cell's working directory, T152 Edit guard: text the model typed, T154 Retyped-text hint: not for an edit's old text, T214b Goals: progress plan and commits, T214c Goals: protected paths in the sandbox, T215 Runs panel (timeline), T218 Terminal-Bench 4 + 4.1, T219 Capability tests, T220 Public dashboard, T303 Decisions panel, T304a Workflow IR + executor, T508 Web client
 - **Wave 14:** T133c TUI: Markdown, T134b Yolo approvals, T146c Prompting: values by name, T215b Runs panel: more controls, T215c Runs in the sidebar, T304b Workflow control flow, T304c Workflow extension points, T304h Workflow host tests on Windows, T304e Workflow types, T304j Workflow progress to the session, T305a Workflow catalog and runs from the TUI, T306a Wait gates: approval and timer, T307 Runs panel (graph), T403 TS workflow worker, T404 Triggers, T405 Safe outputs, T609 Desktop
-- **Wave 15:** T133b TUI: transcript layout, T148 Command output whole in the kernel, T213c Agents: child sessions ask for their caller, T304d Workflow isolation: worktrees and merge, T304i Workflow agents survive an interrupt, T304k Cells: a wall time over host calls, T305c Workflow inputs in the TUI, T305b Markdown workflows, T306b Wait gates: choice, T403b TypeScript workflow builder, T407 F# workflows (`.fsx`, typed, CE)
-- **Wave 16:** T133e TUI: usage and sidebar, T133f TUI: commands, T133h TUI: scrolling, T133i TUI: full width, T133j TUI: expand one item, T149 Bindings: where the model points, T304g Workspace-copy providers: lane, T304f Workflow nodes' environments, T406 Templates, T407b F# workflows: a pinned .NET SDK, T407c Script nodes
+- **Wave 15:** T133b TUI: transcript layout, T148 Command output whole in the kernel, T213c Agents: child sessions ask for their caller, T301k Host why-drafter, T304d Workflow isolation: worktrees and merge, T304i Workflow agents survive an interrupt, T304k Cells: a wall time over host calls, T305c Workflow inputs in the TUI, T305b Markdown workflows, T306b Wait gates: choice, T403b TypeScript workflow builder, T407 F# workflows (`.fsx`, typed, CE)
+- **Wave 16:** T133e TUI: usage and sidebar, T133f TUI: commands, T133h TUI: scrolling, T133i TUI: full width, T133j TUI: expand one item, T149 Bindings: where the model points, T156b Flake: T304k wall-time test, T304g Workspace-copy providers: lane, T304f Workflow nodes' environments, T406 Templates, T407b F# workflows: a pinned .NET SDK, T407c Script nodes
 - **Wave 17:** T133g TUI: start screen, T408 `lem test`, T407d F# code in workflow nodes
 - **Wave 18:** T408b `lem test`: agents and outputs
 
@@ -137,6 +137,9 @@ flowchart LR
     T153["T153 Cells: slips caught before they run"]
     T154["T154 Retyped-text hint: not for an edit's old text"]
     T155["T155 A turn's time budget"]
+    T156a["T156a Flake: envd-in-Docker kill test"]
+    T156b["T156b Flake: T304k wall-time test"]
+    T156c["T156c Flake: RPC crashed-peer conformance"]
   end
   subgraph P2["Phase 2 — Agent quality, UX, models, agents, goals, evals"]
     T201a["T201a Values: blobs and output overflow"]
@@ -190,6 +193,9 @@ flowchart LR
     T301g["T301g Agent questions as decisions"]
     T301h["T301h Drafted why"]
     T301i["T301i Anchors and staleness"]
+    T301j["T301j Questions never asked twice"]
+    T301k["T301k Host why-drafter"]
+    T302a["T302a Portable repository id"]
     T302["T302 Ledger git store"]
     T303["T303 Decisions panel"]
     T304a["T304a Workflow IR + executor"]
@@ -411,6 +417,9 @@ flowchart LR
   T127 --> T155
   T141 --> T155
   T143 --> T155
+  T216c --> T156a
+  T304k --> T156b
+  T107 --> T156c
   T117 --> T201a
   T126 --> T201a
   T201a --> T201b
@@ -495,7 +504,12 @@ flowchart LR
   T301e --> T301g
   T301e --> T301h
   T301e --> T301i
+  T301g --> T301j
+  T301h --> T301k
+  T404 --> T301k
+  T301i --> T302a
   T301b --> T302
+  T302a --> T302
   T130 --> T303
   T301c --> T303
   T212b --> T304a
@@ -600,6 +614,7 @@ flowchart LR
   classDef inprogress fill:#fff3c4,stroke:#f9a825
   classDef blocked fill:#ffcdd2,stroke:#c62828
   class T001,T002,T003,T004,T005,T006,T007,T008,T009,T010,T010b,T101,T101b,T102,T103,T104,T105,T106,T107,T108,T109,T109b,T110,T111,T112,T113,T113b,T114,T115,T115b,T115c,T116,T117,T118,T119,T120,T121,T122,T123,T124,T125,T126,T127,T127b,T128,T129a,T129b,T129c,T130,T131,T132a,T132,T133a,T133d,T133c,T133b,T133e,T133f,T133g,T133h,T133i,T133j,T134,T134b,T135,T137,T138,T139,T140,T141,T142,T143,T144,T145,T146a,T146b,T146c,T148,T147,T149,T150,T151,T152,T153,T154,T155,T201a,T201b,T201c,T202,T203a,T203b,T204a,T204b,T205a,T205b,T205c,T205d,T206,T211a,T211b,T212a,T212b,T212c,T213,T213b,T213c,T214,T214b,T214c,T215,T215b,T215c,T216a,T216b,T216c,T216d,T301a,T301b,T301c,T301d,T301e,T301g,T301h,T301i,T304a,T304b,T304c,T304d,T304g,T304h,T304f,T304e,T304i,T304j,T304k,T305a,T305c,T305b,T306a,T403,T403b,T405,T406,T408,T408b,T407,T407b,T407c,T407d done
+  class T156a inprogress
 ```
 
 <!-- /tasks:generated -->
@@ -701,6 +716,9 @@ flowchart LR
 | T153 | Cells: slips caught before they run | T117, T140 | §6.5, §6.9 | done | Harbor runs (November 29): a line starting with `[`, `(` or a template literal continues the line before it (JavaScript inserts no semicolon there), so `const r = await lem.shell.run(…)` followed by a line `[r.exitCode, …]` ran the command and then failed with `TypeError: undefined is not an object`, its result lost (27 SWE-bench Verified cells); the model sent the cell tool's `texts` as a JSON string holding the object, was refused, and sent the whole file again each time (5 Terminal-Bench cells, one a 30 KB program). The bun-ts kernel refuses such a cell before anything runs, naming the line and the `;` that ends the statement before it (never for text in strings, templates, comments or regular expressions); `texts` given as a string that holds a JSON object of strings is read as that object. Kernel and CodeAct tests. |
 | T154 | Retyped-text hint: not for an edit's old text | T146b | §5, §6.6 | done | Harbor runs (November 29): 84 of the 125 retyped-text hints (T146b) were on the `old` texts of `lem.fs.edit` changes, which an edit by text must retype: "use that value by name" cannot be followed there, so the hint only cost tokens. The retyped measure leaves out the `old` texts of `lem.fs.edit` changes (in a cell's code and its `texts`); everything else is as T146b decided. Hint tests; replay. |
 | T155 | A turn's time budget | T127, T141, T143 | §5, §6.5 | done | Harbor runs (November 29): 12 of 180 Terminal-Bench 2.0 trials ran out of the task's time: the model did not know the limit and let cells run up to the 600 s cell timeout (one killed a dataset download mid-way, all five attempts of two tasks timed out). A turn can have a time budget (a CodeAct slot read once per turn; `lem run --time-limit <duration>` sets it): the model is told it when the turn starts and how much is left as it runs out, a cell's timeout (and its commands') is capped at what is left, and a turn whose time is up ends saying so. All times from the turn's journaled clock, so replay agrees. The Harbor agent passes the task's agent timeout. Plan: [docs/plans/t155-time-budget.md](docs/plans/t155-time-budget.md). CodeAct, host and replay tests. |
+| T156a | Flake: envd-in-Docker kill test | T216c | §9 | in-progress | The ShellConformance 'killing a spawned process kills its children' test run against envd in Docker checks the child's PID on the test host, where an unrelated process can hold the same number: probe it in the container's PID namespace instead. Plan: docs/plans/t301-leftovers.md. |
+| T156b | Flake: T304k wall-time test | T304k | §6.5 | todo | The wall-time test tells 'never invoked' from 'not cancelled' (signals instead of counters, a wall time that starts counting once the call is in), and a real leak, if found, is fixed in `Kernels.Call`. |
+| T156c | Flake: RPC crashed-peer conformance | T107 | §17 | todo | 'a crashed peer fails pending calls and channels' got a reply instead of `Disconnected`: confirm from the CI log, then send no reply once shutdown begins; the loop passes 200 times. |
 
 ### Phase 2 — Agent quality, UX, models, agents, goals, evals
 
@@ -760,7 +778,10 @@ flowchart LR
 | T301g | Agent questions as decisions | T301e | §12.1, §12.2 | done | `agent.question` requests (CodeAct's text-only question) opened as ledger decisions with `Origin.Session`, answered through `ledger/settle` and delivered as T301d does; clients show them in the decisions view. |
 | T301h | Drafted why | T301e | §12.2, §12.4 | done | `WhyDrafted` decided: agents draft a settled decision's why (generations, `draftRevision` checked at settle); a person's `WhySet` wins. |
 | T301i | Anchors and staleness | T301e | §12.4, §12.6 | done | `Reanchored`/`AnchorLost` decided: code-span anchors followed across edits (digests), lost anchors flagged, stale decisions surfaced by `relevant`/`check`. |
-| T302 | Ledger git store | T301b | §12.5 | todo | `lem.ledger.git`: one file per event, causal parents, follows branches, Conflicted detection, opt-in `.lem/ledger/`, schema upcasters, history-rewrite warnings; merge tests. Repo identity: the working store's repo scopes are the host's absolute workspace path (`HostRepo.id`), which does not carry over to other clones; give repo scopes a portable identity before decisions travel through git. |
+| T301j | Questions never asked twice | T301g | §12.2 | todo | When a reply question's decision opens but its session request does not, the turn ends on `decision/<id>` (`LedgerError.AskPending`) instead of falling back to `agent.question`; recovery opens the request once. |
+| T301k | Host why-drafter | T301h, T404 | §12.2 | todo | Deferred (D5 b): a ledger trigger on Settled runs a small agent that drafts the why, its run budgeted and charged; off by default, privileged. |
+| T302a | Portable repository id | T301i | §12.3, §12.5 | todo | Repo-scope decisions carry a portable id from a committed `.lem/repo.json` (created on first promotion or `lem ledger init`, derived from the root commit) instead of the absolute workspace path; old path scopes match through an alias and are never exported; grants keep `HostRepo.id`. |
+| T302 | Ledger git store | T301b, T302a | §12.5 | todo | `lem.ledger.git`: one file per event, causal parents, follows branches, Conflicted detection, opt-in `.lem/ledger/`, schema upcasters, history-rewrite warnings; merge tests. Repo identity: the working store's repo scopes are the host's absolute workspace path (`HostRepo.id`), which does not carry over to other clones; give repo scopes a portable identity before decisions travel through git. |
 | T303 | Decisions panel | T130, T301c | §19.4 | todo | Decisions panel (open/settled/Conflicted/history-lost), promote, resolve; grants view polish. |
 | T304a | Workflow IR + executor | T212b, T213, T214 | §8.3 | done | The workflow IR as JSON (inputs, budget, instructions, nodes, outputs), `${{ }}` expressions and `when` predicates, load-time validation (unknown nodes, cycles, references only to upstream nodes, typed edges against inputs' types and nodes' output schemas), the executor (runs of kind `workflow`: ready nodes in waves, each a durable step or child run; `run`, `agent` and `goal` nodes; `needs`, `when`, `retry`, `continueOnError`, per-node budgets; outputs), resume by replay; `workflow/start`, `lem workflow run|validate`; kinds of later tasks rejected at load naming them. `workflow/validate`; docs/modules/workflows.md. Plan: [docs/plans/t304-workflows.md](docs/plans/t304-workflows.md). Left: T304b-e, T213b (agent runs after a restart). |
 | T304b | Workflow control flow | T304a | §8.3 | done | `fanOut` with a number of items decided at run time (`items: ${{ plan.steps }}`, checked at load against the list's type): a body (a node, or nodes) run per item with `item` and `index` in scope, `concurrency`, `join` (`all`, `any`, or `{ atLeast }`), a list value; each item its own steps and child runs, so a restart resumes only unfinished items. `loop` (a body run until `until` holds, at most `max` times, with `iteration` and `previous` in scope) and `sub` (a workflow as a child run with a carved budget). Plan: [docs/plans/t304b-control-flow.md](docs/plans/t304b-control-flow.md). |
