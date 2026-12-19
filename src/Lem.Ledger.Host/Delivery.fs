@@ -21,6 +21,21 @@ type StepDecision =
 
     override this.ToString() = string this.Awaited
 
+/// Why `Delivery.askOpen` did not open a session's `ledger.decision` request (T301j).
+[<RequireQualifiedAccess>]
+type AskFailure =
+    /// The session refused the command (or there was nothing to ask): a deterministic refusal, so the
+    /// decision's `Ask` intent and `Delivery.recover` are refused too, and nothing will open the request.
+    | Refused of reason: string
+    /// The session stopped before it opened the request: the decision's `Ask` intent, or `Delivery.recover`
+    /// at the host's next start, opens it.
+    | Stopped of reason: string
+
+    override this.ToString() =
+        match this with
+        | Refused reason -> "refused: " + reason
+        | Stopped reason -> "stopped: " + reason
+
 /// Delivery of decisions to where they came from (T301d, docs/plans/t301-ledger-core.md):
 /// - a session gets a request of kind `ledger.decision` (`decision/<decision-id>`, `Reply.AsInput`,
 ///   `Lifetime.Session`) when the decision opens or reopens (`LedgerIntent.Ask`), answered when a person
@@ -131,13 +146,14 @@ module Delivery =
     /// Opens the session's request for a decision's current generation (its last `Opened` or `Reopened`),
     /// as `ask` does, keyed by that event: T301e's `lem.ledger.ask` calls it before its turn ends waiting for
     /// the request, so the session holds the request when it reads the turn's `NeedInput`. `Ok` once the
-    /// request is open (now, or before: the reactor's own attempt, or a cell run again).
+    /// request is open (now, or before: the reactor's own attempt, or a cell run again); else whether the
+    /// session refused it (`AskFailure.Refused`) or stopped first (`AskFailure.Stopped`, T301j).
     let askOpen<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
         (sessions: SessionHost<'R>)
         (store: WorkingStore)
         (session: string)
         (decision: DecisionId)
-        : Eff<'R, Result<unit, string>> =
+        : Eff<'R, Result<unit, AskFailure>> =
         eff {
             let stream = LedgerMachine.stream store.Id decision
             let! events = EventLog.readAll store.Log stream 0L
@@ -152,7 +168,7 @@ module Delivery =
                 |> List.tryLast
 
             match opened with
-            | None -> return Error("decision " + decision.Value + " has not opened")
+            | None -> return Error(AskFailure.Refused("decision " + decision.Value + " has not opened"))
             | Some recorded ->
                 match!
                     ask
@@ -166,8 +182,8 @@ module Delivery =
                 with
                 | Accepted _ -> return Ok()
                 | Rejected rejection when rejection.Code = Rejections.RequestExists -> return Ok()
-                | Rejected rejection -> return Error rejection.Message
-                | Stopped -> return Error "the session stopped before it opened the request"
+                | Rejected rejection -> return Error(AskFailure.Refused(rejection.Code + ": " + rejection.Message))
+                | Stopped -> return Error(AskFailure.Stopped "the session stopped before it opened the request")
         }
 
     /// Answers the session's request with the settlement at `settled`, keyed `<settled>/deliver`.

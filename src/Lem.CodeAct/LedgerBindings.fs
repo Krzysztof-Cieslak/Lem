@@ -22,7 +22,8 @@ type LedgerCall =
     | Open of OpenRequest
     /// Opens a decision for the session that asks (its origin) and opens the session's `ledger.decision`
     /// request for it (T301d's `Delivery.askOpen`), so the turn can end waiting for it. When the decision
-    /// opened but the request could not, `LedgerError.AskPending` (T301j): the host opens it later.
+    /// opened but the request could not for a transient reason, `LedgerError.AskPending` (T301j): the host
+    /// opens it later; when the session refused it, `Unavailable`.
     | Ask of OpenRequest
     | Suggest of decision: DecisionId * answer: Answer * rationale: string
     | AddFinding of decision: DecisionId * finding: Finding
@@ -78,6 +79,22 @@ module LedgerHands =
             Enabled = false
             Call = fun _ _ -> EffResult.error (LedgerError.Unavailable "this session's host keeps no ledger")
         }
+
+    /// `LedgerError.AskPending` for a decision opened for `session` whose request could not open for a transient
+    /// reason (T301j), traced as a warning: the decision's `Ask` intent or `Delivery.recover` opens it later.
+    let private askPending<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
+        (session: string)
+        (decision: DecisionId)
+        (reason: string)
+        : Eff<'R, Result<LedgerReply, LedgerError>> =
+        Trace.warning
+            "ledger.ask-pending"
+            [
+                Attr.text "decision" decision.Value
+                Attr.text "session" session
+                Attr.text "reason" reason
+            ]
+        |> Eff.map (fun () -> Error(LedgerError.AskPending(decision, reason)))
 
     /// The decision as it is now, after an append.
     let private after<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
@@ -277,17 +294,20 @@ module LedgerHands =
                         | Ok record ->
                             match record.Status, record.Opening.Origin with
                             | DecisionStatus.Open, Origin.Session(asked, _) when asked = session ->
-                                // The decision is open for this session: its `Ask` intent (now, or
-                                // `Delivery.recover` at the next start) opens the request if this cannot, so
-                                // a failure here is `AskPending`, never a reason to ask another way (T301j).
+                                // The decision is open for this session. When the request could not open for a
+                                // transient reason (no host yet, the session stopped), its `Ask` intent or
+                                // `Delivery.recover` at the next start opens it: `AskPending`, never a reason to
+                                // ask another way (T301j). A session's refusal refuses those too, so nothing would
+                                // ever show the question: `Unavailable`, and the asker asks another way.
+                                let pending = askPending session record.Id
+
                                 match sessions () with
-                                | None ->
-                                    return
-                                        Error(LedgerError.AskPending(record.Id, "the host's sessions have not started"))
+                                | None -> return! pending "the host's sessions have not started"
                                 | Some host ->
                                     match! Delivery.askOpen host service.Store session record.Id with
                                     | Ok() -> return Ok(LedgerReply.Decision record)
-                                    | Error reason -> return Error(LedgerError.AskPending(record.Id, reason))
+                                    | Error(AskFailure.Stopped reason) -> return! pending reason
+                                    | Error(AskFailure.Refused reason) -> return Error(LedgerError.Unavailable reason)
                             | _ -> return Ok(LedgerReply.Decision record)
                     })
             | LedgerCall.Suggest(decision, answer, rationale) ->
