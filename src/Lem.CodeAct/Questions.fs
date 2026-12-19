@@ -65,6 +65,29 @@ module Questions =
 
             text.Substring(0, cut) + "…"
 
+    /// The decision a question opens when the agent's questions are decisions (T301g, `codeact.questions =
+    /// decision`): a `Text` decision of the session, keyed `question/<turn>/<step>` (a turn run again asks the
+    /// same one), its first line the question and all of it (bounded) the context, anchored to the topics
+    /// `agent-question` and the reason, delivered to the turn that asked.
+    let decision (session: string) (turn: int) (step: int) (question: Question) : Lem.Ledger.OpenRequest =
+        let text = bound question.Question
+
+        {
+            Key = Lem.Ledger.Key $"question/{turn}/{step}"
+            Question = Lem.Ledger.Host.Delivery.title text
+            Context = text
+            Response = Lem.Ledger.Response.Text
+            Scope = Lem.Ledger.Scope.Session session
+            Anchors =
+                [
+                    Lem.Ledger.Anchor.Topic Lem.Ledger.DecisionRequest.QuestionTopic
+                    Lem.Ledger.Anchor.Topic question.Reason
+                ]
+            Origin = Lem.Ledger.Origin.Session(session, Some(string turn))
+            Options = []
+            Criteria = []
+        }
+
     /// The request of a question: answered as input (the next turn's), open across turns until
     /// someone answers it.
     let request (id: string) (question: Question) : RequestSpec =

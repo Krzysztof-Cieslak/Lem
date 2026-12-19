@@ -1,6 +1,7 @@
 namespace Lem.Prompt
 
 open System.Collections.Generic
+open Lem.Contracts
 open Lem.Machines
 open Lem.Models
 open Lem.Sessions
@@ -136,6 +137,10 @@ type Transcript =
         Issues: string list
         /// The background jobs whose end a receipt so far showed (`Receipt.JobsEnded`, T145).
         SeenEnds: Set<string>
+        /// The session's `ledger.decision` requests that are the agent's own questions (T301g: their payload
+        /// says why it asked): their text answers reach the model as the answer's text, as an
+        /// `agent.question`'s do.
+        Questions: Set<string>
     }
 
     override this.ToString() =
@@ -175,6 +180,7 @@ module Transcript =
             Rewrites = []
             Issues = []
             SeenEnds = Set.empty
+            Questions = Set.empty
         }
 
     /// The entries, oldest first.
@@ -227,6 +233,47 @@ module Transcript =
                     Pending = keys |> List.fold (fun pending key -> Map.remove key pending) t.Pending
                 }
 
+    /// The request kind of the ledger's decisions (`Lem.Ledger.DecisionRequest.KindId`).
+    [<Literal>]
+    let private DecisionKind = "ledger.decision"
+
+    /// Whether an opened request is a decision the agent's question opened (its payload's `reason`, T301g).
+    let private isQuestion (request: RequestSpec) : bool =
+        request.Kind = DecisionKind
+        && (match Json.tryField "reason" request.Payload with
+            | Some(Json.String _) -> true
+            | _ -> false)
+
+    /// The answer to an agent's question that a settled decision gives: its text and the settlement's note
+    /// (`Lem.Ledger.DecisionRequest.answer`'s JSON), as an `agent.question`'s answer is, a JSON string.
+    /// Another answer stays as it is.
+    let private questionAnswer (response: Json) : Json =
+        let settlement = Json.tryField "settlement" response
+        let answer = settlement |> Option.bind (Json.tryField "answer")
+
+        match answer |> Option.bind (Json.tryField "kind"), answer |> Option.bind (Json.tryField "text") with
+        | Some(Json.String "text"), Some(Json.String text) ->
+            match settlement |> Option.bind (Json.tryField "note") with
+            | Some(Json.String note) when note.Trim() <> "" ->
+                Json.String(
+                    text
+                    + "
+
+Note: "
+                    + note
+                )
+            | _ -> Json.String text
+        | _ -> response
+
+    /// An input as the model reads it: the answer to an agent's question as its text (`questionAnswer`).
+    let private received (t: Transcript) (input: Input) : Input =
+        match input.Content with
+        | InputContent.Resolved(request, Resolution.Answered response) when t.Questions.Contains request ->
+            { input with
+                Content = InputContent.Resolved(request, Resolution.Answered(questionAnswer response))
+            }
+        | _ -> input
+
     /// Applies one of the session's events (docs/modules/sessions.md).
     let applySession (ref: EventRef) (event: Event) (t: Transcript) : Transcript =
         match event with
@@ -250,10 +297,18 @@ module Transcript =
             | TurnEnd.Completed _ -> t
             | _ -> append ref (EntryContent.Ended(turn, ended)) t
         | event ->
+            let t =
+                match event with
+                | Event.RequestOpened pending when isQuestion pending.Request ->
+                    { t with
+                        Questions = t.Questions.Add pending.Request.Id
+                    }
+                | _ -> t
+
             match Session.inputOf event with
             | Some input ->
                 { t with
-                    Pending = t.Pending |> Map.add (EventRef.create ref.Stream input.Id) input
+                    Pending = t.Pending |> Map.add (EventRef.create ref.Stream input.Id) (received t input)
                 }
             | None -> t
 

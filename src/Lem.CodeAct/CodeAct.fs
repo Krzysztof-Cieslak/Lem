@@ -501,20 +501,44 @@ type CodeAct<'R, 'K
             return result.Value
         }
 
-    /// Opens a question for the user and ends the turn waiting for its answer.
+    /// Opens a question for the user and ends the turn waiting for its answer. With `codeact.questions =
+    /// decision` and a ledger in the hands, a reply's question is a decision of the ledger (T301g), asked as
+    /// `lem.ledger.ask` asks (through the hands, so recordings journal it): the turn ends waiting for its
+    /// `decision/<id>` request. Otherwise, or when the ledger refuses, an `agent.question` request.
     let ask
         (context: TurnContext<'R>)
+        (hands: Hands<'K>)
+        (settings: CodeActSettings)
         (step: int)
         (reason: string)
         (text: string)
         : Eff<'R, Result<TurnResult, string>> =
         eff {
-            let id = $"q-{context.Turn.Turn}-{step}"
+            let start = context.Turn
+            let id = $"q-{start.Turn}-{step}"
             let question = if String.IsNullOrWhiteSpace text then "(no text)" else text
+            let asked = { Question = question; Reason = reason }
 
-            match! context.Open(Questions.request id { Question = question; Reason = reason }) with
-            | Ok _ -> return Ok(TurnResult.NeedInput [ id ])
-            | Error rejection -> return Error $"the agent's question could not be asked: {rejection.Message}"
+            let! decided =
+                match settings.Questions, reason with
+                | QuestionsMode.Decision, "reply" when hands.Ledger.Enabled ->
+                    let opening = Questions.decision start.Session start.Turn step asked
+                    let caller = LedgerBindings.caller start "ask" opening.Key.Value
+
+                    Eff.provide hands.Env (hands.Ledger.Call caller (LedgerCall.Ask opening))
+                    |> Eff.map (fun reply ->
+                        match reply with
+                        | Ok(LedgerReply.Decision record) when record.Status = Lem.Ledger.DecisionStatus.Open ->
+                            Some(Lem.Ledger.DecisionRequest.id record.Id)
+                        | _ -> None)
+                | _ -> Eff.ret None
+
+            match decided with
+            | Some request -> return Ok(TurnResult.NeedInput [ request ])
+            | None ->
+                match! context.Open(Questions.request id asked) with
+                | Ok _ -> return Ok(TurnResult.NeedInput [ id ])
+                | Error rejection -> return Error $"the agent's question could not be asked: {rejection.Message}"
         }
 
     /// Asks the model for a summary of the history up to a cut (compaction, spec §5). The request
@@ -1492,6 +1516,8 @@ type CodeAct<'R, 'K
                         let! asked =
                             ask
                                 context
+                                hands
+                                settings
                                 step
                                 "budget"
                                 $"The turn used {used}. Reply to let the agent go on, or say what to do instead."
@@ -1886,6 +1912,8 @@ type CodeAct<'R, 'K
                                         let! asked =
                                             ask
                                                 context
+                                                hands
+                                                settings
                                                 step
                                                 "loop"
                                                 $"The agent did the same thing ({tool}) {count} times with the same result and stopped. How should it go on?"
@@ -1916,7 +1944,7 @@ type CodeAct<'R, 'K
                                                 ->
                                                 state.Outcome <- Some(Ok(TurnResult.Done(text, [], None)))
                                             | _ ->
-                                                let! asked = ask context step "reply" text
+                                                let! asked = ask context hands settings step "reply" text
                                                 state.Outcome <- Some asked
                                         | _ ->
                                             let left = settings.MaxSteps - step

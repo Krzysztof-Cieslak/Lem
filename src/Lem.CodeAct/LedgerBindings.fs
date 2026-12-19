@@ -506,18 +506,20 @@ module LedgerBindings =
     let private noTurn: HostCallError =
         HostCallError.Failed("noTurn", "no turn is running in this session", None)
 
+    /// Who calls the ledger for a turn's agent, the call keyed `<turn EventRef>/ledger/<op>/<key>` (the cells'
+    /// calls, and the strategy's own questions, T301g).
+    let caller (turn: TurnStart) (op: string) (key: string) : LedgerCaller =
+        let at = EventRef.create (Session.stream turn.Session) turn.Seq
+
+        {
+            Actor = Actor.Agent turn.Session
+            By = Attribution.system "codeact"
+            Key = Some $"{at}/ledger/{op}/{key}"
+        }
+
     /// The turn running in the session and who calls for it, the call keyed `<turn EventRef>/ledger/<op>/<key>`.
     let private callerOf (ledger: SessionLedger<'K>) (op: string) (key: string) : (TurnStart * LedgerCaller) option =
-        ledger.Turn
-        |> Option.map (fun turn ->
-            let at = EventRef.create (Session.stream turn.Session) turn.Seq
-
-            turn,
-            {
-                Actor = Actor.Agent turn.Session
-                By = Attribution.system "codeact"
-                Key = Some $"{at}/ledger/{op}/{key}"
-            })
+        ledger.Turn |> Option.map (fun turn -> turn, caller turn op key)
 
     // The host's ledger keeps to what the session may see (`LedgerHands.visible`); this keeps the limit.
     let private decisions (limit: int) (reply: Result<LedgerReply, LedgerError>) =

@@ -24,6 +24,21 @@ type TextOnlyPolicy =
         | Ask -> "ask"
         | Done -> "done"
 
+/// Where the agent's questions go (T301g, `codeact.questions`).
+[<RequireQualifiedAccess>]
+type QuestionsMode =
+    /// An `agent.question` request of the session, answered with text by a client that answers them.
+    | Request
+    /// A text-only reply's question is a `Text` decision of the ledger, in the session's scope, asked
+    /// as `lem.ledger.ask` asks (its `ledger.decision` request); without a ledger in the hands, a request.
+    /// The loop guard's and budgets' questions stay requests.
+    | Decision
+
+    override this.ToString() =
+        match this with
+        | Request -> "request"
+        | Decision -> "decision"
+
 /// What a reply cut at the output limit does.
 [<RequireQualifiedAccess>]
 type LengthPolicy =
@@ -84,6 +99,14 @@ module CodeActSlots =
                 TextOnlyPolicy.Done, "done"
             ]
             TextOnlyPolicy.Nudge
+
+    /// `codeact.questions`: `request` or `decision` (T301g).
+    let questions: Slot<QuestionsMode> =
+        Slot.enum
+            "codeact.questions"
+            "Where the agent's questions go: decision (a question a reply without a tool call asks is a decision of the ledger, answered from the decision card or lem ledger settle; without a ledger, a request) or request (an agent.question request, answered with text). The loop guard's and budgets' questions are always requests."
+            [ QuestionsMode.Request, "request"; QuestionsMode.Decision, "decision" ]
+            QuestionsMode.Decision
 
     /// `codeact.policy.lengthCut`: `continue` or `fail`.
     let lengthCut: Slot<LengthPolicy> =
@@ -337,6 +360,7 @@ module CodeActSlots =
     let all: SlotInfo list =
         [
             Slot.info textOnly
+            Slot.info questions
             Slot.info lengthCut
             Slot.info lengthRetries
             Slot.info emptyRetries
@@ -400,6 +424,8 @@ type CodeActSettings =
         Prompt: PromptSettings
         Exclusions: ExclusionSettings
         TextOnly: TextOnlyPolicy
+        /// `codeact.questions`.
+        Questions: QuestionsMode
         LengthCut: LengthPolicy
         LengthRetries: int
         EmptyRetries: int
@@ -460,6 +486,7 @@ module CodeActSettings =
             let! prompt = PromptSettings.read
             let! exclusions = ContentExclusions.read
             let! textOnly = Variants.get CodeActSlots.textOnly
+            let! questions = Variants.get CodeActSlots.questions
             let! lengthCut = Variants.get CodeActSlots.lengthCut
             let! lengthRetries = Variants.get CodeActSlots.lengthRetries
             let! emptyRetries = Variants.get CodeActSlots.emptyRetries
@@ -501,6 +528,7 @@ module CodeActSettings =
                     Prompt = prompt
                     Exclusions = exclusions
                     TextOnly = textOnly
+                    Questions = questions
                     LengthCut = lengthCut
                     LengthRetries = lengthRetries
                     EmptyRetries = emptyRetries
