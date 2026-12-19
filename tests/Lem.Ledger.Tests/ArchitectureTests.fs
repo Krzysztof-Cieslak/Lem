@@ -66,6 +66,11 @@ let private allowedTypes =
             "System.Tuple`8"
             // `invalidArg`, for defects in how a request kind is defined.
             "System.ArgumentException"
+            // Arrays (SHA-256's tables and buffers). Release builds inline FSharp.Core's array functions,
+            // which call System.Array and throw ArgumentNullException on a null array; Fable compiles
+            // the F# source, not this IL, so neither reaches a JS client.
+            "System.Array"
+            "System.ArgumentNullException"
             // `string` formats numbers with the invariant culture.
             "System.IFormattable"
             "System.IFormatProvider"
