@@ -150,6 +150,15 @@ module LedgerProtocol =
                 )
             )
 
+    /// Whether a decision's state lets a person promote it now, checked before the repository's id is
+    /// written (`Decision.handle` checks again when it appends): a session decision, open or settled.
+    let promotable (decision: DecisionId) (state: DecisionState) : Result<unit, LedgerError> =
+        match state.Decision with
+        | Some { Scope = Scope.Repo _ } -> Error(LedgerError.NotPromotable "it is a repository decision already")
+        | Some record when record.Status = DecisionStatus.Open || record.Status = DecisionStatus.Settled -> Ok()
+        | Some record -> Error(LedgerError.WrongStatus(record.Id, record.Status))
+        | None -> Error(LedgerError.UnknownDecision decision)
+
     /// The handlers of every method, over a ledger service, for a host whose repository is `repo` (its
     /// portable id, written on the first promotion, T302a). Effects run in the service's environment with
     /// the request's cancellation.
@@ -215,11 +224,16 @@ module LedgerProtocol =
                 | Ok _ ->
                     eff {
                         let! known = repo.Known
+                        // Only a promotion that can succeed (by a person, of a live session decision, to this
+                        // repository) writes the repository's id.
+                        let! state = LedgerService.within service (LedgerService.get service p.Decision)
 
-                        match promotion known p with
+                        match
+                            promotion known p
+                            |> Result.bind (fun () -> Result.bind (promotable p.Decision) state)
+                        with
                         | Error e -> return Error e
                         | Ok() ->
-                            // Only a person's promotion that names this repository writes its id.
                             match! repo.Ensure with
                             | Error e -> return Error(LedgerError.Unavailable("the repository's id: " + e))
                             | Ok id ->

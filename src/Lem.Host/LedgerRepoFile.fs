@@ -11,8 +11,9 @@ open Lem.Ledger.Host
 /// The portable id of the host's repository in the decision ledger (spec §12.3, T302a): `.lem/repo.json`
 /// (`{"id": "r-<16 hex>"}`) in the workspace, committed with the repository, so that every clone's
 /// decisions name the same repository and no local path goes into an event. The first promotion (or
-/// `lem ledger init`) writes it, deriving the id from the repository's root commit when there is one (so
-/// clones that write it apart agree), else from random bytes; from then on the file wins, also in shallow
+/// `lem ledger init`) writes it, deriving the id from the repository's root commit and the workspace's path
+/// from its top level when there is one (so clones that write it apart agree, and workspaces nested in one
+/// repository differ), else from random bytes; from then on the file wins, also in shallow
 /// clones. Decisions promoted before it carry the workspace's absolute path (`HostRepo.id`), an alias that
 /// matches at read time. Grants and environment consent keep `HostRepo.id`: they never leave the host.
 /// Files and git go through the host's capabilities (`IFs`, `IShell`, `IIds`).
@@ -41,13 +42,19 @@ module LedgerRepoFile =
     let render (id: string) : string =
         Json.serializeIndented (codec.Encode id) + "\n"
 
-    /// The id derived from a root commit's id: `r-` and the first 16 hex digits of its SHA-256, so every
-    /// clone of the repository derives the same.
-    let ofRootCommit (commit: string) : string =
-        let digest =
-            SHA256.HashData(Encoding.UTF8.GetBytes(commit.Trim().ToLowerInvariant()))
-
+    /// The id derived from a root commit's id and where the workspace is in the repository (`prefix`: its
+    /// path from the top level, `/`-separated, without a final `/`; empty at the top level): `r-` and the
+    /// first 16 hex digits of the SHA-256 of the commit (at the top level) or of `<commit>:<prefix>`. Every
+    /// clone derives the same; workspaces in one repository (or nested in another's tree) derive different ones.
+    let ofRoot (commit: string) (prefix: string) : string =
+        let commit = commit.Trim().ToLowerInvariant()
+        let prefix = prefix.Trim().Trim('/')
+        let text = if prefix = "" then commit else commit + ":" + prefix
+        let digest = SHA256.HashData(Encoding.UTF8.GetBytes text)
         LedgerRepo.Prefix + Convert.ToHexStringLower(digest).Substring(0, 16)
+
+    /// The id of a repository's top level derived from its root commit (`ofRoot` with no prefix).
+    let ofRootCommit (commit: string) : string = ofRoot commit ""
 
     /// An id from random bytes, for a workspace with no root commit to derive from.
     let ofRandom (bytes: byte array) : string =
@@ -74,10 +81,13 @@ module LedgerRepoFile =
                 Aliases = [ HostRepo.id workspace ]
             })
 
-    /// The repository's root commit, when the workspace is in a full (not shallow) git repository with
-    /// commits: of several roots, the least id. `None` otherwise (no git, no repository, no commit, or a
-    /// shallow clone, whose oldest commits are not its roots).
-    let rootCommit<'R when 'R :> IShell and 'R :> IScope> (workspace: string) : Eff<'R, string option> =
+    /// The repository's root commit and the workspace's path from its top level (`git rev-parse
+    /// --show-prefix`, empty at the top level), when the workspace is in a full (not shallow) git repository
+    /// with commits. Of several roots (unrelated histories merged), the least id (ordinal) of the roots every
+    /// ref reaches (`--all`), so branches before and after the merge agree as long as their refs are fetched.
+    /// `None` otherwise: no git, no repository, no commit, or a shallow clone (its oldest commits are not
+    /// its roots).
+    let rootCommit<'R when 'R :> IShell and 'R :> IScope> (workspace: string) : Eff<'R, (string * string) option> =
         let git (args: string list) =
             Shell.run (Command.exec "git" args |> Command.inDir workspace)
             |> Eff.map (fun result ->
@@ -88,19 +98,26 @@ module LedgerRepoFile =
         eff {
             match! git [ "rev-parse"; "--is-shallow-repository" ] with
             | Some "false" ->
-                let! roots = git [ "rev-list"; "--max-parents=0"; "HEAD" ]
+                let! prefix = git [ "rev-parse"; "--show-prefix" ]
+                let! roots = git [ "rev-list"; "--max-parents=0"; "--all" ]
 
-                return
+                let root =
                     roots
                     |> Option.bind (fun text ->
                         text.Split('\n', StringSplitOptions.RemoveEmptyEntries ||| StringSplitOptions.TrimEntries)
-                        |> Array.sort
+                        |> Array.sortWith (fun a b -> String.CompareOrdinal(a, b))
                         |> Array.tryHead)
+
+                return
+                    match root, prefix with
+                    | Some root, Some prefix -> Some(root, prefix)
+                    | _ -> None
             | _ -> return None
         }
 
     /// The repository's portable id, writing `.lem/repo.json` first when there is none: derived from the
-    /// root commit (`ofRootCommit`), else random. The file is written under a temporary name and moved into
+    /// root commit and the workspace's place in the repository (`ofRoot`), else random (no git, no commit, a
+    /// shallow clone). The file is written under a temporary name and moved into
     /// place, so a file another writer made first wins. Gives the id and whether this call wrote it.
     let ensure<'R when 'R :> IFs and 'R :> IShell and 'R :> IIds and 'R :> IScope>
         (workspace: string)
@@ -117,7 +134,12 @@ module LedgerRepoFile =
             | Ok None ->
                 let! root = rootCommit workspace
                 let! random = Ids.randomBytes 8
-                let id = root |> Option.map ofRootCommit |> Option.defaultValue (ofRandom random)
+
+                let id =
+                    root
+                    |> Option.map (fun (commit, prefix) -> ofRoot commit prefix)
+                    |> Option.defaultValue (ofRandom random)
+
                 let temporary = path + "." + Convert.ToHexStringLower random + ".tmp"
 
                 match! Fs.createDirectory dir with
