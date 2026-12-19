@@ -671,7 +671,9 @@ let tests =
 
             test "conflicts are deferred" {
                 let state = settledState ()
-                let op = LedgerOp.ResolveConflict(EventHash("sha256:" + String.replicate 64 "0"), [])
+
+                let op =
+                    LedgerOp.ResolveConflict(EventHash("sha256:" + String.replicate 64 "0"), [])
 
                 Expect.equal
                     (decideError state (command (person alice) id (at 9) op)).Code
@@ -679,8 +681,11 @@ let tests =
                     (string op)
             }
 
-            test "code spans move and are lost: only the anchoring reactor and people, idempotently, and settled + lost is stale" {
-                let span = Anchor.CodeSpan("src/billing/retry.fs", { Start = 10; End = 12 }, "sha256:aa")
+            test
+                "code spans move and are lost: only the anchoring reactor and people, idempotently, and settled + lost is stale" {
+                let span =
+                    Anchor.CodeSpan("src/billing/retry.fs", { Start = 10; End = 12 }, "sha256:aa")
+
                 let moved = Anchors.moveTo { Start = 14; End = 16 } span
 
                 let anchored =
@@ -724,7 +729,9 @@ let tests =
                         "ledger.invalid"
                         (string other)
 
-                let events, reanchored = decideOk opened (cmd reactor 3 (LedgerOp.Reanchor [ moved ]))
+                let events, reanchored =
+                    decideOk opened (cmd reactor 3 (LedgerOp.Reanchor [ moved ]))
+
                 Expect.equal events [ DecisionEvent.Reanchored [ moved ] ] "reanchored"
                 let d = decision reanchored
                 Expect.equal d.Anchors (request.Anchors @ [ moved ]) "moved in place"
@@ -739,7 +746,9 @@ let tests =
                     "ledger.invalid"
                     "the old span is no current anchor"
 
-                let lostEvents, lost = decideOk reanchored (cmd reactor 5 (LedgerOp.LoseAnchor moved))
+                let lostEvents, lost =
+                    decideOk reanchored (cmd reactor 5 (LedgerOp.LoseAnchor moved))
+
                 Expect.equal lostEvents [ DecisionEvent.AnchorLost moved ] "lost"
                 Expect.equal (decision lost).Lost [ moved ] "recorded"
                 Expect.isTrue (decision lost).Stale "settled and lost: stale"

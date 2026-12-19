@@ -54,7 +54,9 @@ module Anchors =
 
     let private digestOfSlice (lines: string array) (start: int) (count: int) : string =
         let text =
-            Array.sub lines start count |> Array.map (fun line -> line + "\n") |> String.concat ""
+            Array.sub lines start count
+            |> Array.map (fun line -> line + "\n")
+            |> String.concat ""
 
         "sha256:" + Sha256.ofText text
 

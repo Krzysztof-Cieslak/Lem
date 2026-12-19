@@ -132,7 +132,12 @@ let tests (name: string) (directory: unit -> string) (create: string -> Snapshot
                 write (at [ "dir"; "a.txt" ]) "changed\n"
                 File.WriteAllText(at [ "empty.txt" ], "")
                 let second = ok (wait (s.Take "second" none))
-                Expect.equal (ok (wait (s.Show first "dir/a.txt" none))) (Some "one\r\ntwo\n") "as it was, byte for byte"
+
+                Expect.equal
+                    (ok (wait (s.Show first "dir/a.txt" none)))
+                    (Some "one\r\ntwo\n")
+                    "as it was, byte for byte"
+
                 Expect.equal (ok (wait (s.Show second "dir/a.txt" none))) (Some "changed\n") "as it is"
                 Expect.equal (ok (wait (s.Show first "empty.txt" none))) None "absent then"
                 Expect.equal (ok (wait (s.Show second "empty.txt" none))) (Some "") "an empty file")

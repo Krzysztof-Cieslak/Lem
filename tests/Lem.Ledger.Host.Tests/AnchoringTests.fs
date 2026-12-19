@@ -7,7 +7,8 @@ open Lem.Ledger
 open Lem.Ledger.Host
 open Lem.Ledger.Host.Tests.Support
 
-let private text (lines: string list) = lines |> List.map (fun l -> l + "\n") |> String.concat ""
+let private text (lines: string list) =
+    lines |> List.map (fun l -> l + "\n") |> String.concat ""
 
 let private before = [ for i in 1..10 -> "let line" + string i + " = " + string i ]
 
@@ -22,9 +23,15 @@ let private everyone (_: Scope) = true
 /// A settled repository decision anchored to lines 4-6 of src/retry.fs, and an unanchored one.
 let private setup () =
     let h = harness ()
-    let id = (h.Open(repoRequest "retry-span" "Keep the retry loop bounded?" None [ anchor ])).Id
+
+    let id =
+        (h.Open(repoRequest "retry-span" "Keep the retry loop bounded?" None [ anchor ])).Id
+
     h.Settle(id, Answer.Choose(Key "a")) |> ignore
-    let plain = (h.Open(repoRequest "retry-plain" "Bounded retry loop everywhere?" None [ Anchor.Topic "retry" ])).Id
+
+    let plain =
+        (h.Open(repoRequest "retry-plain" "Bounded retry loop everywhere?" None [ Anchor.Topic "retry" ])).Id
+
     h.Settle(plain, Answer.Choose(Key "a")) |> ignore
     h, id, plain
 
@@ -53,13 +60,19 @@ let tests =
     testList
         "Ledger anchoring"
         [
-            test "a turn's insert above moves the span: one Reanchored, also when the turn is followed again after a restart" {
+            test
+                "a turn's insert above moves the span: one Reanchored, also when the turn is followed again after a restart" {
                 let h, id, _ = setup ()
                 let after = [ "// a"; "// b" ] @ before
 
-                Expect.equal (Anchoring.anchored h.Service everyone [ "src/retry.fs"; "src/other.fs" ]) [ "src/retry.fs" ] "anchored paths"
+                Expect.equal
+                    (Anchoring.anchored h.Service everyone [ "src/retry.fs"; "src/other.fs" ])
+                    [ "src/retry.fs" ]
+                    "anchored paths"
 
-                let followed = h.Run(Anchoring.follow h.Service everyone cause (changed (Some after)))
+                let followed =
+                    h.Run(Anchoring.follow h.Service everyone cause (changed (Some after)))
+
                 let moved = Anchors.moveTo { Start = 6; End = 8 } anchor
                 Expect.equal (followed |> List.map (fun f -> f.Decision, f.Moved, f.Lost)) [ id, [ moved ], [] ] "moved"
 
@@ -89,15 +102,25 @@ let tests =
 
                 // The same command keyed the same, sent twice (a crash between send and record): one event.
                 let key = Anchoring.key cause id "src/retry.fs"
-                let resent = h.Run(LedgerService.reanchor h.Service (Anchoring.caller key) id [ moved ])
+
+                let resent =
+                    h.Run(LedgerService.reanchor h.Service (Anchoring.caller key) id [ moved ])
+
                 Expect.isOk resent "deduplicated"
-                Expect.equal (events h id |> List.filter (fun e -> e = DecisionEvent.Reanchored [ moved ])).Length 1 "still one"
+
+                Expect.equal
+                    (events h id |> List.filter (fun e -> e = DecisionEvent.Reanchored [ moved ])).Length
+                    1
+                    "still one"
             }
 
             test "an edit inside the span loses it: stale, ranked lower, filtered, and flagged by check" {
                 let h, id, plain = setup ()
                 let after = before |> List.mapi (fun i l -> if i = 4 then l + " // edited" else l)
-                let followed = h.Run(Anchoring.follow h.Service everyone cause (changed (Some after)))
+
+                let followed =
+                    h.Run(Anchoring.follow h.Service everyone cause (changed (Some after)))
+
                 Expect.equal (followed |> List.map (fun f -> f.Lost)) [ [ anchor ] ] "lost"
 
                 let r = record h id
@@ -109,16 +132,32 @@ let tests =
 
                 // Both match "retry loop bounded"; the stale one comes last.
                 let relevant =
-                    LedgerService.relevant h.Service { LedgerQuery.all with Text = Some "bounded retry loop" }
+                    LedgerService.relevant
+                        h.Service
+                        { LedgerQuery.all with
+                            Text = Some "bounded retry loop"
+                        }
 
                 Expect.equal (relevant.Decisions |> List.map _.Id) [ plain; id ] "stale ranked lower"
                 Expect.equal (relevant.Decisions |> List.map _.Stale) [ false; true ] "flagged"
                 Expect.equal (relevant.Decisions |> List.last).Lost [ anchor ] "its lost spans"
 
-                let onlyStale = LedgerService.query h.Service { LedgerQuery.all with Stale = Some true }
+                let onlyStale =
+                    LedgerService.query
+                        h.Service
+                        { LedgerQuery.all with
+                            Stale = Some true
+                        }
+
                 Expect.equal (onlyStale.Decisions |> List.map _.Id) [ id ] "the stale filter"
 
-                let fresh = LedgerService.relevant h.Service { LedgerQuery.all with Stale = Some false }
+                let fresh =
+                    LedgerService.relevant
+                        h.Service
+                        { LedgerQuery.all with
+                            Stale = Some false
+                        }
+
                 Expect.isFalse (fresh.Decisions |> List.exists (fun d -> d.Id = id)) "not stale"
 
                 // The lost span is no current span: check by its digest finds nothing.

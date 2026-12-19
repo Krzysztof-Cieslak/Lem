@@ -8,7 +8,8 @@ open Lem.Contracts
 open Lem.Ledger
 open Lem.Ledger.Tests.Support
 
-let private file (lines: string list) = lines |> List.map (fun l -> l + "\n") |> String.concat ""
+let private file (lines: string list) =
+    lines |> List.map (fun l -> l + "\n") |> String.concat ""
 
 let private numbered (n: int) = [ for i in 1..n -> "line " + string i ]
 
@@ -54,16 +55,20 @@ let tests =
                 let inserted = [ for i in 1..count -> "new " + string i ]
                 let after = before.[0 .. at - 1] @ inserted @ before.[at..]
 
-                follow (spanOf before start finish) before (Some after) = Followed.Moved
-                    {
-                        Start = start + count
-                        End = finish + count
-                    })
+                follow (spanOf before start finish) before (Some after) =
+                    Followed.Moved
+                        {
+                            Start = start + count
+                            End = finish + count
+                        })
 
             testPropertyWithConfig config "an edit inside the span loses it"
             <| Prop.forAll (Arb.fromGen insertAbove) (fun (n, start, finish, _, _) ->
                 let before = numbered n
-                let after = before |> List.mapi (fun i l -> if i = finish - 1 then l + " edited" else l)
+
+                let after =
+                    before |> List.mapi (fun i l -> if i = finish - 1 then l + " edited" else l)
+
                 follow (spanOf before start finish) before (Some after) = Followed.Lost)
 
             testPropertyWithConfig config "following is deterministic, and the same file leaves the span unchanged"
@@ -79,7 +84,10 @@ let tests =
             <| Prop.forAll (Arb.fromGen insertAbove) (fun (n, start, finish, at, count) ->
                 let before = numbered n
                 let after = before.[0 .. at - 1] @ List.replicate count "x" @ before.[at..]
-                let crlf (lines: string list) = lines |> List.map (fun l -> l + "\r\n") |> String.concat ""
+
+                let crlf (lines: string list) =
+                    lines |> List.map (fun l -> l + "\r\n") |> String.concat ""
+
                 let anchor = spanOf before start finish
 
                 Anchors.follow anchor (Some(crlf before)) (Some(crlf after)) = follow anchor before (Some after))
@@ -97,7 +105,10 @@ let tests =
                     "found at the end"
 
                 // Without the file before (a lazy check of the workspace now), found by its digest alone.
-                Expect.equal (Anchors.follow anchor None (Some(file after))) (Followed.Moved { Start = 19; End = 21 }) "lazy"
+                Expect.equal
+                    (Anchors.follow anchor None (Some(file after)))
+                    (Followed.Moved { Start = 19; End = 21 })
+                    "lazy"
             }
 
             test "a deleted file loses the span; other anchors do not move" {
@@ -107,8 +118,11 @@ let tests =
             }
 
             test "a state with moved and lost spans: its JSON is kept, and reads back" {
-                let span = Anchor.CodeSpan("src/a.fs", { Start = 3; End = 4 }, Anchors.spanDigest "x\ny\n")
-                let other = Anchor.CodeSpan("src/b.fs", { Start = 1; End = 1 }, Anchors.spanDigest "z\n")
+                let span =
+                    Anchor.CodeSpan("src/a.fs", { Start = 3; End = 4 }, Anchors.spanDigest "x\ny\n")
+
+                let other =
+                    Anchor.CodeSpan("src/b.fs", { Start = 1; End = 1 }, Anchors.spanDigest "z\n")
 
                 let anchored =
                     { request with
