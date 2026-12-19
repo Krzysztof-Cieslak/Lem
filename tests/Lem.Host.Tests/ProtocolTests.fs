@@ -1061,6 +1061,139 @@ let tests =
                     stop h
 
             testCase
+                "ledger/promote writes .lem/repo.json from the root commit; events carry its id; an old path-scoped decision stays visible"
+            <| fun () ->
+                let p = repository "ledger-repo"
+                withoutKernel p
+                let opts = options p (Model()) [ "model.role.main", Json.String modelId ]
+                let h = start opts
+
+                try
+                    let owner = embedded h
+                    let decision = (Decisions.openOn h "retry").Id
+                    let root = (gitIn p [ "rev-list"; "--max-parents=0"; "HEAD" ]).Trim()
+                    let expected = LedgerRepoFile.ofRootCommit root
+                    let file = HostPaths.projectRepo p.Workspace
+                    Expect.isFalse (File.Exists file) "no file before the first promotion"
+
+                    let appended =
+                        owner.Call(
+                            LedgerProtocol.promote,
+                            {
+                                Decision = decision
+                                Repo = None
+                                Path = Some "src"
+                                Key = None
+                            }
+                        )
+
+                    Expect.equal
+                        (appended.Events |> List.map _.Event)
+                        [
+                            Lem.Ledger.DecisionEvent.Promoted(
+                                Lem.Ledger.Scope.Repo { Repo = expected; Path = Some "src" }
+                            )
+                        ]
+                        "the portable id, not the workspace's path"
+
+                    Expect.equal (LedgerRepoFile.parse file (File.ReadAllText file)) (Ok expected) "the file, written"
+
+                    // A decision promoted before T302a: its repository is the workspace's path.
+                    let old = (Decisions.openOn h "timeouts").Id
+
+                    let head =
+                        match waitFor 60.0 (Eff.run h.Env (LedgerService.get h.Ledger old)) with
+                        | Ok state -> state.Head
+                        | Error e -> failtest $"{e}"
+
+                    let pathScope =
+                        Lem.Ledger.Scope.Repo
+                            {
+                                Repo = HostRepo.id p.Workspace
+                                Path = None
+                            }
+
+                    let promoted =
+                        Lem.Ledger.Hash.chain head old "user:alice" 1L [ Lem.Ledger.DecisionEvent.Promoted pathScope ]
+
+                    match
+                        waitFor 60.0 ((LedgerService.ledgerStore h.Ledger).Append promoted CancellationToken.None)
+                    with
+                    | Ok _ -> ()
+                    | Error e -> failtest $"{e}"
+
+                    let repo =
+                        match waitFor 60.0 (Eff.run h.Env (LedgerRepoFile.known p.Workspace)) with
+                        | Ok repo -> repo
+                        | Error e -> failtest e
+
+                    Expect.equal repo.Id (Some expected) "the file's id"
+                    Expect.isTrue (LedgerHands.visible "s9" repo pathScope) "the old decision is visible"
+
+                    let listed =
+                        owner.Call(
+                            LedgerProtocol.list,
+                            {
+                                Scope = Some(Lem.Ledger.Scope.Repo { Repo = expected; Path = None })
+                                Statuses = []
+                                Stale = None
+                            }
+                        )
+
+                    Expect.equal
+                        (listed.Decisions |> List.map _.Id |> List.sort)
+                        (List.sort [ decision; old ])
+                        "listed by the portable id, the old one through its alias"
+
+                    // `lem ledger init` finds the file: the file wins.
+                    match waitFor 60.0 (LedgerClient.run opts LedgerCommand.Init) with
+                    | Ok [ line ] -> Expect.stringContains line expected "the id there"
+                    | other -> failtest $"{other}"
+                finally
+                    stop h
+
+            testCase
+                "lem ledger init: clones derive the same id from the root commit; an existing file wins, also in a shallow clone"
+            <| fun () ->
+                let p = repository "ledger-init"
+                let root = (gitIn p [ "rev-list"; "--max-parents=0"; "HEAD" ]).Trim()
+                let expected = LedgerRepoFile.ofRootCommit root
+                let clone = place "ledger-init-clone"
+                gitIn clone [ "clone"; "-q"; p.Workspace; "." ] |> ignore
+
+                let init (q: Place) =
+                    match waitFor 60.0 (LedgerClient.run (options q (Model()) []) LedgerCommand.Init) with
+                    | Ok lines -> lines
+                    | Error e -> failtest (String.concat "\n" e)
+
+                for q in [ p; clone ] do
+                    match init q with
+                    | first :: _ ->
+                        Expect.stringStarts first "wrote " "written"
+                        Expect.stringContains first expected "from the root commit"
+                    | [] -> failtest "nothing printed"
+
+                // Committed: a shallow clone (no root commit to derive from) reads it.
+                gitIn p [ "add"; "-A" ] |> ignore
+                gitIn p [ "commit"; "-q"; "-m"; "repository id" ] |> ignore
+                let shallow = place "ledger-init-shallow"
+                let url = "file://" + p.Workspace.Replace('\\', '/')
+                gitIn shallow [ "clone"; "-q"; "--depth"; "1"; url; "." ] |> ignore
+
+                match init shallow with
+                | [ line ] -> Expect.stringContains line expected "the committed file wins"
+                | other -> failtest $"{other}"
+
+                // Another id in the file wins over the root commit.
+                let other = place "ledger-init-other"
+                gitIn other [ "clone"; "-q"; p.Workspace; "." ] |> ignore
+                other.Write(Path.Combine(Product.projectDirName, "repo.json"), """{"id": "r-aaaaaaaaaaaaaaaa"}""")
+
+                match init other with
+                | [ line ] -> Expect.stringContains line "r-aaaaaaaaaaaaaaaa" "the file's id"
+                | lines -> failtest $"{lines}"
+
+            testCase
                 "ledger/*: the owner lists and settles a decision over the client server; a viewer reads, and settling is refused with the typed error"
             <| fun () ->
                 let _, h =
