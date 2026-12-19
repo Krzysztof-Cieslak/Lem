@@ -519,8 +519,16 @@ type CodeAct<'R, 'K
             let question = if String.IsNullOrWhiteSpace text then "(no text)" else text
             let asked = { Question = question; Reason = reason }
 
+            // The slot is read only when the question could be a decision (T301g), so recordings made before
+            // it existed replay without the read.
+            let! mode =
+                if reason = "reply" && hands.Ledger.Enabled then
+                    CodeActSettings.questions settings
+                else
+                    Eff.ret QuestionsMode.Request
+
             let! decided =
-                match settings.Questions, reason with
+                match mode, reason with
                 | QuestionsMode.Decision, "reply" when hands.Ledger.Enabled ->
                     let opening = Questions.decision start.Session start.Turn step asked
                     let caller = LedgerBindings.caller start "ask" opening.Key.Value

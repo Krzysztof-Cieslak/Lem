@@ -424,8 +424,10 @@ type CodeActSettings =
         Prompt: PromptSettings
         Exclusions: ExclusionSettings
         TextOnly: TextOnlyPolicy
-        /// `codeact.questions`.
-        Questions: QuestionsMode
+        /// The turn's variants, for the slots read only where they matter: `codeact.questions` is read only when a
+        /// reply's question could be a decision (a ledger in the hands), so recordings made before T301g, which
+        /// never read it, replay unchanged.
+        Profile: Variants option
         LengthCut: LengthPolicy
         LengthRetries: int
         EmptyRetries: int
@@ -486,7 +488,6 @@ module CodeActSettings =
             let! prompt = PromptSettings.read
             let! exclusions = ContentExclusions.read
             let! textOnly = Variants.get CodeActSlots.textOnly
-            let! questions = Variants.get CodeActSlots.questions
             let! lengthCut = Variants.get CodeActSlots.lengthCut
             let! lengthRetries = Variants.get CodeActSlots.lengthRetries
             let! emptyRetries = Variants.get CodeActSlots.emptyRetries
@@ -528,7 +529,7 @@ module CodeActSettings =
                     Prompt = prompt
                     Exclusions = exclusions
                     TextOnly = textOnly
-                    Questions = questions
+                    Profile = None
                     LengthCut = lengthCut
                     LengthRetries = lengthRetries
                     EmptyRetries = emptyRetries
@@ -577,4 +578,17 @@ module CodeActSettings =
             member env.Variants = env.Variants
 
     /// The settings of a variants interpreter (a turn's profile), whatever the caller's environment.
-    let ofVariants<'R> (variants: Variants) : Eff<'R, CodeActSettings> = fun _ -> read { Variants = variants }
+    let ofVariants<'R> (variants: Variants) : Eff<'R, CodeActSettings> =
+        fun _ ->
+            (read
+             |> Eff.map (fun settings ->
+                 { settings with
+                     Profile = Some variants
+                 }))
+                { Variants = variants }
+
+    /// `codeact.questions` of the turn's variants (T301g), read when a question could be a decision.
+    let questions<'R> (settings: CodeActSettings) : Eff<'R, QuestionsMode> =
+        match settings.Profile with
+        | Some variants -> fun _ -> Variants.get CodeActSlots.questions { Variants = variants }
+        | None -> Eff.ret CodeActSlots.questions.Default

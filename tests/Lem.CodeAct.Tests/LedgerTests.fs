@@ -34,6 +34,23 @@ let private withLedger (name: string) (body: Fixture -> (unit -> LedgerService<H
         do! (body f ledger).WaitAsync(TimeSpan.FromSeconds 120.0)
     }
 
+let private withLedgerOn
+    (name: string)
+    (selections: (string * Json) list)
+    (body: Fixture -> (unit -> LedgerService<HostEnv>) -> Task<unit>)
+    : Task =
+    task {
+        let f, ledgerOf = createLedger name selections
+        use f = f
+
+        let ledger () =
+            match ledgerOf () with
+            | Some service -> service
+            | None -> failtest "the fixture has no ledger"
+
+        do! (body f ledger).WaitAsync(TimeSpan.FromSeconds 120.0)
+    }
+
 let private idOf (session: string) (key: string) : DecisionId =
     Hash.decisionId (Scope.Session session) (Key key)
 
@@ -296,6 +313,139 @@ let tests =
                                 "one in all"
                         })
             }
+            testTask "a text-only reply's question opens one Text decision and the turn ends waiting for it (T301g)" {
+                do!
+                    withLedgerOn "ledger-question" [ "codeact.policy.textOnly", Json.String "ask" ] (fun f ledger ->
+                        task {
+                            f.Model.AddAll [ Say.text "Deploy to staging or production?"; Say.finish "Deployed" ]
+
+                            do! start f "s1"
+                            do! prompt f "s1" "p1" "deploy it"
+                            let! ending = ended f "s1" 1
+
+                            let request =
+                                match completed ending with
+                                | TurnResult.NeedInput [ request ] when request.StartsWith "decision/" -> request
+                                | other -> failtest $"not a decision: {other}"
+
+                            let decisions = (LedgerService.query (ledger ()) LedgerQuery.all).Decisions
+                            Expect.equal decisions.Length 1 "one decision"
+                            let id = decisions.Head.Id
+                            Expect.equal request (DecisionRequest.id id) "its request"
+                            let! record = stateOf f (ledger ()) id
+                            Expect.equal record.Opening.Response Response.Text "answered with text"
+                            Expect.equal record.Opening.Scope (Scope.Session "s1") "the session's"
+                            Expect.equal record.Opening.Origin (Origin.Session("s1", Some "1")) "asked by turn 1"
+                            Expect.stringStarts record.Opening.Key.Value "question/1/" "keyed by turn and step"
+
+                            Expect.equal
+                                record.Opening.Context
+                                "Deploy to staging or production?"
+                                "the question in full"
+
+                            Expect.equal
+                                (DecisionRequest.reasonOf record.Opening.Anchors)
+                                (Some "reply")
+                                "an agent's question, from a reply"
+
+                            let! s = state f "s1"
+
+                            match s.Requests |> List.tryFind (fun r -> r.Request.Id = request) with
+                            | Some r -> Expect.equal r.Request.Kind DecisionRequest.KindId "a ledger.decision request"
+                            | None -> failtest "the request is not open"
+
+                            // A restart (the host's recovery asks again) opens no second decision or request.
+                            do! restart f
+                            let! _ = state f "s1"
+                            let! opened = openedEvents (ledger ()) f id
+                            Expect.equal opened 1 "one decision after a restart"
+
+                            match!
+                                run
+                                    f
+                                    (LedgerService.settle
+                                        (ledger ())
+                                        person
+                                        id
+                                        (Answer.Text "staging")
+                                        (Some "blue-green")
+                                        0)
+                            with
+                            | Ok _ -> ()
+                            | Error e -> failtest $"settle: {e}"
+
+                            let! ending = ended f "s1" 2
+                            Expect.equal (completed ending) (TurnResult.Done("Deployed", [], None)) "done"
+
+                            let events = events f "s1" |> List.map _.Event
+
+                            let count p = events |> List.filter p |> List.length
+
+                            Expect.equal
+                                (count (fun e ->
+                                    match e with
+                                    | Event.RequestOpened r -> r.Request.Id = request
+                                    | _ -> false))
+                                1
+                                "one request"
+
+                            Expect.equal
+                                (count (fun e ->
+                                    match e with
+                                    | Event.RequestResolved r -> r.Request = request
+                                    | _ -> false))
+                                1
+                                "one answer"
+
+                            // The next turn reads the answer's text and the note, as an agent.question's.
+                            let texts =
+                                f.Model.Requests
+                                |> List.last
+                                |> fun r -> r.Messages
+                                |> List.collect _.Parts
+                                |> List.choose (fun part ->
+                                    match part with
+                                    | Lem.Models.Part.Text t -> Some t.Text
+                                    | _ -> None)
+                                |> String.concat "\n"
+
+                            Expect.stringContains
+                                texts
+                                $"Request {request} was answered: \"staging\\n\\nNote: blue-green\""
+                                "the answer's text"
+
+                            Expect.isFalse (texts.Contains "\"settlement\"") "not the settlement's JSON"
+                        })
+            }
+
+            testTask "with codeact.questions = request, or without a ledger, the question is an agent.question" {
+                let check (f: Fixture) =
+                    task {
+                        f.Model.AddAll [ Say.text "Which one?" ]
+                        do! start f "s1"
+                        do! prompt f "s1" "p1" "pick"
+                        let! ending = ended f "s1" 1
+
+                        match completed ending with
+                        | TurnResult.NeedInput [ id ] ->
+                            let! s = state f "s1"
+                            let r = s.Requests |> List.find (fun r -> r.Request.Id = id)
+                            Expect.equal r.Request.Kind Questions.KindId "an agent.question"
+                        | other -> failtest $"{other}"
+                    }
+
+                do!
+                    withLedgerOn
+                        "ledger-question-request"
+                        [
+                            "codeact.policy.textOnly", Json.String "ask"
+                            "codeact.questions", Json.String "request"
+                        ]
+                        (fun f _ -> check f)
+
+                do! within "question-no-ledger" [ "codeact.policy.textOnly", Json.String "ask" ] check ()
+            }
+
             test "the ledger group's declarations and the prompt's section of them (golden)" {
                 let ledger = SessionLedger<HandsEnv>()
 
