@@ -32,7 +32,7 @@ supersedes, promotes and writes why; agents and people draft why (below); `Reanc
   idempotent per (scope, key), and promotion keeps the id.
 - Agents' commands are keyed by what caused them; from cells, `<turn EventRef>/ledger/<op>/<key>`
   (`<key>`: the decision key for `open` and `ask`, `<decision>/<finding id>` for `addFinding`,
-  `<decision>/<digest of answer and rationale>` for `suggest`, `<decision>/<generation>` for `draftWhy`, the
+  `<decision>/<digest of answer and rationale>` for `suggest`, `<decision>/<generation>/<digest of the text>` for `draftWhy`, the
   generation read in the hands). Without a key, a digest of the decision,
   principal, actor and command (traced as `ledger.key-derived`).
 - People's commands use the client's key (`client/<client id>/<key>`), else the decision's head.
@@ -45,7 +45,7 @@ supersedes, promotes and writes why; agents and people draft why (below); `Reanc
   text again changes nothing; another text for a taken generation is `ledger.draft-taken`. The text is
   at most `MaxBody`. `WhyDrafted` folds into the record's `drafts` (generation, text, sender's principal).
 - `Settle`'s `draftRevision` is the draft the person adopts: 0 (none) to the latest generation; above
-  it is `ledger.invalid`. The record's `adoptedDraft` is the settlement in force's; a reopening clears it
+  it is `ledger.invalid`. The record's `adoptedDraft` is the settlement in force's, recorded only when that draft exists when it settles (an old settlement naming a later draft adopts nothing); a reopening clears it
   and keeps the drafts.
 - `Decision.why` is the effective why: a person's (`WhySet`, source `person`), else the adopted draft
   (`adopted`), else the latest draft (`draft`, unreviewed). Agents see the source in `relevant`/`check`
@@ -113,7 +113,7 @@ host; none elsewhere). Results are plain JSON, never handles. There is no settle
 | `ledger.ask(opening)` | `ledger.write` | opens it with `Origin.Session(session, turn)`, opens the session's request (`Delivery.askOpen`) and ends the turn `NeedInput [decision/<id>]` (`SessionKernel.Await`); the settlement is the next turn's input. A decision already settled is returned and the turn goes on; one opened by `open` is refused (`notAsked`) |
 | `ledger.suggest(decision, answer, rationale)` | `ledger.write` | a suggestion by the session's agent |
 | `ledger.addFinding(decision, finding)` | `ledger.write` | a finding by the session's agent |
-| `ledger.draftWhy(decision, text)` | `ledger.write` | the next drafted why (open or settled); the same text as the latest draft again changes nothing |
+| `ledger.draftWhy(decision, text)` | `ledger.write` | the next drafted why (open or settled); a text drafted before (any generation) changes nothing |
 
 Cells open decisions only in their session's scope (promotion is a person's), as `Actor.Agent <session>`
 attributed to `system` via `codeact`.
