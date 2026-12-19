@@ -39,8 +39,11 @@ let private script (posix: string) (pwsh: string) =
 /// Text with Windows line endings normalized, for comparing shell output.
 let private lines (text: string) = text.Replace("\r\n", "\n")
 
+let private runWithin (limit: TimeSpan) (env: Env) (effect: Eff<Env, 'T>) : 'T =
+    (Eff.run env effect).WaitAsync(limit).GetAwaiter().GetResult()
+
 let private runIn (env: Env) (effect: Eff<Env, 'T>) : 'T =
-    (Eff.run env effect).WaitAsync(TimeSpan.FromSeconds 120.0).GetAwaiter().GetResult()
+    runWithin (TimeSpan.FromSeconds 120.0) env effect
 
 let private tempDirectory () =
     let dir =
@@ -62,19 +65,42 @@ let private pdeathsig () : string option =
     else
         None
 
-/// Whether a process of this machine still runs (a zombie, killed and not reaped yet, does not).
-let private alive (pid: int) : bool =
-    try
-        if OperatingSystem.IsLinux() then
-            let stat = File.ReadAllText $"/proc/{pid}/stat"
-            // The state follows the command's name, which ends with the last `)`.
-            let close = stat.LastIndexOf ')'
-            close > 0 && close + 2 < stat.Length && not ("ZX".Contains stat[close + 2])
+/// What a process's state shows: its `/proc/<pid>/stat` (Linux; the state follows the command's
+/// name, which ends with the last `)`), else the state `ps` prints (`R` from PowerShell), else
+/// nothing. A zombie (killed, not reaped yet) or no state at all is not alive.
+let private aliveIn (probed: string) : bool =
+    let text = probed.Trim()
+    let close = text.LastIndexOf ')'
+
+    let state =
+        if close > 0 then
+            if close + 2 < text.Length then
+                Some text[close + 2]
+            else
+                None
+        elif text.Length > 0 then
+            Some text[0]
         else
-            use proc = Diagnostics.Process.GetProcessById pid
-            not proc.HasExited
-    with _ ->
-        false
+            None
+
+    match state with
+    | Some state -> not ("ZX".Contains state)
+    | None -> false
+
+/// Whether a process still runs, asked through the shell under test, so `pid` is one of its PID
+/// namespace: envd in a container started without `--pid=host` has its own (T156a). The container's
+/// PID 1 is `sleep`, which never reaps, so a killed child stays a zombie there.
+let private alive (pid: int) : Eff<Env, bool> =
+    let probe =
+        script
+            $"cat /proc/{pid}/stat 2>/dev/null || ps -o stat= -p {pid} 2>/dev/null; exit 0"
+            $"if (Get-Process -Id {pid} -ErrorAction SilentlyContinue) {{ 'R' }}"
+
+    eff {
+        match! Shell.run probe with
+        | Ok output -> return aliveIn (Output.stdoutText output)
+        | Error e -> return failtest $"the probe of {pid} failed: {e}"
+    }
 
 /// Tests that the shells made by `create` conform. `create` gets an existing directory with one file,
 /// `marker.txt`, which must be the shell's default working directory; it is called once per test.
@@ -261,9 +287,9 @@ let tests (name: string) (create: string -> Shell) (release: Shell -> unit) : Te
                             Program =
                                 Script(
                                     if windows then
-                                        "$p = Start-Process -FilePath pwsh -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 60' -NoNewWindow -PassThru; Write-Output \"child $($p.Id)\"; $p.WaitForExit()"
+                                        "$p = Start-Process -FilePath pwsh -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 300' -NoNewWindow -PassThru; Write-Output \"child $($p.Id)\"; $p.WaitForExit()"
                                     else
-                                        "sleep 60 & echo \"child $!\"; wait"
+                                        "sleep 300 & echo \"child $!\"; wait"
                                 )
                             Cwd = None
                             Env = Inherit []
@@ -294,6 +320,12 @@ let tests (name: string) (create: string -> Shell) (release: Shell -> unit) : Te
                                     | Some(Stderr _) -> ()
                                     | None -> failtest $"it ended first: {output}"
 
+                                // The probe sees the child run, in the shell's PID namespace.
+                                let! running = alive child.Value
+
+                                if not running then
+                                    failtest $"the probe does not see the child ({child.Value}) run"
+
                                 do! Shell.kill proc
                                 let mutable reading = true
 
@@ -307,15 +339,24 @@ let tests (name: string) (create: string -> Shell) (release: Shell -> unit) : Te
                                 return Ok child.Value
                         }
 
-                    match runIn env program with
+                    // A child the kill missed holds the output open until it ends, long after this.
+                    let ran =
+                        try
+                            runWithin (TimeSpan.FromSeconds 60.0) env program
+                        with :? TimeoutException ->
+                            failtest "the output did not end after the kill: a process it started holds it open"
+
+                    match ran with
                     | Ok child ->
+                        // Asked through the shell under test: its process ids are those of its PID
+                        // namespace (a container's, for envd in Docker), not this machine's (T156a).
                         let mutable waited = 0
 
-                        while alive child && waited < 100 do
+                        while runIn env (alive child) && waited < 100 do
                             Threading.Thread.Sleep 100
                             waited <- waited + 1
 
-                        Expect.isFalse (alive child) $"the child ({child}) was killed too"
+                        Expect.isFalse (runIn env (alive child)) $"the child ({child}) was killed too"
                     | Error e -> failtest (string e))
             }
 
