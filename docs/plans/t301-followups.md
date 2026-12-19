@@ -166,6 +166,9 @@ Check: `dotnet test --project tests/Lem.Ledger.Tests`, `tests/Lem.Ledger.Host.Te
     table's size guard divides instead of multiplying (no int overflow).
   - Turn end returns at once without a visible code span, and uses one net snapshot diff per turn; the
     session's whole step journal is still read then (it has no index by turn).
+  - Re-review: `relevant` with a `stale` filter lifts the index's cap and limits after filtering (written-
+    stale decisions ranked past the first 20 were cut); the net change starts at the earliest started
+    changing call; a person's `Reanchor` pairs with a lost span first.
   - Staleness is cleared by a person: a person's `Reanchor` of a lost span restores it (`Reanchored` from a
     `user:` principal; the reactor's never restores), and a settlement drops the spans lost by then.
 

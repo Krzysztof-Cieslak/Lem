@@ -85,7 +85,7 @@ people move and lose code spans (below); `ConflictResolved` is in the v1 codec b
   and `lost` only when any (`golden/state-v1-anchors.json`); version 1's `reanchored`/`anchorLost` events
   about other anchors fold to nothing.
 - A person clears staleness: a person's `Reanchor` of a lost span (where it was, or at other lines with
-  its digest) restores it (the reactor's never does: `Reanchored` from a `user:` principal folds lost
+  its digest; a lost span is paired before a current one of the same path and digest) restores it (the reactor's never does: `Reanchored` from a `user:` principal folds lost
   spans back); or a person settles again (reopen, settle): a settlement drops the spans lost by then from
   the current anchors, as the person decided with the code as it is.
 - The index looks paths up by the current anchors; `check` by digest uses current spans that are not
@@ -95,8 +95,9 @@ people move and lose code spans (below); `ConflictResolved` is in the v1 codec b
 - At the end of each turn (`ledger.anchors.follow = turn`, the default; `off`), `Anchoring.runner` around
   the turn runner runs `HostAnchors.afterTurn`, which returns at once when no decision the session sees
   has a code span that is not lost (`Anchoring.anyAnchored`). Otherwise it reads the session's step
-  journal (the whole of it: it has no index by turn), takes the turn's net change (one snapshot diff
-  from its first call's snapshot before to its last call's after), reads the anchored files there
+  journal (the whole of it: it has no index by turn), takes the turn's net change (`AgentChanges.net`: one
+  snapshot diff from the snapshot before the changing call that started first to the one after the call
+  that finished last; a cell's calls may run at once), reads the anchored files there
   (`Snapshots.Show`, envd's `snapshot/show`) and follows them (`Anchoring.follow`): a `Reanchor` per
   decision and file, keyed `<turn EventRef>/reanchor/<decision>/<path>`, and a `LoseAnchor` per lost span
   (`…/lost/<span>`). A turn recovered after a crash runs it again: sent commands are keyed, and following
@@ -105,7 +106,9 @@ people move and lose code spans (below); `ConflictResolved` is in the v1 codec b
 - Lazily, read-only: in a session's hands, `relevant` and `check` compare each current code span with
   the workspace now (plain repo-relative paths only; each file read and split once per call) and give
   `checks` per span (`fresh`, `moved` with its span, `stale`); a settled decision with a stale span is
-  stale there, filtered and ranked as such. `relevant` checks at most the index's result (20 by default).
+  stale there, filtered and ranked as such. `relevant` checks at most the index's result (20 by default);
+  with a `stale` filter it lifts that cap (stale ones rank last, so the cap would cut them) and applies
+  the limit after filtering.
   Nothing is written; the reply is journaled, so replay answers the same. Edits outside lem show here.
 - People: `lem ledger list --stale` (stale ones of any status), a `[stale]` mark in `lem ledger list`,
   and `lem ledger show` lists anchors, lost ones and staleness. T302 follows anchors over git diffs with
