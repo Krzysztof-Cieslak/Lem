@@ -84,9 +84,18 @@ module Anchoring =
     /// What following a decision's code spans through a change of a file comes to: the spans that moved
     /// (at their new lines) and those lost.
     let followIn (record: DecisionRecord) (file: ChangedFile) : Anchor list * Anchor list =
+        // Each file split once for all its spans.
+        let before = file.Before |> Option.map Anchors.lines
+        let after = file.After |> Option.map Anchors.lines
+
         let followed =
             spansIn record file.Path
-            |> List.map (fun anchor -> anchor, Anchors.follow anchor file.Before file.After)
+            |> List.map (fun anchor ->
+                anchor,
+                match anchor, after with
+                | _, None -> Followed.Lost
+                | Anchor.CodeSpan(_, span, digest), Some now -> Anchors.followLines span digest before now
+                | _ -> Followed.Unchanged)
 
         let moved =
             followed
@@ -113,6 +122,22 @@ module Anchoring =
         : DecisionRecord list =
         LedgerService.anchoredAt service path
         |> List.filter (fun record -> live record && visible record.Scope && not (spansIn record path).IsEmpty)
+
+    /// Whether any open or settled decision visible here has a code span that is not lost: when none has,
+    /// a turn's end has nothing to follow, and reads no journal and no snapshot.
+    let anyAnchored<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
+        (service: LedgerService<'R>)
+        (visible: Scope -> bool)
+        : bool =
+        LedgerService.anchored service
+        |> List.exists (fun record ->
+            live record
+            && visible record.Scope
+            && record.Anchors
+               |> List.exists (fun anchor ->
+                   match anchor with
+                   | Anchor.CodeSpan _ -> not (List.contains anchor record.Lost)
+                   | _ -> false))
 
     /// The paths among `paths` that such decisions are anchored to: the files worth reading.
     let anchored<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
@@ -184,15 +209,23 @@ module Anchoring =
         }
 
     /// A turn runner that runs `after` once each turn's runner returns (run, or recovered after a
-    /// restart: what a crash left undone is done then, and what was done is keyed). Its failures are
-    /// traced and never fail the turn.
+    /// restart: what a crash left undone is done then, and what was done is keyed), unless `mode` (the
+    /// turn's `ledger.anchors.follow`) is `Off`. Its failures are traced and never fail the turn.
     let runner<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
+        (mode: TurnContext<'R> -> Eff<'R, FollowMode>)
         (after: TurnContext<'R> -> Eff<'R, unit>)
         (inner: TurnRunner<'R>)
         : TurnRunner<'R> =
+        let following (context: TurnContext<'R>) =
+            eff {
+                match! mode context with
+                | FollowMode.Off -> ()
+                | FollowMode.Turn -> do! after context
+            }
+
         let safely (context: TurnContext<'R>) =
             eff {
-                match! Eff.catch (after context) with
+                match! Eff.catch (following context) with
                 | Ok() -> ()
                 | Error e ->
                     do!
