@@ -22,9 +22,10 @@ module LedgerProtocol =
         Method.define "ledger/list" ProtocolCodecs.listParams ProtocolCodecs.decisionList
         |> Method.withErrors Codecs.error
 
-    /// A decision's state as of its last event (`Codecs.state`); `UnknownDecision` if it has not opened.
+    /// A decision's state as of its last event (`Codecs.state`), with its effective why beside it
+    /// (`ProtocolCodecs.view`); `UnknownDecision` if it has not opened.
     let get: Method<GetParams, DecisionState, LedgerError> =
-        Method.define "ledger/get" ProtocolCodecs.getParams Codecs.state
+        Method.define "ledger/get" ProtocolCodecs.getParams ProtocolCodecs.view
         |> Method.withErrors Codecs.error
 
     /// The decisions relevant to a query, best first (spec §12.6, before judgments): anchors, path
@@ -36,6 +37,11 @@ module LedgerProtocol =
     /// A person settles an open decision; a second settle is refused (`WrongStatus`) until it reopens.
     let settle: Method<SettleParams, Appended, LedgerError> =
         Method.define "ledger/settle" ProtocolCodecs.settleParams ProtocolCodecs.appended
+        |> Method.withErrors Codecs.error
+
+    /// A person writes why an open or settled decision was settled: it wins over every drafted why.
+    let setWhy: Method<SetWhyParams, Appended, LedgerError> =
+        Method.define "ledger/setWhy" ProtocolCodecs.setWhyParams ProtocolCodecs.appended
         |> Method.withErrors Codecs.error
 
     /// A person reopens a settled decision.
@@ -76,7 +82,14 @@ module LedgerProtocol =
 
     /// The methods only a person (the host's owner) may call.
     let people: string list =
-        [ settle.Name; reopen.Name; discard.Name; supersede.Name; promote.Name ]
+        [
+            settle.Name
+            setWhy.Name
+            reopen.Name
+            discard.Name
+            supersede.Name
+            promote.Name
+        ]
 
     /// Who is on the other end of a connection, as the host server knows it: the attribution of a
     /// client that may call the request's method (`RequestContext.Method`), or why not (`NotAPerson`).
@@ -156,6 +169,8 @@ module LedgerProtocol =
             Handler.request settle (fun context p ->
                 person context p.Key (fun who ->
                     LedgerService.settle service who p.Decision p.Answer p.Note p.DraftRevision))
+            Handler.request setWhy (fun context p ->
+                person context p.Key (fun who -> LedgerService.setWhy service who p.Decision p.Text))
             Handler.request reopen (fun context p ->
                 person context p.Key (fun who -> LedgerService.reopen service who p.Decision p.Reason))
             Handler.request discard (fun context p ->

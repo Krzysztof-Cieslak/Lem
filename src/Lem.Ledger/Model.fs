@@ -272,6 +272,51 @@ type Why =
 
     override this.ToString() = this.Text
 
+/// A drafted why (an agent's or a person's): a generation of the decision's drafts, its text and the
+/// principal who sent it. A person adopts one when settling (`draftRevision`), or writes their own.
+type DraftedWhy =
+    {
+        /// 1 for the first draft, then each next one + 1.
+        Generation: int
+        /// Markdown.
+        Text: string
+        /// The principal who sent it.
+        By: string
+    }
+
+    override this.ToString() =
+        "draft " + string this.Generation + ": " + this.Text
+
+/// Where a decision's effective why comes from (`Decision.why`).
+[<RequireQualifiedAccess>]
+type WhySource =
+    /// A person wrote it (`WhySet`).
+    | Person
+    /// A draft the settlement in force adopted.
+    | Adopted
+    /// The latest draft, which no person reviewed.
+    | Draft
+
+    override this.ToString() =
+        match this with
+        | Person -> "person"
+        | Adopted -> "adopted"
+        | Draft -> "draft"
+
+/// A decision's effective why (`Decision.why`): a person's, else the adopted draft, else the latest
+/// draft; marked with where it comes from, so agents can tell a person's why from a guess.
+type EffectiveWhy =
+    {
+        /// Markdown.
+        Text: string
+        Source: WhySource
+        /// The draft's generation; 0 for a person's why.
+        Generation: int
+    }
+
+    override this.ToString() =
+        this.Text + " (" + string this.Source + ")"
+
 /// An answer an agent or a person suggests, and why.
 type Suggestion =
     {
@@ -316,8 +361,8 @@ type Opening =
         this.Key.Value + ": " + this.Question + " (" + string this.Scope + ")"
 
 /// What happens to a decision (spec §12.4): version 1 of the ledger's event schema has every case,
-/// though `Decision.decide` refuses `WhyDrafted`, `Reanchored`, `AnchorLost` and `ConflictResolved`
-/// for now (deferred), so that no upcaster is needed when they arrive.
+/// though `Decision.decide` refuses `Reanchored`, `AnchorLost` and `ConflictResolved` for now
+/// (deferred), so that no upcaster is needed when they arrive.
 [<RequireQualifiedAccess>]
 type DecisionEvent =
     | Opened of Opening
@@ -326,7 +371,7 @@ type DecisionEvent =
     | Suggested of Suggestion
     | FindingAdded of Finding
     | FindingSettled of finding: FindingId * status: FindingStatus
-    /// `draftRevision`: the generation of the drafted why the person saw (0 for none).
+    /// `draftRevision`: the generation of the drafted why the person adopted (0 for none).
     | Settled of settlement: Settlement * draftRevision: int
     | WhyDrafted of generation: int * text: string
     | WhySet of Why
@@ -418,7 +463,13 @@ type DecisionRecord =
         Settlement: Settlement option
         /// The sequence number of the `Settled` event in force, for its delivery.
         SettledSeq: int64 option
+        /// Why, as a person wrote it: it wins over every draft (`Decision.why`).
         Why: Why option
+        /// The drafted whys, by generation (1, 2, …): kept across a reopening.
+        Drafts: DraftedWhy list
+        /// The generation of the draft the settlement in force adopted (its `draftRevision`, when not 0;
+        /// `None` once reopened).
+        AdoptedDraft: int option
         /// The decision that superseded this one.
         SupersededBy: DecisionId option
     }
@@ -468,7 +519,8 @@ type LedgerOp =
     | Suggest of answer: Answer * rationale: string
     | AddFinding of Finding
     | SettleFinding of finding: FindingId * status: FindingStatus
-    /// A person settles an open decision; `draftRevision` is the drafted why they saw (0 for none).
+    /// A person settles an open decision; `draftRevision` is the generation of the drafted why they adopt
+    /// (0 for none; above the latest draft's generation is refused).
     | Settle of answer: Answer * note: string option * draftRevision: int
     /// A person writes why.
     | SetWhy of text: string
@@ -477,7 +529,8 @@ type LedgerOp =
     | Reopen of reason: string option
     | Supersede of by: DecisionId
     | Discard
-    /// Deferred: refused for now.
+    /// An agent or a person drafts why, while open or settled: `generation` is the latest draft's + 1
+    /// (the same generation and text again changes nothing; another text is `DraftTaken`).
     | DraftWhy of generation: int * text: string
     /// Deferred: refused for now.
     | Reanchor of anchors: Anchor list
@@ -566,6 +619,8 @@ type LedgerError =
     | UnknownFinding of finding: FindingId
     | FindingTaken of finding: FindingId
     | FindingNotOpen of finding: FindingId
+    /// A drafted why of this generation exists with another text: draft the next generation.
+    | DraftTaken of generation: int
     /// Only people settle, reopen, discard, supersede, promote and write why (spec §12.2).
     | NotAPerson of actor: string
     /// The decision's status does not allow the command.
@@ -590,6 +645,7 @@ type LedgerError =
         | UnknownFinding _ -> "ledger.unknown-finding"
         | FindingTaken _ -> "ledger.finding-taken"
         | FindingNotOpen _ -> "ledger.finding-not-open"
+        | DraftTaken _ -> "ledger.draft-taken"
         | NotAPerson _ -> "ledger.not-a-person"
         | WrongStatus _ -> "ledger.wrong-status"
         | InvalidAnswer _ -> "ledger.invalid-answer"
@@ -614,6 +670,12 @@ type LedgerError =
         | UnknownFinding finding -> "No finding has the id " + finding.Value + "."
         | FindingTaken finding -> "The finding id " + finding.Value + " is taken."
         | FindingNotOpen finding -> "Finding " + finding.Value + " is settled already."
+        | DraftTaken generation ->
+            "Draft "
+            + string generation
+            + " of why has another text; draft generation "
+            + string (generation + 1)
+            + " or later instead."
         | NotAPerson actor ->
             "Only people settle, reopen, discard, supersede, promote and write why; "
             + actor

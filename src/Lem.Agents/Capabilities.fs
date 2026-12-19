@@ -34,8 +34,14 @@ module Capabilities =
             "llm", [], "Model calls (every agent's session makes them)."
             "ledger.read", [ "ledger.relevant"; "ledger.check" ], "Read the decision ledger."
             "ledger.write",
-            [ "ledger.open"; "ledger.ask"; "ledger.suggest"; "ledger.addFinding" ],
-            "Open and ask decisions in the ledger, suggest answers and add findings (never settle)."
+            [
+                "ledger.open"
+                "ledger.ask"
+                "ledger.suggest"
+                "ledger.addFinding"
+                "ledger.draftWhy"
+            ],
+            "Open and ask decisions in the ledger, suggest answers, add findings and draft why (never settle)."
         ]
 
     /// Every capability: what a session that is no agent may use.

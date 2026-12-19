@@ -25,6 +25,9 @@ type LedgerCall =
     | Ask of OpenRequest
     | Suggest of decision: DecisionId * answer: Answer * rationale: string
     | AddFinding of decision: DecisionId * finding: Finding
+    /// Drafts why: the hands read the next generation (the latest draft's again when it has this text),
+    /// and key the command `<caller's key>/<generation>`.
+    | DraftWhy of decision: DecisionId * text: string
 
     override this.ToString() =
         match this with
@@ -34,6 +37,7 @@ type LedgerCall =
         | Ask request -> "ask " + string request
         | Suggest(decision, answer, _) -> "suggest " + string answer + " for " + decision.Value
         | AddFinding(decision, finding) -> "add finding " + finding.Id.Value + " to " + decision.Value
+        | DraftWhy(decision, _) -> "draft why for " + decision.Value
 
 /// What the ledger answered a call.
 [<RequireQualifiedAccess>]
@@ -153,6 +157,25 @@ module LedgerHands =
                 mine decision (after service decision (LedgerService.suggest service caller decision answer rationale))
             | LedgerCall.AddFinding(decision, finding) ->
                 mine decision (after service decision (LedgerService.addFinding service caller decision finding))
+            | LedgerCall.DraftWhy(decision, text) ->
+                eff {
+                    match! LedgerService.get service decision with
+                    | Ok { Decision = Some record } when visible session repo record.Scope ->
+                        // The same text as the latest draft again changes nothing (a cell run again).
+                        let generation =
+                            match List.tryLast record.Drafts with
+                            | Some latest when latest.Text = text -> latest.Generation
+                            | _ -> Decision.generation record + 1
+
+                        let keyed =
+                            { caller with
+                                Key = caller.Key |> Option.map (fun key -> key + "/" + string generation)
+                            }
+
+                        return!
+                            after service decision (LedgerService.draftWhy service keyed decision generation text)
+                    | _ -> return Error(LedgerError.UnknownDecision decision)
+                }
 
         {
             Enabled = true
@@ -209,6 +232,13 @@ module LedgerCodecs =
                     (Field.required "decision" Codecs.decisionId)
                     (Field.required "finding" Codecs.finding)
 
+            and! draftWhy =
+                Codec.case2
+                    "draftWhy"
+                    (fun decision text -> LedgerCall.DraftWhy(decision, text))
+                    (Field.required "decision" Codecs.decisionId)
+                    (Field.required "text" Codec.string)
+
             return
                 fun value ->
                     match value with
@@ -218,6 +248,7 @@ module LedgerCodecs =
                     | LedgerCall.Ask request -> asking request
                     | LedgerCall.Suggest(decision, answer, rationale) -> suggest decision answer rationale
                     | LedgerCall.AddFinding(decision, finding) -> addFinding decision finding
+                    | LedgerCall.DraftWhy(decision, text) -> draftWhy decision text
         }
 
     let caller: Codec<LedgerCaller> =
@@ -340,7 +371,7 @@ type LedgerFindingInput =
     override this.ToString() = this.Id + ": " + this.Text
 
 /// The `ledger` bindings of the host bridge (spec §12.6: `lem.ledger`, brokered by the host; T301e):
-/// `relevant`, `check`, `open`, `ask`, `suggest` and `addFinding`. No settle: only people settle. Results
+/// `relevant`, `check`, `open`, `ask`, `suggest`, `addFinding` and `draftWhy`. No settle: only people settle. Results
 /// are plain JSON. Every command is keyed `<turn EventRef>/ledger/<op>/<key>`, so a cell run again in the
 /// same turn changes nothing; opening is idempotent per scope and key besides. Cells open decisions in
 /// their session's scope (promotion to a repository is a person's).
@@ -349,7 +380,7 @@ module LedgerBindings =
     let groups: (string * string) list =
         [
             "ledger",
-            "The decision ledger (spec §12): choices among alternatives, with their rationale. Look up what was decided before choosing (relevant, check); open a decision for people, or ask one and wait for its answer; suggest an answer and add findings. Only people settle decisions."
+            "The decision ledger (spec §12): choices among alternatives, with their rationale. Look up what was decided before choosing (relevant, check); open a decision for people, or ask one and wait for its answer; suggest an answer, add findings and draft why a decision was settled. Only people settle decisions, and a person's why wins over drafts."
         ]
 
     /// The most decisions `relevant` gives by default.
@@ -731,6 +762,21 @@ module LedgerBindings =
                     ledger.Hands.Call caller (LedgerCall.AddFinding(id, finding))
                     |> Eff.map decision)
 
+    /// `ledger.draftWhy(decision, text)`: drafts why a decision is (or was) settled, open or settled: the
+    /// next generation of its drafts, which a person may adopt when settling; a person's own why wins. Keyed
+    /// `<turn EventRef>/ledger/draftWhy/<decision>/<generation>`, the generation read in the hands: the same
+    /// text again (a cell run again) changes nothing.
+    let draftWhy<'K> (ledger: SessionLedger<'K>) : HostBinding<'K> =
+        HostBinding.create2
+            "ledger.draftWhy"
+            "Drafts why a decision is or was settled so (Markdown): people see the draft and may adopt it when they settle; a person's own why wins. Draft it when you know why, e.g. after a settlement you asked for arrives."
+            (Arg.required "decision" "" Codecs.decisionId, Arg.required "text" "Why: Markdown." text)
+            Codecs.record
+            (fun (id, why) ->
+                match callerOf ledger "draftWhy" id.Value with
+                | None -> EffResult.error noTurn
+                | Some(_, caller) -> ledger.Hands.Call caller (LedgerCall.DraftWhy(id, why)) |> Eff.map decision)
+
     /// The `ledger` bindings of a session whose hands reach a ledger (none otherwise). `cell` is the running
     /// cell's side of `ask` (`SessionKernel.Asking`).
     let all<'K> (session: string) (ledger: SessionLedger<'K>) (cell: CellAwait) : HostBinding<'K> list =
@@ -742,6 +788,7 @@ module LedgerBindings =
                 ask session ledger cell
                 suggest ledger
                 addFinding ledger
+                draftWhy ledger
             ]
         else
             []

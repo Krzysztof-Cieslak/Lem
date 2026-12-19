@@ -23,6 +23,9 @@ export interface Decision {
    * Matches /^d-[0-9a-f]{16}$/.
    */
   supersededBy?: string;
+  drafts?: DecisionDraftedWhy[];
+  /** Integer, at least 1. */
+  adoptedDraft?: number;
 }
 
 /** What a decision is about. */
@@ -129,6 +132,28 @@ export interface DecisionCriterion {
   /** Non-empty. */
   title: string;
   body?: string;
+}
+
+/** A drafted why: its generation, its text (Markdown) and the principal who sent it. */
+export interface DecisionDraftedWhy {
+  /** Integer, at least 1. */
+  generation: number;
+  /** Non-empty. */
+  text: string;
+  /** Non-empty. */
+  by: string;
+}
+
+/** A decision's effective why: a person's, else the adopted draft, else the latest draft; with its source. */
+export interface DecisionEffectiveWhy {
+  /** Non-empty. */
+  text: string;
+  source: DecisionWhySource;
+  /**
+   * The draft's generation; 0 for a person's why.
+   * Integer, at least 0.
+   */
+  generation: number;
 }
 
 /** An event of a decision (spec §12.4). */
@@ -337,7 +362,7 @@ export type DecisionScope =
       path?: string;
     };
 
-/** A decision's settlement, as the ledger delivers it: the answer, who settled it and the event. */
+/** A decision's settlement, as the ledger delivers it: the answer, who settled it and the event, and an invitation to draft why when none was adopted or written. */
 export interface DecisionSettled {
   /**
    * A decision's id: `d-` and 16 hex digits of the SHA-256 of its scope and key.
@@ -347,6 +372,7 @@ export interface DecisionSettled {
   settlement: DecisionSettlement;
   /** The position of an event: its stream and sequence number. */
   settled: LedgerRef;
+  invite?: string;
 }
 
 /** A person's answer to a decision. */
@@ -402,6 +428,23 @@ export interface DecisionSummary {
    * Integer, at least 0.
    */
   seq: number;
+  why?: DecisionEffectiveWhy;
+}
+
+/** A decision's state, and its effective why with its source. */
+export interface DecisionView {
+  decision?: Decision;
+  /**
+   * A sequence number of a decision (0 before its first event).
+   * Integer, at least 0.
+   */
+  seq: number;
+  /**
+   * A stored event's hash: `sha256:` and the SHA-256 of its canonical JSON.
+   * Matches /^sha256:[0-9a-f]{64}$/.
+   */
+  head?: string;
+  why?: DecisionEffectiveWhy;
 }
 
 /** Why a decision was settled, as a person wrote it. */
@@ -414,6 +457,9 @@ export interface DecisionWhy {
    */
   by: string;
 }
+
+/** Where a why comes from: a person wrote it, the settlement adopted a draft, or an unreviewed draft. */
+export type DecisionWhySource = "person" | "adopted" | "draft";
 
 /** A finding and where it stands. */
 export interface FindingEntry {
@@ -530,6 +576,11 @@ export type LedgerError =
        */
       finding: string;
     }
+  | {
+      kind: "draftTaken";
+      /** Integer. */
+      generation: number;
+    }
   | { kind: "notAPerson"; actor: string }
   | {
       kind: "wrongStatus";
@@ -625,6 +676,22 @@ export interface LedgerReopenParams {
    */
   decision: string;
   reason?: string;
+  /**
+   * The client's idempotency key: the same key again, also on another connection, gets the first outcome; without one, the command is keyed by the decision's state.
+   * Non-empty.
+   */
+  key?: string;
+}
+
+/** A person writes why a decision was settled; it wins over every draft. */
+export interface LedgerSetWhyParams {
+  /**
+   * A decision's id: `d-` and 16 hex digits of the SHA-256 of its scope and key.
+   * Matches /^d-[0-9a-f]{16}$/.
+   */
+  decision: string;
+  /** Markdown. */
+  text: string;
   /**
    * The client's idempotency key: the same key again, also on another connection, gets the first outcome; without one, the command is keyed by the decision's state.
    * Non-empty.

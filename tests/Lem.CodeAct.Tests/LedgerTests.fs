@@ -134,7 +134,7 @@ let tests =
     testList
         "Ledger"
         [
-            test "the ledger bindings are relevant, check, open, ask, suggest and addFinding: no settle" {
+            test "the ledger bindings are relevant, check, open, ask, suggest, addFinding and draftWhy: no settle" {
                 let ledger = SessionLedger<HandsEnv>()
                 Expect.isEmpty (LedgerBindings.all "s1" ledger anyCell) "no ledger, no bindings"
 
@@ -151,6 +151,7 @@ let tests =
                         "ledger.ask"
                         "ledger.suggest"
                         "ledger.addFinding"
+                        "ledger.draftWhy"
                     ]
                     "the kernel API"
 

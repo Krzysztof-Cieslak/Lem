@@ -444,12 +444,132 @@ let tests =
                     "a path prefix inside the repository"
             }
 
-            test "drafting why, anchors and conflicts are deferred" {
+            test "drafts: generations go up by one, the same draft again changes nothing, another text is refused" {
+                let state = openState ()
+                let draft (actor: Actor) (generation: int) (text: string) =
+                    command actor id (at 3) (LedgerOp.DraftWhy(generation, text))
+
+                let events, state = decideOk state (draft agent 1 "Backoff wins on cost.")
+                Expect.equal events [ DecisionEvent.WhyDrafted(1, "Backoff wins on cost.") ] "the first draft"
+                Expect.equal (fst (decideOk state (draft agent 1 "Backoff wins on cost."))) [] "the same again"
+
+                Expect.equal
+                    (decideError state (draft agent 1 "Something else."))
+                    (LedgerError.DraftTaken 1)
+                    "another text for a taken generation"
+
+                Expect.equal (decideError state (draft agent 1 "Something else.")).Code "ledger.draft-taken" "code"
+                Expect.equal (decideError state (draft agent 3 "Skips one.")).Code "ledger.invalid" "a gap"
+                Expect.equal (decideError state (draft agent 0 "Zero.")).Code "ledger.invalid" "generation 0"
+                Expect.equal (decideError state (draft agent 2 " ")).Code "ledger.invalid" "empty"
+
+                Expect.equal
+                    (decideError state (draft agent 2 (String.replicate (Decision.MaxBody + 1) "x"))).Code
+                    "ledger.invalid"
+                    "bounded"
+
+                // People draft too; a person's actor must be the sender, and a user.
+                let events, state = decideOk state (draft (person alice) 2 "Cheaper retries.")
+                Expect.equal events [ DecisionEvent.WhyDrafted(2, "Cheaper retries.") ] "a person's draft"
+
+                Expect.equal
+                    (decideError state (draft (person (UserId "agent:x")) 3 "Not a person.")).Code
+                    "ledger.not-a-person"
+                    "not a user"
+
+                let d = decision state
+                Expect.equal (Decision.generation d) 2 "generation 2"
+
+                Expect.equal
+                    (d.Drafts |> List.map (fun w -> w.Generation, w.Text, w.By))
+                    [ 1, "Backoff wins on cost.", alice.Value; 2, "Cheaper retries.", alice.Value ]
+                    "drafts with their senders"
+
+                // Drafting goes on after settling; not once discarded.
+                let settled = through state [ settle alice (Answer.Choose(Key "a")) ]
+                Expect.equal (fst (decideOk settled (draft agent 3 "After the fact."))) [ DecisionEvent.WhyDrafted(3, "After the fact.") ] "settled"
+                let discarded = through state [ command (person alice) id (at 6) LedgerOp.Discard ]
+                Expect.equal (decideError discarded (draft agent 3 "Too late.")).Code "ledger.wrong-status" "discarded"
+            }
+
+            test "agents draft why but never write it" {
+                let state = settledState ()
+                Expect.equal (decideError state (command agent id (at 6) (LedgerOp.SetWhy "because"))) (LedgerError.NotAPerson "agent build") "set why"
+                Expect.isOk (Decision.handle state (command agent id (at 6) (LedgerOp.DraftWhy(1, "because")))) "draft why"
+            }
+
+            test "a settlement adopts a draft of at most the latest generation" {
+                let state =
+                    through (openState ()) [ command agent id (at 2) (LedgerOp.DraftWhy(1, "Cheaper.")) ]
+
+                let settleWith (revision: int) =
+                    command (person alice) id (at 5) (LedgerOp.Settle(Answer.Choose(Key "a"), None, revision))
+
+                Expect.equal (decideError state (settleWith 2)).Code "ledger.invalid" "above the latest generation"
+                Expect.equal (decideError (openState ()) (settleWith 1)).Code "ledger.invalid" "no draft yet"
+
+                let events, adopted = decideOk state (settleWith 1)
+
+                match events with
+                | [ DecisionEvent.Settled(_, 1) ] -> ()
+                | other -> failtest (string other)
+
+                Expect.equal (decision adopted).AdoptedDraft (Some 1) "adopted"
+                Expect.equal (decision (snd (decideOk state (settleWith 0)))).AdoptedDraft None "none adopted"
+            }
+
+            test "the effective why: a person's, else the adopted draft, else the latest; a reopening keeps the drafts" {
+                let why (state: DecisionState) = Decision.why (decision state)
+                let state = openState ()
+                Expect.isNone (why state) "none yet"
+
+                let state =
+                    through
+                        state
+                        [
+                            command agent id (at 2) (LedgerOp.DraftWhy(1, "First."))
+                            command agent id (at 3) (LedgerOp.DraftWhy(2, "Second."))
+                        ]
+
+                Expect.equal
+                    (why state)
+                    (Some { Text = "Second."; Source = WhySource.Draft; Generation = 2 })
+                    "the latest draft, unreviewed"
+
+                let settled =
+                    through state [ command (person alice) id (at 5) (LedgerOp.Settle(Answer.Choose(Key "a"), None, 1)) ]
+
+                Expect.equal
+                    (why settled)
+                    (Some { Text = "First."; Source = WhySource.Adopted; Generation = 1 })
+                    "the adopted draft"
+
+                let later = through settled [ command agent id (at 6) (LedgerOp.DraftWhy(3, "Third.")) ]
+                Expect.equal (why later |> Option.map _.Source) (Some WhySource.Adopted) "a later draft does not replace the adopted one"
+
+                let written = through later [ command (person bob) id (at 7) (LedgerOp.SetWhy "Bob's.") ]
+
+                Expect.equal
+                    (why written)
+                    (Some { Text = "Bob's."; Source = WhySource.Person; Generation = 0 })
+                    "a person's why wins"
+
+                let reopened = through later [ command (person bob) id (at 8) (LedgerOp.Reopen None) ]
+                let d = decision reopened
+                Expect.equal d.AdoptedDraft None "the adoption is cleared"
+                Expect.equal (d.Drafts |> List.map _.Generation) [ 1; 2; 3 ] "the drafts are kept"
+
+                Expect.equal
+                    (why reopened)
+                    (Some { Text = "Third."; Source = WhySource.Draft; Generation = 3 })
+                    "the latest draft again"
+            }
+
+            test "anchors and conflicts are deferred" {
                 let state = settledState ()
 
                 for op in
                     [
-                        LedgerOp.DraftWhy(1, "draft")
                         LedgerOp.Reanchor []
                         LedgerOp.LoseAnchor(Anchor.Topic "billing")
                         LedgerOp.ResolveConflict(EventHash("sha256:" + String.replicate 64 "0"), [])

@@ -273,7 +273,7 @@ module LedgerIndex =
             [
                 yield record.Opening.Question
                 for opt in record.Options -> opt.Title
-                match record.Why with
+                match Decision.why record with
                 | Some why -> yield why.Text
                 | None -> ()
             ]
@@ -370,6 +370,7 @@ module LedgerIndex =
             Scope = record.Scope
             Status = record.Status
             Seq = entry.Seq
+            Why = Decision.why record
         }
 
     let private lookup (index: Map<'K, Set<DecisionId>>) (key: 'K) : Set<DecisionId> =

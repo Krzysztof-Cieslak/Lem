@@ -5,7 +5,7 @@ declare namespace lem {
   /** Ends the turn with a result the host checks. If it is rejected, this throws with the reasons (code finishRejected): fix the result and call it again. */
   function finish(result: TurnResult): Promise<null>;
 
-  /** The decision ledger (spec §12): choices among alternatives, with their rationale. Look up what was decided before choosing (relevant, check); open a decision for people, or ask one and wait for its answer; suggest an answer and add findings. Only people settle decisions. */
+  /** The decision ledger (spec §12): choices among alternatives, with their rationale. Look up what was decided before choosing (relevant, check); open a decision for people, or ask one and wait for its answer; suggest an answer, add findings and draft why a decision was settled. Only people settle decisions, and a person's why wins over drafts. */
   const ledger: {
     /**
      * Adds a finding to an open decision: a fact about its options or criteria, with evidence.
@@ -26,6 +26,13 @@ declare namespace lem {
      * @param check A key or a digest.
      */
     check(check: LedgerCheck): Promise<DecisionList>;
+    /**
+     * Drafts why a decision is or was settled so (Markdown): people see the draft and may adopt it when they settle; a person's own why wins. Draft it when you know why, e.g. after a settlement you asked for arrives.
+     *
+     * @param decision A decision's id: `d-` and 16 hex digits of the SHA-256 of its scope and key. Matches /^d-[0-9a-f]{16}$/.
+     * @param text Why: Markdown. Non-empty.
+     */
+    draftWhy(decision: string, text: string): Promise<Decision>;
     /**
      * Opens a decision for people to settle, in this session: the same key again gives the same decision. Your turn goes on, and its answer is not sent to you: find it later with ledger.check or ledger.relevant, or use ledger.ask to wait for it.
      *
@@ -71,6 +78,9 @@ declare namespace lem {
      * Matches /^d-[0-9a-f]{16}$/.
      */
     supersededBy?: string;
+    drafts?: DecisionDraftedWhy[];
+    /** Integer, at least 1. */
+    adoptedDraft?: number;
   }
 
   /** What a decision is about. */
@@ -161,6 +171,28 @@ declare namespace lem {
     /** Non-empty. */
     title: string;
     body?: string;
+  }
+
+  /** A drafted why: its generation, its text (Markdown) and the principal who sent it. */
+  interface DecisionDraftedWhy {
+    /** Integer, at least 1. */
+    generation: number;
+    /** Non-empty. */
+    text: string;
+    /** Non-empty. */
+    by: string;
+  }
+
+  /** A decision's effective why: a person's, else the adopted draft, else the latest draft; with its source. */
+  interface DecisionEffectiveWhy {
+    /** Non-empty. */
+    text: string;
+    source: DecisionWhySource;
+    /**
+     * The draft's generation; 0 for a person's why.
+     * Integer, at least 0.
+     */
+    generation: number;
   }
 
   /** A fact about a decision's options or criteria, with evidence. */
@@ -308,6 +340,7 @@ declare namespace lem {
      * Integer, at least 0.
      */
     seq: number;
+    why?: DecisionEffectiveWhy;
   }
 
   /** Why a decision was settled, as a person wrote it. */
@@ -320,6 +353,9 @@ declare namespace lem {
      */
     by: string;
   }
+
+  /** Where a why comes from: a person wrote it, the settlement adopted a draft, or an unreviewed draft. */
+  type DecisionWhySource = "person" | "adopted" | "draft";
 
   /** Evidence for a result: what was checked and what it showed. */
   interface Evidence {

@@ -190,6 +190,7 @@ module Delivery =
                             Decision = decision.Id
                             Settlement = settlement
                             Settled = settled
+                            Invite = DecisionRequest.invite decision
                         }
 
                 return!
@@ -505,6 +506,7 @@ module Delivery =
                                 Stream = awaited.Terminal.Stream.Value
                                 Seq = awaited.Terminal.Seq
                             }
+                        Invite = None
                     }
             )
         | Some {

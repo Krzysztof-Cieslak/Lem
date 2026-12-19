@@ -298,6 +298,59 @@ module Codecs =
         |> Codec.describe "Why a decision was settled, as a person wrote it."
         |> Codec.named "DecisionWhy"
 
+    let draftedWhy: Codec<DraftedWhy> =
+        Codec.record {
+            let! generation =
+                Codec.field "generation" (fun (d: DraftedWhy) -> d.Generation) (Codec.int |> Codec.atLeast 1)
+
+            and! body = Codec.field "text" (fun d -> d.Text) text
+            and! by = Codec.field "by" (fun d -> d.By) text
+
+            return
+                {
+                    Generation = generation
+                    Text = body
+                    By = by
+                }
+        }
+        |> Codec.describe "A drafted why: its generation, its text (Markdown) and the principal who sent it."
+        |> Codec.named "DecisionDraftedWhy"
+
+    let whySource: Codec<WhySource> =
+        Codec.enum
+            [
+                WhySource.Person, "person"
+                WhySource.Adopted, "adopted"
+                WhySource.Draft, "draft"
+            ]
+        |> Codec.describe
+            "Where a why comes from: a person wrote it, the settlement adopted a draft, or an unreviewed draft."
+        |> Codec.named "DecisionWhySource"
+
+    let effectiveWhy: Codec<EffectiveWhy> =
+        Codec.record {
+            let! body = Codec.field "text" (fun (w: EffectiveWhy) -> w.Text) text
+            and! source = Codec.field "source" (fun w -> w.Source) whySource
+
+            and! generation =
+                Codec.field
+                    "generation"
+                    (fun w -> w.Generation)
+                    (Codec.int
+                     |> Codec.atLeast 0
+                     |> Codec.describe "The draft's generation; 0 for a person's why.")
+
+            return
+                {
+                    Text = body
+                    Source = source
+                    Generation = generation
+                }
+        }
+        |> Codec.describe
+            "A decision's effective why: a person's, else the adopted draft, else the latest draft; with its source."
+        |> Codec.named "DecisionEffectiveWhy"
+
     let suggestion: Codec<Suggestion> =
         Codec.record {
             let! a = Codec.field "answer" (fun (s: Suggestion) -> s.Answer) answer
@@ -563,6 +616,16 @@ module Codecs =
             and! supersededBy =
                 Codec.optionalField "supersededBy" (fun d -> d.SupersededBy) decisionId
 
+            // Optional, and left out when empty: a state without drafts is written as version 1 wrote it.
+            and! drafts =
+                Codec.optionalField
+                    "drafts"
+                    (fun d -> if d.Drafts.IsEmpty then None else Some d.Drafts)
+                    (Codec.list draftedWhy)
+
+            and! adopted =
+                Codec.optionalField "adoptedDraft" (fun d -> d.AdoptedDraft) (Codec.int |> Codec.atLeast 1)
+
             return
                 {
                     Id = id
@@ -576,6 +639,8 @@ module Codecs =
                     Settlement = settled
                     SettledSeq = settledSeq
                     Why = w
+                    Drafts = Option.defaultValue [] drafts
+                    AdoptedDraft = adopted
                     SupersededBy = supersededBy
                 }
         }
@@ -828,6 +893,9 @@ module Codecs =
             and! findingNotOpen =
                 Codec.case1 "findingNotOpen" LedgerError.FindingNotOpen (Field.required "finding" findingId)
 
+            and! draftTaken =
+                Codec.case1 "draftTaken" LedgerError.DraftTaken (Field.required "generation" Codec.int)
+
             and! notAPerson =
                 Codec.case1 "notAPerson" LedgerError.NotAPerson (Field.required "actor" Codec.string)
 
@@ -868,6 +936,7 @@ module Codecs =
                     | LedgerError.UnknownFinding f -> unknownFinding f
                     | LedgerError.FindingTaken f -> findingTaken f
                     | LedgerError.FindingNotOpen f -> findingNotOpen f
+                    | LedgerError.DraftTaken g -> draftTaken g
                     | LedgerError.NotAPerson a -> notAPerson a
                     | LedgerError.WrongStatus(d, s) -> wrongStatus d s
                     | LedgerError.InvalidAnswer r -> invalidAnswer r

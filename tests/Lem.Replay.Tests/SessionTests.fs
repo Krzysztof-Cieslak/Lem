@@ -390,6 +390,8 @@ let recordedLedger: LedgerHands<HandsEnv> =
                             Settlement = None
                             SettledSeq = None
                             Why = None
+                            Drafts = []
+                            AdoptedDraft = None
                             SupersededBy = None
                         }
 

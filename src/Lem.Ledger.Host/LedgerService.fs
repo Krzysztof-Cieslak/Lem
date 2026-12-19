@@ -367,6 +367,19 @@ module LedgerService =
         : Eff<'R, Result<Appended, LedgerError>> =
         sendAs service caller decision (LedgerOp.SettleFinding(finding, status))
 
+    /// Drafts why a decision is (or will be) settled, while it is open or settled: `generation` is the
+    /// latest draft's + 1 (`Decision.generation`); the same generation and text again changes nothing,
+    /// another text is refused (`DraftTaken`). A person adopts a draft when settling (`draftRevision`)
+    /// or writes their own (`setWhy`), which wins.
+    let draftWhy<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
+        (service: LedgerService<'R>)
+        (caller: LedgerCaller)
+        (decision: DecisionId)
+        (generation: int)
+        (text: string)
+        : Eff<'R, Result<Appended, LedgerError>> =
+        sendAs service caller decision (LedgerOp.DraftWhy(generation, text))
+
     // ---- People ---------------------------------------------------------------------------------
 
     /// A person settles an open decision; a second settle is refused (`WrongStatus`) until it reopens.

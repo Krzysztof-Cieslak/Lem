@@ -131,6 +131,55 @@ let tests =
                     "an unknown decision"
             }
 
+            test "agents draft why; a person adopts a draft or writes their own, and lists show the effective why" {
+                let h = harness ()
+                let decision = (h.Open request).Id
+
+                let drafted = ok (h.Run(LedgerService.draftWhy h.Service agent decision 1 "Backoff wins on cost."))
+                Expect.equal (drafted.Events |> List.map _.Event) [ DecisionEvent.WhyDrafted(1, "Backoff wins on cost.") ] "drafted"
+
+                let again = ok (h.Run(LedgerService.draftWhy h.Service agent decision 1 "Backoff wins on cost."))
+                Expect.equal again drafted "the same draft again: the first outcome"
+
+                let state = ok (h.Run(LedgerService.get h.Service decision))
+                Expect.equal (state.Decision.Value.Drafts |> List.length) 1 "one draft"
+
+                Expect.equal
+                    (error (h.Run(LedgerService.draftWhy h.Service agent decision 1 "Other."))).Code
+                    "ledger.draft-taken"
+                    "another text"
+
+                let whyOf () =
+                    (LedgerService.query h.Service LedgerQuery.all).Decisions
+                    |> List.find (fun d -> d.Id = decision)
+                    |> _.Why
+
+                Expect.equal (whyOf () |> Option.map _.Source) (Some WhySource.Draft) "an unreviewed draft"
+
+                ok (h.Run(LedgerService.settle h.Service alice decision (Answer.Choose(Key "a")) None 1)) |> ignore
+
+                Expect.equal
+                    (whyOf ())
+                    (Some
+                        {
+                            Text = "Backoff wins on cost."
+                            Source = WhySource.Adopted
+                            Generation = 1
+                        })
+                    "adopted"
+
+                Expect.equal
+                    (error (h.Run(LedgerService.setWhy h.Service { alice with Via = "x" } decision ""))).Code
+                    "ledger.invalid"
+                    "an empty why"
+
+                ok (h.Run(LedgerService.setWhy h.Service bob decision "Cheaper, says bob.")) |> ignore
+                Expect.equal (whyOf () |> Option.map _.Source) (Some WhySource.Person) "a person's why wins"
+
+                let words = (LedgerService.relevant h.Service { LedgerQuery.all with Text = Some "bob" }).Decisions
+                Expect.equal (words |> List.map _.Id) [ decision ] "found by the effective why's words"
+            }
+
             test "a second settle is refused, and only people settle" {
                 let h = harness ()
                 let decision = (h.Open request).Id

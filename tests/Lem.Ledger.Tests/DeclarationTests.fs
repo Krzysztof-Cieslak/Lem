@@ -19,8 +19,10 @@ let private file: DeclarationFile =
                 ProtocolCodecs.listParams.Schema
                 ProtocolCodecs.decisionList.Schema
                 ProtocolCodecs.getParams.Schema
+                ProtocolCodecs.view.Schema
                 ProtocolCodecs.query.Schema
                 ProtocolCodecs.settleParams.Schema
+                ProtocolCodecs.setWhyParams.Schema
                 ProtocolCodecs.reopenParams.Schema
                 ProtocolCodecs.discardParams.Schema
                 ProtocolCodecs.supersedeParams.Schema

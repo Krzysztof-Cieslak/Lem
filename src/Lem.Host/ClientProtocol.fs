@@ -1562,6 +1562,7 @@ module ClientProtocol =
         | "run/extendBudget"
         | "run/answer"
         | "ledger/settle"
+        | "ledger/setWhy"
         | "ledger/reopen"
         | "ledger/discard"
         | "ledger/supersede"
