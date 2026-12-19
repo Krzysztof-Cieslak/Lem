@@ -408,6 +408,12 @@ module LedgerService =
         : DecisionRecord option =
         service.Store.Projection.Decisions.TryFind decision |> Option.map _.Record
 
+    /// The decisions with a code span (`LedgerIndex.anchored`).
+    let anchored<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
+        (service: LedgerService<'R>)
+        : DecisionRecord list =
+        LedgerIndex.anchored service.Store.Projection
+
     /// The decisions with a current code span in a repo-relative path (`LedgerIndex.anchoredAt`).
     let anchoredAt<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
         (service: LedgerService<'R>)

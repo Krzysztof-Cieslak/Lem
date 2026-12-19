@@ -1039,23 +1039,19 @@ module Host =
                     return handle.Client.Snapshots
                 }
 
-            let followAnchors (context: TurnContext<HostEnv>) : Eff<HostEnv, unit> =
-                eff {
-                    let! variants = profileOf context.Turn.Profile
+            // The turn's `ledger.anchors.follow` (its profile's variants).
+            let followMode (context: TurnContext<HostEnv>) : Eff<HostEnv, Lem.Ledger.Host.FollowMode> =
+                profileOf context.Turn.Profile |> Eff.map (Setup.value HostSlots.anchorsFollow)
 
-                    match Setup.value HostSlots.anchorsFollow variants with
-                    | Lem.Ledger.Host.FollowMode.Off -> ()
-                    | Lem.Ledger.Host.FollowMode.Turn ->
-                        do!
-                            HostAnchors.afterTurn
-                                ledger
-                                sessionSnapshots
-                                (fun session ->
-                                    StepJournal.load (StepJournal.typed stores.Log) session
-                                    |> Eff.map (List.map (fun recorded -> recorded.Event)))
-                                (Some(HostRepo.id options.Workspace))
-                                context.Turn
-                }
+            let followAnchors (context: TurnContext<HostEnv>) : Eff<HostEnv, unit> =
+                HostAnchors.afterTurn
+                    ledger
+                    sessionSnapshots
+                    (fun session ->
+                        StepJournal.load (StepJournal.typed stores.Log) session
+                        |> Eff.map (List.map (fun recorded -> recorded.Event)))
+                    (Some(HostRepo.id options.Workspace))
+                    context.Turn
 
             let hands (turn: TurnStart) : Eff<HostEnv, Result<Hands<EnvHands>, string>> =
                 effResult {
@@ -1216,7 +1212,9 @@ module Host =
                     (SessionHost.create
                         (SessionLog.typed stores.Log)
                         stores.Snapshots
-                        (Streams.runner streams (Lem.Ledger.Host.Anchoring.runner followAnchors codeact.Runner))
+                        (Streams.runner
+                            streams
+                            (Lem.Ledger.Host.Anchoring.runner followMode followAnchors codeact.Runner))
                         settings)
 
             cleanup.Push(fun () -> Eff.run env (SessionHost.stop sessions) :> Task)

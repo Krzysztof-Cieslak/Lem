@@ -99,19 +99,32 @@ let tests =
                     Expect.equal found.Id id "found"
                     Expect.isFalse found.Stale "fresh"
                 | other -> failtest (string other)
+                // The key, not the state, makes a resent command change nothing: the reactor loses the span
+                // (key L), a person restores it, and the same lose with key L again (a crash between the send
+                // and its record) appends nothing, though the state alone would accept it.
+                let lostKey = Anchoring.key cause id "src/retry.fs" + "/lost/test"
 
-                // The same command keyed the same, sent twice (a crash between send and record): one event.
-                let key = Anchoring.key cause id "src/retry.fs"
+                let lose () =
+                    h.Run(LedgerService.loseAnchor h.Service (Anchoring.caller lostKey) id moved)
 
-                let resent =
-                    h.Run(LedgerService.reanchor h.Service (Anchoring.caller key) id [ moved ])
+                Expect.isOk (lose ()) "lost"
 
-                Expect.isOk resent "deduplicated"
+                let alice: LedgerCaller =
+                    {
+                        Actor = Actor.Person(UserId "user:alice")
+                        By = Lem.Machines.Attribution.create "user:alice" "test"
+                        Key = Some "restore"
+                    }
+
+                Expect.isOk (h.Run(LedgerService.reanchor h.Service alice id [ moved ])) "restored by a person"
+                Expect.isFalse (record h id).Stale "not stale"
+                Expect.isOk (lose ()) "the same key again"
 
                 Expect.equal
-                    (events h id |> List.filter (fun e -> e = DecisionEvent.Reanchored [ moved ])).Length
+                    (events h id |> List.filter (fun e -> e = DecisionEvent.AnchorLost moved)).Length
                     1
-                    "still one"
+                    "one AnchorLost: the key deduplicated it"
+
             }
 
             test "an edit inside the span loses it: stale, ranked lower, filtered, and flagged by check" {
@@ -162,6 +175,77 @@ let tests =
 
                 // The lost span is no current span: check by its digest finds nothing.
                 Expect.isEmpty (LedgerService.check h.Service (CheckQuery.Digest digest)).Decisions "no fresh span"
+            }
+
+            test "the runner follows after a turn runs and after one is recovered, and never when off" {
+                let h = harness ()
+                let calls = ResizeArray<string>()
+
+                let inner: Lem.Sessions.Host.TurnRunner<Env> =
+                    {
+                        Run = fun _ -> Lem.Effects.Eff.ret (Ok(Lem.Sessions.TurnResult.Done("ran", [], None)))
+                        Recover = fun _ -> Lem.Effects.Eff.ret None
+                    }
+
+                let context: Lem.Sessions.Host.TurnContext<Env> =
+                    {
+                        Turn =
+                            {
+                                Session = "s1"
+                                Turn = 1
+                                Profile = "default"
+                                Inputs = []
+                                Seq = 7L
+                            }
+                        Boundary = fun _ -> Lem.Effects.Eff.ret []
+                        Open = fun _ -> failwith "no requests"
+                        Await = fun _ _ -> failwith "no requests"
+                    }
+
+                let after (c: Lem.Sessions.Host.TurnContext<Env>) =
+                    Lem.Effects.Eff.ret (calls.Add(string c.Turn.Turn))
+
+                let failing _ = failwith "anchoring failed"
+
+                let runner mode =
+                    Anchoring.runner (fun _ -> Lem.Effects.Eff.ret mode) after inner
+
+                Expect.equal
+                    (h.Run((runner FollowMode.Turn).Run context))
+                    (Ok(Lem.Sessions.TurnResult.Done("ran", [], None)))
+                    "ran"
+
+                Expect.isNone (h.Run((runner FollowMode.Turn).Recover context)) "recovered"
+                Expect.equal (List.ofSeq calls) [ "1"; "1" ] "after both"
+
+                calls.Clear()
+                h.Run((runner FollowMode.Off).Run context) |> ignore
+                h.Run((runner FollowMode.Off).Recover context) |> ignore
+                Expect.isEmpty calls "off: never"
+
+                // A failure is traced; the turn's result stands.
+                let broken =
+                    Anchoring.runner (fun _ -> Lem.Effects.Eff.ret FollowMode.Turn) failing inner
+
+                Expect.isOk (h.Run(broken.Run context)) "the turn is not affected"
+            }
+
+            test "nothing to follow without a visible code span that is not lost" {
+                let h = harness ()
+                Expect.isFalse (Anchoring.anyAnchored h.Service everyone) "an empty ledger"
+
+                h.Open(repoRequest "topic" "Topic only?" None [ Anchor.Topic "retry" ])
+                |> ignore
+
+                Expect.isFalse (Anchoring.anyAnchored h.Service everyone) "no code span"
+                let id = (h.Open(repoRequest "span" "Span?" None [ anchor ])).Id
+                Expect.isTrue (Anchoring.anyAnchored h.Service everyone) "a code span"
+                Expect.isFalse (Anchoring.anyAnchored h.Service (fun s -> s = Scope.Session "other")) "not visible"
+
+                h.Run(LedgerService.loseAnchor h.Service (Anchoring.caller "k") id anchor)
+                |> ignore
+
+                Expect.isFalse (Anchoring.anyAnchored h.Service everyone) "lost"
             }
 
             test "a deleted file loses the span; a decision another session owns is not followed" {

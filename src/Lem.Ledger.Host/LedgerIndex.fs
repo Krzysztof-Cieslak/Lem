@@ -543,3 +543,11 @@ module LedgerIndex =
         lookup projection.ByPath path
         |> Seq.map (fun id -> projection.Decisions[id].Record)
         |> List.ofSeq
+
+    /// The decisions with a code span (lost or not), in id order.
+    let anchored (projection: Projection) : DecisionRecord list =
+        projection.ByPath
+        |> Map.values
+        |> Set.unionMany
+        |> Seq.map (fun id -> projection.Decisions[id].Record)
+        |> List.ofSeq
