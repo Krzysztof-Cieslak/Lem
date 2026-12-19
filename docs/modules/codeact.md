@@ -619,14 +619,17 @@ without a ledger, or when the ledger refuses. The slot is read only when a ledge
 so recordings made before it replay unchanged. The turn ends on the decision only when it is open and this
 turn asked it (its origin is `Origin.Session(session, turn)`); otherwise it asks with a request. The key prefix
 `question/` is the strategy's: cells' `lem.ledger.open` and `lem.ledger.ask` refuse it (`reservedKey`). When the
-ledger opens the decision but cannot open its session request now (`Delivery.askOpen` fails, e.g. the session
-stopped, or the host's sessions have not started), the hands return `LedgerError.AskPending(decision, reason)`
-(`ledger.ask-pending`, T301j) and the turn still ends `NeedInput [decision/<id>]`, with no fallback: the
-decision's `Ask` intent (the ledger's reactor) or `Delivery.recover` at the host's next start opens the request,
-keyed by the decision's event, so it opens once. Until then the session holds no such request (it keeps only open
-ones), so it goes idle; the settlement answers the request once it opens and starts the next turn. The
-`agent.question` fallback is only for a question whose decision did not open (the ledger refused it, or it is not
-this turn's), so no question is asked both ways.
+ledger opens the decision but its session request cannot open now for a transient reason (`Delivery.askOpen`
+gives `AskFailure.Stopped`: the session stopped; or the host's sessions have not started), the hands return
+`LedgerError.AskPending(decision, reason)` (`ledger.ask-pending`, T301j, traced as the warning
+`ledger.ask-pending`) and the turn still ends `NeedInput [decision/<id>]`, with no fallback: the decision's `Ask`
+intent (the ledger's reactor) or `Delivery.recover` at the host's next start opens the request, keyed by the
+decision's event, so it opens once. Until then the session holds no such request (it keeps only open ones), so it
+goes idle; the settlement answers the request once it opens and starts the next turn. When the session refuses
+the request (`AskFailure.Refused`: a deterministic refusal, which the reactor and `recover` meet too), the hands
+return `Unavailable` and the question falls back to an `agent.question`, so it shows; the decision stays open
+until a person discards it. The fallback is also for a question whose decision did not open (the ledger refused
+it, or it is not this turn's), so no question is asked both ways.
 
 ### The time budget (spec §5; T155)
 
