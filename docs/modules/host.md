@@ -238,10 +238,10 @@ ClientProtocol.prompt …`). The TypeScript types are generated from the codecs
 | `run/*` | `list`, `get`, `subscribe` (`run/event`), `pause`, `resume`, `cancel`, `extendBudget` (a `budget.raise` grant the caller answers): [runs.md](runs.md#the-client-protocol-run-spec-17) | viewer / collaborator / owner |
 | `grants/*` | `GrantsProtocol` ([grants.md](grants.md)); answering, granting and revoking need an owner who is a person (`notAPerson` otherwise) | viewer / owner |
 | `ledger/list` | `{scope?, statuses}` → `DecisionList` (in id order) | viewer |
-| `ledger/get` | `{decision}` → `DecisionState`; `unknown-decision` | viewer |
+| `ledger/get` (the state, with `why {text, source, generation}` beside it) | `{decision}` → `DecisionState`; `unknown-decision` | viewer |
 | `ledger/query` | `LedgerQuery` → `DecisionList`, best first (`LedgerService.relevant`: anchors, path prefixes, topics, words) | viewer |
 | `ledger/subscribe` | `{decision?, after}` (`after`: decision id → seq of the last event seen) → sends `ledger/event` `{seq, event}`: each selected decision's stored events after `after` (from its first for a decision left out), then live (decisions that open later included), each once. Cancelling it (or the connection ending) ends it with the cancelled error; the ledger's stop ends it with the position past the last event sent | viewer |
-| `ledger/settle`, `ledger/reopen`, `ledger/discard`, `ledger/supersede`, `ledger/promote` | `{…, key?}` → `{decision, events}` (`LedgerProtocol`, Lem.Ledger.Host): a person's command, attributed to the caller; with the client's `key`, keyed `client/<client id>/<key>`, so the same key again (also on a new connection of the same client) gets the first outcome; without one, keyed by the decision's state (a second settle is refused). A caller without the owner role gets `ledger.not-a-person` | owner |
+| `ledger/settle`, `ledger/setWhy`, `ledger/reopen`, `ledger/discard`, `ledger/supersede`, `ledger/promote` | `{…, key?}` → `{decision, events}` (`LedgerProtocol`, Lem.Ledger.Host): a person's command, attributed to the caller; with the client's `key`, keyed `client/<client id>/<key>`, so the same key again (also on a new connection of the same client) gets the first outcome; without one, keyed by the decision's state (a second settle is refused). A caller without the owner role gets `ledger.not-a-person` | owner |
 | `identity/whoami` | → `SessionInfo` (no token) | viewer |
 | `identity/sessions` | → the live client sessions | owner |
 | `identity/revoke` | `{id}` → revoked (its connections end) | owner |
@@ -411,10 +411,15 @@ it, on this data directory's grants log ([grants.md](grants.md)):
 
 ## `lem ledger`
 
+`show` prints the drafted whys and the effective why with its source (`person`, `adopted <n>`,
+`draft <n>`); `settle --adopt-draft` adopts the latest draft (or the one named), `why` writes a person's why
+(`ledger/setWhy`), which wins over drafts (ledger.md "Drafted why").
+
 ```
 lem ledger list [--all]
 lem ledger show <decision>
-lem ledger settle <decision> <answer> [--note <text>]
+lem ledger settle <decision> <answer> [--note <text>] [--adopt-draft[=<generation>]]
+lem ledger why <decision> <text>
 lem ledger reopen <decision> [--reason <text>]
 lem ledger discard <decision>
 ```

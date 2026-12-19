@@ -89,6 +89,15 @@ Done when: an agent drafts, a person adopts it or overrides with SetWhy, and the
 
 Check: `dotnet test --project tests/Lem.Ledger.Tests`, `tests/Lem.Ledger.Host.Tests`, `tests/Lem.CodeAct.Tests`.
 
+### As built (T301h)
+- Not built: the optional host drafter (`ledger.whyDrafter = off|model`, D5 (b)). It stays a follow-up; it would be the host's first model call outside a session and needs a budget and cost owner.
+- The record's drafts keep the sender's principal (`DraftedWhy.By`): `WhyDrafted` carries no actor in v1, so `Decision.apply` now takes the stored event's sender. `Decision.generation` gives the latest generation; `Decision.why` gives the effective why (`EffectiveWhy {text, source, generation}`, generation 0 for a person's).
+- `ledger/get` keeps its result type (`DecisionState`); its codec is `ProtocolCodecs.view`: the state's members plus a top-level `why`, which state readers ignore. `Codecs.state` and `golden/state.json` are unchanged, since `drafts` and `adoptedDraft` are written only when set. The record's own `why` stays a person's `{text, by}`.
+- The v1 event golden's fifth decision settles with draft revision 2 and no draft. `decide` now refuses that, so the scenario stores that event directly. `events-v1.jsonl` is byte for byte the same, and it still folds (`adoptedDraft` 2 naming no draft; `why` falls back to the latest draft).
+- "A delivered settlement's input invites a draft": `DecisionSettled` gained an optional `invite` (`DecisionRequest.invite`), set at delivery to a session when no draft was adopted and no person wrote why. An agent's question's answer still renders as its text and note only (T301g), so a reply question does not show the invite. Run steps' outcomes carry none.
+- The kernel's `draftWhy` re-uses the latest draft's generation when the text is the same, else takes the next generation. Its key is the binding's `<turn>/ledger/draftWhy/<decision>` plus `/<generation>`, added in the hands. Two concurrent drafts race: the second gets `ledger.draft-taken`.
+- TUI: the card asks `ledger/get` once per card (request and its seq) when it shows. A draft written after that is not shown until the card is shown again. `a` (`Alt+A` on a text card) toggles adoption.
+
 ## T301i: anchors and staleness
 Code map:
 - New Lem.Ledger/Anchors.fs (pure, Fable-safe):

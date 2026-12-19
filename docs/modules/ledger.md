@@ -1,9 +1,10 @@
 # Decision ledger (spec §12)
 
 The ledger keeps choices among alternatives, with their rationale: agents open decisions, suggest
-answers and add findings; only people settle, reopen, discard, supersede and promote. Permissions are
-not here (the grants log, spec §13). Built in T301a–e; plan and as-built notes in
-[`docs/plans/t301-ledger-core.md`](../plans/t301-ledger-core.md).
+answers, add findings and draft why; only people settle, reopen, discard, supersede, promote and write why. Permissions are
+not here (the grants log, spec §13). Built in T301a–e, with follow-ups T301g (agent questions) and T301h (drafted why); plans and as-built notes in
+[`docs/plans/t301-ledger-core.md`](../plans/t301-ledger-core.md) and
+[`docs/plans/t301-followups.md`](../plans/t301-followups.md).
 
 ## Modules
 
@@ -13,7 +14,7 @@ not here (the grants log, spec §13). Built in T301a–e; plan and as-built note
 | `src/Lem.Ledger.Host` | `LedgerMachine` (one actor per decision), `WorkingStore` + `LedgerIndex` (streams, index, projection), `LedgerService`, `LedgerProtocol` (`ledger/*`), `Delivery`. |
 | `src/Lem.Sdk/Ledger.fs` | The `LedgerStore` contract and its contribution type (`ledger-store`, privileged). |
 | `src/Lem.CodeAct/LedgerBindings.fs` | The kernel API (`lem.ledger`), `LedgerHands` on the hands. |
-| `src/Lem.Host/LedgerCommand.fs` | `lem ledger list|show|settle|reopen|discard`. |
+| `src/Lem.Host/LedgerCommand.fs` | `lem ledger list|show|settle|why|reopen|discard`. |
 
 ## Machine
 
@@ -21,8 +22,8 @@ Each decision is a stream `ledger/<store>/<decision-id>` of `StoredEvent`s (sche
 hash, parents = the previous head in the working store, decision, event, sender, time). Its actor is the
 single writer. `Decision.decide` freezes the question; options and criteria are append-only and
 idempotent by key; only an `Actor.Person` whose id is a `user:` principal settles, reopens, discards,
-supersedes, promotes and writes why; `WhyDrafted`, `Reanchored`, `AnchorLost` and `ConflictResolved` are
-in the v1 codec but refused for now. `Decision.react` gives intents: `Ask` on `Opened`/`Reopened`,
+supersedes, promotes and writes why; agents and people draft why (below); `Reanchored`, `AnchorLost` and
+`ConflictResolved` are in the v1 codec but refused for now. `Decision.react` gives intents: `Ask` on `Opened`/`Reopened`,
 `Deliver` on `Settled`, `Withdraw` on `Discarded`/`Superseded`; they run in order.
 
 ## Ids and keys
@@ -31,10 +32,33 @@ in the v1 codec but refused for now. `Decision.react` gives intents: `Ask` on `O
   idempotent per (scope, key), and promotion keeps the id.
 - Agents' commands are keyed by what caused them; from cells, `<turn EventRef>/ledger/<op>/<key>`
   (`<key>`: the decision key for `open` and `ask`, `<decision>/<finding id>` for `addFinding`,
-  `<decision>/<digest of answer and rationale>` for `suggest`). Without a key, a digest of the decision,
+  `<decision>/<digest of answer and rationale>` for `suggest`, `<decision>/<generation>` for `draftWhy`, the
+  generation read in the hands). Without a key, a digest of the decision,
   principal, actor and command (traced as `ledger.key-derived`).
 - People's commands use the client's key (`client/<client id>/<key>`), else the decision's head.
 - What the host does about a ledger event is keyed `<ledger stream>#<seq>/{ask,deliver,withdraw}`.
+
+## Drafted why (T301h)
+
+- `DraftWhy(generation, text)`: from an agent or a person (a person's actor must be the sender), while
+  the decision is open or settled. The generation is the latest draft's + 1; the same generation and
+  text again changes nothing; another text for a taken generation is `ledger.draft-taken`. The text is
+  at most `MaxBody`. `WhyDrafted` folds into the record's `drafts` (generation, text, sender's principal).
+- `Settle`'s `draftRevision` is the draft the person adopts: 0 (none) to the latest generation; above
+  it is `ledger.invalid`. The record's `adoptedDraft` is the settlement in force's; a reopening clears it
+  and keeps the drafts.
+- `Decision.why` is the effective why: a person's (`WhySet`, source `person`), else the adopted draft
+  (`adopted`), else the latest draft (`draft`, unreviewed). Agents see the source in `relevant`/`check`
+  results (summaries' `why`), so they can tell a person's why from a guess.
+- The state codec writes `drafts` and `adoptedDraft` only when set, so a state without drafts is written
+  as before (`golden/state.json`); `golden/state-v1-drafts.json` keeps one with them.
+- A settlement delivered to a session (`DecisionSettled`) carries `invite`, asking for
+  `ledger.draftWhy`, when it adopted no draft and no person wrote why (`DecisionRequest.invite`); run
+  steps get none.
+- People: `lem ledger settle … --adopt-draft[=<generation>]` (the latest when no generation),
+  `lem ledger why <decision> <text>` (`ledger/setWhy`), and `lem ledger show` lists the drafts and the
+  why with its source. The TUI's decision card asks `ledger/get` once for the latest draft, shows it, and
+  `a` (`Alt+A` on a text card) adopts it with the settlement.
 
 ## Stores
 
@@ -47,15 +71,17 @@ events byte for byte (through the decisions' actors).
 ## Service
 
 `LedgerService`: `openDecision`, `appendOption`, `appendCriterion`, `suggest`, `addFinding`,
-`settleFinding` (agents, as a `LedgerCaller`); `settle`, `reopen`, `discard`, `supersede`, `promote`,
+`settleFinding`, `draftWhy` (agents, as a `LedgerCaller`); `settle`, `reopen`, `discard`, `supersede`, `promote`,
 `setWhy` (a `Person` the host verified); `get`, `query`, `relevant`, `check`, `watch` (replay, then live),
 `await` (until settled, discarded or superseded; survives a restart).
 
 ## Client protocol
 
 `ledger/list`, `get`, `query`, `subscribe` (+ the `ledger/event` notification) for viewers;
-`ledger/settle`, `reopen`, `discard`, `supersede`, `promote` for the owner only, the caller made a person by
-`IdentityServer.caller`. `ledger/promote` puts a decision in the host's repository (`HostRepo.id`) when
+`ledger/settle`, `setWhy`, `reopen`, `discard`, `supersede`, `promote` for the owner only, the caller made a person by
+`IdentityServer.caller`. `ledger/get` returns the state with its effective why beside it
+(`ProtocolCodecs.view`: a top-level `why {text, source, generation}`); summaries in `list` and `query`
+carry the same `why`. `ledger/promote` puts a decision in the host's repository (`HostRepo.id`) when
 its params name none, and refuses another (`NotPromotable`): a host's agents see only its repository's
 decisions. That id is the workspace's absolute path, which T302 must replace by a portable identity before
 decisions travel through git. The CLI does the same through a serving host, or its own ledger when none serves.
@@ -87,6 +113,7 @@ host; none elsewhere). Results are plain JSON, never handles. There is no settle
 | `ledger.ask(opening)` | `ledger.write` | opens it with `Origin.Session(session, turn)`, opens the session's request (`Delivery.askOpen`) and ends the turn `NeedInput [decision/<id>]` (`SessionKernel.Await`); the settlement is the next turn's input. A decision already settled is returned and the turn goes on; one opened by `open` is refused (`notAsked`) |
 | `ledger.suggest(decision, answer, rationale)` | `ledger.write` | a suggestion by the session's agent |
 | `ledger.addFinding(decision, finding)` | `ledger.write` | a finding by the session's agent |
+| `ledger.draftWhy(decision, text)` | `ledger.write` | the next drafted why (open or settled); the same text as the latest draft again changes nothing |
 
 Cells open decisions only in their session's scope (promotion is a person's), as `Actor.Agent <session>`
 attributed to `system` via `codeact`.
@@ -94,7 +121,7 @@ attributed to `system` via `codeact`.
 **What a session sees.** The host gives each session's hands `LedgerHands.ofService ledger sessions
 <session> (Some <repo>)`, the repo being the host's project (`HostRepo.id`; a host serves one). Its lists
 (`relevant`, `check`) keep only decisions in `Session <session>` or `Repo` of that repository (any path
-prefix); `suggest` and `addFinding` on any other decision are refused as `unknownDecision`, the same as a
+prefix); `suggest`, `addFinding` and `draftWhy` on any other decision are refused as `unknownDecision`, the same as a
 decision that does not exist, so nothing of it is shown; `open` and `ask` take only the session's scope.
 The check is the host's, in the hands, so a recording journals what the session was allowed to see.
 
@@ -122,5 +149,6 @@ replay declares the same and answers from the journal without a ledger.
 
 ## Not yet
 
-`agent.question` requests as ledger decisions, drafted why (`WhyDrafted`), and anchors and staleness
-(`Reanchored`, `AnchorLost`) are follow-up tasks in tasks.md.
+Anchors and staleness (`Reanchored`, `AnchorLost`, T301i) are a follow-up task in tasks.md. A host
+drafter of why (D5's optional `ledger.whyDrafter = off|model`, a model call on `Settled`) is not built:
+agents draft through `lem.ledger.draftWhy`.
