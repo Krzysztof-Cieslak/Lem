@@ -1018,6 +1018,12 @@ module View =
     /// The most pieces of a permission's evidence shown.
     let private maxEvidence = 6
 
+    /// The most lines of a decision's context a card shows.
+    let private maxContextLines = 6
+
+    /// The most lines of an option's body a card shows.
+    let private maxBodyLines = 4
+
     let private cardRows (model: Model) (card: Card) (total: int) : Row list =
         let t = theme model
         let width = model.Width
@@ -1137,15 +1143,35 @@ module View =
                 // The transcript shows the agent's question where it asked: not again here.
                 if ask.Reason.IsNone || not (Timeline.shows request.Request.Id model.Timeline) then
                     yield! text c (bold t) question
+                // What the person deciding should know (a cell's decision: an agent's question has its text
+                // as the question), its first lines.
+                match ask.Context with
+                | Some context when ask.Reason.IsNone && context.Trim() <> "" ->
+                    for line in Text.firstLines maxContextLines (Text.clean context) do
+                        yield! text c t.Muted line
+                | _ -> ()
                 if App.typed card then
                     Row.fit
                         width
                         [
                             bar c
-                            s t.Muted "Type the answer below; Enter sends it, Ctrl+X discards it."
+                            s
+                                t.Muted
+                                (if App.discarding model card.Id then
+                                     "Ctrl+X again discards the decision; any other key keeps it."
+                                 else
+                                     "Type the answer below; Enter sends it, Ctrl+X discards it.")
                         ]
                 else
                     yield! options c
+                    // The selected option's body, its first lines.
+                    let selected = min model.Selected (max 0 ((App.choices model card).Length - 1))
+
+                    match List.tryItem selected ask.Options with
+                    | Some { Body = Some body } when body.Trim() <> "" ->
+                        for line in Text.firstLines maxBodyLines (Text.clean body) do
+                            yield! text c t.Muted ("  " + line)
+                    | _ -> ()
             ]
 
     let asked (model: Model) : Row list =

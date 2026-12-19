@@ -360,6 +360,62 @@ let tests =
                             let! opened = openedEvents (ledger ()) f id
                             Expect.equal opened 1 "one decision after a restart"
 
+                            // The turn's ask run again (as a turn the host stopped before its end runs again):
+                            // the same caller key and opening give the same decision, and no second request.
+                            let started =
+                                events f "s1"
+                                |> List.pick (fun r ->
+                                    match r.Event with
+                                    | Event.TurnStarted(1, _, _, _) -> Some r.Seq
+                                    | _ -> None)
+
+                            let start: TurnStart =
+                                {
+                                    Session = "s1"
+                                    Turn = 1
+                                    Profile = "default"
+                                    Inputs = []
+                                    Seq = started
+                                }
+
+                            let step = int (record.Opening.Key.Value.Split('/')[2])
+
+                            let opening =
+                                Questions.decision
+                                    "s1"
+                                    1
+                                    step
+                                    {
+                                        Question = "Deploy to staging or production?"
+                                        Reason = "reply"
+                                    }
+
+                            let hands: LedgerHands<HostEnv> =
+                                LedgerHands.ofService (ledger ()) (fun () -> Some f.Host) "s1" None
+
+                            match!
+                                run
+                                    f
+                                    (hands.Call
+                                        (LedgerBindings.caller start "ask" opening.Key.Value)
+                                        (LedgerCall.Ask opening))
+                            with
+                            | Ok(LedgerReply.Decision again) -> Expect.equal again.Id id "the same decision"
+                            | other -> failtest $"asked again: {other}"
+
+                            let! opened = openedEvents (ledger ()) f id
+                            Expect.equal opened 1 "one decision when the ask runs again"
+
+                            Expect.equal
+                                (events f "s1"
+                                 |> List.filter (fun r ->
+                                     match r.Event with
+                                     | Event.RequestOpened o -> o.Request.Id = request
+                                     | _ -> false)
+                                 |> List.length)
+                                1
+                                "one request when the ask runs again"
+
                             match!
                                 run
                                     f
@@ -415,6 +471,76 @@ let tests =
                                 "the answer's text"
 
                             Expect.isFalse (texts.Contains "\"settlement\"") "not the settlement's JSON"
+                        })
+            }
+
+            testTask
+                "a decision under a question's key that this turn did not ask leaves the question an agent.question" {
+                do!
+                    withLedgerOn
+                        "ledger-question-taken"
+                        [ "codeact.policy.textOnly", Json.String "ask" ]
+                        (fun f ledger ->
+                            task {
+                                // Opened directly (no session asked), under every key the turn could use.
+                                for step in 0..4 do
+                                    let request =
+                                        { Questions.decision
+                                              "s1"
+                                              1
+                                              step
+                                              {
+                                                  Question = "Which one?"
+                                                  Reason = "reply"
+                                              } with
+                                            Origin = Origin.Direct
+                                        }
+
+                                    match! run f (LedgerService.openDecision (ledger ()) other request) with
+                                    | Ok _ -> ()
+                                    | Error e -> failtest $"seed: {e}"
+
+                                f.Model.AddAll [ Say.text "Which one?" ]
+                                do! start f "s1"
+                                do! prompt f "s1" "p1" "pick"
+                                let! ending = ended f "s1" 1
+
+                                match completed ending with
+                                | TurnResult.NeedInput [ id ] ->
+                                    let! s = state f "s1"
+                                    let r = s.Requests |> List.find (fun r -> r.Request.Id = id)
+
+                                    Expect.equal
+                                        r.Request.Kind
+                                        Questions.KindId
+                                        "an agent.question, not a request never opened"
+                                | other -> failtest $"{other}"
+                            })
+            }
+
+            testTask "cells may not open or ask under the agent's questions' keys" {
+                do!
+                    withLedger "ledger-reserved" (fun f _ ->
+                        task {
+                            let openIt = opening "question/1/2" "text"
+
+                            f.Model.AddAll
+                                [
+                                    Say.cell $"// intent: open\ncall o = ledger.open [{openIt}]\no"
+                                    Say.cell $"// intent: ask\ncall d = ledger.ask [{openIt}]\nd"
+                                    Say.finish "Tried"
+                                ]
+
+                            do! start f "s1"
+                            do! prompt f "s1" "p1" "Try the reserved key"
+                            let! _ = ended f "s1" 1
+
+                            match receipts f "s1" with
+                            | first :: second :: _ ->
+                                for receipt in [ first; second ] do
+                                    Expect.isTrue receipt.IsError (text receipt)
+                                    Expect.stringContains (text receipt) "reservedKey" "refused"
+                            | other -> failtest $"receipts: {other}"
                         })
             }
 

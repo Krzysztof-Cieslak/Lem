@@ -616,7 +616,13 @@ from the TUI's decision card or `lem ledger settle`. The next turn reads the set
 transcript knows the request from its payload's `reason` (`Transcript.Questions`). The loop guard's and
 budgets' questions stay `agent.question` (operational stops, D2), as does every question with `request`,
 without a ledger, or when the ledger refuses. The slot is read only when a ledger could take the question,
-so recordings made before it replay unchanged.
+so recordings made before it replay unchanged. The turn ends on the decision only when it is open and this
+turn asked it (its origin is `Origin.Session(session, turn)`); otherwise it asks with a request. The key prefix
+`question/` is the strategy's: cells' `lem.ledger.open` and `lem.ledger.ask` refuse it (`reservedKey`). When the
+ledger opens the decision but cannot open its session request (`Delivery.askOpen` fails, `Unavailable`), the
+question falls back to a request and the decision stays open: agents may not discard (only people do), so it
+shows in `lem ledger list` until a person discards it, and `Delivery.recover` at the host's next start may open
+its request too, so the question can be asked twice: answer one, discard the other.
 
 ### The time budget (spec §5; T155)
 

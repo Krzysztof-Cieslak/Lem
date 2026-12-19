@@ -254,14 +254,7 @@ module Transcript =
         match answer |> Option.bind (Json.tryField "kind"), answer |> Option.bind (Json.tryField "text") with
         | Some(Json.String "text"), Some(Json.String text) ->
             match settlement |> Option.bind (Json.tryField "note") with
-            | Some(Json.String note) when note.Trim() <> "" ->
-                Json.String(
-                    text
-                    + "
-
-Note: "
-                    + note
-                )
+            | Some(Json.String note) when note.Trim() <> "" -> Json.String(text + "\n\nNote: " + note)
             | _ -> Json.String text
         | _ -> response
 

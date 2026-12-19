@@ -1000,6 +1000,12 @@ let tests =
                             let generation (model: Model) =
                                 (model.Timeline.State.Requests |> List.exactlyOne).Seq
 
+                            let digest (answer: Lem.Ledger.Answer) =
+                                (Lem.Ledger.Sha256.ofText (
+                                    Json.serializeCanonical (Lem.Ledger.Codecs.answer.Encode answer)
+                                ))
+                                    .Substring(0, 16)
+
                             let settled (model: Model) (answer: Lem.Ledger.Answer) =
                                 Cmd.Settle(
                                     "decision/d-00000000000000c3",
@@ -1008,7 +1014,7 @@ let tests =
                                         Answer = answer
                                         Note = None
                                         DraftRevision = 0
-                                        Key = Some $"decision/d-00000000000000c3/{generation model}"
+                                        Key = Some $"decision/d-00000000000000c3/{generation model}/{digest answer}"
                                     }
                                 )
 
@@ -1046,7 +1052,13 @@ let tests =
                                 let model = opened Lem.Ledger.Response.ManyOf
                                 let marked, cmds = play model [ key (KeyCode.Char "2"); key (KeyCode.Char "1") ]
                                 Expect.isEmpty cmds "marking sends nothing"
-                                Expect.equal marked.Marked (set [ "a"; "b" ]) "both marked"
+
+                                Expect.equal
+                                    (App.marks marked "decision/d-00000000000000c3")
+                                    (set [ "a"; "b" ])
+                                    "both marked"
+
+                                Expect.isEmpty (App.marks marked "decision/d-00000000000000c4") "only on their card"
                                 let _, cmds = play marked [ key (KeyCode.Char "s") ]
 
                                 Expect.equal
@@ -1064,9 +1076,19 @@ let tests =
                                 Expect.isTrue (Editor.isEmpty next.Editor) "cleared"
                             }
 
-                            test "a discard key sends ledger/discard" {
+                            test "a discard key pressed twice in a row sends ledger/discard" {
                                 let model = opened Lem.Ledger.Response.OneOf
-                                let _, cmds = play model [ key (KeyCode.Char "x") ]
+                                let armed, cmds = play model [ key (KeyCode.Char "x") ]
+                                Expect.isEmpty cmds "once: nothing sent"
+
+                                Expect.stringContains
+                                    (Frame.text (View.view armed))
+                                    "press x again to discard"
+                                    "the card says how to confirm"
+
+                                let _, cmds = play armed [ key KeyCode.Right; key (KeyCode.Char "x") ]
+                                Expect.isEmpty cmds "another key in between takes it back"
+                                let _, cmds = play armed [ key (KeyCode.Char "x") ]
 
                                 let discarded =
                                     Cmd.Discard(
@@ -1080,7 +1102,9 @@ let tests =
                                 Expect.equal cmds [ discarded ] "x"
                                 let model = opened Lem.Ledger.Response.Text
                                 let _, cmds = play model [ ctrl 'x' ]
-                                Expect.equal cmds [ discarded ] "Ctrl+X on a decision that takes text"
+                                Expect.isEmpty cmds "Ctrl+X once: nothing sent"
+                                let _, cmds = play model [ ctrl 'x'; ctrl 'x' ]
+                                Expect.equal cmds [ discarded ] "Ctrl+X twice on a decision that takes text"
                             }
 
                             test "the agent's question as a decision is answered from its card, the question shown once" {
@@ -1099,6 +1123,100 @@ let tests =
                                     Expect.equal settle.Answer (Lem.Ledger.Answer.Text "staging") "the text"
                                     Expect.equal settle.DraftRevision 0 "no draft"
                                 | other -> failtest $"{other}"
+                            }
+
+                            test
+                                "an answer the host refused can be corrected: another answer, another key; the same one, the same key" {
+                                let model = opened Lem.Ledger.Response.YesNo
+                                let sent, first = play model [ key (KeyCode.Char "n") ]
+                                Expect.equal first [ settled model (Lem.Ledger.Answer.Confirm false) ] "no"
+
+                                let refused, _ =
+                                    play sent [ Msg.AnswerFailed("decision/d-00000000000000c3", "invalid answer") ]
+
+                                let _, corrected = play refused [ key (KeyCode.Char "y") ]
+                                Expect.equal corrected [ settled model (Lem.Ledger.Answer.Confirm true) ] "yes, sent"
+                                Expect.notEqual corrected first "under its own key"
+                                let _, again = play refused [ key (KeyCode.Char "n") ]
+                                Expect.equal again first "the same answer again: the same key, settled once"
+                            }
+
+                            test "marks belong to their card: a card that went away leaves none on the next" {
+                                let s, model = ready ()
+
+                                let ask (id: string) =
+                                    Script.decisionAsk
+                                        id
+                                        "Which ones?"
+                                        Lem.Ledger.Response.ManyOf
+                                        [ "a", "Alpha"; "b", "Beta" ]
+                                        None
+                                        None
+
+                                let model, _ = play model (s.Open(ask "d-00000000000000d1"))
+                                let model, _ = play model [ key (KeyCode.Char "1") ]
+                                // Settled elsewhere: the request goes away without this TUI sending anything.
+                                let model, _ =
+                                    play
+                                        model
+                                        (s.Send(
+                                            Command.CancelRequest("decision/d-00000000000000d1", "settled elsewhere")
+                                        ))
+
+                                let model, _ = play model (s.Open(ask "d-00000000000000d2"))
+
+                                match App.cards model with
+                                | [ card ] ->
+                                    Expect.equal card.Id "decision/d-00000000000000d2" "the next card"
+
+                                    Expect.isFalse
+                                        (App.choices model card
+                                         |> List.exists (fun (_, label, _) -> label.StartsWith "[x]"))
+                                        "nothing marked"
+                                | other -> failtest $"{other}"
+                            }
+
+                            test "a cell's decision shows its context and the selected option's body" {
+                                let s, model = ready ()
+
+                                let spec =
+                                    Script.decisionAsk
+                                        "d-00000000000000e1"
+                                        "Which cache?"
+                                        Lem.Ledger.Response.OneOf
+                                        [ "redis", "Redis"; "memory", "Memory" ]
+                                        (Some "The billing service retries **every** call.")
+                                        None
+
+                                let ask =
+                                    match Lem.Ledger.DecisionRequest.payload.Decode spec.Payload with
+                                    | Ok ask -> ask
+                                    | Error e -> failtest $"{e}"
+
+                                let withBody =
+                                    { spec with
+                                        Payload =
+                                            Lem.Ledger.DecisionRequest.payload.Encode
+                                                { ask with
+                                                    Options =
+                                                        ask.Options
+                                                        |> List.map (fun o ->
+                                                            { o with
+                                                                Body = Some("Body of " + o.Title)
+                                                            })
+                                                }
+                                    }
+
+                                let model, _ = play model (s.Open withBody)
+                                let screen = Frame.text (View.view model)
+                                Expect.stringContains screen "retries" "the context"
+                                Expect.stringContains screen "Body of Redis" "the selected option's body"
+                                let model, _ = play model [ key KeyCode.Right ]
+
+                                Expect.stringContains
+                                    (Frame.text (View.view model))
+                                    "Body of Memory"
+                                    "follows the selection"
                             }
 
                             test "a viewer sees the decision under the others" {

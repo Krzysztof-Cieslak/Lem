@@ -536,7 +536,12 @@ type CodeAct<'R, 'K
                     Eff.provide hands.Env (hands.Ledger.Call caller (LedgerCall.Ask opening))
                     |> Eff.map (fun reply ->
                         match reply with
-                        | Ok(LedgerReply.Decision record) when record.Status = Lem.Ledger.DecisionStatus.Open ->
+                        // Only a decision this turn asked has its request open (`LedgerHands` opens it then):
+                        // anything else (settled, or opened otherwise) falls back to a request.
+                        | Ok(LedgerReply.Decision record) when
+                            record.Status = Lem.Ledger.DecisionStatus.Open
+                            && record.Opening.Origin = opening.Origin
+                            ->
                             Some(Lem.Ledger.DecisionRequest.id record.Id)
                         | _ -> None)
                 | _ -> Eff.ret None

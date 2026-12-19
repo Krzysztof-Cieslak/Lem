@@ -65,6 +65,11 @@ module Questions =
 
             text.Substring(0, cut) + "…"
 
+    /// The prefix of the keys of the decisions the agent's questions open (T301g): reserved, cells may not use
+    /// it (`lem.ledger.open`, `lem.ledger.ask`).
+    [<Literal>]
+    let KeyPrefix = "question/"
+
     /// The decision a question opens when the agent's questions are decisions (T301g, `codeact.questions =
     /// decision`): a `Text` decision of the session, keyed `question/<turn>/<step>` (a turn run again asks the
     /// same one), its first line the question and all of it (bounded) the context, anchored to the topics
@@ -73,7 +78,7 @@ module Questions =
         let text = bound question.Question
 
         {
-            Key = Lem.Ledger.Key $"question/{turn}/{step}"
+            Key = Lem.Ledger.Key $"{KeyPrefix}{turn}/{step}"
             Question = Lem.Ledger.Host.Delivery.title text
             Context = text
             Response = Lem.Ledger.Response.Text
