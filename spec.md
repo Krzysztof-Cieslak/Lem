@@ -860,6 +860,7 @@ Choices among alternatives with rationale: design/implementation/plan choices, a
 - Scopes: `Session` (never committed) and `Repo(+path prefix)` (monorepo subtrees). No user or org scopes.
 - **Repo decisions bind every agent in that repo/branch.** No ownership model yet: any trusted principal can settle; PR review is the control.
 - Promotion Session → Repo is a human action.
+- **Repository id (T302a):** a Repo scope names its repository by a portable id, `r-<16 hex>`, from the committed `.lem/repo.json` (`{"id": …}`). The first promotion (or `lem ledger init`) writes the file, deriving the id from the root commit when there is one (else random), for the person to commit; from then on the file wins, also in shallow clones. Decisions promoted before it carry the workspace's absolute path: it matches as an alias at read time and is never written again or exported; the ledger refuses path-shaped repository ids in new commands. Grants and environment consent keep the host's own repository id (the workspace path): they never leave the host.
 
 ### 12.4 Model
 
@@ -919,6 +920,7 @@ type LedgerStore =
 - **Delivery:** a session gets a `ledger.decision` request (`decision/<id>`, answered as input), keyed by the ledger event, so a settlement reaches it exactly once; `lem.ledger.ask` ends the turn waiting for that request. Run steps pull with `await`, keyed by the terminal event.
 - **Ids and keys:** decision id = `d-` + 16 hex of SHA-256 of canonical `{scope, key}` (idempotent opening, kept across promotion); commands keyed by their cause (`<turn EventRef>/ledger/<op>/<key>` from cells).
 - **Hashing:** the working store keeps full stored events with canonical hashes and linear parents, so the git store copies them byte for byte.
+- **Portable repository ids:** new events name repositories by `.lem/repo.json`'s id (§12.3), never a local path, so copying them into git leaks nothing and every clone agrees; the git store (T302) refuses path-shaped repository ids.
 - **Core versus extension:** the ledger is core (`Lem.Ledger*`); stores are extensions through the `LedgerStore` contribution type. Module spec: docs/modules/ledger.md.
 
 ---

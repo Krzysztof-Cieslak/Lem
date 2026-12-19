@@ -138,10 +138,26 @@ events byte for byte (through the decisions' actors).
 `ledger/settle`, `setWhy`, `reopen`, `discard`, `supersede`, `promote` for the owner only, the caller made a person by
 `IdentityServer.caller`. `ledger/get` returns the state with its effective why beside it
 (`ProtocolCodecs.view`: a top-level `why {text, source, generation}`); summaries in `list` and `query`
-carry the same `why`. `ledger/promote` puts a decision in the host's repository (`HostRepo.id`) when
-its params name none, and refuses another (`NotPromotable`): a host's agents see only its repository's
-decisions. That id is the workspace's absolute path, which T302 must replace by a portable identity before
-decisions travel through git. The CLI does the same through a serving host, or its own ledger when none serves.
+carry the same `why`. `ledger/promote` puts a decision in the host's repository when its params name
+none or name it (by its portable id or an alias), and refuses another (`NotPromotable`): a host's agents see
+only its repository's decisions. The event always carries the portable id (`LedgerRepoSource.Ensure`: the
+first promotion writes `.lem/repo.json`), never a path. The CLI does the same through a serving host, or its
+own ledger when none serves.
+
+## Repository id (T302a)
+
+Repo scopes name a repository by a portable id, `r-<16 hex>`, in the committed `.lem/repo.json`
+(`{"id": …}`, `HostPaths.projectRepo`). `LedgerRepoFile` (Lem.Host, through the host's `IFs`, `IShell` and
+`IIds`) reads it; the first `ledger/promote` (`LedgerRepoSource.Ensure`) or `lem ledger init` writes it when
+there is none, deriving the id from the SHA-256 of the root commit (the least of several roots) in a full git
+repository, else from random bytes; the file is written under a temporary name and moved into place, so a file
+another writer made first wins. From then on the file wins, also in shallow clones (whose oldest commits are not
+roots): the person commits it. `LedgerRepo { Id; Aliases }` is what a host's repository goes by: its id and the
+workspace's absolute path (`HostRepo.id`), which decisions promoted before T302a carry. The alias matches at read
+time (`LedgerRepo.matches` in the hands, `LedgerService.alias` for the index's queries and `check`; in memory,
+set at each start and when the id is written) and is never written: `Decision.handle` refuses path-shaped
+repository ids (`LedgerRepo.isPathShaped`), and `ScopeQuery.selects` compares ids exactly, so the git store
+(T302) never exports an alias. Grants and environment consent keep `HostRepo.id`: they never leave the host.
 
 ## Delivery
 
@@ -189,9 +205,9 @@ Cells open decisions only in their session's scope (promotion is a person's), as
 attributed to `system` via `codeact`.
 
 **What a session sees.** The host gives each session's hands `LedgerHands.ofService ledger sessions
-<session> (Some <repo>)`, the repo being the host's project (`HostRepo.id`; a host serves one). Its lists
-(`relevant`, `check`) keep only decisions in `Session <session>` or `Repo` of that repository (any path
-prefix); `suggest`, `addFinding` and `draftWhy` on any other decision are refused as `unknownDecision`, the same as a
+<session> <repo>`, the repo being the host's project's ids (`LedgerRepo`, read from `.lem/repo.json` at each
+turn, with the workspace path as its alias; a host serves one). Its lists (`relevant`, `check`) keep only
+decisions in `Session <session>` or `Repo` of that repository (any of its ids, any path prefix); `suggest`, `addFinding` and `draftWhy` on any other decision are refused as `unknownDecision`, the same as a
 decision that does not exist, so nothing of it is shown; `open` and `ask` take only the session's scope.
 The check is the host's, in the hands, so a recording journals what the session was allowed to see.
 
