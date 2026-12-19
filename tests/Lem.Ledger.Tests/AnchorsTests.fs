@@ -111,6 +111,124 @@ let tests =
                     "lazy"
             }
 
+            test "a large changed region neither overflows nor throws (MaxDiffCells as int64)" {
+                let before = Array.init 50000 (fun i -> "before " + string i)
+                let after = Array.init 50000 (fun i -> "after " + string i)
+                let map = Anchors.lineMap before after
+                Expect.isTrue (map |> Array.forall (fun m -> m = -1)) "nothing maps, nothing throws"
+
+                let digest = Anchors.digestOfLines before.[9..11]
+
+                Expect.equal
+                    (Anchors.followLines { Start = 10; End = 12 } digest (Some before) after)
+                    Followed.Lost
+                    "lost"
+            }
+
+            test "the line table is built up to MaxDiffCells cells and not above" {
+                let middle (n: int) = [ for i in 1..n -> "m" + string i ]
+                // A changed region of 1000 x 1000 lines (first and last lines differ): mapped.
+                let at = Array.ofList ([ "x" ] @ middle 998 @ [ "y" ])
+                let at' = Array.ofList ([ "X" ] @ middle 998 @ [ "Y" ])
+                Expect.equal (Anchors.lineMap at at').[1] 1 "at the limit: the common lines map"
+                // 1001 x 1001: above it, the region maps nothing.
+                let over = Array.ofList ([ "x" ] @ middle 999 @ [ "y" ])
+                let over' = Array.ofList ([ "X" ] @ middle 999 @ [ "Y" ])
+                Expect.equal (Anchors.lineMap over over').[1] -1 "above it: nothing maps"
+                // A span there is still found by its lines among what the change added: unchanged.
+                let digest = Anchors.digestOfLines over.[1..3]
+
+                Expect.equal
+                    (Anchors.followLines { Start = 2; End = 4 } digest (Some over) over')
+                    Followed.Unchanged
+                    "found where it was"
+            }
+
+            test "two copies of a block both move with an insert above" {
+                let before = [ "a"; "b"; "c"; "a"; "b"; "c"; "z" ]
+                let after = [ "n1"; "n2"; "n3" ] @ before
+
+                Expect.equal
+                    (follow (spanOf before 1 3) before (Some after))
+                    (Followed.Moved { Start = 4; End = 6 })
+                    "the first"
+
+                Expect.equal
+                    (follow (spanOf before 4 6) before (Some after))
+                    (Followed.Moved { Start = 7; End = 9 })
+                    "the second"
+            }
+
+            test "an edited span is lost even when an identical block exists elsewhere; the lazy check moves it there" {
+                let before = [ "x"; "a"; "b"; "c"; "y"; "a"; "b"; "c"; "z" ]
+                let after = [ "x"; "a"; "B"; "c"; "y"; "a"; "b"; "c"; "z" ]
+                let anchor = spanOf before 2 4
+                Expect.equal (follow anchor before (Some after)) Followed.Lost "lost: its own lines changed"
+
+                // Without the file before, an identical block is all it can see (a documented limitation).
+                Expect.equal
+                    (Anchors.follow anchor None (Some(file after)))
+                    (Followed.Moved { Start = 6; End = 8 })
+                    "lazy"
+            }
+
+            test "a block cut and pasted moves, also when an identical copy stays elsewhere" {
+                let before = [ "a"; "b"; "x"; "y"; "a"; "b"; "z" ]
+                // The block at 1-2 is cut and pasted after z; the copy at 5-6 stays.
+                let after = [ "x"; "y"; "a"; "b"; "z"; "a"; "b" ]
+                let moved = follow (spanOf before 1 2) before (Some after)
+                Expect.equal moved (Followed.Moved { Start = 6; End = 7 }) "to where it was pasted"
+            }
+
+            test "deletions, adjacent hunks, a last line without a line ending, an empty file" {
+                let before = numbered 10
+                let anchor = spanOf before 4 6
+
+                let without (i: int) =
+                    before |> List.indexed |> List.filter (fst >> (<>) (i - 1)) |> List.map snd
+
+                Expect.equal (follow anchor before (Some(without 5))) Followed.Lost "a line deleted inside"
+
+                Expect.equal
+                    (follow anchor before (Some(without 2)))
+                    (Followed.Moved { Start = 3; End = 5 })
+                    "a line deleted above"
+
+                Expect.equal (follow anchor before (Some(without 7))) Followed.Unchanged "the line just after deleted"
+
+                let replaced = before |> List.mapi (fun i l -> if i = 2 then "changed" else l)
+                Expect.equal (follow anchor before (Some replaced)) Followed.Unchanged "the line just before replaced"
+
+                let inserted = before.[0..5] @ [ "new" ] @ before.[6..]
+                Expect.equal (follow anchor before (Some inserted)) Followed.Unchanged "a line inserted just after"
+
+                let noEol =
+                    Anchor.CodeSpan("a.fs", { Start = 2; End = 3 }, Anchors.spanDigest "b\nc")
+
+                Expect.equal
+                    (Anchors.follow noEol (Some "a\nb\nc") (Some "x\na\nb\nc"))
+                    (Followed.Moved { Start = 3; End = 4 })
+                    "no final line ending"
+
+                Expect.equal (Anchors.follow anchor (Some(file before)) (Some "")) Followed.Lost "an empty file"
+            }
+
+            test "files over MaxSearchLines are not searched" {
+                let big = [ for i in 1 .. Anchors.MaxSearchLines + 1 -> "line " + string i ]
+                let anchor = spanOf big 5 6
+                Expect.equal (Anchors.follow anchor None (Some(file big))) Followed.Unchanged "at its lines"
+
+                Expect.equal
+                    (Anchors.follow anchor None (Some(file ("new" :: big))))
+                    Followed.Lost
+                    "moved, but not searched lazily"
+
+                Expect.equal
+                    (Anchors.follow anchor (Some(file big)) (Some(file ("new" :: big))))
+                    (Followed.Moved { Start = 6; End = 7 })
+                    "the line map still follows it"
+            }
+
             test "a deleted file loses the span; other anchors do not move" {
                 let before = numbered 5
                 Expect.equal (follow (spanOf before 2 3) before None) Followed.Lost "deleted"
