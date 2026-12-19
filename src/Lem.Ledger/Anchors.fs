@@ -75,24 +75,40 @@ module Anchors =
             None
 
     /// The span of `length` lines with the digest nearest to line `near` (the earlier one of two as near),
-    /// if any.
-    let find (lines: string array) (length: int) (digest: string) (near: int) : Span option =
+    /// among starts `allowed` (1-based). With the lines `expected` (whose digest is `digest`), windows are
+    /// compared line by line, first line first, and nothing is hashed; without them, each window is hashed.
+    /// Files of more than `MaxSearchLines` lines are not searched.
+    let find
+        (lines: string array)
+        (length: int)
+        (digest: string)
+        (near: int)
+        (allowed: int -> bool)
+        (expected: string array option)
+        : Span option =
         let last = lines.Length - length + 1
 
         if length < 1 || last < 1 || lines.Length > MaxSearchLines then
             None
         else
+            let matches (start: int) =
+                match expected with
+                | Some expected ->
+                    let rec same (k: int) =
+                        k >= length || (lines[start - 1 + k] = expected[k] && same (k + 1))
+
+                    same 0
+                | None ->
+                    let window =
+                        {
+                            Start = start
+                            End = start + length - 1
+                        }
+
+                    digestAt lines window = Some digest
+
             let at (start: int) =
-                start >= 1
-                && start <= last
-                && digestAt
-                    lines
-                    {
-                        Start = start
-                        End = start + length - 1
-                    }
-                    =
-                    Some digest
+                start >= 1 && start <= last && allowed start && matches start
 
             let near = max 1 (min near last)
             let reach = max (near - 1) (last - near)
@@ -143,7 +159,8 @@ module Anchors =
         let mb = b - prefix - suffix
         let ma = a - prefix - suffix
 
-        if mb > 0 && ma > 0 && mb * ma <= MaxDiffCells then
+        // `mb <= MaxDiffCells / ma`, not `mb * ma`: the product overflows int for large regions.
+        if mb > 0 && ma > 0 && mb <= MaxDiffCells / ma then
             // The longest common subsequence of the changed region, by its suffix lengths.
             let width = ma + 1
             let table = Array.zeroCreate<int>((mb + 1) * width)
@@ -171,12 +188,12 @@ module Anchors =
 
         map
 
-    /// A span through a change: where its lines are when the change left them all, in order and together.
-    let mapThrough (before: string array) (after: string array) (span: Span) : Span option =
-        if span.Start < 1 || span.End < span.Start || span.End > before.Length then
+    /// A span through a line map (`lineMap`): where its lines are when the change left them all, in order
+    /// and together.
+    let carried (map: int array) (span: Span) : Span option =
+        if span.Start < 1 || span.End < span.Start || span.End > map.Length then
             None
         else
-            let map = lineMap before after
             let first = map[span.Start - 1]
 
             let together =
@@ -192,30 +209,59 @@ module Anchors =
             else
                 None
 
-    /// Where a span with `digest` is after a file changed from `before` (`None`: unknown, e.g. a lazy check
-    /// of the workspace now) to `after` (`None`: deleted). Unchanged when its digest still matches at the
-    /// span; moved when the change maps its lines through untouched, else to the nearest span of as many
-    /// lines with the same digest; otherwise lost.
-    let followSpan (span: Span) (digest: string) (before: string option) (after: string option) : Followed =
-        match after with
-        | None -> Followed.Lost
-        | Some after ->
-            let now = lines after
+    /// A span through a change: where its lines are when the change left them all, in order and together.
+    let mapThrough (before: string array) (after: string array) (span: Span) : Span option =
+        carried (lineMap before after) span
 
+    /// `followSpan` on lines already split (`lines`), so a file is split once for all its anchors.
+    ///
+    /// - With the lines before the change, when the span's digest is theirs: the line map decides. Lines
+    ///   the change left together are unchanged (same lines) or moved; when a hunk touched them, they moved
+    ///   only if the same lines appear among the lines the change added (a block cut and pasted), else they
+    ///   are lost, even when an identical block exists elsewhere in the file.
+    /// - Without them (a lazy check of the workspace now): unchanged when the digest still matches at the
+    ///   span, else moved to the nearest span with the digest, else lost. It cannot tell an edited span from
+    ///   an identical block elsewhere, nor two copies of a block apart.
+    let followLines (span: Span) (digest: string) (before: string array option) (now: string array) : Followed =
+        let length = span.End - span.Start + 1
+
+        match before with
+        | Some before when digestAt before span = Some digest ->
+            let map = lineMap before now
+
+            match carried map span with
+            | Some mapped when mapped = span -> Followed.Unchanged
+            | Some mapped -> Followed.Moved mapped
+            | None ->
+                let added = Array.create now.Length true
+
+                for target in map do
+                    if target >= 0 then
+                        added[target] <- false
+
+                let allAdded (start: int) =
+                    Seq.forall (fun line -> added[line - 1]) (seq { start .. start + length - 1 })
+
+                let expected = Array.sub before (span.Start - 1) length
+
+                match find now length digest span.Start allAdded (Some expected) with
+                | Some moved when moved = span -> Followed.Unchanged
+                | Some moved -> Followed.Moved moved
+                | None -> Followed.Lost
+        | _ ->
             if digestAt now span = Some digest then
                 Followed.Unchanged
             else
-                let mapped =
-                    before
-                    |> Option.bind (fun before -> mapThrough (lines before) now span)
-                    |> Option.filter (fun moved -> digestAt now moved = Some digest)
-
-                match mapped with
+                match find now length digest span.Start (fun _ -> true) None with
                 | Some moved -> Followed.Moved moved
-                | None ->
-                    match find now (span.End - span.Start + 1) digest span.Start with
-                    | Some moved -> Followed.Moved moved
-                    | None -> Followed.Lost
+                | None -> Followed.Lost
+
+    /// Where a span with `digest` is after a file changed from `before` (`None`: unknown, e.g. a lazy check
+    /// of the workspace now) to `after` (`None`: deleted): `followLines`.
+    let followSpan (span: Span) (digest: string) (before: string option) (after: string option) : Followed =
+        match after with
+        | None -> Followed.Lost
+        | Some after -> followLines span digest (before |> Option.map lines) (lines after)
 
     /// Where an anchor is after its file changed (`followSpan`); anchors other than code spans do not
     /// move.
