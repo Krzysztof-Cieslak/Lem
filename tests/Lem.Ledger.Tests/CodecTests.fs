@@ -698,6 +698,7 @@ let tests =
                         LedgerError.Deferred "x"
                         LedgerError.Conflict("ledger.wrong-status", "m")
                         LedgerError.Unavailable "stopped"
+                        LedgerError.AskPending(id, "the session stopped")
                     ]
 
                 Expect.equal

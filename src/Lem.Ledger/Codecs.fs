@@ -946,6 +946,13 @@ module Codecs =
             and! unavailable =
                 Codec.case1 "unavailable" LedgerError.Unavailable (Field.required "reason" Codec.string)
 
+            and! askPending =
+                Codec.case2
+                    "askPending"
+                    (fun d r -> LedgerError.AskPending(d, r))
+                    (Field.required "decision" decisionId)
+                    (Field.required "reason" Codec.string)
+
             return
                 fun value ->
                     match value with
@@ -965,6 +972,7 @@ module Codecs =
                     | LedgerError.Deferred what -> deferred what
                     | LedgerError.Conflict(c, m) -> conflict c m
                     | LedgerError.Unavailable r -> unavailable r
+                    | LedgerError.AskPending(d, r) -> askPending d r
         }
         |> Codec.describe "Why the ledger refused a command."
         |> Codec.named "LedgerError"

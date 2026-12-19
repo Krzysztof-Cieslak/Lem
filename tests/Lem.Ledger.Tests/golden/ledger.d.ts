@@ -619,7 +619,16 @@ export type LedgerError =
   | { kind: "notPromotable"; reason: string }
   | { kind: "deferred"; what: string }
   | { kind: "conflict"; code: string; message: string }
-  | { kind: "unavailable"; reason: string };
+  | { kind: "unavailable"; reason: string }
+  | {
+      kind: "askPending";
+      /**
+       * A decision's id: `d-` and 16 hex digits of the SHA-256 of its scope and key.
+       * Matches /^d-[0-9a-f]{16}$/.
+       */
+      decision: string;
+      reason: string;
+    };
 
 /** A decision to get. */
 export interface LedgerGetParams {
