@@ -393,6 +393,8 @@ let recordedLedger: LedgerHands<HandsEnv> =
                             Drafts = []
                             AdoptedDraft = None
                             SupersededBy = None
+                            Anchors = request.Anchors
+                            Lost = []
                         }
 
                     EffResult.ok (LedgerReply.Decision record)

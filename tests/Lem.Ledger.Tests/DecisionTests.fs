@@ -669,19 +669,110 @@ let tests =
                     "the latest draft again"
             }
 
-            test "anchors and conflicts are deferred" {
+            test "conflicts are deferred" {
                 let state = settledState ()
+                let op = LedgerOp.ResolveConflict(EventHash("sha256:" + String.replicate 64 "0"), [])
 
-                for op in
+                Expect.equal
+                    (decideError state (command (person alice) id (at 9) op)).Code
+                    "ledger.deferred"
+                    (string op)
+            }
+
+            test "code spans move and are lost: only the anchoring reactor and people, idempotently, and settled + lost is stale" {
+                let span = Anchor.CodeSpan("src/billing/retry.fs", { Start = 10; End = 12 }, "sha256:aa")
+                let moved = Anchors.moveTo { Start = 14; End = 16 } span
+
+                let anchored =
+                    { request with
+                        Key = Key "anchored"
+                        Anchors = request.Anchors @ [ span ]
+                    }
+
+                let aid = idOf anchored
+                let reactor = Actor.Agent Decision.Anchorer
+                let cmd actor n op = command actor aid (at n) op
+
+                let opened =
+                    through
+                        Decision.initial
+                        [
+                            cmd agent 1 (LedgerOp.Open anchored)
+                            cmd (person alice) 2 (LedgerOp.Settle(Answer.Choose(Key "a"), None, 0))
+                        ]
+
+                // An agent from a cell may not move or lose anchors (D11).
+                Expect.equal
+                    (decideError opened (cmd agent 3 (LedgerOp.Reanchor [ moved ]))).Code
+                    "ledger.invalid"
+                    "an agent cannot reanchor"
+
+                Expect.equal
+                    (decideError opened (cmd agent 3 (LedgerOp.LoseAnchor span))).Code
+                    "ledger.invalid"
+                    "an agent cannot lose an anchor"
+
+                // Not even the reactor adds anchors or changes digests.
+                for other in
                     [
-                        LedgerOp.Reanchor []
-                        LedgerOp.LoseAnchor(Anchor.Topic "billing")
-                        LedgerOp.ResolveConflict(EventHash("sha256:" + String.replicate 64 "0"), [])
+                        Anchor.CodeSpan("src/billing/retry.fs", { Start = 14; End = 16 }, "sha256:bb")
+                        Anchor.CodeSpan("src/other.fs", { Start = 10; End = 12 }, "sha256:aa")
+                        Anchor.Topic "new"
                     ] do
                     Expect.equal
-                        (decideError state (command (person alice) id (at 9) op)).Code
-                        "ledger.deferred"
-                        (string op)
+                        (decideError opened (cmd reactor 3 (LedgerOp.Reanchor [ other ]))).Code
+                        "ledger.invalid"
+                        (string other)
+
+                let events, reanchored = decideOk opened (cmd reactor 3 (LedgerOp.Reanchor [ moved ]))
+                Expect.equal events [ DecisionEvent.Reanchored [ moved ] ] "reanchored"
+                let d = decision reanchored
+                Expect.equal d.Anchors (request.Anchors @ [ moved ]) "moved in place"
+                Expect.equal d.Opening.Anchors anchored.Anchors "the opening is frozen"
+                Expect.isFalse d.Stale "moved is not stale"
+
+                let again, _ = decideOk reanchored (cmd reactor 4 (LedgerOp.Reanchor [ moved ]))
+                Expect.equal again [] "reanchoring again changes nothing"
+
+                Expect.equal
+                    (decideError reanchored (cmd reactor 4 (LedgerOp.LoseAnchor span))).Code
+                    "ledger.invalid"
+                    "the old span is no current anchor"
+
+                let lostEvents, lost = decideOk reanchored (cmd reactor 5 (LedgerOp.LoseAnchor moved))
+                Expect.equal lostEvents [ DecisionEvent.AnchorLost moved ] "lost"
+                Expect.equal (decision lost).Lost [ moved ] "recorded"
+                Expect.isTrue (decision lost).Stale "settled and lost: stale"
+
+                let twice, _ = decideOk lost (cmd (person bob) 6 (LedgerOp.LoseAnchor moved))
+                Expect.equal twice [] "losing again changes nothing"
+
+                Expect.equal
+                    (decideError lost (cmd reactor 6 (LedgerOp.Reanchor [ span ]))).Code
+                    "ledger.invalid"
+                    "a lost span is not moved"
+
+                let reopened = through lost [ cmd (person alice) 7 (LedgerOp.Reopen None) ]
+                Expect.equal (decision reopened).Lost [ moved ] "kept on reopen"
+                Expect.isFalse (decision reopened).Stale "open is not stale"
+
+                let promoted =
+                    through lost [ cmd (person alice) 7 (LedgerOp.Promote { Repo = "r1"; Path = None }) ]
+
+                Expect.isTrue (decision promoted).Stale "kept on promote"
+
+                // Replayed from the stored events, the same state.
+                let _, stored, _ =
+                    run
+                        Decision.initial
+                        [
+                            cmd agent 1 (LedgerOp.Open anchored)
+                            cmd (person alice) 2 (LedgerOp.Settle(Answer.Choose(Key "a"), None, 0))
+                            cmd reactor 3 (LedgerOp.Reanchor [ moved ])
+                            cmd reactor 5 (LedgerOp.LoseAnchor moved)
+                        ]
+
+                Expect.equal (Decision.replay stored).Decision lost.Decision "replayed"
             }
 
             test "a settlement is delivered to where the decision came from, and again on recovery" {

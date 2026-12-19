@@ -7,10 +7,38 @@ type ListParams =
     {
         Scope: Scope option
         Statuses: DecisionStatus list
+        /// Only stale decisions (`Some true`), only others (`Some false`), or both.
+        Stale: bool option
     }
 
     override this.ToString() =
         "list " + (this.Scope |> Option.map string |> Option.defaultValue "all scopes")
+
+/// What a lazy check of a code span against the workspace now found (T301i): nothing is written.
+[<RequireQualifiedAccess>]
+type Freshness =
+    /// Its lines are where the anchor says.
+    | Fresh
+    /// Its lines are now at another span.
+    | Moved of span: Span
+    /// Its lines changed, or its file is gone.
+    | Stale
+
+    override this.ToString() =
+        match this with
+        | Fresh -> "fresh"
+        | Moved span -> "moved to " + string span
+        | Stale -> "stale"
+
+/// A code span of a decision and what a lazy check of the workspace found for it.
+type AnchorCheck =
+    {
+        Anchor: Anchor
+        Freshness: Freshness
+    }
+
+    override this.ToString() =
+        string this.Anchor + ": " + string this.Freshness
 
 /// A decision in a list.
 type DecisionSummary =
@@ -24,6 +52,13 @@ type DecisionSummary =
         Seq: int64
         /// Its effective why (`Decision.why`), with its source; `None` before any.
         Why: EffectiveWhy option
+        /// Settled with a code span lost (T301i): persisted, or found by a lazy check of the workspace.
+        Stale: bool
+        /// Its lost code spans.
+        Lost: Anchor list
+        /// Its current code spans as a lazy check of the workspace found them (`relevant` and `check` in a
+        /// session's hands); empty when not checked.
+        Checks: AnchorCheck list
     }
 
     override this.ToString() =
@@ -58,6 +93,8 @@ type LedgerQuery =
         Text: string option
         Statuses: DecisionStatus list
         Limit: int option
+        /// Only stale decisions (`Some true`), only others (`Some false`), or both.
+        Stale: bool option
     }
 
     override this.ToString() = "query"
@@ -72,6 +109,7 @@ module LedgerQuery =
             Text = None
             Statuses = []
             Limit = None
+            Stale = None
         }
 
 /// `ledger/settle` params (owner only).
@@ -205,6 +243,10 @@ module ProtocolCodecs =
 
     let private statuses: Codec<DecisionStatus list> = Codec.list Codecs.status
 
+    let private staleFilter: Codec<bool> =
+        Codec.bool
+        |> Codec.describe "Only stale decisions (true: settled with a code span lost), or only others (false)."
+
     let private clientKey: Codec<string> =
         Codec.string
         |> Codec.nonEmpty
@@ -217,10 +259,47 @@ module ProtocolCodecs =
                 Codec.optionalField "scope" (fun (p: ListParams) -> p.Scope) Codecs.scope
 
             and! s = Codec.defaultField "statuses" (fun p -> p.Statuses) [] statuses
-            return { Scope = scope; Statuses = s }
+            and! stale = Codec.optionalField "stale" (fun p -> p.Stale) staleFilter
+
+            return
+                {
+                    Scope = scope
+                    Statuses = s
+                    Stale = stale
+                }
         }
         |> Codec.describe "Which decisions to list: in a scope, with a status (all when left out)."
         |> Codec.named "LedgerListParams"
+
+    let freshness: Codec<Freshness> =
+        Codec.union "kind" {
+            let! fresh = Codec.case0 "fresh" Freshness.Fresh
+            and! moved = Codec.case1 "moved" Freshness.Moved (Field.required "span" Codecs.span)
+            and! stale = Codec.case0 "stale" Freshness.Stale
+
+            return
+                fun value ->
+                    match value with
+                    | Freshness.Fresh -> fresh
+                    | Freshness.Moved span -> moved span
+                    | Freshness.Stale -> stale
+        }
+        |> Codec.describe "What a check of a code span against the workspace now found."
+        |> Codec.named "AnchorFreshness"
+
+    let anchorCheck: Codec<AnchorCheck> =
+        Codec.record {
+            let! anchor = Codec.field "anchor" (fun (c: AnchorCheck) -> c.Anchor) Codecs.anchor
+            and! freshness = Codec.field "freshness" (fun c -> c.Freshness) freshness
+
+            return
+                {
+                    Anchor = anchor
+                    Freshness = freshness
+                }
+        }
+        |> Codec.describe "A code span and what a check of the workspace now found for it."
+        |> Codec.named "AnchorCheck"
 
     let summary: Codec<DecisionSummary> =
         Codec.record {
@@ -232,6 +311,26 @@ module ProtocolCodecs =
             and! sq = Codec.field "seq" (fun s -> s.Seq) seq
             and! why = Codec.optionalField "why" (fun s -> s.Why) Codecs.effectiveWhy
 
+            and! stale =
+                Codec.optionalField
+                    "stale"
+                    (fun s -> if s.Stale then Some true else None)
+                    (Codec.bool
+                     |> Codec.describe "Settled with a code span lost: what it was anchored to changed.")
+
+            and! lost =
+                Codec.optionalField
+                    "lost"
+                    (fun s -> if s.Lost.IsEmpty then None else Some s.Lost)
+                    (Codec.list Codecs.anchor |> Codec.describe "Its lost code spans.")
+
+            and! checks =
+                Codec.optionalField
+                    "checks"
+                    (fun s -> if s.Checks.IsEmpty then None else Some s.Checks)
+                    (Codec.list anchorCheck
+                     |> Codec.describe "Its code spans as the workspace has them now, when checked.")
+
             return
                 {
                     Id = id
@@ -241,6 +340,9 @@ module ProtocolCodecs =
                     Status = status
                     Seq = sq
                     Why = why
+                    Stale = Option.defaultValue false stale
+                    Lost = Option.defaultValue [] lost
+                    Checks = Option.defaultValue [] checks
                 }
         }
         |> Codec.describe "A decision in a list."
@@ -279,6 +381,16 @@ module ProtocolCodecs =
             and! _ =
                 Codec.optionalField "why" (fun s -> s.Decision |> Option.bind Decision.why) Codecs.effectiveWhy
 
+            and! _ =
+                Codec.optionalField
+                    "stale"
+                    (fun s ->
+                        match s.Decision with
+                        | Some decision when decision.Stale -> Some true
+                        | _ -> None)
+                    (Codec.bool
+                     |> Codec.describe "Settled with a code span lost: what it was anchored to changed.")
+
             return
                 {
                     Decision = decision
@@ -306,6 +418,8 @@ module ProtocolCodecs =
             and! limit =
                 Codec.optionalField "limit" (fun q -> q.Limit) (Codec.int |> Codec.atLeast 1)
 
+            and! stale = Codec.optionalField "stale" (fun q -> q.Stale) staleFilter
+
             return
                 {
                     Scope = scope
@@ -314,6 +428,7 @@ module ProtocolCodecs =
                     Text = text
                     Statuses = s
                     Limit = limit
+                    Stale = stale
                 }
         }
         |> Codec.describe "Decisions whose anchors, path prefix, topics or words match."

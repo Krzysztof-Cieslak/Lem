@@ -361,8 +361,9 @@ type Opening =
         this.Key.Value + ": " + this.Question + " (" + string this.Scope + ")"
 
 /// What happens to a decision (spec §12.4): version 1 of the ledger's event schema has every case,
-/// though `Decision.decide` refuses `Reanchored`, `AnchorLost` and `ConflictResolved` for now
-/// (deferred), so that no upcaster is needed when they arrive.
+/// though `Decision.decide` refuses `ConflictResolved` for now (deferred, T302), so that no upcaster is
+/// needed when it arrives. `Reanchored` moves current code spans (the same path and digest at new
+/// lines); `AnchorLost` marks a current code span lost (T301i).
 [<RequireQualifiedAccess>]
 type DecisionEvent =
     | Opened of Opening
@@ -472,7 +473,16 @@ type DecisionRecord =
         AdoptedDraft: int option
         /// The decision that superseded this one.
         SupersededBy: DecisionId option
+        /// The current anchors: the opening's, with code spans where `Reanchored` moved them (T301i).
+        Anchors: Anchor list
+        /// The code spans among `Anchors` that were lost (`AnchorLost`): their lines changed, or their
+        /// file is gone. Kept across promotion and reopening.
+        Lost: Anchor list
     }
+
+    /// Settled with at least one code span lost (D10): flagged and ranked lower, never reopened by itself.
+    /// A moved span is not stale.
+    member this.Stale = this.Status = DecisionStatus.Settled && not this.Lost.IsEmpty
 
     override this.ToString() =
         this.Id.Value + " (" + string this.Status + "): " + this.Opening.Question
@@ -532,9 +542,10 @@ type LedgerOp =
     /// An agent or a person drafts why, while open or settled: `generation` is the latest draft's + 1
     /// (the same generation and text again changes nothing; another text is `DraftTaken`).
     | DraftWhy of generation: int * text: string
-    /// Deferred: refused for now.
+    /// The anchoring reactor or a person moves current code spans: each the same path and digest as a
+    /// current, not lost, code span, at other lines (T301i). Spans already there change nothing.
     | Reanchor of anchors: Anchor list
-    /// Deferred: refused for now.
+    /// The anchoring reactor or a person marks a current code span lost; one lost already changes nothing.
     | LoseAnchor of anchor: Anchor
     /// Deferred (T302): refused for now.
     | ResolveConflict of chosen: EventHash * rejected: EventHash list

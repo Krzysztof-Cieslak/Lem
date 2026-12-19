@@ -226,6 +226,63 @@ module Decision =
             | Some draft -> Some(ofDraft WhySource.Adopted draft)
             | None -> decision.Drafts |> List.tryLast |> Option.map (ofDraft WhySource.Draft)
 
+    /// The agent id of the host's anchoring reactor (`Lem.Ledger.Host.Anchoring`): with people, the only
+    /// sender of `Reanchor` and `LoseAnchor` (D11).
+    let Anchorer = "ledger.anchors"
+
+    /// Who may move or lose anchors: the host's anchoring reactor, or a person.
+    let private anchorer (command: LedgerCommand) : Result<unit, LedgerError> =
+        match command.Actor with
+        | Actor.Agent agent when agent = Anchorer -> Ok()
+        | Actor.Person _ -> person command |> Result.map ignore
+        | Actor.Agent agent -> invalid ("only the host's anchoring and people move or lose anchors, not agent " + agent)
+
+    let private validateCodeSpan (anchor: Anchor) : Result<unit, LedgerError> =
+        match anchor with
+        | Anchor.CodeSpan _ -> validateAnchor anchor
+        | _ -> invalid "only code spans are reanchored or lost"
+
+    let private sameCode (a: Anchor) (b: Anchor) : bool =
+        match a, b with
+        | Anchor.CodeSpan(path, _, digest), Anchor.CodeSpan(path', _, digest') -> path = path' && digest = digest'
+        | _ -> false
+
+    /// What `anchors` move: pairs of a current code span (not lost) and where it goes (the same path and
+    /// digest at other lines), in order, each current span moved at most once; and the anchors that move
+    /// none. Anchors that are current already are neither.
+    let private movesOf (decision: DecisionRecord) (anchors: Anchor list) : (Anchor * Anchor) list * Anchor list =
+        let candidates =
+            decision.Anchors
+            |> List.filter (fun a -> not (List.contains a decision.Lost) && not (List.contains a anchors))
+
+        anchors
+        |> List.fold
+            (fun (pairs: (Anchor * Anchor) list, unmatched: Anchor list) target ->
+                if List.contains target decision.Anchors then
+                    pairs, unmatched
+                else
+                    let taken = List.map fst pairs
+
+                    match
+                        candidates
+                        |> List.tryFind (fun c -> sameCode c target && not (List.contains c taken))
+                    with
+                    | Some current -> pairs @ [ current, target ], unmatched
+                    | None -> pairs, unmatched @ [ target ])
+            ([], [])
+
+    /// What a `Reanchor` moves; refused when an anchor is not a current code span's path and digest (an
+    /// anchor is never added, nor a digest changed).
+    let private moves (decision: DecisionRecord) (anchors: Anchor list) : Result<(Anchor * Anchor) list, LedgerError> =
+        match movesOf decision anchors with
+        | pairs, [] -> Ok pairs
+        | _, unmatched :: _ ->
+            invalid (
+                "the anchor "
+                + string unmatched
+                + " has the path and digest of no current code span of the decision"
+            )
+
     /// The events that append the options among `opts` that `existing` lacks: the same key with the
     /// same content again changes nothing, with other content it is refused.
     let private appendOptions (existing: Opt list) (opts: Opt list) : Result<DecisionEvent list, LedgerError> =
@@ -540,13 +597,41 @@ module Decision =
                             text "the drafted why" MaxBody why
                         ]
                     |> Result.map (fun () -> [ DecisionEvent.WhyDrafted(draft, why) ]))
-        | LedgerOp.Reanchor _ -> Error(LedgerError.Deferred "reanchoring")
-        | LedgerOp.LoseAnchor _ -> Error(LedgerError.Deferred "losing an anchor")
+        | LedgerOp.Reanchor anchors ->
+            anchorer command
+            |> Result.bind (fun () ->
+                opened state command
+                |> Result.bind (fun decision ->
+                    all
+                        [
+                            live decision
+                            items "anchors" anchors
+                            all (List.map validateCodeSpan anchors)
+                        ]
+                    |> Result.bind (fun () ->
+                        match moves decision anchors with
+                        | Error e -> Error e
+                        | Ok [] -> Ok []
+                        | Ok moved -> Ok [ DecisionEvent.Reanchored(List.map snd moved) ])))
+        | LedgerOp.LoseAnchor anchor ->
+            anchorer command
+            |> Result.bind (fun () ->
+                opened state command
+                |> Result.bind (fun decision ->
+                    all [ live decision; validateCodeSpan anchor ]
+                    |> Result.bind (fun () ->
+                        if List.contains anchor decision.Lost then
+                            Ok []
+                        elif List.contains anchor decision.Anchors then
+                            Ok [ DecisionEvent.AnchorLost anchor ]
+                        else
+                            invalid ("the anchor " + string anchor + " is not a current anchor of the decision"))))
         | LedgerOp.ResolveConflict _ -> Error(LedgerError.Deferred "resolving a conflict")
 
     /// The state after one event of a decision, sent by the principal `by`. Total: it accepts every
-    /// event any version decided. The deferred events (`Reanchored`, `AnchorLost`, `ConflictResolved`)
-    /// change nothing but the sequence number for now.
+    /// event any version decided. `Reanchored` and `AnchorLost` change only code spans (version 1 could
+    /// store others; they change nothing); the deferred `ConflictResolved` changes nothing but the sequence
+    /// number for now.
     let apply (decision: DecisionId) (by: string) (state: DecisionState) (event: DecisionEvent) : DecisionState =
         let state = { state with Seq = state.Seq + 1L }
 
@@ -578,6 +663,8 @@ module Decision =
                                 Drafts = []
                                 AdoptedDraft = None
                                 SupersededBy = None
+                                Anchors = opening.Anchors
+                                Lost = []
                             }
                 }
         | DecisionEvent.OptionAppended opt ->
@@ -673,8 +760,25 @@ module Decision =
                             ]
                             |> List.sortBy _.Generation
                     })
-        | DecisionEvent.Reanchored _
-        | DecisionEvent.AnchorLost _
+        | DecisionEvent.Reanchored anchors ->
+            update (fun d ->
+                match movesOf d anchors with
+                | [], _ -> d
+                | moved, _ ->
+                    { d with
+                        Anchors =
+                            d.Anchors
+                            |> List.map (fun a ->
+                                match moved |> List.tryFind (fun (from, _) -> from = a) with
+                                | Some(_, target) -> target
+                                | None -> a)
+                    })
+        | DecisionEvent.AnchorLost anchor ->
+            update (fun d ->
+                match anchor with
+                | Anchor.CodeSpan _ when List.contains anchor d.Anchors && not (List.contains anchor d.Lost) ->
+                    { d with Lost = d.Lost @ [ anchor ] }
+                | _ -> d)
         | DecisionEvent.ConflictResolved _ -> state
 
     /// The machine's `Evolve`: the event's fold, and its hash becomes the head.

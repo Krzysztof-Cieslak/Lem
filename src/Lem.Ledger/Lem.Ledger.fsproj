@@ -19,6 +19,7 @@
     <Compile Include="Model.fs" />
     <Compile Include="Codecs.fs" />
     <Compile Include="Hash.fs" />
+    <Compile Include="Anchors.fs" />
     <Compile Include="Decision.fs" />
     <Compile Include="RequestKind.fs" />
     <Compile Include="Protocol.fs" />
