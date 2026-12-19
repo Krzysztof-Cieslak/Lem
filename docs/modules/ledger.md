@@ -2,7 +2,7 @@
 
 The ledger keeps choices among alternatives, with their rationale: agents open decisions, suggest
 answers, add findings and draft why; only people settle, reopen, discard, supersede, promote and write why. Permissions are
-not here (the grants log, spec §13). Built in T301a–e, with follow-ups T301g (agent questions), T301h (drafted why) and T301i (anchors and staleness); plans and as-built notes in
+not here (the grants log, spec §13). Built in T301a–e, with follow-ups T301g (agent questions), T301h (drafted why), T301i (anchors and staleness) and T301j (one request per question); plans and as-built notes in
 [`docs/plans/t301-ledger-core.md`](../plans/t301-ledger-core.md) and
 [`docs/plans/t301-followups.md`](../plans/t301-followups.md).
 
@@ -37,6 +37,9 @@ people move and lose code spans (below); `ConflictResolved` is in the v1 codec b
   principal, actor and command (traced as `ledger.key-derived`).
 - People's commands use the client's key (`client/<client id>/<key>`), else the decision's head.
 - What the host does about a ledger event is keyed `<ledger stream>#<seq>/{ask,deliver,withdraw}`.
+- The oracles of hashes and ids: `tests/Lem.Ledger.Tests/golden/events-v1.jsonl` (every event's hash and
+  decision id, never regenerated) and `HashTests`' vectors (the SHA-256 against .NET's). A port of `Lem.Ledger`
+  (Fable, T508) recomputes them.
 
 ## Drafted why (T301h)
 
@@ -154,6 +157,15 @@ lists it and points to `lem ledger settle`. CodeAct opens one for a reply's ques
 codeact.md "Questions"). Run steps pull: `Delivery.awaitForStep` and
 `resumeStep`, keyed `run/<run>/decision/<id>/<seq>/{resume,end}`.
 
+**One request per question (T301j).** An asker (`lem.ledger.ask`, a reply's question) opens the decision,
+then its request at once (`Delivery.askOpen`), so the turn can end waiting for it. If the decision opened for
+the asking session but its request could not open (the session stopped, the host's sessions have not started,
+the session refused it), the hands return `LedgerError.AskPending(decision, reason)` (`ledger.ask-pending`), not
+`Unavailable`: the decision's `Ask` intent, or `recover` at the next start, still opens that request, keyed
+`<opened>/ask` as `askOpen` keys it, so the asker waits for `decision/<id>` and never asks another way. A turn
+that ends `NeedInput` on a request not open yet leaves the session idle (it keeps only open requests); the
+settlement answers the request once it opens and starts the next turn.
+
 ## Kernel API (`lem.ledger`)
 
 Core bindings, declared when the hands reach a ledger (`Hands.Ledger`, `LedgerHands.ofService` in the
@@ -165,7 +177,7 @@ host; none elsewhere). Results are plain JSON, never handles. There is no settle
 | `ledger.check({key} or {digest})` | `ledger.read` | settled decisions with that key in the session, or with a current (not lost) code span of that digest; stale ones flagged |
 | `ledger.spanDigest(range)` | `ledger.read` | the digest of a range's lines (`Anchors.spanDigest`), for `check`; a range is also accepted as an anchor when opening |
 | `ledger.open(opening)` | `ledger.write` | opens a decision in the session's scope, `Origin.Direct`: nothing is delivered |
-| `ledger.ask(opening)` | `ledger.write` | opens it with `Origin.Session(session, turn)`, opens the session's request (`Delivery.askOpen`) and ends the turn `NeedInput [decision/<id>]` (`SessionKernel.Await`); the settlement is the next turn's input. A decision already settled is returned and the turn goes on; one opened by `open` is refused (`notAsked`) |
+| `ledger.ask(opening)` | `ledger.write` | opens it with `Origin.Session(session, turn)`, opens the session's request (`Delivery.askOpen`) and ends the turn `NeedInput [decision/<id>]` (`SessionKernel.Await`); the settlement is the next turn's input. A decision already settled is returned and the turn goes on; one opened by `open` is refused (`notAsked`); one whose request could not open yet fails `askPending`, and the turn still ends waiting for it |
 | `ledger.suggest(decision, answer, rationale)` | `ledger.write` | a suggestion by the session's agent |
 | `ledger.addFinding(decision, finding)` | `ledger.write` | a finding by the session's agent |
 | `ledger.draftWhy(decision, text)` | `ledger.write` | the next drafted why (open or settled); a text drafted before (any generation) changes nothing |
