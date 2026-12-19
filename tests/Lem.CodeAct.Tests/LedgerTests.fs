@@ -303,6 +303,111 @@ let tests =
                         })
             }
 
+            testTask "draftWhy in a cell run again adds no draft, whatever was drafted after it" {
+                do!
+                    withLedger "ledger-draft-why-again" (fun f ledger ->
+                        task {
+                            let id = idOf "s1" "db"
+
+                            let cell =
+                                String.concat
+                                    "\n"
+                                    [
+                                        "// intent: two drafts"
+                                        $"call o = ledger.open [{dbOpening}]"
+                                        $"call x = ledger.draftWhy [\"{id}\", \"Postgres scales.\"]"
+                                        $"call y = ledger.draftWhy [\"{id}\", \"Postgres has many writers.\"]"
+                                        "y"
+                                    ]
+
+                            f.Model.AddAll [ Say.cell cell; Say.cell cell; Say.finish "Drafted" ]
+                            do! start f "s1"
+                            do! prompt f "s1" "p1" "Record why"
+                            let! ending = ended f "s1" 1
+                            Expect.equal (completed ending) (TurnResult.Done("Drafted", [], None)) "done"
+
+                            for receipt in receipts f "s1" do
+                                Expect.isFalse receipt.IsError (text receipt)
+
+                            let! record = stateOf f (ledger ()) id
+
+                            Expect.equal
+                                (record.Drafts |> List.map (fun d -> d.Generation, d.Text))
+                                [ 1, "Postgres scales."; 2, "Postgres has many writers." ]
+                                "two drafts, though the cell ran twice and its first draft was no longer the latest"
+
+                            do! expectReplays f "s1"
+                        })
+            }
+
+            testTask
+                "draftWhy racing another session's draft gets ledger.draft-taken; a retry drafts the next generation" {
+                do!
+                    withLedger "ledger-draft-why-race" (fun f ledger ->
+                        task {
+                            let service = ledger ()
+
+                            let! id =
+                                seed
+                                    f
+                                    service
+                                    (Scope.Session "s1")
+                                    "race"
+                                    "Why race?"
+                                    ("sha256:" + String.replicate 64 "b")
+
+                            let interleave = ref true
+
+                            // Another session's agent drafts after the hands read the decision, before they send.
+                            let read (decision: DecisionId) : Eff<HostEnv, Result<DecisionState, LedgerError>> =
+                                eff {
+                                    let! state = LedgerService.get service decision
+
+                                    let! _ =
+                                        if interleave.Value then
+                                            interleave.Value <- false
+                                            LedgerService.draftWhy service other decision 1 "Theirs."
+                                        else
+                                            EffResult.ok { Decision = decision; Events = [] }
+
+                                    return state
+                                }
+
+                            let hands: LedgerHands<HostEnv> =
+                                LedgerHands.ofServiceWith read service (fun () -> None) "s1" None
+
+                            let caller: LedgerCaller =
+                                {
+                                    Actor = Actor.Agent "s1"
+                                    By = Lem.Machines.Attribution.system "codeact"
+                                    Key = Some $"sessions/s1#1/ledger/draftWhy/{id}"
+                                }
+
+                            let! raced = run f (hands.Call caller (LedgerCall.DraftWhy(id, "Ours.")))
+
+                            match raced with
+                            | Error e -> Expect.equal e.Code "ledger.draft-taken" "the generation was taken meanwhile"
+                            | Ok reply -> failtest $"drafted: {reply}"
+
+                            let! retried = run f (hands.Call caller (LedgerCall.DraftWhy(id, "Ours.")))
+
+                            match retried with
+                            | Ok(LedgerReply.Decision record) ->
+                                Expect.equal
+                                    (record.Drafts |> List.map (fun d -> d.Generation, d.Text))
+                                    [ 1, "Theirs."; 2, "Ours." ]
+                                    "the retry drafts the next generation"
+                            | other -> failtest $"retry: {other}"
+
+                            // Their text again, from this session: no new draft.
+                            let! again = run f (hands.Call caller (LedgerCall.DraftWhy(id, "Theirs.")))
+
+                            match again with
+                            | Ok(LedgerReply.Decision record) -> Expect.equal record.Drafts.Length 2 "no copy"
+                            | other -> failtest $"again: {other}"
+                        })
+            }
+
             testTask "ask ends the turn waiting for the decision; the settlement arrives once as the next turn's input" {
                 do!
                     withLedger "ledger-ask" (fun f ledger ->

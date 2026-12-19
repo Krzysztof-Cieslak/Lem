@@ -627,7 +627,13 @@ module Decision =
                     Status = DecisionStatus.Settled
                     Settlement = Some settlement
                     SettledSeq = Some state.Seq
-                    AdoptedDraft = if revision > 0 then Some revision else None
+                    // Only a draft that exists at this point of the fold is adopted: a settlement whose
+                    // revision names no draft yet (v1 allowed it) never adopts one written after it.
+                    AdoptedDraft =
+                        if d.Drafts |> List.exists (fun draft -> draft.Generation = revision) then
+                            Some revision
+                        else
+                            None
                 })
         | DecisionEvent.WhySet why -> update (fun d -> { d with Why = Some why })
         | DecisionEvent.Promoted scope -> update (fun d -> { d with Scope = scope })

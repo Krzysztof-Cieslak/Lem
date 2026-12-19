@@ -25,7 +25,7 @@ type LedgerCall =
     | Ask of OpenRequest
     | Suggest of decision: DecisionId * answer: Answer * rationale: string
     | AddFinding of decision: DecisionId * finding: Finding
-    /// Drafts why: the hands read the next generation (the latest draft's again when it has this text),
+    /// Drafts why: the hands read the next generation (an existing draft's, when one has this text),
     /// and key the command `<caller's key>/<generation>`.
     | DraftWhy of decision: DecisionId * text: string
 
@@ -97,11 +97,12 @@ module LedgerHands =
         | Scope.Session s -> s = session
         | Scope.Repo r -> Some r.Repo = repo
 
-    /// The host's ledger (`LedgerService`) as `session` reaches it, in the repository `repo` (the host's
+    /// `read` reads a decision's state (`LedgerService.get`; tests interleave other commands there). The host's ledger (`LedgerService`) as `session` reaches it, in the repository `repo` (the host's
     /// project, `HostRepo.id`; none: only the session's own decisions), and its session host for `ask` (a
     /// getter: the host starts the ledger before its sessions). Lists keep only what the session may see;
     /// a call on a decision it may not see is refused as unknown (`UnknownDecision`), revealing nothing.
-    let ofService<'R, 'K when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R> and 'K :> IScope>
+    let ofServiceWith<'R, 'K when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R> and 'K :> IScope>
+        (read: DecisionId -> Eff<'R, Result<DecisionState, LedgerError>>)
         (service: LedgerService<'R>)
         (sessions: unit -> SessionHost<'R> option)
         (session: string)
@@ -116,7 +117,7 @@ module LedgerHands =
         // The decision, if the session may see it.
         let mine (decision: DecisionId) (then': Eff<'R, Result<LedgerReply, LedgerError>>) =
             eff {
-                match! LedgerService.get service decision with
+                match! read decision with
                 | Ok { Decision = Some record } when visible session repo record.Scope -> return! then'
                 | _ -> return Error(LedgerError.UnknownDecision decision)
             }
@@ -159,17 +160,21 @@ module LedgerHands =
                 mine decision (after service decision (LedgerService.addFinding service caller decision finding))
             | LedgerCall.DraftWhy(decision, text) ->
                 eff {
-                    match! LedgerService.get service decision with
+                    match! read decision with
                     | Ok { Decision = Some record } when visible session repo record.Scope ->
-                        // The same text as the latest draft again changes nothing (a cell run again).
+                        // A text drafted before (by anyone, at any generation) changes nothing: a cell run
+                        // again drafts no second copy, even after other drafts.
                         let generation =
-                            match List.tryLast record.Drafts with
-                            | Some latest when latest.Text = text -> latest.Generation
-                            | _ -> Decision.generation record + 1
+                            match record.Drafts |> List.tryFind (fun d -> d.Text = text) with
+                            | Some drafted -> drafted.Generation
+                            | None -> Decision.generation record + 1
 
                         let keyed =
                             { caller with
-                                Key = caller.Key |> Option.map (fun key -> key + "/" + string generation)
+                                Key =
+                                    caller.Key
+                                    |> Option.map (fun key ->
+                                        key + "/" + string generation + "/" + (Sha256.ofText text).Substring(0, 16))
                             }
 
                         return! after service decision (LedgerService.draftWhy service keyed decision generation text)
@@ -180,6 +185,15 @@ module LedgerHands =
             Enabled = true
             Call = fun caller call -> LedgerService.within service (run caller call)
         }
+
+    /// The host's ledger as `session` reaches it (`ofServiceWith`, reading decisions with `LedgerService.get`).
+    let ofService<'R, 'K when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R> and 'K :> IScope>
+        (service: LedgerService<'R>)
+        (sessions: unit -> SessionHost<'R> option)
+        (session: string)
+        (repo: string option)
+        : LedgerHands<'K> =
+        ofServiceWith (LedgerService.get service) service sessions session repo
 
 /// The JSON of the ledger's calls and answers: what recording journals and replay answers from.
 [<RequireQualifiedAccess>]
@@ -763,8 +777,8 @@ module LedgerBindings =
 
     /// `ledger.draftWhy(decision, text)`: drafts why a decision is (or was) settled, open or settled: the
     /// next generation of its drafts, which a person may adopt when settling; a person's own why wins. Keyed
-    /// `<turn EventRef>/ledger/draftWhy/<decision>/<generation>`, the generation read in the hands: the same
-    /// text again (a cell run again) changes nothing.
+    /// `<turn EventRef>/ledger/draftWhy/<decision>/<generation>/<text digest>`, the generation read in the hands: a text
+    /// drafted before (any generation, by anyone) changes nothing, so a cell run again adds no draft.
     let draftWhy<'K> (ledger: SessionLedger<'K>) : HostBinding<'K> =
         HostBinding.create2
             "ledger.draftWhy"
