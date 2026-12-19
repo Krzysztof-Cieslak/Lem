@@ -1182,6 +1182,161 @@ let tests =
                 finally
                     stop h
             testCase
+                "the agent's question as a decision (T301g): lem run stops with it listed; the owner settles over the protocol; the next turn reads the answer's text, once, also after a restart"
+            <| fun () ->
+                let p = place "ledger-question"
+                let model = Model()
+                model.AddText "Deploy to staging or production?"
+                model.AddText "Deploying to staging."
+
+                let opts =
+                    options
+                        p
+                        model
+                        [
+                            "model.role.main", Json.String modelId
+                            "codeact.policy.textOnly", Json.String "ask"
+                        ]
+
+                let h = start opts
+                let mutable restarted = None
+
+                try
+                    let io: RunIo =
+                        {
+                            Show = ignore
+                            // The kernel's install (component.install), once.
+                            Answer =
+                                fun _ ->
+                                    Task.FromResult(
+                                        Some
+                                            {
+                                                Effect = GrantEffect.Allow
+                                                Scope = ScopeChoice.Once
+                                                Resource = None
+                                                Expires = None
+                                                Reason = None
+                                            }
+                                    )
+                            Decide = fun _ -> Task.FromResult None
+                            Interrupt = CancellationToken.None
+                        }
+
+                    let outcome =
+                        match
+                            waitFor
+                                120.0
+                                (Headless.run
+                                    h
+                                    {
+                                        Prompt = "deploy it"
+                                        Session = None
+                                        Title = None
+                                    }
+                                    io
+                                    CancellationToken.None)
+                        with
+                        | Ok outcome -> outcome
+                        | Error e -> failtest $"lem run: {e}"
+
+                    // Stuck without a terminal: exit code 3, the question listed.
+                    Expect.equal (Headless.exitCode outcome) 3 $"needs input: {outcome.Ending}"
+                    Expect.equal outcome.Questions [ "Deploy to staging or production?" ] "the question"
+
+                    let request =
+                        match outcome.Ending with
+                        | TurnEnd.Completed(TurnResult.NeedInput [ id ]) when id.StartsWith "decision/" -> id
+                        | other -> failtest $"not a decision: {other}"
+
+                    let session = outcome.Session
+                    let owner = embedded h
+                    owner.Subscribe(session, 0L)
+
+                    let pending =
+                        (owner.Call(ClientProtocol.get, { Session = session })).State.Requests
+                        |> List.find (fun r -> r.Request.Id = request)
+
+                    Expect.equal pending.Request.Kind Lem.Ledger.DecisionRequest.KindId "a ledger.decision request"
+
+                    owner.Call(
+                        LedgerProtocol.settle,
+                        {
+                            Decision = Lem.Ledger.DecisionId(request.Substring 9)
+                            Answer = Lem.Ledger.Answer.Text "staging"
+                            Note = Some "blue-green"
+                            DraftRevision = 0
+                            Key = Some $"{request}/{pending.Seq}"
+                        }
+                    )
+                    |> ignore
+
+                    let eventsOf (c: Client) =
+                        c.Events
+                        |> Seq.choose (fun notice ->
+                            match notice.Item with
+                            | Feed.Next recorded -> Some recorded.Event
+                            | Feed.Reset _ -> None)
+                        |> List.ofSeq
+
+                    let resolved (c: Client) =
+                        eventsOf c
+                        |> List.choose (fun e ->
+                            match e with
+                            | Event.RequestResolved r when r.Request = request -> Some r
+                            | _ -> None)
+
+                    let turn2 (c: Client) =
+                        eventsOf c
+                        |> List.tryPick (fun e ->
+                            match e with
+                            | Event.TurnEnded(2, ended, _) -> Some ended
+                            | _ -> None)
+
+                    until "the next turn ends" (fun () -> (turn2 owner).IsSome)
+
+                    let input =
+                        match resolved owner with
+                        | [ { Input = Some input } ] -> input
+                        | other -> failtest $"one resolution: {other}"
+
+                    match
+                        eventsOf owner
+                        |> List.tryPick (fun e ->
+                            match e with
+                            | Event.TurnStarted(2, inputs, _, _) -> Some inputs
+                            | _ -> None)
+                    with
+                    | Some [ only ] -> Expect.equal only input "turn 2 starts with the one Resolved input"
+                    | other -> failtest $"turn 2's inputs: {other}"
+
+                    // The model read the answer's text and the note, not the settlement's JSON.
+                    let body = Lem.Effects.HttpRequest.bodyText (List.item 1 model.Requests)
+                    Expect.stringContains body $"Request {request} was answered:" "the answer"
+                    Expect.stringContains body "staging" "its text"
+                    Expect.stringContains body "Note: blue-green" "the note"
+                    // As an agent.question's answer: a JSON string, here inside the request's JSON.
+                    Expect.stringContains
+                        body
+                        "was answered: \\\"staging\\\\n\\\\nNote: blue-green\\\""
+                        "the answer's text, not the settlement's JSON"
+
+                    owner.Close()
+
+                    // A new host process: the decision is delivered once.
+                    stop h
+                    let h2 = start opts
+                    restarted <- Some h2
+                    let again = embedded h2
+                    again.Subscribe(session, 0L)
+                    until "the log replays" (fun () -> (turn2 again).IsSome)
+                    Thread.Sleep 500
+                    Expect.equal (resolved again).Length 1 "one RequestResolved after a restart"
+                    again.Close()
+                finally
+                    match restarted with
+                    | Some h2 -> stop h2
+                    | None -> stop h
+            testCase
                 "ledger delivery: a decision a session asked for opens a request no client answers; the owner settles over the protocol and the next turn gets one Resolved input; reopened and settled again, a second turn gets the new answer; once each over a restart"
             <| fun () ->
                 let p, h = host "ledger-delivery" []

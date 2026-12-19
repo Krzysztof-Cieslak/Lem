@@ -425,6 +425,22 @@ let ledgered (f: Fixture) : Task<string> =
         return "s1"
     }
 
+/// A text-only reply's question as a decision (T301g, `codeact.questions = decision`): the turn ends waiting
+/// for its `decision/<id>` request.
+let decisionQuestion (f: Fixture) : Task<string> =
+    task {
+        f.Model.AddAll [ Say.text "Which database should I use?" ]
+        do! start f "s1"
+        do! prompt f "s1" "p1" "Set up the database"
+        let! ending = ended f "s1" 1
+
+        match ending with
+        | TurnEnd.Completed(TurnResult.NeedInput [ id ]) -> Expect.stringStarts id "decision/" "a decision"
+        | other -> failtest $"{other}"
+
+        return "s1"
+    }
+
 /// Text replies: a nudge, then a question whose answer starts the next turn.
 let questioned (f: Fixture) : Task<string> =
     task {
@@ -833,6 +849,29 @@ let tests =
                     Expect.isNonEmpty calls "the ledger's answers are journaled"
                     Expect.equal report.Turns 1 "one turn"
                     Expect.equal report.Requests f.Model.Requests.Length "every request")
+
+            recordsAndReplays
+                "the agent's question as a decision, answered as recorded without a ledger"
+                (fun () ->
+                    createGuarded
+                        [ "codeact.policy.textOnly", Json.String "ask" ]
+                        ran
+                        (Inherit [])
+                        None
+                        (fun _ _ _ hands -> Eff.ret { hands with Ledger = recordedLedger }))
+                decisionQuestion
+                (fun f report ->
+                    let calls =
+                        f.Store.Events(JournalLog.stream "s1")
+                        |> List.map (Lem.Store.EventLog.decode JournalLog.schema)
+                        |> List.collect (fun r ->
+                            match r.Event with
+                            | JournalEvent.Recorded(_, entries) -> entries
+                            | _ -> [])
+                        |> List.filter (fun e -> (string e).Contains Ops.LedgerCall)
+
+                    Expect.equal calls.Length 1 "the question's ledger call is journaled"
+                    Expect.equal report.Turns 1 "one turn")
 
             recordsAndReplays "model errors retried after a delay" (fun () -> create []) retried ignore2
 

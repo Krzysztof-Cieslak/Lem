@@ -233,6 +233,15 @@ let private run (args: Cli.RunArgs) : int =
                         for line in Activity.ending outcome.Questions outcome.Ending do
                             stdout.WriteLine line
 
+                        // A decision is answered by settling it (T301g), not by the next prompt.
+                        match outcome.Ending with
+                        | Lem.Sessions.TurnEnd.Completed(Lem.Sessions.TurnResult.NeedInput ids) ->
+                            for id in ids do
+                                if id.StartsWith("decision/", StringComparison.Ordinal) then
+                                    show
+                                        $"answer it with `{Product.binaryName} ledger settle {id.Substring 9} <answer>` (or from the TUI)"
+                        | _ -> ()
+
                         show
                             $"session {outcome.Session}: continue with `{Product.binaryName} run --session {outcome.Session} -p …`"
 

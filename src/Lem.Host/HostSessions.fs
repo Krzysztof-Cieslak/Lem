@@ -114,13 +114,22 @@ module HostSessions =
         : Task<Outcome> =
         Eff.run (within host cancellation) (SessionHost.send host.Sessions session (IdempotencyKey key) by command)
 
-    /// The questions of open requests, by id (`agent.question`'s `question`, else the title).
+    /// The questions of open requests, by id (`agent.question`'s `question`; a decision's `question`, or all of
+    /// the agent's question, its `context`, when the agent's question opened it, T301g; else the title).
     let questions (state: SessionState) (ids: string list) : string list =
         ids
         |> List.choose (fun id ->
             state.Requests
             |> List.tryFind (fun r -> r.Request.Id = id)
             |> Option.map (fun r ->
-                match Json.tryField "question" r.Request.Payload with
-                | Some(Json.String question) -> question
+                let payload = r.Request.Payload
+
+                match
+                    Json.tryField "reason" payload, Json.tryField "context" payload, Json.tryField "question" payload
+                with
+                | Some(Json.String _), Some(Json.String context), _ when
+                    r.Request.Kind = Lem.Ledger.DecisionRequest.KindId
+                    ->
+                    context
+                | _, _, Some(Json.String question) -> question
                 | _ -> r.Request.Title))
