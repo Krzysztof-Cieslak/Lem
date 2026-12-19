@@ -108,7 +108,7 @@ module LedgerHands =
     /// that is gone is stale). Spans in files that cannot be read, or outside the workspace, are left out.
     let checkSpans<'R>
         (files: WorkspaceFiles<'R>)
-        (cache: System.Collections.Generic.Dictionary<string, Result<string option, string>>)
+        (cache: System.Collections.Generic.Dictionary<string, Result<string array option, string>>)
         (record: DecisionRecord)
         : Eff<'R, AnchorCheck list> =
         eff {
@@ -123,14 +123,21 @@ module LedgerHands =
                         | _ ->
                             files path
                             |> Eff.map (fun read ->
-                                cache[path] <- read
-                                read)
+                                // Each file read and split once for all the spans in it.
+                                let split = read |> Result.map (Option.map Anchors.lines)
+                                cache[path] <- split
+                                split)
 
                     match now with
                     | Error _ -> ()
-                    | Ok text ->
+                    | Ok split ->
+                        let followed =
+                            match split with
+                            | None -> Followed.Lost
+                            | Some now -> Anchors.followLines span digest None now
+
                         let freshness =
-                            match Anchors.followSpan span digest None text with
+                            match followed with
                             | Followed.Unchanged -> Freshness.Fresh
                             | Followed.Moved moved -> Freshness.Moved moved
                             | Followed.Lost -> Freshness.Stale
@@ -154,7 +161,7 @@ module LedgerHands =
         : Eff<'R, DecisionList> =
         eff {
             let cache =
-                System.Collections.Generic.Dictionary<string, Result<string option, string>>()
+                System.Collections.Generic.Dictionary<string, Result<string array option, string>>()
 
             let summaries = ResizeArray<DecisionSummary>()
 

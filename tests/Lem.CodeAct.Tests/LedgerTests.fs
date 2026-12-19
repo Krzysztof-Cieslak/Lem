@@ -375,6 +375,27 @@ let tests =
                                 Expect.isFalse ((text first).Contains "\"stale\": true") "moved is not stale"
                             | other -> failtest $"receipts: {other}"
 
+                            // What the hands found: the span moved one line down.
+                            let files: WorkspaceFiles<HostEnv> = fun path -> Eff.ret (Ok(Some(f.Read path)))
+
+                            let freshness () =
+                                task {
+                                    let! record = stateOf f (ledger ()) id
+
+                                    let! checks =
+                                        run
+                                            f
+                                            (LedgerHands.checkSpans
+                                                files
+                                                (System.Collections.Generic.Dictionary())
+                                                record)
+
+                                    return checks |> List.map _.Freshness
+                                }
+
+                            let! moved = freshness ()
+                            Expect.equal moved [ Freshness.Moved { Start = 2; End = 3 } ] "moved to lines 2-3"
+
                             // Edited inside the span, outside any turn: stale, and nothing is written.
                             f.Write("src/db.fs", "// header\nlet a = 10\nlet b = 2\nlet c = 3\n")
                             f.Model.AddAll [ Say.cell cell; Say.finish "Checked" ]
@@ -386,6 +407,9 @@ let tests =
                                 Expect.isFalse last.IsError (text last)
                                 Expect.stringContains (text last) "\"stale\": true" "stale"
                             | other -> failtest $"receipts: {other}"
+
+                            let! edited = freshness ()
+                            Expect.equal edited [ Freshness.Stale ] "the span is stale"
 
                             let! record = stateOf f (ledger ()) id
                             Expect.isEmpty record.Lost "the lazy check writes nothing"
