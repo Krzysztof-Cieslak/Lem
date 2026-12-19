@@ -324,6 +324,55 @@ let particular =
                 | other -> failtest (string (other |> Result.map ignore))
             }
 
+            // T156c: on CI the in-process server's reads failed before its sends did, and the client got
+            // the cancelled handler's reply instead of `Disconnected`. This transport keeps sending after
+            // its reads failed, until the connection aborts it.
+            testTask "a connection whose reads failed answers nothing more" {
+                let client, server =
+                    InProcess.pair (256 * 1024) (ConnectionLimits.frames clientLimits) (ConnectionLimits.frames limits)
+
+                let readsFail =
+                    TaskCompletionSource<Received>(TaskCreationOptions.RunContinuationsAsynchronously)
+
+                let leaky =
+                    { server with
+                        Receive =
+                            fun cancellation ->
+                                task {
+                                    let! first = Task.WhenAny(server.Receive cancellation, readsFail.Task)
+                                    return! first
+                                }
+                    }
+
+                let link =
+                    {
+                        Transport = client
+                        Ended = serve leaky
+                        Crash =
+                            fun () ->
+                                readsFail.TrySetResult(Received.Failed(TransportError.Broken "reads failed"))
+                                |> ignore
+
+                                Task.CompletedTask
+                        Dispose = fun () -> Task.CompletedTask
+                    }
+
+                try
+                    let! s = openSession link
+                    let pendingCall = Eff.run s.Env (Rpc.call s.Peer Methods.wait { Key = "reads" })
+                    do! withinTask (s.State.Started "reads")
+                    do! link.Crash()
+                    let! outcome = within pendingCall
+
+                    match outcome with
+                    | Error(CallError.Disconnected _) -> ()
+                    | Ok() -> failtest "expected Disconnected: the call was answered"
+                    | Error other -> failtest ("expected Disconnected: " + string other)
+                finally
+                    server.Abort()
+                    client.Abort()
+            }
+
             testTask "a stream peer may speak plain NDJSON with CRLF" {
                 let toServer = pipe ()
                 let toClient = pipe ()
