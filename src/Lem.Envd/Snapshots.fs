@@ -49,6 +49,9 @@ type Snapshots =
         /// Puts the workspace, or some paths of it, back as it was in a snapshot: changed files are
         /// rewritten, files that did not exist then are deleted. Ignored files are left alone.
         Restore: SnapshotRef -> string list option -> CancellationToken -> Task<Result<unit, SnapshotError>>
+        /// The text (UTF-8) of a file in a snapshot; `None` when the snapshot has no file there (T301i:
+        /// what the ledger follows anchors through).
+        Show: SnapshotRef -> string -> CancellationToken -> Task<Result<string option, SnapshotError>>
     }
 
     override _.ToString() = "Snapshots"
@@ -92,6 +95,7 @@ module Snapshot =
             Diff = fun _ _ _ -> fail ()
             Patch = fun _ _ _ _ -> fail ()
             Restore = fun _ _ _ -> fail ()
+            Show = fun _ _ _ -> fail ()
         }
 
 /// Where a shadow repository lives and what it covers.
@@ -452,9 +456,43 @@ module GitSnapshots =
                         | Ok _ -> return Ok()
                 })
 
+        let show (snapshot: SnapshotRef) (path: string) (cancellation: CancellationToken) =
+            exclusive cancellation (fun () ->
+                task {
+                    // `cat-file --batch` answers `<object> missing` for a path the tree lacks, instead of
+                    // failing; a blob comes as `<id> blob <size>\n<content>\n`.
+                    match!
+                        git [ "cat-file"; "--batch" ] (utf8.GetBytes(snapshot.Tree + ":" + path + "\n")) cancellation
+                    with
+                    | Error e -> return Error e
+                    | Ok output ->
+                        let header = output.IndexOf '\n'
+
+                        if header < 0 then
+                            return Ok None
+                        else
+                            let fields = output.Substring(0, header).Split(' ')
+
+                            if fields.Length = 3 && fields[1] = "blob" then
+                                let content = output.Substring(header + 1)
+
+                                return
+                                    Ok(
+                                        Some(
+                                            if content.EndsWith('\n') then
+                                                content.Substring(0, content.Length - 1)
+                                            else
+                                                content
+                                        )
+                                    )
+                            else
+                                return Ok None
+                })
+
         {
             Take = take
             Diff = diff
             Patch = patch
             Restore = restore
+            Show = show
         }

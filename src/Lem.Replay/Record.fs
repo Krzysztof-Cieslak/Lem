@@ -226,6 +226,9 @@ module Ops =
     let Restore = "Snapshots.Restore"
 
     [<Literal>]
+    let Show = "Snapshots.Show"
+
+    [<Literal>]
     let Resolve = "Secrets.Resolve"
 
     [<Literal>]
@@ -690,6 +693,16 @@ module Record =
                         string snapshot,
                         encodeWith (Values.result Codec.unit EnvCodecs.snapshotError),
                         fun () -> snapshots.Restore snapshot paths cancellation
+                    )
+            Show =
+                fun snapshot path cancellation ->
+                    journal.Run(
+                        lane,
+                        Ops.Show,
+                        Inputs.many [ EnvCodecs.snapshotRef.Encode snapshot; Json.String path ],
+                        $"{snapshot} {path}",
+                        encodeWith (Values.result (Codec.option Codec.string) EnvCodecs.snapshotError),
+                        fun () -> snapshots.Show snapshot path cancellation
                     )
         }
 

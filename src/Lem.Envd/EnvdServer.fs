@@ -202,6 +202,18 @@ module EnvdServer =
                     }))
             Handler.request EnvProtocol.snapshotRestore (fun _ (snapshot, paths) ->
                 run (snapshots.Restore snapshot paths))
+            Handler.request EnvProtocol.snapshotShow (fun context (snapshot, path, channelId) ->
+                run (fun ct ->
+                    task {
+                        let! channel = Transfer.acceptChannel context.Peer channelId Flow.Outbound ct
+
+                        match! snapshots.Show snapshot path ct with
+                        | Error e -> return fail channel e
+                        | Ok text ->
+                            let bytes = UTF8Encoding(false).GetBytes(Option.defaultValue "" text)
+                            do! send channel bytes ct
+                            return Ok(text.IsSome, bytes.Length)
+                    }))
         ]
 
     /// Every handler of the environment protocol.

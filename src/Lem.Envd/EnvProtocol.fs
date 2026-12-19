@@ -579,6 +579,26 @@ module EnvProtocol =
             })
         |> Method.withErrors EnvCodecs.snapshotError
 
+    /// `snapshot/show`: `{at, path, channel}`; a file's content in a snapshot (UTF-8) goes over the channel,
+    /// and `found` says whether the snapshot has it (T301i).
+    let snapshotShow =
+        Method.define
+            "snapshot/show"
+            (Codec.record {
+                let! at =
+                    Codec.field "at" (fun (s: SnapshotRef, _: string, _: uint32) -> s) EnvCodecs.snapshotRef
+
+                and! path = Codec.field "path" (fun (_, p, _) -> p) Codec.string
+                and! channel = Codec.field "channel" (fun (_, _, c) -> c) Rpc.channelId
+                return at, path, channel
+            })
+            (Codec.record {
+                let! found = Codec.field "found" fst Codec.bool
+                and! length = Codec.field "length" snd Codec.int
+                return found, length
+            })
+        |> Method.withErrors EnvCodecs.snapshotError
+
     let snapshotRestore =
         Method.define
             "snapshot/restore"

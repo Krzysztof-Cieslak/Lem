@@ -387,6 +387,16 @@ module Replay =
                         (string snapshot)
                         (Values.result Codec.unit EnvCodecs.snapshotError)
                         c
+            Show =
+                fun snapshot path c ->
+                    answer
+                        segment
+                        lane
+                        Ops.Show
+                        (Inputs.many [ EnvCodecs.snapshotRef.Encode snapshot; Json.String path ])
+                        $"{snapshot} {path}"
+                        (Values.result (Codec.option Codec.string) EnvCodecs.snapshotError)
+                        c
         }
 
     /// Resolutions answer as recorded; a resolved secret's value is empty (it was never journaled, and
