@@ -82,6 +82,22 @@ module Decision =
 
         parts 0 []
 
+    /// Whether a repository scope's path prefix is valid: none (the whole repository), or repo-relative and
+    /// `/`-separated, without a leading or trailing `/` or empty, `.` or `..` segments. Opening and promotion
+    /// check it; the host checks it too before it writes the repository's id (T302a).
+    let checkPathPrefix (path: string option) : Result<unit, LedgerError> =
+        match path with
+        | None -> Ok()
+        | Some path ->
+            let segments = split '/' path
+
+            if path = "" || path[0] = '/' || path[path.Length - 1] = '/' then
+                invalid "a path prefix is repo-relative, without a leading or trailing /"
+            elif segments |> List.exists (fun s -> s = "" || s = "." || s = "..") then
+                invalid "a path prefix has no empty, . or .. segments"
+            else
+                name "the path prefix" path
+
     let private validateRepo (repo: RepoScope) : Result<unit, LedgerError> =
         all
             [
@@ -90,17 +106,7 @@ module Decision =
                      invalid "a repository id is portable, never a path (spec §12.3: .lem/repo.json's id)"
                  else
                      Ok())
-                (match repo.Path with
-                 | None -> Ok()
-                 | Some path ->
-                     let segments = split '/' path
-
-                     if path = "" || path[0] = '/' || path[path.Length - 1] = '/' then
-                         invalid "a path prefix is repo-relative, without a leading or trailing /"
-                     elif segments |> List.exists (fun s -> s = "" || s = "." || s = "..") then
-                         invalid "a path prefix has no empty, . or .. segments"
-                     else
-                         name "the path prefix" path)
+                checkPathPrefix repo.Path
             ]
 
     let private validateScope (scope: Scope) : Result<unit, LedgerError> =

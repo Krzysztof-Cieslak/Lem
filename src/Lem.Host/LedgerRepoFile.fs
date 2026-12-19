@@ -83,8 +83,10 @@ module LedgerRepoFile =
 
     /// The repository's root commit and the workspace's path from its top level (`git rev-parse
     /// --show-prefix`, empty at the top level), when the workspace is in a full (not shallow) git repository
-    /// with commits. Of several roots (unrelated histories merged), the least id (ordinal) of the roots every
-    /// ref reaches (`--all`), so branches before and after the merge agree as long as their refs are fetched.
+    /// with commits. The roots are those HEAD reaches, never other refs (notes, orphan branches, remotes and local
+    /// branches differ between clones); of several (unrelated histories merged), the least id (ordinal). A known
+    /// limit: a clone that writes the file on a branch before such a merge derives another id than one after it,
+    /// until the file is committed.
     /// `None` otherwise: no git, no repository, no commit, or a shallow clone (its oldest commits are not
     /// its roots).
     let rootCommit<'R when 'R :> IShell and 'R :> IScope> (workspace: string) : Eff<'R, (string * string) option> =
@@ -99,7 +101,7 @@ module LedgerRepoFile =
             match! git [ "rev-parse"; "--is-shallow-repository" ] with
             | Some "false" ->
                 let! prefix = git [ "rev-parse"; "--show-prefix" ]
-                let! roots = git [ "rev-list"; "--max-parents=0"; "--all" ]
+                let! roots = git [ "rev-list"; "--max-parents=0"; "HEAD" ]
 
                 let root =
                     roots

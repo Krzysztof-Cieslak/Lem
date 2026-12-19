@@ -151,9 +151,11 @@ module LedgerProtocol =
             )
 
     /// Whether a decision's state lets a person promote it now, checked before the repository's id is
-    /// written (`Decision.handle` checks again when it appends): a session decision, open or settled.
-    let promotable (decision: DecisionId) (state: DecisionState) : Result<unit, LedgerError> =
+    /// written (`Decision.handle` checks again when it appends): a session decision, open or settled, and a valid path prefix
+    /// (`Decision.checkPathPrefix`).
+    let promotable (decision: DecisionId) (path: string option) (state: DecisionState) : Result<unit, LedgerError> =
         match state.Decision with
+        | Some _ when Result.isError (Decision.checkPathPrefix path) -> Decision.checkPathPrefix path
         | Some { Scope = Scope.Repo _ } -> Error(LedgerError.NotPromotable "it is a repository decision already")
         | Some record when record.Status = DecisionStatus.Open || record.Status = DecisionStatus.Settled -> Ok()
         | Some record -> Error(LedgerError.WrongStatus(record.Id, record.Status))
@@ -230,7 +232,7 @@ module LedgerProtocol =
 
                         match
                             promotion known p
-                            |> Result.bind (fun () -> Result.bind (promotable p.Decision) state)
+                            |> Result.bind (fun () -> Result.bind (promotable p.Decision p.Path) state)
                         with
                         | Error e -> return Error e
                         | Ok() ->

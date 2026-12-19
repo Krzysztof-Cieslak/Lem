@@ -1255,6 +1255,48 @@ let tests =
 
                 Expect.equal (broken.Read(Path.Combine(Product.projectDirName, "repo.json"))) "{not json" "kept"
 
+            testCase ".lem/repo.json: only the roots HEAD reaches count, not an orphan branch's or a notes ref's"
+            <| fun () ->
+                let p = repository "repo-id-refs"
+                let root = (gitIn p [ "rev-list"; "--max-parents=0"; "HEAD" ]).Trim()
+                let branch = (gitIn p [ "rev-parse"; "--abbrev-ref"; "HEAD" ]).Trim()
+
+                // Orphan roots until one sorts before HEAD's root, so that --all would pick it.
+                gitIn p [ "checkout"; "-q"; "--orphan"; "gh-pages" ] |> ignore
+                let mutable n = 0
+                let mutable least = root
+
+                while String.CompareOrdinal(least, root) >= 0 && n < 64 do
+                    n <- n + 1
+                    gitIn p [ "commit"; "-q"; "--allow-empty"; "-m"; $"pages {n}" ] |> ignore
+                    let pages = (gitIn p [ "rev-parse"; "HEAD" ]).Trim()
+                    gitIn p [ "branch"; "-q"; $"pages-{n}"; pages ] |> ignore
+                    gitIn p [ "checkout"; "-q"; "--orphan"; $"gh-pages-{n}" ] |> ignore
+
+                    least <-
+                        if String.CompareOrdinal(pages, least) < 0 then
+                            pages
+                        else
+                            least
+
+                gitIn p [ "checkout"; "-q"; "-f"; branch ] |> ignore
+                gitIn p [ "notes"; "add"; "-m"; "a note"; "HEAD" ] |> ignore
+
+                let roots = gitIn p [ "rev-list"; "--max-parents=0"; "--all" ]
+
+                Expect.isGreaterThan
+                    (roots.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length)
+                    2
+                    "other roots exist"
+
+                Expect.isLessThan (String.CompareOrdinal(least, root)) 0 "one sorts before HEAD's root"
+
+                let env = Host.environment (options p (Model()) []) Scope.root
+
+                match waitFor 60.0 (Eff.run env (LedgerRepoFile.ensure p.Workspace)) with
+                | Ok(id, true) -> Expect.equal id (LedgerRepoFile.ofRootCommit root) "HEAD's root"
+                | other -> failtest $"{other}"
+
             testCase ".lem/repo.json: when another writer moves its file into place first, its id wins"
             <| fun () ->
                 let p = place "repo-id-race"
