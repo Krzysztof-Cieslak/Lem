@@ -22,6 +22,8 @@ type DecisionSummary =
         Status: DecisionStatus
         /// The sequence number of its last event.
         Seq: int64
+        /// Its effective why (`Decision.why`), with its source; `None` before any.
+        Why: EffectiveWhy option
     }
 
     override this.ToString() =
@@ -87,6 +89,19 @@ type SettleParams =
 
     override this.ToString() =
         "settle " + this.Decision.Value + ": " + string this.Answer
+
+/// `ledger/setWhy` params (owner only): a person writes why; it wins over every draft.
+type SetWhyParams =
+    {
+        Decision: DecisionId
+        /// Markdown.
+        Text: string
+        /// The client's idempotency key: the same key again (a retry, also on another connection) gets
+        /// the first outcome. Without one, the command is keyed by the decision's state.
+        Key: string option
+    }
+
+    override this.ToString() = "set why " + this.Decision.Value
 
 /// `ledger/reopen` params (owner only).
 type ReopenParams =
@@ -215,6 +230,7 @@ module ProtocolCodecs =
             and! scope = Codec.field "scope" (fun s -> s.Scope) Codecs.scope
             and! status = Codec.field "status" (fun s -> s.Status) Codecs.status
             and! sq = Codec.field "seq" (fun s -> s.Seq) seq
+            and! why = Codec.optionalField "why" (fun s -> s.Why) Codecs.effectiveWhy
 
             return
                 {
@@ -224,6 +240,7 @@ module ProtocolCodecs =
                     Scope = scope
                     Status = status
                     Seq = sq
+                    Why = why
                 }
         }
         |> Codec.describe "A decision in a list."
@@ -248,6 +265,29 @@ module ProtocolCodecs =
         }
         |> Codec.describe "A decision to get."
         |> Codec.named "LedgerGetParams"
+
+    /// `ledger/get`'s result: the decision's state (`Codecs.state`) and, beside it, its effective why
+    /// (`Decision.why`, with its source), which readers of the state alone ignore.
+    let view: Codec<DecisionState> =
+        Codec.record {
+            let! decision =
+                Codec.optionalField "decision" (fun (s: DecisionState) -> s.Decision) Codecs.record
+
+            and! sq = Codec.field "seq" (fun s -> s.Seq) seq
+            and! head = Codec.optionalField "head" (fun s -> s.Head) Codecs.eventHash
+
+            and! _ =
+                Codec.optionalField "why" (fun s -> s.Decision |> Option.bind Decision.why) Codecs.effectiveWhy
+
+            return
+                {
+                    Decision = decision
+                    Seq = sq
+                    Head = head
+                }
+        }
+        |> Codec.describe "A decision's state, and its effective why with its source."
+        |> Codec.named "DecisionView"
 
     let query: Codec<LedgerQuery> =
         Codec.record {
@@ -303,6 +343,24 @@ module ProtocolCodecs =
         }
         |> Codec.describe "A person settles an open decision."
         |> Codec.named "LedgerSettleParams"
+
+    let setWhyParams: Codec<SetWhyParams> =
+        Codec.record {
+            let! decision =
+                Codec.field "decision" (fun (p: SetWhyParams) -> p.Decision) Codecs.decisionId
+
+            and! text = Codec.field "text" (fun p -> p.Text) (Codec.string |> Codec.describe "Markdown.")
+            and! key = Codec.optionalField "key" (fun (p: SetWhyParams) -> p.Key) clientKey
+
+            return
+                {
+                    Decision = decision
+                    Text = text
+                    Key = key
+                }
+        }
+        |> Codec.describe "A person writes why a decision was settled; it wins over every draft."
+        |> Codec.named "LedgerSetWhyParams"
 
     let reopenParams: Codec<ReopenParams> =
         Codec.record {

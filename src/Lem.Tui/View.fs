@@ -1150,6 +1150,15 @@ module View =
                     for line in Text.firstLines maxContextLines (Text.clean context) do
                         yield! text c t.Muted line
                 | _ -> ()
+                // Its latest drafted why (an agent's guess until a person adopts it), its first lines.
+                match App.draftOf model request with
+                | Some draft ->
+                    let adopted = if App.adopting model request then " (adopted)" else ""
+                    Row.fit width [ bar c; s (Style.withBold c) $"Drafted why {draft.Generation}{adopted}" ]
+
+                    for line in Text.firstLines maxContextLines (Text.clean draft.Text) do
+                        yield! text c t.Muted ("  " + line)
+                | None -> ()
                 if App.typed card then
                     Row.fit
                         width
@@ -1159,6 +1168,8 @@ module View =
                                 t.Muted
                                 (if App.discarding model card.Id then
                                      "Ctrl+X again discards the decision; any other key keeps it."
+                                 elif (App.draftOf model request).IsSome then
+                                     "Type the answer below; Enter sends it, Alt+A adopts the drafted why, Ctrl+X discards it."
                                  else
                                      "Type the answer below; Enter sends it, Ctrl+X discards it.")
                         ]

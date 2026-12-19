@@ -495,6 +495,9 @@ type Msg =
     | Undone of turn: int * files: int
     /// Undoing a turn was refused or failed: the host's code (`moved`, `nothing`, …) and why.
     | UndoFailed of turn: int * code: string * reason: string
+    /// The latest drafted why of a decision card's decision (`ledger/get`), by the card's draft key
+    /// (`App.draftKey`); `None` when it has none.
+    | Drafted of card: string * draft: Lem.Ledger.DraftedWhy option
 
     override this.ToString() =
         match this with
@@ -526,6 +529,7 @@ type Msg =
         | UndoPreview undo -> string undo
         | Undone(turn, files) -> $"turn {turn} undone ({files} files)"
         | UndoFailed(turn, code, reason) -> $"undo of turn {turn} failed: {code}: {reason}"
+        | Drafted(card, draft) -> $"drafted why of {card}: {draft}"
 
 /// What the TUI asks of the host, as data: the shell sends it over the client protocol.
 [<RequireQualifiedAccess>]
@@ -538,6 +542,8 @@ type Cmd =
     | Settle of card: string * Lem.Ledger.SettleParams
     /// Discard a decision (`ledger/discard`): the card, and the params.
     | Discard of card: string * Lem.Ledger.DiscardParams
+    /// Ask for a decision card's latest drafted why (`ledger/get`): it arrives as `Msg.Drafted`.
+    | GetDraft of card: string * decision: Lem.Ledger.DecisionId
     /// Variant overrides of the session (`session/overrides`): slots and their values.
     | Override of session: string * key: string * set: (string * Json) list
     /// Leave the session shown for a new one in this workspace.
@@ -599,6 +605,7 @@ type Cmd =
         | AnswerGrant(request, answer) -> $"grant {request.Value}: {answer}"
         | Settle(_, settle) -> $"{settle} ({settle.Key})"
         | Discard(_, discard) -> $"{discard} ({discard.Key})"
+        | GetDraft(card, _) -> $"get the drafted why of {card}"
         | StartGoal(_, key, _, _) -> $"start a goal ({key})"
         | ListRuns -> "list runs"
         | FollowRun run -> "follow " + run
@@ -629,6 +636,8 @@ type CardAnswer =
     | Send
     /// Discards a decision.
     | Discard
+    /// Adopts the decision's drafted why when settling it, or no longer.
+    | Adopt
 
     override this.ToString() =
         match this with
@@ -642,6 +651,7 @@ type CardAnswer =
         | Toggle option -> "toggle " + option
         | Send -> "send"
         | Discard -> "discard"
+        | Adopt -> "adopt"
 
 /// What the palette offers.
 [<RequireQualifiedAccess>]
@@ -777,6 +787,11 @@ type Model =
         Marked: string * Set<string>
         /// The decision card whose discard waits for a second `x` (`Ctrl+X` on a text card).
         Discarding: string option
+        /// The latest drafted why of each decision card's decision, by its draft key (`draftKey`): asked for
+        /// once, when the card shows (`None` until it arrives, or when there is none).
+        Drafts: Map<string, Lem.Ledger.DraftedWhy option>
+        /// The decision cards, by draft key, whose drafted why the person adopts when settling (`a`).
+        Adopting: Set<string>
         /// How the session's commands are decided, once the host said.
         Approvals: ApprovalsInfo option
         /// The runs panel (`/runs`, T215), while it is open: it has the keyboard.
@@ -839,6 +854,8 @@ module App =
             Selected = 0
             Marked = "", Set.empty
             Discarding = None
+            Drafts = Map.empty
+            Adopting = Set.empty
             Approvals = None
             RunsPanel = None
             HostRuns = []
@@ -991,6 +1008,18 @@ module App =
     /// Whether a card's discard waits for the key a second time.
     let discarding (model: Model) (card: string) : bool = model.Discarding = Some card
 
+    /// The key of a decision card's drafted why: its request and the event that opened it (a reopened
+    /// decision's card is another).
+    let draftKey (request: PendingRequest) : string = $"{request.Request.Id}/{request.Seq}"
+
+    /// The latest drafted why a decision card shows, once the host gave it.
+    let draftOf (model: Model) (request: PendingRequest) : Lem.Ledger.DraftedWhy option =
+        model.Drafts.TryFind(draftKey request) |> Option.flatten
+
+    /// Whether the person adopts a decision card's drafted why when settling it.
+    let adopting (model: Model) (request: PendingRequest) : bool =
+        model.Adopting.Contains(draftKey request) && (draftOf model request).IsSome
+
     let choices (model: Model) (card: Card) : (string * string * CardAnswer) list =
         ignore model
 
@@ -1035,7 +1064,15 @@ module App =
             options
             |> List.mapi (fun i option -> string (i + 1), option, CardAnswer.Pick option)
         | Card.Question _ -> []
-        | Card.Ledger(_, ask) ->
+        | Card.Ledger(request, ask) ->
+            // Its drafted why, adopted with the settlement or not (`a`).
+            let adopt =
+                match draftOf model request with
+                | Some draft ->
+                    let mark = if adopting model request then "[x] " else "[ ] "
+                    [ "a", $"{mark}adopt drafted why {draft.Generation}", CardAnswer.Adopt ]
+                | None -> []
+
             let options =
                 match ask.Response with
                 | Lem.Ledger.Response.YesNo -> [ "y", "yes", CardAnswer.Yes; "n", "no", CardAnswer.No ]
@@ -1060,6 +1097,7 @@ module App =
                 []
             else
                 options
+                @ adopt
                 @ [
                     "x",
                     (if discarding model card.Id then
@@ -1166,7 +1204,10 @@ module App =
                                 Decision = ask.Decision
                                 Answer = answer
                                 Note = None
-                                DraftRevision = 0
+                                DraftRevision =
+                                    match draftOf model request with
+                                    | Some draft when adopting model request -> draft.Generation
+                                    | _ -> 0
                                 Key = Some $"{key}/{digest}"
                             }
                         )
@@ -1225,6 +1266,18 @@ module App =
             []
         | Card.Ledger _, CardAnswer.Discard when not (discarding model card.Id) ->
             { model with Discarding = Some card.Id }, []
+        | Card.Ledger(request, _), CardAnswer.Adopt ->
+            let key = draftKey request
+
+            { model with
+                Adopting =
+                    if model.Adopting.Contains key then
+                        model.Adopting.Remove key
+                    else
+                        model.Adopting.Add key
+                Discarding = None
+            },
+            []
         | _ -> sendAnswer card choice { model with Discarding = None }
 
     let private running (model: Model) = model.Timeline.State.Running.IsSome
@@ -2411,6 +2464,13 @@ module App =
                          | _ -> false)
                         ->
                         answer card CardAnswer.Discard model
+                    // Alt+A adopts its drafted why, or no longer.
+                    | KeyCode.Char "a", false, true, false when
+                        (match card with
+                         | Card.Ledger(request, _) -> (draftOf model request).IsSome
+                         | _ -> false)
+                        ->
+                        answer card CardAnswer.Adopt model
                     | KeyCode.Enter, false, false, false ->
                         let text = model.Editor.Text.Trim()
 
@@ -2658,14 +2718,28 @@ module App =
 
             let open' = timeline.State.Requests |> List.map _.Request.Id |> Set.ofList
 
+            let model =
+                { model with
+                    Timeline = timeline
+                    Streaming = streaming
+                    Answering =
+                        model.Answering
+                        |> Set.filter (fun id -> id.StartsWith "grant/" || open'.Contains id)
+                }
+
+            // A decision card that shows asks once for its decision's latest drafted why.
+            let unasked =
+                cards model
+                |> List.choose (fun card ->
+                    match card with
+                    | Card.Ledger(request, ask) when not (model.Drafts.ContainsKey(draftKey request)) ->
+                        Some(draftKey request, ask.Decision)
+                    | _ -> None)
+
             { model with
-                Timeline = timeline
-                Streaming = streaming
-                Answering =
-                    model.Answering
-                    |> Set.filter (fun id -> id.StartsWith "grant/" || open'.Contains id)
+                Drafts = unasked |> List.fold (fun drafts (key, _) -> Map.add key None drafts) model.Drafts
             },
-            changes
+            changes @ (unasked |> List.map Cmd.GetDraft)
         | Msg.Context recorded ->
             let streaming =
                 match recorded.Event with
@@ -2776,6 +2850,7 @@ module App =
                 },
                 []
             | _ -> model, []
+        | Msg.Drafted(card, draft) -> { model with Drafts = model.Drafts.Add(card, draft) }, []
         | Msg.Disconnected reason ->
             error
                 $"disconnected: {reason}"

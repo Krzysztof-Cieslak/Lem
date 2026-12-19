@@ -177,7 +177,12 @@ module Scripts =
                 3, Gen.constant (LedgerOp.Reopen(Some "new data"))
                 1, Gen.constant (LedgerOp.Supersede(DecisionId "d-0000000000000001"))
                 1, Gen.constant LedgerOp.Discard
-                1, Gen.constant (LedgerOp.DraftWhy(1, "draft"))
+                2,
+                Gen.map2
+                    (fun generation text -> LedgerOp.DraftWhy(generation, text))
+                    (Gen.choose (0, 3))
+                    (Gen.elements [ "draft"; "another draft" ])
+                2, Gen.choose (0, 3) |> Gen.map (fun revision -> LedgerOp.Settle(Answer.Choose(Key "a"), None, revision))
             ]
 
     /// A script that opens the decision first, then does anything.

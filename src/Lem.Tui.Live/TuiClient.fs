@@ -288,6 +288,12 @@ module TuiClient =
                 match! Rpc.call peer Lem.Ledger.Host.LedgerProtocol.discard discard with
                 | Ok _ -> ()
                 | Error e -> inbox.Post(Msg.AnswerFailed(card, string e))
+            | Cmd.GetDraft(card, decision) ->
+                match! Rpc.call peer Lem.Ledger.Host.LedgerProtocol.get { Decision = decision } with
+                | Ok { Decision = Some record } -> inbox.Post(Msg.Drafted(card, List.tryLast record.Drafts))
+                | Ok _ -> inbox.Post(Msg.Drafted(card, None))
+                // The card works without it: it shows no draft.
+                | Error _ -> ()
             | Cmd.AnswerGrant(request, answer) ->
                 match! Rpc.call peer GrantsProtocol.answer { Request = request; Answer = answer } with
                 | Ok _ -> ()

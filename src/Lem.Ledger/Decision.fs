@@ -4,8 +4,8 @@ open Lem.Identity
 
 /// The decision machine's functions (spec §12.2): one machine per decision, whose events are stored
 /// events in a linear chain. Questions are frozen; options and criteria are append-only and idempotent
-/// by key; only people settle, reopen, discard, supersede, promote and write why; agents open, suggest
-/// and add findings.
+/// by key; only people settle, reopen, discard, supersede, promote and write why; agents open, suggest,
+/// add findings and draft why.
 [<RequireQualifiedAccess>]
 module Decision =
     /// The longest question, title or rationale.
@@ -192,6 +192,39 @@ module Decision =
     let private isOpen = inStatus [ DecisionStatus.Open ]
 
     let private live = inStatus [ DecisionStatus.Open; DecisionStatus.Settled ]
+
+    /// The latest drafted why's generation (0 before the first draft).
+    let generation (decision: DecisionRecord) : int =
+        match List.tryLast decision.Drafts with
+        | Some draft -> draft.Generation
+        | None -> 0
+
+    /// A decision's effective why: a person's (`WhySet`), else the draft the settlement in force adopted,
+    /// else the latest draft (unreviewed), marked with its source.
+    let why (decision: DecisionRecord) : EffectiveWhy option =
+        let ofDraft (source: WhySource) (draft: DraftedWhy) =
+            {
+                Text = draft.Text
+                Source = source
+                Generation = draft.Generation
+            }
+
+        match decision.Why with
+        | Some why ->
+            Some
+                {
+                    Text = why.Text
+                    Source = WhySource.Person
+                    Generation = 0
+                }
+        | None ->
+            let adopted =
+                decision.AdoptedDraft
+                |> Option.bind (fun g -> decision.Drafts |> List.tryFind (fun d -> d.Generation = g))
+
+            match adopted with
+            | Some draft -> Some(ofDraft WhySource.Adopted draft)
+            | None -> decision.Drafts |> List.tryLast |> Option.map (ofDraft WhySource.Draft)
 
     /// The events that append the options among `opts` that `existing` lacks: the same key with the
     /// same content again changes nothing, with other content it is refused.
@@ -414,10 +447,17 @@ module Decision =
                             isOpen decision
                             fits decision answer
                             optionalBody "the note" note
-                            (if revision >= 0 then
-                                 Ok()
+                            (if revision < 0 then
+                                 invalid "a draft revision is 0 or more"
+                             elif revision > generation decision then
+                                 invalid (
+                                     "draft revision "
+                                     + string revision
+                                     + " is above the latest draft's generation, "
+                                     + string (generation decision)
+                                 )
                              else
-                                 invalid "a draft revision is 0 or more")
+                                 Ok())
                         ]
                     |> Result.map (fun () ->
                         [
@@ -478,15 +518,36 @@ module Decision =
                 opened state command
                 |> Result.bind (fun decision ->
                     live decision |> Result.map (fun () -> [ DecisionEvent.Discarded user ])))
-        | LedgerOp.DraftWhy _ -> Error(LedgerError.Deferred "drafting why")
+        | LedgerOp.DraftWhy(draft, why) ->
+            opened state command
+            |> Result.bind (fun decision ->
+                match decision.Drafts |> List.tryFind (fun d -> d.Generation = draft) with
+                | Some existing when existing.Text = why -> Ok []
+                | Some _ -> Error(LedgerError.DraftTaken draft)
+                | None ->
+                    let next = generation decision + 1
+
+                    all
+                        [
+                            (match command.Actor with
+                             | Actor.Person _ -> person command |> Result.map ignore
+                             | Actor.Agent _ -> Ok())
+                            live decision
+                            (if draft = next then
+                                 Ok()
+                             else
+                                 invalid ("the next draft's generation is " + string next))
+                            text "the drafted why" MaxBody why
+                        ]
+                    |> Result.map (fun () -> [ DecisionEvent.WhyDrafted(draft, why) ]))
         | LedgerOp.Reanchor _ -> Error(LedgerError.Deferred "reanchoring")
         | LedgerOp.LoseAnchor _ -> Error(LedgerError.Deferred "losing an anchor")
         | LedgerOp.ResolveConflict _ -> Error(LedgerError.Deferred "resolving a conflict")
 
-    /// The state after one event of a decision. Total: it accepts every event any version decided.
-    /// The deferred events (`WhyDrafted`, `Reanchored`, `AnchorLost`, `ConflictResolved`) change
-    /// nothing but the sequence number for now.
-    let apply (decision: DecisionId) (state: DecisionState) (event: DecisionEvent) : DecisionState =
+    /// The state after one event of a decision, sent by the principal `by`. Total: it accepts every
+    /// event any version decided. The deferred events (`Reanchored`, `AnchorLost`, `ConflictResolved`)
+    /// change nothing but the sequence number for now.
+    let apply (decision: DecisionId) (by: string) (state: DecisionState) (event: DecisionEvent) : DecisionState =
         let state = { state with Seq = state.Seq + 1L }
 
         let update (change: DecisionRecord -> DecisionRecord) =
@@ -514,6 +575,8 @@ module Decision =
                                 Settlement = None
                                 SettledSeq = None
                                 Why = None
+                                Drafts = []
+                                AdoptedDraft = None
                                 SupersededBy = None
                             }
                 }
@@ -558,12 +621,13 @@ module Decision =
                         d.Findings
                         |> List.map (fun e -> if e.Finding.Id = id then { e with Status = status } else e)
                 })
-        | DecisionEvent.Settled(settlement, _) ->
+        | DecisionEvent.Settled(settlement, revision) ->
             update (fun d ->
                 { d with
                     Status = DecisionStatus.Settled
                     Settlement = Some settlement
                     SettledSeq = Some state.Seq
+                    AdoptedDraft = if revision > 0 then Some revision else None
                 })
         | DecisionEvent.WhySet why -> update (fun d -> { d with Why = Some why })
         | DecisionEvent.Promoted scope -> update (fun d -> { d with Scope = scope })
@@ -573,6 +637,7 @@ module Decision =
                     Status = DecisionStatus.Open
                     Settlement = None
                     SettledSeq = None
+                    AdoptedDraft = None
                 })
         | DecisionEvent.Superseded by ->
             update (fun d ->
@@ -585,14 +650,30 @@ module Decision =
                 { d with
                     Status = DecisionStatus.Discarded
                 })
-        | DecisionEvent.WhyDrafted _
+        | DecisionEvent.WhyDrafted(generation, text) ->
+            update (fun d ->
+                if d.Drafts |> List.exists (fun draft -> draft.Generation = generation) then
+                    d
+                else
+                    { d with
+                        Drafts =
+                            d.Drafts
+                            @ [
+                                {
+                                    Generation = generation
+                                    Text = text
+                                    By = by
+                                }
+                            ]
+                            |> List.sortBy _.Generation
+                    })
         | DecisionEvent.Reanchored _
         | DecisionEvent.AnchorLost _
         | DecisionEvent.ConflictResolved _ -> state
 
     /// The machine's `Evolve`: the event's fold, and its hash becomes the head.
     let evolve (state: DecisionState) (stored: StoredEvent) : DecisionState =
-        { apply stored.Decision state stored.Event with
+        { apply stored.Decision stored.By state stored.Event with
             Head = Some stored.Hash
         }
 

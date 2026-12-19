@@ -166,7 +166,8 @@ let private fallbackRequest =
 
 /// Added after the first four (the kept file grows only at its end): the other relations, a finding
 /// refuted by a person and one withdrawn by its author, a session origin without a turn, and a
-/// settlement after a drafted why (a non-zero draft revision).
+/// settlement with a non-zero draft revision (stored directly: since T301h, `decide` refuses a revision
+/// above the latest draft's generation, and this decision has none; readers still fold it).
 let private fifth: LedgerCommand list =
     let id = idOf fallbackRequest
 
@@ -186,8 +187,25 @@ let private fifth: LedgerCommand list =
         command (person alice) id (at 52) (LedgerOp.SettleFinding(FindingId "f1", FindingStatus.Refuted))
         command agent id (at 53) (LedgerOp.AddFinding(finding "f2"))
         command agent id (at 54) (LedgerOp.SettleFinding(FindingId "f2", FindingStatus.Withdrawn))
-        command (person alice) id (at 55) (LedgerOp.Settle(Answer.Choose(Key "b"), None, 2))
     ]
+
+/// Fifth's settlement, as version 1 stored it: draft revision 2.
+let private fifthSettled (state: DecisionState) : StoredEvent list =
+    Hash.chain
+        state.Head
+        (idOf fallbackRequest)
+        alice.Value
+        (at 55)
+        [
+            DecisionEvent.Settled(
+                {
+                    Answer = Answer.Choose(Key "b")
+                    By = alice
+                    Note = None
+                },
+                2
+            )
+        ]
 
 let private stored (commands: LedgerCommand list) =
     let state, events, outcomes = run Decision.initial commands
@@ -217,7 +235,8 @@ let private scenario =
     let _, e2 = stored second
     let s3, e3 = stored third
     let _, e4 = stored fourth
-    let _, e5 = stored fifth
+    let s5, e5 = stored fifth
+    let e5 = e5 @ fifthSettled s5
     // Appended at the end, so the kept lines before stay as written.
     s1, e1 @ e2 @ e3 @ deferred s3 @ e4 @ e5
 
@@ -391,6 +410,68 @@ let tests =
                 Expect.isTrue (roundTrips Codecs.state Decision.initial) "the initial state"
             }
 
+            test "a state with drafts: its JSON is kept, and a state without them is written as before" {
+                let drafted =
+                    through
+                        (snd (decideOk Decision.initial (command agent (idOf request) (at 60) (LedgerOp.Open request))))
+                        [
+                            command agent (idOf request) (at 61) (LedgerOp.DraftWhy(1, "Backoff wins on cost."))
+                            command (person bob) (idOf request) (at 62) (LedgerOp.DraftWhy(2, "Cheaper, and p99 holds."))
+                            command
+                                (person alice)
+                                (idOf request)
+                                (at 63)
+                                (LedgerOp.Settle(Answer.Choose(Key "a"), None, 2))
+                        ]
+
+                let written = Json.serializeIndented (Codecs.state.Encode drafted) + "\n"
+                let kept = Golden.kept "state-v1-drafts.json" written
+                Expect.equal kept written "written as kept"
+                Expect.equal (Codec.decodeText Codecs.state kept) (Ok drafted) "read back"
+
+                // What version 1 wrote before drafts: no drafts, no adoption.
+                let old = System.IO.File.ReadAllText(Golden.path "state.json")
+                Expect.equal (Codec.decodeText Codecs.state old) (Ok final) "the old state still reads"
+                Expect.isFalse (old.Contains "drafts") "no drafts written"
+
+                // `ledger/get`'s view: the state, and the effective why beside it.
+                match Codecs.state.Encode drafted, ProtocolCodecs.view.Encode drafted with
+                | Json.Object state, Json.Object view ->
+                    Expect.equal (view |> List.filter (fst >> (<>) "why")) state "the state's members"
+
+                    Expect.equal
+                        (view |> List.tryFind (fst >> (=) "why") |> Option.map snd)
+                        (Some(
+                            Codecs.effectiveWhy.Encode
+                                {
+                                    Text = "Cheaper, and p99 holds."
+                                    Source = WhySource.Adopted
+                                    Generation = 2
+                                }
+                        ))
+                        "the adopted draft"
+                | other -> failtest (string other)
+
+                Expect.isTrue (roundTrips ProtocolCodecs.view drafted) "the view reads as the state"
+            }
+
+            test "version 1's whyDrafted events fold into drafts" {
+                let s3, _ = stored third
+                let replayed = List.fold Decision.evolve s3 (deferred s3)
+
+                Expect.equal
+                    (replayed.Decision |> Option.map _.Drafts)
+                    (Some
+                        [
+                            {
+                                Generation = 1
+                                Text = "The industry calls it dunning."
+                                By = bob.Value
+                            }
+                        ])
+                    "one draft"
+            }
+
             test "commands, intents and protocol messages round-trip" {
                 for c in first @ second @ third @ fourth do
                     Expect.isTrue (roundTrips Codecs.command c) (string c)
@@ -457,6 +538,7 @@ let tests =
                                 Note = None
                             }
                         Settled = at
+                        Invite = Some "Draft why."
                     }
 
                 Expect.isTrue (roundTrips DecisionRequest.payload ask) "the request's payload"
@@ -604,6 +686,7 @@ let tests =
                         LedgerError.UnknownFinding(FindingId "f")
                         LedgerError.FindingTaken(FindingId "f")
                         LedgerError.FindingNotOpen(FindingId "f")
+                        LedgerError.DraftTaken 2
                         LedgerError.NotAPerson "agent build"
                         LedgerError.WrongStatus(id, DecisionStatus.Settled)
                         LedgerError.InvalidAnswer "r"

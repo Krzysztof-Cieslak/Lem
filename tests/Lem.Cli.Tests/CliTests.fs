@@ -480,13 +480,30 @@ let tests =
 
                 Expect.equal
                     (parsed [ "settle"; "d-1"; "a" ])
-                    (Lem.Host.LedgerCommand.Settle("d-1", "a", None))
+                    (Lem.Host.LedgerCommand.Settle("d-1", "a", None, Lem.Host.DraftChoice.NoDraft))
                     "settle"
 
                 Expect.equal
                     (parsed [ "settle"; "d-1"; "a,b"; "--note"; "both" ])
-                    (Lem.Host.LedgerCommand.Settle("d-1", "a,b", Some "both"))
+                    (Lem.Host.LedgerCommand.Settle("d-1", "a,b", Some "both", Lem.Host.DraftChoice.NoDraft))
                     "with a note"
+
+                Expect.equal
+                    (parsed [ "settle"; "d-1"; "a"; "--adopt-draft"; "--note"; "ok" ])
+                    (Lem.Host.LedgerCommand.Settle("d-1", "a", Some "ok", Lem.Host.DraftChoice.Latest))
+                    "adopting the latest draft"
+
+                Expect.equal
+                    (parsed [ "settle"; "d-1"; "a"; "--adopt-draft=2" ])
+                    (Lem.Host.LedgerCommand.Settle("d-1", "a", None, Lem.Host.DraftChoice.Generation 2))
+                    "adopting draft 2"
+
+                Expect.isError (Lem.Host.LedgerCommand.parse [ "settle"; "d-1"; "a"; "--adopt-draft=0" ]) "draft 0"
+
+                Expect.equal
+                    (parsed [ "why"; "d-1"; "Cheaper." ])
+                    (Lem.Host.LedgerCommand.Why("d-1", "Cheaper."))
+                    "why"
 
                 Expect.equal
                     (parsed [ "reopen"; "d-1"; "--reason"; "new data" ])

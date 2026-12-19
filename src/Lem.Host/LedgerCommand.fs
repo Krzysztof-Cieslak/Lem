@@ -5,6 +5,20 @@ open Lem.Effects
 open Lem.Ledger
 open Lem.Ledger.Host
 
+/// Which drafted why a settlement adopts (`lem ledger settle --adopt-draft[=<generation>]`).
+[<RequireQualifiedAccess>]
+type DraftChoice =
+    | NoDraft
+    /// The latest draft.
+    | Latest
+    | Generation of int
+
+    override this.ToString() =
+        match this with
+        | NoDraft -> "no draft"
+        | Latest -> "the latest draft"
+        | Generation generation -> "draft " + string generation
+
 /// What `lem ledger` asks for: a person (the OS user, signed in through `local-os-user`, the host's
 /// owner) lists and shows decisions, and settles, reopens or discards them on this host's ledger (spec
 /// §12.2: only people settle).
@@ -16,7 +30,10 @@ type LedgerCommand =
     | Show of decision: string
     /// Settles an open decision with an answer as a person types it, read against the decision's
     /// response: an option's key, keys separated by commas, text, or yes or no.
-    | Settle of decision: string * answer: string * note: string option
+    /// `adopt`: the drafted why the settlement adopts.
+    | Settle of decision: string * answer: string * note: string option * adopt: DraftChoice
+    /// Writes why (a person's why wins over every draft).
+    | Why of decision: string * text: string
     | Reopen of decision: string * reason: string option
     | Discard of decision: string
 
@@ -25,7 +42,8 @@ type LedgerCommand =
         | List true -> "list --all"
         | List false -> "list"
         | Show decision -> "show " + decision
-        | Settle(decision, answer, _) -> "settle " + decision + " " + answer
+        | Settle(decision, answer, _, _) -> "settle " + decision + " " + answer
+        | Why(decision, _) -> "why " + decision
         | Reopen(decision, _) -> "reopen " + decision
         | Discard decision -> "discard " + decision
 
@@ -37,6 +55,7 @@ type LedgerOps<'R> =
         List: ListParams -> Eff<'R, Result<DecisionList, LedgerError>>
         Get: DecisionId -> Eff<'R, Result<DecisionState, LedgerError>>
         Settle: SettleParams -> Eff<'R, Result<Appended, LedgerError>>
+        SetWhy: SetWhyParams -> Eff<'R, Result<Appended, LedgerError>>
         Reopen: ReopenParams -> Eff<'R, Result<Appended, LedgerError>>
         Discard: DiscardParams -> Eff<'R, Result<Appended, LedgerError>>
     }
@@ -65,6 +84,7 @@ module LedgerOps =
                     )
             Get = fun decision -> LedgerService.get service decision
             Settle = fun p -> LedgerService.settle service person p.Decision p.Answer p.Note p.DraftRevision
+            SetWhy = fun p -> LedgerService.setWhy service person p.Decision p.Text
             Reopen = fun p -> LedgerService.reopen service person p.Decision p.Reason
             Discard = fun p -> LedgerService.discard service person p.Decision
         }
@@ -84,6 +104,7 @@ module LedgerOps =
                     Lem.Rpc.Rpc.call peer LedgerProtocol.get { Decision = decision }
                     |> Eff.map outcome
             Settle = fun p -> Lem.Rpc.Rpc.call peer LedgerProtocol.settle p |> Eff.map outcome
+            SetWhy = fun p -> Lem.Rpc.Rpc.call peer LedgerProtocol.setWhy p |> Eff.map outcome
             Reopen = fun p -> Lem.Rpc.Rpc.call peer LedgerProtocol.reopen p |> Eff.map outcome
             Discard = fun p -> Lem.Rpc.Rpc.call peer LedgerProtocol.discard p |> Eff.map outcome
         }
@@ -95,7 +116,8 @@ module LedgerCommand =
         [
             "ledger list [--all]"
             "ledger show <decision>"
-            "ledger settle <decision> <answer> [--note <text>]"
+            "ledger settle <decision> <answer> [--note <text>] [--adopt-draft[=<generation>]]"
+            "ledger why <decision> <text>"
             "ledger reopen <decision> [--reason <text>]"
             "ledger discard <decision>"
         ]
@@ -116,15 +138,26 @@ module LedgerCommand =
         | [ "list"; "--all" ] -> Ok(LedgerCommand.List true)
         | [ "show"; decision ] when plain decision -> Ok(LedgerCommand.Show decision)
         | "settle" :: decision :: answer :: rest when plain decision && answer.Trim() <> "" ->
-            flag "--note" rest
-            |> Result.map (fun note -> LedgerCommand.Settle(decision, answer, note))
+            let rec flags (note: string option) (adopt: DraftChoice) (rest: string list) =
+                match rest with
+                | [] -> Ok(LedgerCommand.Settle(decision, answer, note, adopt))
+                | "--note" :: text :: more when note.IsNone && text.Trim() <> "" -> flags (Some text) adopt more
+                | "--adopt-draft" :: more when adopt = DraftChoice.NoDraft -> flags note DraftChoice.Latest more
+                | given :: more when given.StartsWith "--adopt-draft=" && adopt = DraftChoice.NoDraft ->
+                    match Int32.TryParse(given.Substring "--adopt-draft=".Length) with
+                    | true, generation when generation >= 1 -> flags note (DraftChoice.Generation generation) more
+                    | _ -> Error $"--adopt-draft takes a draft's generation, 1 or more; got: {given}"
+                | other -> Error $"""unknown ledger arguments: {String.concat " " other}"""
+
+            flags None DraftChoice.NoDraft rest
+        | [ "why"; decision; text ] when plain decision && text.Trim() <> "" -> Ok(LedgerCommand.Why(decision, text))
         | "reopen" :: decision :: rest when plain decision ->
             flag "--reason" rest
             |> Result.map (fun reason -> LedgerCommand.Reopen(decision, reason))
         | [ "discard"; decision ] when plain decision -> Ok(LedgerCommand.Discard decision)
         | _ ->
             let given = String.concat " " args
-            Error $"ledger takes list, show, settle, reopen or discard; got: {given}"
+            Error $"ledger takes list, show, settle, why, reopen or discard; got: {given}"
 
     /// An answer as a person types it, read against the decision's response: an option's key (one
     /// of), keys separated by commas (many of), text, or yes or no.
@@ -196,8 +229,11 @@ module LedgerCommand =
                 | Some note -> "  note: " + note
                 | None -> ()
             | None -> ()
-            match record.Why with
-            | Some why -> "  why: " + why.Text
+            for d in record.Drafts do
+                $"  drafted why {d.Generation} by {d.By}: {d.Text}"
+            match Decision.why record with
+            | Some why when why.Source = WhySource.Person -> $"  why (person): {why.Text}"
+            | Some why -> $"  why ({why.Source} {why.Generation}): {why.Text}"
             | None -> ()
             match record.SupersededBy with
             | Some by -> "  superseded by " + by.Value
@@ -229,9 +265,17 @@ module LedgerCommand =
             | LedgerCommand.Show decision ->
                 let! record = recordOf ops decision
                 return show record
-            | LedgerCommand.Settle(decision, typed, note) ->
+            | LedgerCommand.Settle(decision, typed, note, adopt) ->
                 let! record = recordOf ops decision
                 let! chosen = answer record typed |> Result.mapError List.singleton
+
+                let! revision =
+                    match adopt with
+                    | DraftChoice.NoDraft -> Ok 0
+                    | DraftChoice.Latest when Decision.generation record = 0 ->
+                        Error [ $"{record.Id.Value} has no drafted why to adopt" ]
+                    | DraftChoice.Latest -> Ok(Decision.generation record)
+                    | DraftChoice.Generation generation -> Ok generation
 
                 let! _ =
                     ops.Settle
@@ -239,12 +283,28 @@ module LedgerCommand =
                             Decision = record.Id
                             Answer = chosen
                             Note = note
-                            DraftRevision = 0
+                            DraftRevision = revision
                             Key = None
                         }
                     |> EffResult.mapError message
 
-                return [ $"settled {record.Id.Value}: {chosen}" ]
+                return
+                    [
+                        $"settled {record.Id.Value}: {chosen}"
+                        if revision > 0 then
+                            $"adopted drafted why {revision}"
+                    ]
+            | LedgerCommand.Why(decision, text) ->
+                let! _ =
+                    ops.SetWhy
+                        {
+                            Decision = DecisionId decision
+                            Text = text
+                            Key = None
+                        }
+                    |> EffResult.mapError message
+
+                return [ $"why set for {decision}" ]
             | LedgerCommand.Reopen(decision, reason) ->
                 let! _ =
                     ops.Reopen

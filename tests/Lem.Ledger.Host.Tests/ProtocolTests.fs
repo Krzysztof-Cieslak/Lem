@@ -186,6 +186,15 @@ let tests =
                         call
                             h
                             peer
+                            LedgerProtocol.setWhy
+                            {
+                                Decision = decision
+                                Text = "Because."
+                                Key = None
+                            }
+                        call
+                            h
+                            peer
                             LedgerProtocol.reopen
                             {
                                 Decision = decision
@@ -199,6 +208,73 @@ let tests =
 
                 let state = ok (h.Run(LedgerService.get h.Service decision))
                 Expect.equal (state.Decision |> Option.map _.Status) (Some DecisionStatus.Open) "still open"
+            }
+
+            test "setWhy is a person's; get shows the effective why and its source" {
+                let h = harness ()
+                let decision = (h.Open request).Id
+                let peer = connect h aliceCalls
+
+                ok (h.Run(LedgerService.draftWhy h.Service agent decision 1 "Backoff wins on cost.")) |> ignore
+
+                let whyOf () =
+                    match call h peer LedgerProtocol.get { Decision = decision } with
+                    | Ok state -> state.Decision |> Option.bind Decision.why
+                    | other -> failtest (string other)
+
+                Expect.equal (whyOf () |> Option.map _.Source) (Some WhySource.Draft) "a draft"
+
+                // On the wire: the view's why beside the state, with its source.
+                match call h peer LedgerProtocol.get { Decision = decision } with
+                | Ok state ->
+                    let json = LedgerProtocol.get.Result.Encode state
+
+                    Expect.equal
+                        (Lem.Contracts.Json.tryField "why" json
+                         |> Option.bind (Lem.Contracts.Json.tryField "source"))
+                        (Some(Lem.Contracts.Json.String "draft"))
+                        "the source on the wire"
+                | other -> failtest (string other)
+
+                match
+                    call
+                        h
+                        peer
+                        LedgerProtocol.settle
+                        { settleA decision (Some "s") with
+                            DraftRevision = 1
+                        }
+                with
+                | Ok _ -> ()
+                | other -> failtest (string other)
+
+                Expect.equal (whyOf () |> Option.map _.Source) (Some WhySource.Adopted) "adopted"
+
+                match
+                    call
+                        h
+                        peer
+                        LedgerProtocol.setWhy
+                        {
+                            Decision = decision
+                            Text = "Alice's own."
+                            Key = Some "why-1"
+                        }
+                with
+                | Ok appended -> Expect.equal appended.Events.Length 1 "why set"
+                | other -> failtest (string other)
+
+                Expect.equal
+                    (whyOf ())
+                    (Some
+                        {
+                            Text = "Alice's own."
+                            Source = WhySource.Person
+                            Generation = 0
+                        })
+                    "a person's why wins"
+
+                Expect.contains LedgerProtocol.people LedgerProtocol.setWhy.Name "owner only"
             }
 
             test

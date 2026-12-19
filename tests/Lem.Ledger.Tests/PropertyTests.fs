@@ -1,5 +1,5 @@
 /// The role property (spec §12.2): whatever commands arrive, an agent never settles, reopens,
-/// discards, supersedes or promotes a decision; and every decided state folds the same way again.
+/// discards, supersedes or promotes a decision, nor writes why (it may draft why); and every decided state folds the same way again.
 module Lem.Ledger.Tests.PropertyTests
 
 open Expecto
@@ -25,7 +25,7 @@ let tests =
         [
             testPropertyWithConfig
                 config
-                "an agent, or anyone tagged a person without a user: id, never produces Settled, Reopened, Discarded, Superseded or Promoted"
+                "an agent, or anyone tagged a person without a user: id, never produces Settled, Reopened, Discarded, Superseded, Promoted or WhySet"
             <| Prop.forAll (Arb.fromGen Scripts.script) (fun commands ->
                 let _, _, outcomes = run Decision.initial commands
 

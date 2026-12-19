@@ -371,7 +371,7 @@ let tests =
                 Expect.contains shown "  option b: Fail fast" "its options"
 
                 Expect.stringContains
-                    (refused (ledgerCommand opts (LedgerCommand.Settle(decision, "c", None))))
+                    (refused (ledgerCommand opts (LedgerCommand.Settle(decision, "c", None, DraftChoice.NoDraft))))
                     "no option c"
                     "an answer that is not an option"
 
@@ -381,7 +381,7 @@ let tests =
                     "an unknown decision"
 
                 Expect.equal
-                    (ok (ledgerCommand opts (LedgerCommand.Settle(decision, "a", Some "transient"))))
+                    (ok (ledgerCommand opts (LedgerCommand.Settle(decision, "a", Some "transient", DraftChoice.NoDraft))))
                     [ $"settled {decision}: a" ]
                     "settled"
 
@@ -397,7 +397,7 @@ let tests =
                 Expect.contains settled "  note: transient" "the note"
 
                 Expect.stringContains
-                    (refused (ledgerCommand opts (LedgerCommand.Settle(decision, "b", None))))
+                    (refused (ledgerCommand opts (LedgerCommand.Settle(decision, "b", None, DraftChoice.NoDraft))))
                     "settled"
                     "settled once"
 
@@ -444,7 +444,7 @@ let tests =
                         | lines -> failtest $"{lines}"
 
                         Expect.equal
-                            (ok (ledgerCommand opts (LedgerCommand.Settle(other, "b", None))))
+                            (ok (ledgerCommand opts (LedgerCommand.Settle(other, "b", None, DraftChoice.NoDraft))))
                             [ $"settled {other}: b" ]
                             "settled through the serving host"
 
@@ -459,7 +459,7 @@ let tests =
                             "the host's ledger has it"
 
                         Expect.stringContains
-                            (refused (ledgerCommand opts (LedgerCommand.Settle(other, "a", None))))
+                            (refused (ledgerCommand opts (LedgerCommand.Settle(other, "a", None, DraftChoice.NoDraft))))
                             "settled"
                             "settled once"
 

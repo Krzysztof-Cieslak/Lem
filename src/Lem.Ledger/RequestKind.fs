@@ -30,6 +30,9 @@ type DecisionSettled =
         Settlement: Settlement
         /// The `Settled` event.
         Settled: LedgerRef
+        /// When the settlement adopted no drafted why and no person wrote one: an invitation to draft it
+        /// (`DecisionRequest.invite`).
+        Invite: string option
     }
 
     override this.ToString() =
@@ -105,17 +108,32 @@ module DecisionRequest =
 
             and! settlement = Codec.field "settlement" (fun a -> a.Settlement) Codecs.settlement
             and! settled = Codec.field "settled" (fun a -> a.Settled) Codecs.ledgerRef
+            and! invite = Codec.optionalField "invite" (fun a -> a.Invite) Codec.string
 
             return
                 {
                     Decision = decision
                     Settlement = settlement
                     Settled = settled
+                    Invite = invite
                 }
         }
         |> Codec.describe
-            "A decision's settlement, as the ledger delivers it: the answer, who settled it and the event."
+            "A decision's settlement, as the ledger delivers it: the answer, who settled it and the event, and an invitation to draft why when none was adopted or written."
         |> Codec.named "DecisionSettled"
+
+    /// An invitation to draft why, for a settled decision that adopted no drafted why and has no person's why.
+    let invite (decision: DecisionRecord) : string option =
+        match decision.AdoptedDraft, decision.Why with
+        | None, None ->
+            Some(
+                "No why was recorded for decision "
+                + decision.Id.Value
+                + ": if you know why it was settled so, draft it with ledger.draftWhy(\""
+                + decision.Id.Value
+                + "\", text)."
+            )
+        | _ -> None
 
     /// An answer fits a request when it settles the request's decision.
     let check (ask: DecisionAsk) (answer: DecisionSettled) : Result<unit, string> =
