@@ -66,6 +66,18 @@ module HostSlots =
             (Codec.string |> Codec.pattern "^[a-z][a-z0-9-]*$")
             "bun-ts"
 
+    /// `ledger.anchors.follow`: `turn` follows decisions' code spans through the files each turn changed
+    /// (T301i: `Reanchored`, `AnchorLost`); `off` leaves them to the lazy checks of `relevant` and `check`.
+    let anchorsFollow: Slot<Lem.Ledger.Host.FollowMode> =
+        Slot.enum
+            "ledger.anchors.follow"
+            "When decisions' code-span anchors follow edits: turn (at the end of each turn, through the files it changed: moved spans are reanchored, broken ones lost) or off (only the read-only checks of relevant and check)."
+            [
+                Lem.Ledger.Host.FollowMode.Turn, "turn"
+                Lem.Ledger.Host.FollowMode.Off, "off"
+            ]
+            Lem.Ledger.Host.FollowMode.Turn
+
     /// The host's slots.
     let all: SlotInfo list =
         [
@@ -74,6 +86,7 @@ module HostSlots =
             Slot.info subscribeMaxGap
             Slot.info profileAttempts
             Slot.info interpreter
+            Slot.info anchorsFollow
         ]
 
     /// Every core slot a host registers: the variants module's, the prompt render's, the CodeAct

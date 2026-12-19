@@ -1013,6 +1013,50 @@ module Host =
             // may invoke and what the session's own agent may use.
             let hostAgents: HostAgents option ref = ref None
 
+            // The lazy check of decisions' code spans (T301i): files of a session's workspace as they are now, read
+            // only by repo-relative path (`LedgerHands.checkSpans` reads no other).
+            let workspaceFiles (handle: EnvHandle) : WorkspaceFiles<HostEnv> =
+                fun path ->
+                    fun env ->
+                        task {
+                            let file = EnvLayout.join handle.Layout.Os handle.Layout.Workspace path
+
+                            match! handle.Client.FsRead.ReadFile file env.Scope.Cancellation with
+                            | Ok bytes -> return Ok(Some(Text.UTF8Encoding(false).GetString bytes))
+                            | Error(FsError.NotFound _) -> return Ok None
+                            | Error e -> return Error(string e)
+                        }
+
+            // Anchors follow each turn's edits (T301i): the workspace snapshots of a session's environment.
+            let sessionSnapshots (session: string) : Eff<HostEnv, Result<Lem.Envd.Snapshots, string>> =
+                effResult {
+                    let! environment =
+                        match entries.TryGetValue session with
+                        | true, entry -> EffResult.ok entry.Environment
+                        | _ -> ensureEnvironment
+
+                    let! handle = Envs.openEnv environment |> EffResult.mapError string
+                    return handle.Client.Snapshots
+                }
+
+            let followAnchors (context: TurnContext<HostEnv>) : Eff<HostEnv, unit> =
+                eff {
+                    let! variants = profileOf context.Turn.Profile
+
+                    match Setup.value HostSlots.anchorsFollow variants with
+                    | Lem.Ledger.Host.FollowMode.Off -> ()
+                    | Lem.Ledger.Host.FollowMode.Turn ->
+                        do!
+                            HostAnchors.afterTurn
+                                ledger
+                                sessionSnapshots
+                                (fun session ->
+                                    StepJournal.load (StepJournal.typed stores.Log) session
+                                    |> Eff.map (List.map (fun recorded -> recorded.Event)))
+                                (Some(HostRepo.id options.Workspace))
+                                context.Turn
+                }
+
             let hands (turn: TurnStart) : Eff<HostEnv, Result<Hands<EnvHands>, string>> =
                 effResult {
                     let! variants = profileOf turn.Profile
@@ -1068,6 +1112,7 @@ module Host =
                             Ledger =
                                 LedgerHands.ofService
                                     ledger
+                                    (Some(workspaceFiles handle))
                                     (fun () -> sessionHost.Value)
                                     turn.Session
                                     (Some(HostRepo.id options.Workspace))
@@ -1171,7 +1216,7 @@ module Host =
                     (SessionHost.create
                         (SessionLog.typed stores.Log)
                         stores.Snapshots
-                        (Streams.runner streams codeact.Runner)
+                        (Streams.runner streams (Lem.Ledger.Host.Anchoring.runner followAnchors codeact.Runner))
                         settings)
 
             cleanup.Push(fun () -> Eff.run env (SessionHost.stop sessions) :> Task)

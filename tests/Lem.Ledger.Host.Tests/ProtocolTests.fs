@@ -175,7 +175,17 @@ let tests =
 
                 let peer = connect h viewer
 
-                match call h peer LedgerProtocol.list { Scope = None; Statuses = [] } with
+                match
+                    call
+                        h
+                        peer
+                        LedgerProtocol.list
+                        {
+                            Scope = None
+                            Statuses = []
+                            Stale = None
+                        }
+                with
                 | Ok listed -> Expect.equal (listed.Decisions |> List.map _.Id) [ decision ] "reads"
                 | other -> failtest (string other)
 
@@ -390,7 +400,17 @@ let tests =
 
                 Expect.isEmpty notices "nothing after the position"
 
-                match call h peer LedgerProtocol.list { Scope = None; Statuses = [] } with
+                match
+                    call
+                        h
+                        peer
+                        LedgerProtocol.list
+                        {
+                            Scope = None
+                            Statuses = []
+                            Stale = None
+                        }
+                with
                 | Ok listed -> Expect.equal listed.Decisions.Length 1 "the connection still answers"
                 | other -> failtest (string other)
             }

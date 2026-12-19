@@ -63,7 +63,7 @@ type DecisionEntry =
         Words: Set<string>
         /// Lowercase topics (`Anchor.Topic`).
         Topics: Set<string>
-        /// Paths of its code spans (`Anchor.CodeSpan`).
+        /// Paths of its current code spans (`Anchor.CodeSpan`), lost ones included.
         Paths: Set<string>
         /// Its path globs (`Anchor.PathGlob`).
         Globs: string list
@@ -267,7 +267,7 @@ module LedgerIndex =
 
     /// A decision's entry: its record at a sequence number, and what it is looked up by.
     let entryOf (record: DecisionRecord) (seq: int64) : DecisionEntry =
-        let anchors = record.Opening.Anchors
+        let anchors = record.Anchors
 
         let text =
             [
@@ -371,6 +371,9 @@ module LedgerIndex =
             Status = record.Status
             Seq = entry.Seq
             Why = Decision.why record
+            Stale = record.Stale
+            Lost = record.Lost
+            Checks = []
         }
 
     let private lookup (index: Map<'K, Set<DecisionId>>) (key: 'K) : Set<DecisionId> =
@@ -418,6 +421,12 @@ module LedgerIndex =
     let private withStatus (statuses: DecisionStatus list) (entry: DecisionEntry) : bool =
         statuses.IsEmpty || List.contains entry.Record.Status statuses
 
+    /// Whether a decision passes a stale filter (`None`: every decision).
+    let private withStale (stale: bool option) (entry: DecisionEntry) : bool =
+        match stale with
+        | Some wanted -> entry.Record.Stale = wanted
+        | None -> true
+
     let private limited (limit: int option) (entries: DecisionEntry list) : DecisionSummary list =
         let entries =
             match limit with
@@ -458,7 +467,7 @@ module LedgerIndex =
             Decisions =
                 worded
                 |> Seq.map (fun id -> projection.Decisions[id])
-                |> Seq.filter (withStatus q.Statuses)
+                |> Seq.filter (fun entry -> withStatus q.Statuses entry && withStale q.Stale entry)
                 |> List.ofSeq
                 |> limited q.Limit
         }
@@ -467,14 +476,15 @@ module LedgerIndex =
     let DefaultRelevant = 20
 
     /// The decisions relevant to a query (spec §12.6, before judgments), best first: in its scope and
-    /// with its statuses, scored by the paths they are anchored to or cover (3 each), the topics they
-    /// share (2 each) and the words they share (1 each). With no paths, topics or words, every decision
-    /// in scope, in id order.
+    /// with its statuses (and stale or not, when it asks), scored by the paths they are anchored to or
+    /// cover (3 each), the topics they share (2 each) and the words they share (1 each); stale ones after
+    /// the others (T301i). With no paths, topics or words, every decision in scope, in id order, stale ones
+    /// last.
     let relevant (projection: Projection) (q: LedgerQuery) : DecisionList =
         let candidates =
             inScope projection q.Scope
             |> Seq.map (fun id -> projection.Decisions[id])
-            |> Seq.filter (withStatus q.Statuses)
+            |> Seq.filter (fun entry -> withStatus q.Statuses entry && withStale q.Stale entry)
             |> List.ofSeq
 
         let wanted = q.Text |> Option.map words |> Option.defaultValue Set.empty
@@ -490,12 +500,12 @@ module LedgerIndex =
 
         let ranked =
             if wanted.IsEmpty && topics.IsEmpty && paths.IsEmpty then
-                candidates
+                candidates |> List.sortBy (fun entry -> entry.Record.Stale, entry.Record.Id)
             else
                 candidates
                 |> List.map (fun entry -> entry, score entry)
                 |> List.filter (fun (_, s) -> s > 0)
-                |> List.sortBy (fun (entry, s) -> -s, entry.Record.Id)
+                |> List.sortBy (fun (entry, s) -> entry.Record.Stale, -s, entry.Record.Id)
                 |> List.map fst
 
         {
@@ -503,7 +513,8 @@ module LedgerIndex =
         }
 
     /// The settled decisions that answer a check (spec §12.6, before judgments), in id order: those
-    /// opened with the key whose scope is the check's now, or anchored to a code span with the digest.
+    /// opened with the key whose scope is the check's now, or with a current code span (not lost) with the
+    /// digest. Stale ones are flagged (`DecisionSummary.Stale`), not left out.
     let check (projection: Projection) (q: CheckQuery) : DecisionList =
         let matches (entry: DecisionEntry) =
             let record = entry.Record
@@ -512,10 +523,10 @@ module LedgerIndex =
             && (match q with
                 | CheckQuery.Key(scope, key) -> record.Opening.Key = key && record.Scope = scope
                 | CheckQuery.Digest digest ->
-                    record.Opening.Anchors
+                    record.Anchors
                     |> List.exists (fun anchor ->
                         match anchor with
-                        | Anchor.CodeSpan(_, _, d) -> d = digest
+                        | Anchor.CodeSpan(_, _, d) -> d = digest && not (List.contains anchor record.Lost)
                         | _ -> false))
 
         {
@@ -526,3 +537,9 @@ module LedgerIndex =
                 |> Seq.map summary
                 |> List.ofSeq
         }
+
+    /// The decisions with a current code span (lost or not) in a repo-relative path, in id order.
+    let anchoredAt (projection: Projection) (path: string) : DecisionRecord list =
+        lookup projection.ByPath path
+        |> Seq.map (fun id -> projection.Decisions[id].Record)
+        |> List.ofSeq

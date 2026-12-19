@@ -380,6 +380,41 @@ module LedgerService =
         : Eff<'R, Result<Appended, LedgerError>> =
         sendAs service caller decision (LedgerOp.DraftWhy(generation, text))
 
+    /// Moves current code spans to other lines (the same path and digest; `LedgerOp.Reanchor`): the host's
+    /// anchoring reactor (`Anchoring`, `Actor.Agent Decision.Anchorer`) or a person; spans already there
+    /// change nothing.
+    let reanchor<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
+        (service: LedgerService<'R>)
+        (caller: LedgerCaller)
+        (decision: DecisionId)
+        (anchors: Anchor list)
+        : Eff<'R, Result<Appended, LedgerError>> =
+        sendAs service caller decision (LedgerOp.Reanchor anchors)
+
+    /// Marks a current code span lost (`LedgerOp.LoseAnchor`): the host's anchoring reactor or a person; a
+    /// span lost already changes nothing.
+    let loseAnchor<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
+        (service: LedgerService<'R>)
+        (caller: LedgerCaller)
+        (decision: DecisionId)
+        (anchor: Anchor)
+        : Eff<'R, Result<Appended, LedgerError>> =
+        sendAs service caller decision (LedgerOp.LoseAnchor anchor)
+
+    /// A decision as the projection holds it (what lists summarise), if it opened.
+    let recordOf<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
+        (service: LedgerService<'R>)
+        (decision: DecisionId)
+        : DecisionRecord option =
+        service.Store.Projection.Decisions.TryFind decision |> Option.map _.Record
+
+    /// The decisions with a current code span in a repo-relative path (`LedgerIndex.anchoredAt`).
+    let anchoredAt<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
+        (service: LedgerService<'R>)
+        (path: string)
+        : DecisionRecord list =
+        LedgerIndex.anchoredAt service.Store.Projection path
+
     // ---- People ---------------------------------------------------------------------------------
 
     /// A person settles an open decision; a second settle is refused (`WrongStatus`) until it reopens.

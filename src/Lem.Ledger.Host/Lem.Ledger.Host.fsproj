@@ -15,6 +15,7 @@
     <Compile Include="LedgerService.fs" />
     <Compile Include="LedgerProtocol.fs" />
     <Compile Include="Delivery.fs" />
+    <Compile Include="Anchoring.fs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Lem.Ledger\Lem.Ledger.fsproj" />

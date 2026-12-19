@@ -361,7 +361,7 @@ let tests =
                     | Ok lines -> failtest $"done: {lines}"
                     | Error e -> e
 
-                match ok (ledgerCommand opts (LedgerCommand.List false)) with
+                match ok (ledgerCommand opts (LedgerCommand.List(false, false))) with
                 | [ line ] ->
                     Expect.stringStarts line $"{decision} (open): How should billing retry" "one open decision"
                 | other -> failtest $"{other}"
@@ -397,7 +397,10 @@ let tests =
                     [ $"settled {decision}: a" ]
                     "settled"
 
-                Expect.equal (ok (ledgerCommand opts (LedgerCommand.List false))) [ "no open decisions" ] "none open"
+                Expect.equal
+                    (ok (ledgerCommand opts (LedgerCommand.List(false, false))))
+                    [ "no open decisions" ]
+                    "none open"
 
                 let settled = ok (ledgerCommand opts (LedgerCommand.Show decision))
 
@@ -433,7 +436,7 @@ let tests =
                     [ $"discarded {decision}" ]
                     "discarded"
 
-                match ok (ledgerCommand opts (LedgerCommand.List true)) with
+                match ok (ledgerCommand opts (LedgerCommand.List(true, false))) with
                 | [ line ] -> Expect.stringStarts line $"{decision} (discarded)" "every decision, with its status"
                 | other -> failtest $"{other}"
 
@@ -442,7 +445,7 @@ let tests =
 
                 try
                     Expect.stringContains
-                        (refused (ledgerCommand opts (LedgerCommand.List false)))
+                        (refused (ledgerCommand opts (LedgerCommand.List(false, false))))
                         "a host is running"
                         "one writer"
 
@@ -461,7 +464,7 @@ let tests =
                     try
                         let other = (Decisions.openOn host "timeouts").Id.Value
 
-                        match ok (ledgerCommand opts (LedgerCommand.List false)) with
+                        match ok (ledgerCommand opts (LedgerCommand.List(false, false))) with
                         | [ line ] -> Expect.stringStarts line $"{other} (open)" "listed by the serving host"
                         | lines -> failtest $"{lines}"
 
@@ -490,7 +493,7 @@ let tests =
                         File.WriteAllText(opts.Paths.ListenerToken, "not-the-token-0123456789abcdefghijklmnopq")
 
                         try
-                            let e = refused (ledgerCommand opts (LedgerCommand.List false))
+                            let e = refused (ledgerCommand opts (LedgerCommand.List(false, false)))
                             Expect.stringContains e "refused the connection" "the connection's error"
                             Expect.stringContains e "401" "a wrong token"
                         finally
@@ -503,7 +506,7 @@ let tests =
                     let info = File.ReadAllText opts.Paths.ListenerInfo
 
                     Expect.stringContains
-                        (refused (ledgerCommand opts (LedgerCommand.List false)))
+                        (refused (ledgerCommand opts (LedgerCommand.List(false, false))))
                         "a host is running"
                         ($"nothing answers at {info}")
                 finally
