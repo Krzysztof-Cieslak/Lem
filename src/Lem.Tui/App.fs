@@ -772,8 +772,11 @@ type Model =
         Form: WorkflowForm option
         /// The option selected in the first card.
         Selected: int
-        /// The options marked on the first card, when it is a decision that takes many.
-        Marked: Set<string>
+        /// The options marked on a decision that takes many, by its card: marks of a card that went away are
+        /// never another card's.
+        Marked: string * Set<string>
+        /// The decision card whose discard waits for a second `x` (`Ctrl+X` on a text card).
+        Discarding: string option
         /// How the session's commands are decided, once the host said.
         Approvals: ApprovalsInfo option
         /// The runs panel (`/runs`, T215), while it is open: it has the keyboard.
@@ -834,7 +837,8 @@ module App =
             Count = 0
             Answering = Set.empty
             Selected = 0
-            Marked = Set.empty
+            Marked = "", Set.empty
+            Discarding = None
             Approvals = None
             RunsPanel = None
             HostRuns = []
@@ -978,6 +982,15 @@ module App =
         model.Timeline.State.Requests |> List.filter (answerable model >> not)
 
     /// The keys that answer a card with choices, and what each answers.
+    /// The options marked on a card.
+    let marks (model: Model) (card: string) : Set<string> =
+        match model.Marked with
+        | id, marked when id = card -> marked
+        | _ -> Set.empty
+
+    /// Whether a card's discard waits for the key a second time.
+    let discarding (model: Model) (card: string) : bool = model.Discarding = Some card
+
     let choices (model: Model) (card: Card) : (string * string * CardAnswer) list =
         ignore model
 
@@ -1032,7 +1045,12 @@ module App =
                 | Lem.Ledger.Response.ManyOf ->
                     (ask.Options
                      |> List.mapi (fun i o ->
-                         let mark = if model.Marked.Contains o.Key.Value then "[x] " else "[ ] "
+                         let mark =
+                             if (marks model card.Id).Contains o.Key.Value then
+                                 "[x] "
+                             else
+                                 "[ ] "
+
                          string (i + 1), mark + o.Title, CardAnswer.Toggle o.Key.Value))
                     @ [ "s", "send", CardAnswer.Send ]
                 // The editor answers it.
@@ -1041,7 +1059,15 @@ module App =
             if options.IsEmpty then
                 []
             else
-                options @ [ "x", "discard", CardAnswer.Discard ]
+                options
+                @ [
+                    "x",
+                    (if discarding model card.Id then
+                         "press x again to discard"
+                     else
+                         "discard"),
+                    CardAnswer.Discard
+                ]
 
     /// Whether a card is answered with the editor's text (a question, a decision that takes text).
     let typed (card: Card) : bool =
@@ -1123,11 +1149,16 @@ module App =
                     )
                 ]
             | Card.Ledger(request, ask), _, _ ->
-                // Keyed by the request and the event that opened it (the decision's generation): the same
-                // answer sent again, also from another run of the TUI, settles once.
+                // Keyed by the request, the event that opened it (the decision's generation) and the answer: the
+                // same answer sent again, also from another run of the TUI, settles once; another answer (one
+                // the host refused, corrected) is a command of its own.
                 let key = $"{request.Request.Id}/{request.Seq}"
 
                 let settle (answer: Lem.Ledger.Answer) =
+                    let digest =
+                        (Lem.Ledger.Sha256.ofText (Json.serializeCanonical (Lem.Ledger.Codecs.answer.Encode answer)))
+                            .Substring(0, 16)
+
                     [
                         Cmd.Settle(
                             card.Id,
@@ -1136,7 +1167,7 @@ module App =
                                 Answer = answer
                                 Note = None
                                 DraftRevision = 0
-                                Key = Some key
+                                Key = Some $"{key}/{digest}"
                             }
                         )
                     ]
@@ -1144,7 +1175,7 @@ module App =
                 let marked =
                     ask.Options
                     |> List.map _.Key
-                    |> List.filter (fun k -> model.Marked.Contains k.Value)
+                    |> List.filter (fun k -> (marks model card.Id).Contains k.Value)
 
                 match choice with
                 | CardAnswer.Yes -> model, settle (Lem.Ledger.Answer.Confirm true)
@@ -1152,9 +1183,9 @@ module App =
                 | CardAnswer.Option option -> model, settle (Lem.Ledger.Answer.Choose(Lem.Ledger.Key option))
                 | CardAnswer.Text text -> model, settle (Lem.Ledger.Answer.Text text)
                 | CardAnswer.Send when not marked.IsEmpty ->
-                    { model with Marked = Set.empty }, settle (Lem.Ledger.Answer.ChooseMany marked)
+                    { model with Marked = "", Set.empty }, settle (Lem.Ledger.Answer.ChooseMany marked)
                 | CardAnswer.Discard ->
-                    { model with Marked = Set.empty },
+                    { model with Marked = "", Set.empty },
                     [
                         Cmd.Discard(
                             card.Id,
@@ -1175,19 +1206,26 @@ module App =
                 },
                 []
 
-    /// Answers a card; marking an option of a decision that takes many only marks it.
+    /// Answers a card; marking an option of a decision that takes many only marks it, and a discard is sent
+    /// only when asked for twice in a row (it ends the decision and the agent's wait).
     let private answer (card: Card) (choice: CardAnswer) (model: Model) : Model * Cmd list =
         match card, choice with
         | Card.Ledger _, CardAnswer.Toggle option ->
+            let marked = marks model card.Id
+
             { model with
                 Marked =
-                    if model.Marked.Contains option then
-                        model.Marked.Remove option
-                    else
-                        model.Marked.Add option
+                    card.Id,
+                    (if marked.Contains option then
+                         marked.Remove option
+                     else
+                         marked.Add option)
+                Discarding = None
             },
             []
-        | _ -> sendAnswer card choice model
+        | Card.Ledger _, CardAnswer.Discard when not (discarding model card.Id) ->
+            { model with Discarding = Some card.Id }, []
+        | _ -> sendAnswer card choice { model with Discarding = None }
 
     let private running (model: Model) = model.Timeline.State.Running.IsSome
 
@@ -2352,7 +2390,16 @@ module App =
             match common key model with
             | Some result -> result
             | None ->
-                let model = { model with ExitArmed = None }
+                // Any key but the discard key again takes an armed discard back.
+                let model =
+                    { model with
+                        ExitArmed = None
+                        Discarding =
+                            if key.Code = KeyCode.Char "x" then
+                                model.Discarding
+                            else
+                                None
+                    }
 
                 match cards model with
                 | card :: _ when typed card ->

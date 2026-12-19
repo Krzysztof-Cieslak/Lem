@@ -390,7 +390,7 @@ only another client can answer (or decisions, for a viewer) are listed as waitin
 | Confirm | the message | `[y]` `[n]` |
 | Choice | the question | `[1]`…`[n]` |
 | Question (`agent.question`) | that the agent waits for an answer (the question itself only when the transcript does not show it) | the prompt's text and `Enter` |
-| Decision of the ledger (`ledger.decision`: `lem.ledger.ask`, or the agent's question, T301g; owners only) | the question (an agent's question only when the transcript does not show it), the options | `ledger/settle` keyed `<request id>/<request seq>`: text: the prompt's text and `Enter`; yes/no: `[y]` `[n]`; one of: `[1]`…`[n]`; many of: `[1]`…`[n]` mark, `[s]` sends; `[x]` (`Ctrl+X` for text) discards (`ledger/discard`) |
+| Decision of the ledger (`ledger.decision`: `lem.ledger.ask`, or the agent's question, T301g; owners only) | the question (an agent's question only when the transcript does not show it), a cell's decision's context (its first 6 lines), the options and the selected one's body (4 lines) | `ledger/settle` keyed `<request id>/<request seq>/<answer digest>` (the same answer again settles once; another, e.g. after a refusal, is sent anew): text: the prompt's text and `Enter`; yes/no: `[y]` `[n]`; one of: `[1]`…`[n]`; many of: `[1]`…`[n]` mark (marks belong to their card), `[s]` sends; `[x]` twice in a row (`Ctrl+X` twice for text) discards (`ledger/discard`), any other key in between takes it back |
 
 `←` `→` (or `Tab`, `Shift+Tab`) select an option and `Enter` answers with it. An answer being sent
 shows as sending and is not sent twice; one the host refuses can be given again.

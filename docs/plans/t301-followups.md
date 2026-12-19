@@ -43,6 +43,7 @@ Check: `dotnet test --project tests/Lem.Tui.Tests`, `tests/Lem.CodeAct.Tests`, `
 - `codeact.questions` is read lazily (`CodeActSettings.questions`, from the turn's variants kept in `CodeActSettings.Profile`), only for a reply's question with a ledger in the hands: reading it with the other settings shifted the journaled variant reads and broke the replay golden `session-v1.jsonl`; read lazily, the golden replays unchanged.
 - `lem run` (headless): the decision counts in `RunOutcome.Questions` (the agent's question in full, the request's context), exit code 3, and the CLI prints `lem ledger settle <id> <answer>`. It does not settle at the terminal: the run ends with its turn, and the settlement starts the next one, so settling is `lem ledger settle` or the TUI.
 - A question whose decision the ledger refuses, or that is not open after asking (settled already), falls back to an `agent.question` request.
+- After review: the turn ends on the decision only when this turn asked it (its origin), else falls back; cells may not use the `question/` key prefix (`reservedKey`). An orphaned decision (opened, its request not) cannot be discarded by the strategy (only people discard): codeact.md says so. The TUI's settle key carries a digest of the answer, discard takes `x` twice, marks are kept per card, and the card shows a cell's decision's context and the selected option's body (bounded).
 
 ## T301h: drafted why
 Code map:

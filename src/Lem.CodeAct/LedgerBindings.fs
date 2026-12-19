@@ -538,6 +538,17 @@ module LedgerBindings =
         | Ok(LedgerReply.Decisions _) -> Error(failed (LedgerError.Invalid "unexpected answer: a list"))
         | Error e -> Error(failed e)
 
+    /// Whether a key is the strategy's own: the agent's questions (`Questions.KeyPrefix`, T301g).
+    let private reserved (key: string) : bool =
+        key.StartsWith(Questions.KeyPrefix, System.StringComparison.Ordinal)
+
+    let private reservedKey (key: string) : HostCallError =
+        HostCallError.Failed(
+            "reservedKey",
+            $"the key {key} starts with {Questions.KeyPrefix}, which is kept for the agent's questions: use another key",
+            None
+        )
+
     let private requestOf (session: string) (origin: Origin) (o: LedgerOpening) : OpenRequest =
         {
             Key = Key o.Key
@@ -621,6 +632,7 @@ module LedgerBindings =
             Codecs.record
             (fun o ->
                 match callerOf ledger "open" o.Key with
+                | _ when reserved o.Key -> EffResult.error (reservedKey o.Key)
                 | None -> EffResult.error noTurn
                 | Some(_, caller) ->
                     ledger.Hands.Call caller (LedgerCall.Open(requestOf session Origin.Direct o))
@@ -639,6 +651,7 @@ module LedgerBindings =
             Codecs.record
             (fun o ->
                 match cell.Refusal(), callerOf ledger "ask" o.Key with
+                | _ when reserved o.Key -> EffResult.error (reservedKey o.Key)
                 | Some(code, reason), _ -> EffResult.error (HostCallError.Failed(code, reason, None))
                 | None, None -> EffResult.error noTurn
                 | None, Some(turn, caller) ->
