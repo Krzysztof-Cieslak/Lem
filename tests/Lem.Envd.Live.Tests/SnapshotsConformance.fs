@@ -126,6 +126,17 @@ let tests (name: string) (directory: unit -> string) (create: string -> Snapshot
                 Expect.stringContains some "+new line" "a.txt"
                 Expect.isFalse (some.Contains "b.txt") "only a.txt")
 
+            test "a file's text in a snapshot, or none where it has none (T301i)" (fun s at ->
+                write (at [ "dir"; "a.txt" ]) "one\r\ntwo\n"
+                let first = ok (wait (s.Take "first" none))
+                write (at [ "dir"; "a.txt" ]) "changed\n"
+                File.WriteAllText(at [ "empty.txt" ], "")
+                let second = ok (wait (s.Take "second" none))
+                Expect.equal (ok (wait (s.Show first "dir/a.txt" none))) (Some "one\r\ntwo\n") "as it was, byte for byte"
+                Expect.equal (ok (wait (s.Show second "dir/a.txt" none))) (Some "changed\n") "as it is"
+                Expect.equal (ok (wait (s.Show first "empty.txt" none))) None "absent then"
+                Expect.equal (ok (wait (s.Show second "empty.txt" none))) (Some "") "an empty file")
+
             test "restores the workspace byte for byte" (fun s at ->
                 write (at [ ".gitattributes" ]) "* text=auto eol=crlf\n"
                 write (at [ ".gitignore" ]) "ignored.txt\n"
