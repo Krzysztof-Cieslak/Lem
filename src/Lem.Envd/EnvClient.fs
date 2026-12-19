@@ -781,6 +781,24 @@ module EnvClient =
                     }
             Restore =
                 fun snapshot paths cancellation -> call peer EnvProtocol.snapshotRestore (snapshot, paths) cancellation
+            Show =
+                fun snapshot path cancellation ->
+                    task {
+                        let! outcome =
+                            Transfer.download
+                                peer
+                                (fun channel ->
+                                    call peer EnvProtocol.snapshotShow (snapshot, path, channel) cancellation)
+                                cancellation
+
+                        return
+                            outcome
+                            |> Result.map (fun ((found, _), bytes) ->
+                                if found then
+                                    Some(UTF8Encoding(false).GetString bytes)
+                                else
+                                    None)
+                    }
         }
 
     // ---- Connecting -----------------------------------------------------------------------------
