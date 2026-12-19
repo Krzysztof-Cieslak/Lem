@@ -516,7 +516,7 @@ let createOnClockWith<'K
         // Each session reaches it in the fixture's repository, `repo-a`.
         let ledgerHands (session: string) =
             match ledger.Value with
-            | Some service -> LedgerHands.ofService service (fun () -> host.Value) session (Some "repo-a")
+            | Some service -> LedgerHands.ofService service None (fun () -> host.Value) session (Some "repo-a")
             | None -> hands.Ledger
 
         let codeact =
