@@ -160,6 +160,14 @@ Check: `dotnet test --project tests/Lem.Ledger.Tests`, `tests/Lem.Ledger.Host.Te
     `stale` and `lost` from `ledger/list` and `ledger/get`. The CLI marks `[stale]`.
   - A range given as an anchor (`lem.ledger.open({anchors: [range]})`) takes the range's path as it is:
     it must be workspace-relative (as `fs.read` gives it when the working directory is the workspace).
+  - After review: with the file before, the line map decides before the digest shortcut, and a span a
+    hunk touched is lost unless its lines reappear among the added lines (no move to an identical block
+    elsewhere); the lazy check keeps the plan's digest search and its limits (ledger.md). The line
+    table's size guard divides instead of multiplying (no int overflow).
+  - Turn end returns at once without a visible code span, and uses one net snapshot diff per turn; the
+    session's whole step journal is still read then (it has no index by turn).
+  - Staleness is cleared by a person: a person's `Reanchor` of a lost span restores it (`Reanchored` from a
+    `user:` principal; the reactor's never restores), and a settlement drops the spans lost by then.
 
 ## Decisions (approved as recommended)
 

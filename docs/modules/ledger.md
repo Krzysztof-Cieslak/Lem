@@ -63,10 +63,18 @@ people move and lose code spans (below); `ConflictResolved` is in the v1 codec b
 ## Anchors and staleness (T301i)
 
 - `Anchors` (pure, Fable-safe): a code span's digest is `sha256:` and the SHA-256 of its lines, each
-  followed by `\n` (CRLF and LF alike; D8). `follow anchor before after` gives `Unchanged` (the digest
-  still matches at the span), `Moved span'` (the change maps the span's lines through untouched: common
-  prefix and suffix, then the longest common subsequence of the changed region up to `MaxDiffCells`;
-  else the nearest span of as many lines with the digest), or `Lost` (file deleted, or no match).
+  followed by `\n` (CRLF and LF alike; D8). `follow anchor before after` (`followLines` on lines split
+  once) gives `Unchanged`, `Moved span'` or `Lost` (file deleted or empty of it):
+  - with the file before (the reactor, T302): the line map decides first (common prefix and suffix, then
+    the longest common subsequence of the changed region when it has at most `MaxDiffCells` cells,
+    checked without overflow). Lines the change left together are unchanged or moved, so two copies of
+    a block keep their own anchors. When a hunk touched the span, it moved only if the same lines are
+    among the lines the change added (a block cut and pasted), compared line by line; otherwise it is
+    lost, even when an identical block is elsewhere in the file (its own lines changed: D10);
+  - without it (the lazy check): unchanged when the digest still matches at the span, else the nearest
+    span with the digest, else lost. This cannot tell an edited span from an identical block elsewhere,
+    nor two copies apart, and it hashes each candidate window; files over `MaxSearchLines` are not
+    searched.
 - `Reanchor anchors` moves current, not lost, code spans: each anchor must have the path and digest of
   one (an anchor is never added, nor a digest changed); spans already there change nothing.
   `LoseAnchor anchor` marks a current code span lost; lost already changes nothing. Only
@@ -76,21 +84,28 @@ people move and lose code spans (below); `ConflictResolved` is in the v1 codec b
   reopens a stale decision. The state codec writes `anchors` only when they differ from the opening's
   and `lost` only when any (`golden/state-v1-anchors.json`); version 1's `reanchored`/`anchorLost` events
   about other anchors fold to nothing.
+- A person clears staleness: a person's `Reanchor` of a lost span (where it was, or at other lines with
+  its digest) restores it (the reactor's never does: `Reanchored` from a `user:` principal folds lost
+  spans back); or a person settles again (reopen, settle): a settlement drops the spans lost by then from
+  the current anchors, as the person decided with the code as it is.
 - The index looks paths up by the current anchors; `check` by digest uses current spans that are not
   lost and flags stale decisions; `relevant` puts stale ones after the others; `query`/`relevant`/
   `ledger/list` take `stale` (true: only stale, false: only others). Summaries carry `stale` and `lost`,
   `ledger/get` the state's `lost` and a top-level `stale`.
 - At the end of each turn (`ledger.anchors.follow = turn`, the default; `off`), `Anchoring.runner` around
-  the turn runner runs `HostAnchors.afterTurn`: the files the turn changed (`AgentChanges`, as
-  `session/changes` shows them) that decisions the session sees are anchored to are read before and
-  after the turn from its snapshots (`Snapshots.Show`, envd's `snapshot/show`) and followed
-  (`Anchoring.follow`): a `Reanchor` per decision and file, keyed
-  `<turn EventRef>/reanchor/<decision>/<path>`, and a `LoseAnchor` per lost span (`…/lost/<span>`). A
-  turn recovered after a crash runs it again: sent commands are keyed, and following from the state they
-  left changes nothing. Failures are traced (`ledger.anchors.failed`, `ledger.anchors.unavailable`).
+  the turn runner runs `HostAnchors.afterTurn`, which returns at once when no decision the session sees
+  has a code span that is not lost (`Anchoring.anyAnchored`). Otherwise it reads the session's step
+  journal (the whole of it: it has no index by turn), takes the turn's net change (one snapshot diff
+  from its first call's snapshot before to its last call's after), reads the anchored files there
+  (`Snapshots.Show`, envd's `snapshot/show`) and follows them (`Anchoring.follow`): a `Reanchor` per
+  decision and file, keyed `<turn EventRef>/reanchor/<decision>/<path>`, and a `LoseAnchor` per lost span
+  (`…/lost/<span>`). A turn recovered after a crash runs it again: sent commands are keyed, and following
+  from the state they left changes nothing. Failures are traced (`ledger.anchors.failed`,
+  `ledger.anchors.unavailable`) and never fail the turn.
 - Lazily, read-only: in a session's hands, `relevant` and `check` compare each current code span with
-  the workspace now (plain repo-relative paths only) and give `checks` per span (`fresh`, `moved` with
-  its span, `stale`); a settled decision with a stale span is stale there, filtered and ranked as such.
+  the workspace now (plain repo-relative paths only; each file read and split once per call) and give
+  `checks` per span (`fresh`, `moved` with its span, `stale`); a settled decision with a stale span is
+  stale there, filtered and ranked as such. `relevant` checks at most the index's result (20 by default).
   Nothing is written; the reply is journaled, so replay answers the same. Edits outside lem show here.
 - People: `lem ledger list --stale` (stale ones of any status), a `[stale]` mark in `lem ledger list`,
   and `lem ledger show` lists anchors, lost ones and staleness. T302 follows anchors over git diffs with
