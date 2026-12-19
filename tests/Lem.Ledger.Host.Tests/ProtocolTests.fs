@@ -164,18 +164,22 @@ let tests =
             }
 
             test
-                "promote writes the repository's portable id on the first promotion; naming the old path promotes to it" {
+                "promote writes the repository's portable id on the first promotion that can succeed; naming the old path promotes to it" {
                 let h = harness ()
                 let decision = (h.Open request).Id
                 let path = "/work/project"
                 let mutable written: string option = None
+                let mutable ensured = 0
 
                 let repo: LedgerRepoSource<Env> =
                     {
-                        Known = Eff.ret { Id = written; Aliases = [ path ] }
+                        // Read at every call, as the host's source reads the file.
+                        Known = fun _ -> System.Threading.Tasks.Task.FromResult { Id = written; Aliases = [ path ] }
                         Ensure =
                             fun _ ->
                                 task {
+                                    ensured <- ensured + 1
+
                                     if written.IsNone then
                                         written <- Some "r-0123456789abcdef"
 
@@ -183,43 +187,53 @@ let tests =
                                 }
                     }
 
-                let limits = ConnectionLimits.frames ConnectionLimits.defaults
-                let clientSide, serverSide = InProcess.pair 65536 limits limits
+                let serve (repo: LedgerRepoSource<Env>) =
+                    let limits = ConnectionLimits.frames ConnectionLimits.defaults
+                    let clientSide, serverSide = InProcess.pair 65536 limits limits
 
-                let server =
-                    Service.create
-                        { Name = "host"; Version = "0" }
-                        (LedgerProtocol.handlers h.Service repo aliceCalls clientKey)
+                    let server =
+                        Service.create
+                            { Name = "host"; Version = "0" }
+                            (LedgerProtocol.handlers h.Service repo aliceCalls clientKey)
 
-                let accepting = Eff.run h.Env (Rpc.accept server serverSide)
+                    let accepting = Eff.run h.Env (Rpc.accept server serverSide)
 
-                let peer =
-                    match
-                        wait (
-                            Eff.run
-                                h.Env
-                                (Rpc.connect (Service.create { Name = "tui"; Version = "0" } []) [] clientSide)
-                        )
-                    with
-                    | Ok peer -> peer
-                    | Error e -> failtest (string e)
+                    let peer =
+                        match
+                            wait (
+                                Eff.run
+                                    h.Env
+                                    (Rpc.connect (Service.create { Name = "tui"; Version = "0" } []) [] clientSide)
+                            )
+                        with
+                        | Ok peer -> peer
+                        | Error e -> failtest (string e)
 
-                wait accepting |> ignore
+                    wait accepting |> ignore
+                    peer
 
-                let promote named : PromoteParams =
+                let peer = serve repo
+
+                let promoteOf which named : PromoteParams =
                     {
-                        Decision = decision
+                        Decision = which
                         Repo = named
                         Path = None
                         Key = None
                     }
+
+                let promote = promoteOf decision
 
                 match call h peer LedgerProtocol.promote (promote (Some "r-ffffffffffffffff")) with
                 | Error(CallError.Failed(LedgerError.NotPromotable reason)) ->
                     Expect.stringContains reason path "names the host's repository"
                 | other -> failtest (string other)
 
-                Expect.isNone written "a refused promotion writes no id"
+                match call h peer LedgerProtocol.promote (promoteOf (DecisionId "d-0000000000000000") None) with
+                | Error(CallError.Failed(LedgerError.UnknownDecision _)) -> ()
+                | other -> failtest (string other)
+
+                Expect.equal (written, ensured) (None, 0) "a promotion that cannot succeed writes no id"
 
                 match call h peer LedgerProtocol.promote (promote (Some path)) with
                 | Ok appended ->
@@ -238,8 +252,34 @@ let tests =
                 | other -> failtest (string other)
 
                 Expect.equal written (Some "r-0123456789abcdef") "written on the first promotion"
-            }
 
+                // Known reads the id now: naming it is this repository; promoting again is refused before Ensure.
+                match call h peer LedgerProtocol.promote (promote (Some "r-0123456789abcdef")) with
+                | Error(CallError.Failed(LedgerError.NotPromotable reason)) ->
+                    Expect.stringContains reason "repository decision already" "already promoted"
+                | other -> failtest (string other)
+
+                Expect.equal ensured 1 "Ensure ran once"
+
+                // A repository id that cannot be read or written (a malformed .lem/repo.json): Unavailable.
+                let broken: LedgerRepoSource<Env> =
+                    {
+                        Known = Eff.ret { Id = None; Aliases = [ path ] }
+                        Ensure = Eff.ret (Error ".lem/repo.json: not JSON")
+                    }
+
+                let other = (h.Open { request with Key = Key "other" }).Id
+
+                match call h (serve broken) LedgerProtocol.promote (promoteOf other None) with
+                | Error(CallError.Failed(LedgerError.Unavailable reason)) ->
+                    Expect.stringContains reason "not JSON" "why"
+                | result -> failtest (string result)
+
+                Expect.equal
+                    (ok (h.Run(LedgerService.get h.Service other))).Decision.Value.Scope
+                    request.Scope
+                    "not promoted"
+            }
             test "a caller the host refuses a method gets the typed error, and nothing changes" {
                 let h = harness ()
                 let decision = (h.Open request).Id

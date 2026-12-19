@@ -1194,6 +1194,96 @@ let tests =
                 | lines -> failtest $"{lines}"
 
             testCase
+                ".lem/repo.json: a nested workspace derives its own id; clones agree; no git is random; a malformed file is an error"
+            <| fun () ->
+                let p = repository "repo-id-nested"
+                let root = (gitIn p [ "rev-list"; "--max-parents=0"; "HEAD" ]).Trim()
+
+                let envOf (workspace: string) =
+                    let env = Host.environment (options p (Model()) []) Scope.root
+
+                    { env with
+                        Ids =
+                            { env.Ids with
+                                RandomBytes = fun n -> Array.create n 0xabuy
+                            }
+                    },
+                    workspace
+
+                let ensureIn (workspace: string) =
+                    let env, workspace = envOf workspace
+
+                    match waitFor 60.0 (Eff.run env (LedgerRepoFile.ensure workspace)) with
+                    | Ok result -> result
+                    | Error e -> failtest e
+
+                // Workspaces inside one repository (no .git of their own): each its own id, not the top level's.
+                let a = Path.Combine(p.Workspace, "ws", "a")
+                let b = Path.Combine(p.Workspace, "ws", "b")
+                Directory.CreateDirectory a |> ignore
+                Directory.CreateDirectory b |> ignore
+                let idA, wroteA = ensureIn a
+                let idB, _ = ensureIn b
+                Expect.isTrue wroteA "written"
+                Expect.equal idA (LedgerRepoFile.ofRoot root "ws/a") "the root and the path from the top level"
+                Expect.notEqual idA idB "a sibling workspace differs"
+                Expect.notEqual idA (LedgerRepoFile.ofRootCommit root) "the top level differs"
+
+                let clone = place "repo-id-nested-clone"
+                gitIn clone [ "clone"; "-q"; p.Workspace; "." ] |> ignore
+                let cloneA = Path.Combine(clone.Workspace, "ws", "a")
+                Directory.CreateDirectory cloneA |> ignore
+                Expect.equal (fst (ensureIn cloneA)) idA "a clone derives the same"
+
+                // No git repository: random (the fake's bytes).
+                let plain = place "repo-id-plain"
+                Expect.equal (ensureIn plain.Workspace) ("r-abababababababab", true) "random"
+                Expect.equal (ensureIn plain.Workspace) ("r-abababababababab", false) "then the file"
+
+                // A malformed file is an error, never replaced.
+                let broken = place "repo-id-broken"
+                broken.Write(Path.Combine(Product.projectDirName, "repo.json"), "{not json")
+                let env, _ = envOf broken.Workspace
+
+                match waitFor 60.0 (Eff.run env (LedgerRepoFile.ensure broken.Workspace)) with
+                | Error e -> Expect.stringContains e "repo.json" "names the file"
+                | Ok other -> failtest $"{other}"
+
+                match waitFor 60.0 (Eff.run env (LedgerRepoFile.known broken.Workspace)) with
+                | Error _ -> ()
+                | Ok other -> failtest $"{other}"
+
+                Expect.equal (broken.Read(Path.Combine(Product.projectDirName, "repo.json"))) "{not json" "kept"
+
+            testCase ".lem/repo.json: when another writer moves its file into place first, its id wins"
+            <| fun () ->
+                let p = place "repo-id-race"
+                let file = HostPaths.projectRepo p.Workspace
+                let env = Host.environment (options p (Model()) []) Scope.root
+
+                // The other writer's file lands between our write and our move.
+                let racing =
+                    { env with
+                        Fs =
+                            { env.Fs with
+                                Move =
+                                    fun _ destination _ ->
+                                        File.WriteAllText(destination, """{"id": "r-cccccccccccccccc"}""")
+                                        Task.FromResult(Error(FsError.AlreadyExists destination))
+                            }
+                    }
+
+                match waitFor 60.0 (Eff.run racing (LedgerRepoFile.ensure p.Workspace)) with
+                | Ok result -> Expect.equal result ("r-cccccccccccccccc", false) "the first file's id"
+                | Error e -> failtest e
+
+                Expect.equal
+                    (Directory.GetFiles(Path.GetDirectoryName file |> nonNull)
+                     |> Array.map Path.GetFileName)
+                    [| "repo.json" |]
+                    "our temporary file is gone"
+
+            testCase
                 "ledger/*: the owner lists and settles a decision over the client server; a viewer reads, and settling is refused with the typed error"
             <| fun () ->
                 let _, h =
