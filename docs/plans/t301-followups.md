@@ -145,6 +145,22 @@ Done when: anchors follow turn edits, broken spans are flagged lost, and stale d
 
 Check: `dotnet test --project tests/Lem.Ledger.Tests`, `tests/Lem.Ledger.Host.Tests`, `tests/Lem.CodeAct.Tests`, `tests/Lem.Host.Tests`.
 
+### As built (T301i)
+
+- As planned, with these differences:
+  - The reactor's commands are keyed by the turn's start event (`<turn EventRef>/reanchor/<decision>/<path>`),
+    not its end: anchoring runs in a wrapper of the turn runner, after the turn's work and before
+    `TurnEnded` is written, so a crash before the end recovers the turn and follows its files again
+    (the keys and the state make that change nothing twice). Lost spans have their own keys
+    (`…/lost/<span>`), as `LedgerOp` holds one anchor per `LoseAnchor`.
+  - Reading a file before and after a turn needed a snapshot read: `Snapshots.Show` (envd
+    `snapshot/show`, recorded and replayed as `Snapshots.Show`).
+  - The lazy check marks spans in summaries (`checks`) rather than in a separate result.
+  - No TUI badge: the TUI shows no settled decisions until the Decisions panel (T303), which gets
+    `stale` and `lost` from `ledger/list` and `ledger/get`. The CLI marks `[stale]`.
+  - A range given as an anchor (`lem.ledger.open({anchors: [range]})`) takes the range's path as it is:
+    it must be workspace-relative (as `fs.read` gives it when the working directory is the workspace).
+
 ## Decisions (approved as recommended)
 
 T301g (agent questions as decisions):

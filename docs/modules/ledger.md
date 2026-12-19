@@ -2,7 +2,7 @@
 
 The ledger keeps choices among alternatives, with their rationale: agents open decisions, suggest
 answers, add findings and draft why; only people settle, reopen, discard, supersede, promote and write why. Permissions are
-not here (the grants log, spec §13). Built in T301a–e, with follow-ups T301g (agent questions) and T301h (drafted why); plans and as-built notes in
+not here (the grants log, spec §13). Built in T301a–e, with follow-ups T301g (agent questions), T301h (drafted why) and T301i (anchors and staleness); plans and as-built notes in
 [`docs/plans/t301-ledger-core.md`](../plans/t301-ledger-core.md) and
 [`docs/plans/t301-followups.md`](../plans/t301-followups.md).
 
@@ -22,8 +22,8 @@ Each decision is a stream `ledger/<store>/<decision-id>` of `StoredEvent`s (sche
 hash, parents = the previous head in the working store, decision, event, sender, time). Its actor is the
 single writer. `Decision.decide` freezes the question; options and criteria are append-only and
 idempotent by key; only an `Actor.Person` whose id is a `user:` principal settles, reopens, discards,
-supersedes, promotes and writes why; agents and people draft why (below); `Reanchored`, `AnchorLost` and
-`ConflictResolved` are in the v1 codec but refused for now. `Decision.react` gives intents: `Ask` on `Opened`/`Reopened`,
+supersedes, promotes and writes why; agents and people draft why (below); the host's anchoring reactor and
+people move and lose code spans (below); `ConflictResolved` is in the v1 codec but refused for now (T302). `Decision.react` gives intents: `Ask` on `Opened`/`Reopened`,
 `Deliver` on `Settled`, `Withdraw` on `Discarded`/`Superseded`; they run in order.
 
 ## Ids and keys
@@ -59,6 +59,42 @@ supersedes, promotes and writes why; agents and people draft why (below); `Reanc
   `lem ledger why <decision> <text>` (`ledger/setWhy`), and `lem ledger show` lists the drafts and the
   why with its source. The TUI's decision card asks `ledger/get` once for the latest draft, shows it, and
   `a` (`Alt+A` on a text card) adopts it with the settlement.
+
+## Anchors and staleness (T301i)
+
+- `Anchors` (pure, Fable-safe): a code span's digest is `sha256:` and the SHA-256 of its lines, each
+  followed by `\n` (CRLF and LF alike; D8). `follow anchor before after` gives `Unchanged` (the digest
+  still matches at the span), `Moved span'` (the change maps the span's lines through untouched: common
+  prefix and suffix, then the longest common subsequence of the changed region up to `MaxDiffCells`;
+  else the nearest span of as many lines with the digest), or `Lost` (file deleted, or no match).
+- `Reanchor anchors` moves current, not lost, code spans: each anchor must have the path and digest of
+  one (an anchor is never added, nor a digest changed); spans already there change nothing.
+  `LoseAnchor anchor` marks a current code span lost; lost already changes nothing. Only
+  `Actor.Agent ledger.anchors` (`Decision.Anchorer`, the host's reactor) and people send them (D11): no
+  kernel binding. The record's `Anchors` are the current ones and `Lost` the lost ones (kept on promote
+  and reopen); `Stale` is settled with a code span lost (D10): a moved span is not stale, and nothing
+  reopens a stale decision. The state codec writes `anchors` only when they differ from the opening's
+  and `lost` only when any (`golden/state-v1-anchors.json`); version 1's `reanchored`/`anchorLost` events
+  about other anchors fold to nothing.
+- The index looks paths up by the current anchors; `check` by digest uses current spans that are not
+  lost and flags stale decisions; `relevant` puts stale ones after the others; `query`/`relevant`/
+  `ledger/list` take `stale` (true: only stale, false: only others). Summaries carry `stale` and `lost`,
+  `ledger/get` the state's `lost` and a top-level `stale`.
+- At the end of each turn (`ledger.anchors.follow = turn`, the default; `off`), `Anchoring.runner` around
+  the turn runner runs `HostAnchors.afterTurn`: the files the turn changed (`AgentChanges`, as
+  `session/changes` shows them) that decisions the session sees are anchored to are read before and
+  after the turn from its snapshots (`Snapshots.Show`, envd's `snapshot/show`) and followed
+  (`Anchoring.follow`): a `Reanchor` per decision and file, keyed
+  `<turn EventRef>/reanchor/<decision>/<path>`, and a `LoseAnchor` per lost span (`…/lost/<span>`). A
+  turn recovered after a crash runs it again: sent commands are keyed, and following from the state they
+  left changes nothing. Failures are traced (`ledger.anchors.failed`, `ledger.anchors.unavailable`).
+- Lazily, read-only: in a session's hands, `relevant` and `check` compare each current code span with
+  the workspace now (plain repo-relative paths only) and give `checks` per span (`fresh`, `moved` with
+  its span, `stale`); a settled decision with a stale span is stale there, filtered and ranked as such.
+  Nothing is written; the reply is journaled, so replay answers the same. Edits outside lem show here.
+- People: `lem ledger list --stale` (stale ones of any status), a `[stale]` mark in `lem ledger list`,
+  and `lem ledger show` lists anchors, lost ones and staleness. T302 follows anchors over git diffs with
+  the same `Anchors.follow`.
 
 ## Stores
 
@@ -108,7 +144,8 @@ host; none elsewhere). Results are plain JSON, never handles. There is no settle
 | Binding | Capability | Does |
 |---|---|---|
 | `ledger.relevant(search?)` | `ledger.read` | decisions matching paths, topics, words, statuses, best first, 20 by default |
-| `ledger.check({key} or {digest})` | `ledger.read` | settled decisions with that key in the session, or anchored to that code-span digest |
+| `ledger.check({key} or {digest})` | `ledger.read` | settled decisions with that key in the session, or with a current (not lost) code span of that digest; stale ones flagged |
+| `ledger.spanDigest(range)` | `ledger.read` | the digest of a range's lines (`Anchors.spanDigest`), for `check`; a range is also accepted as an anchor when opening |
 | `ledger.open(opening)` | `ledger.write` | opens a decision in the session's scope, `Origin.Direct`: nothing is delivered |
 | `ledger.ask(opening)` | `ledger.write` | opens it with `Origin.Session(session, turn)`, opens the session's request (`Delivery.askOpen`) and ends the turn `NeedInput [decision/<id>]` (`SessionKernel.Await`); the settlement is the next turn's input. A decision already settled is returned and the turn goes on; one opened by `open` is refused (`notAsked`) |
 | `ledger.suggest(decision, answer, rationale)` | `ledger.write` | a suggestion by the session's agent |
@@ -149,6 +186,5 @@ replay declares the same and answers from the journal without a ledger.
 
 ## Not yet
 
-Anchors and staleness (`Reanchored`, `AnchorLost`, T301i) are a follow-up task in tasks.md. A host
-drafter of why (D5's optional `ledger.whyDrafter = off|model`, a model call on `Settled`) is not built:
+A host drafter of why (D5's optional `ledger.whyDrafter = off|model`, a model call on `Settled`) is not built:
 agents draft through `lem.ledger.draftWhy`.

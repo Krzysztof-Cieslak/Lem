@@ -141,7 +141,7 @@ brackets; all definitions in `EnvProtocol`):
 | Watching | `watch/start {watch, root, recursive, debounceMs}` [`FsError`], `watch/stop {watch}`; envd → host: `watch/changed {watch, changes, overflow, closed}` |
 | Processes | `exec/start {program, cwd?, env, terminal?}` → `{id, pid}`; `exec/attach {id, out, err, channel}`; `exec/write {id, data}` (base64, at most 64 KiB); `exec/closeStdin`, `exec/resize`, `exec/kill`, `exec/wait` → `{exitCode}`, `exec/status`, `exec/list`, `exec/release` [`ExecError`: `notStarted`, `invalidSize`, `unknownProcess`] |
 | Blobs | `blobs/put {channel}` → `BlobRef`; `blobs/get {hash, offset?, count?, channel}` [`BlobError`]; `blobs/stat {hash}` → `{blob?}` |
-| Snapshots | `snapshot/take {message}` → `SnapshotRef`; `snapshot/diff {from, to}` → `{changes}`; `snapshot/patch {from, to, paths?, channel}`; `snapshot/restore {to, paths?}` [`SnapshotError`] |
+| Snapshots | `snapshot/take {message}` → `SnapshotRef`; `snapshot/diff {from, to}` → `{changes}`; `snapshot/patch {from, to, paths?, channel}`; `snapshot/restore {to, paths?}`; `snapshot/show {at, path, channel}` → `{found, length}`, the file's text over the channel (T301i) [`SnapshotError`] |
 | Components (T216d) | `components/ensure {installer, root, target, lockfile, holder, requires, approved}` → `{installed}` \| `{needsApproval: [{install, attempt}]}` \| `{failed}`: envd's installer on its machine (`EnvdComponents`, served by the composition root beside envd's handlers; [components.md](components.md)) |
 
 - **Bulk data goes over binary channels that the caller opens** and names in the request. The handler
