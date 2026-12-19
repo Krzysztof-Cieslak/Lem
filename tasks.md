@@ -614,6 +614,7 @@ flowchart LR
   classDef inprogress fill:#fff3c4,stroke:#f9a825
   classDef blocked fill:#ffcdd2,stroke:#c62828
   class T001,T002,T003,T004,T005,T006,T007,T008,T009,T010,T010b,T101,T101b,T102,T103,T104,T105,T106,T107,T108,T109,T109b,T110,T111,T112,T113,T113b,T114,T115,T115b,T115c,T116,T117,T118,T119,T120,T121,T122,T123,T124,T125,T126,T127,T127b,T128,T129a,T129b,T129c,T130,T131,T132a,T132,T133a,T133d,T133c,T133b,T133e,T133f,T133g,T133h,T133i,T133j,T134,T134b,T135,T137,T138,T139,T140,T141,T142,T143,T144,T145,T146a,T146b,T146c,T148,T147,T149,T150,T151,T152,T153,T154,T155,T156a,T156b,T201a,T201b,T201c,T202,T203a,T203b,T204a,T204b,T205a,T205b,T205c,T205d,T206,T211a,T211b,T212a,T212b,T212c,T213,T213b,T213c,T214,T214b,T214c,T215,T215b,T215c,T216a,T216b,T216c,T216d,T301a,T301b,T301c,T301d,T301e,T301g,T301h,T301i,T304a,T304b,T304c,T304d,T304g,T304h,T304f,T304e,T304i,T304j,T304k,T305a,T305c,T305b,T306a,T403,T403b,T405,T406,T408,T408b,T407,T407b,T407c,T407d done
+  class T156c inprogress
 ```
 
 <!-- /tasks:generated -->
@@ -717,7 +718,7 @@ flowchart LR
 | T155 | A turn's time budget | T127, T141, T143 | §5, §6.5 | done | Harbor runs (November 29): 12 of 180 Terminal-Bench 2.0 trials ran out of the task's time: the model did not know the limit and let cells run up to the 600 s cell timeout (one killed a dataset download mid-way, all five attempts of two tasks timed out). A turn can have a time budget (a CodeAct slot read once per turn; `lem run --time-limit <duration>` sets it): the model is told it when the turn starts and how much is left as it runs out, a cell's timeout (and its commands') is capped at what is left, and a turn whose time is up ends saying so. All times from the turn's journaled clock, so replay agrees. The Harbor agent passes the task's agent timeout. Plan: [docs/plans/t155-time-budget.md](docs/plans/t155-time-budget.md). CodeAct, host and replay tests. |
 | T156a | Flake: envd-in-Docker kill test | T216c | §9 | done | The ShellConformance 'killing a spawned process kills its children' test run against envd in Docker checks the child's PID on the test host, where an unrelated process can hold the same number: probe it in the container's PID namespace instead. Plan: docs/plans/t301-leftovers.md. |
 | T156b | Flake: T304k wall-time test | T304k | §6.5 | done | The wall-time test tells 'never invoked' from 'not cancelled' (signals instead of counters, a wall time that starts counting once the call is in), and a real leak, if found, is fixed in `Kernels.Call`. |
-| T156c | Flake: RPC crashed-peer conformance | T107 | §17 | todo | 'a crashed peer fails pending calls and channels' got a reply instead of `Disconnected`: confirm from the CI log, then send no reply once shutdown begins; the loop passes 200 times. |
+| T156c | Flake: RPC crashed-peer conformance | T107 | §17 | in-progress | 'a crashed peer fails pending calls and channels' got a reply instead of `Disconnected`: confirm from the CI log, then send no reply once shutdown begins; the loop passes 200 times. |
 
 ### Phase 2 — Agent quality, UX, models, agents, goals, evals
 
