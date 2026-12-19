@@ -86,6 +86,10 @@ module Decision =
         all
             [
                 name "the repository" repo.Repo
+                (if LedgerRepo.isPathShaped repo.Repo then
+                     invalid "a repository id is portable, never a path (spec §12.3: .lem/repo.json's id)"
+                 else
+                     Ok())
                 (match repo.Path with
                  | None -> Ok()
                  | Some path ->

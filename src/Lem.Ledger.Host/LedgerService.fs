@@ -515,6 +515,19 @@ module LedgerService =
         : DecisionList =
         LedgerIndex.check service.Store.Projection q
 
+    /// Makes a repository's older ids aliases of its portable id (T302a): queries and checks in either
+    /// find decisions in both (`LedgerIndex.alias`). Nothing is written; the host sets it after every start
+    /// and when it writes the id.
+    let alias<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
+        (service: LedgerService<'R>)
+        (repo: LedgerRepo)
+        : unit =
+        match repo.Id with
+        | Some id ->
+            for old in repo.Aliases do
+                WorkingStore.alias service.Store old id
+        | None -> ()
+
     /// Follows the decisions a query selects after a cursor: replays what the store has, then goes live
     /// (decisions that open or are promoted into the scope included), until `handle` returns false or the
     /// ledger stops (`stop`): returns the cursor past the last event handled, to resume from. A cancelled

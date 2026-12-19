@@ -110,7 +110,9 @@ module ScopeQuery =
         | Some _, None -> false
         | Some prefix, Some path -> path = prefix || path.StartsWith(prefix + "/", System.StringComparison.Ordinal)
 
-    /// Whether the query selects a decision with this id and current scope.
+    /// Whether the query selects a decision with this id and current scope. Repository ids compare exactly:
+    /// a decision promoted before T302a (its repository the workspace's path, an alias the host's queries
+    /// match through) is never selected by its repository's portable id, so a store never exports it.
     let selects (query: ScopeQuery) (decision: DecisionId) (scope: Scope) : bool =
         let byId =
             match query.Decision with

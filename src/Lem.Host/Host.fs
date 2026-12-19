@@ -601,6 +601,12 @@ module Host =
 
             cleanup.Push(fun () -> Eff.run env2 (Lem.Ledger.Host.LedgerService.stop ledger) :> Task)
 
+            // The repository's ids in the ledger (T302a): `.lem/repo.json`'s portable id, read again at each
+            // turn and promotion, and the workspace's path that older decisions carry (its alias, known to the
+            // ledger's queries from now on when the file exists).
+            let ledgerRepo = LedgerRepoFile.source ledger options.Workspace
+            let! _ = Eff.provide env2 ledgerRepo.Known
+
             // Sessions (read before components: yolo approvals of a session approve its environment's
             // first installs).
             let index = SessionIndex.typed stores.Log
@@ -1044,14 +1050,19 @@ module Host =
                 profileOf context.Turn.Profile |> Eff.map (Setup.value HostSlots.anchorsFollow)
 
             let followAnchors (context: TurnContext<HostEnv>) : Eff<HostEnv, unit> =
-                HostAnchors.afterTurn
-                    ledger
-                    sessionSnapshots
-                    (fun session ->
-                        StepJournal.load (StepJournal.typed stores.Log) session
-                        |> Eff.map (List.map (fun recorded -> recorded.Event)))
-                    (Some(HostRepo.id options.Workspace))
-                    context.Turn
+                eff {
+                    let! repo = ledgerRepo.Known
+
+                    return!
+                        HostAnchors.afterTurn
+                            ledger
+                            sessionSnapshots
+                            (fun session ->
+                                StepJournal.load (StepJournal.typed stores.Log) session
+                                |> Eff.map (List.map (fun recorded -> recorded.Event)))
+                            repo
+                            context.Turn
+                }
 
             let hands (turn: TurnStart) : Eff<HostEnv, Result<Hands<EnvHands>, string>> =
                 effResult {
@@ -1078,6 +1089,7 @@ module Host =
 
                     let! handle = Envs.openEnv environment |> EffResult.mapError string
                     let! grantSettings = GrantSettings.ofVariants variants
+                    let! ledgerIds = ledgerRepo.Known |> Eff.map Ok
 
                     // Auto approvals are checked on the driver that confines the hands (`none` when
                     // nothing does), so policy can forbid them unsandboxed only.
@@ -1111,7 +1123,7 @@ module Host =
                                     (Some(workspaceFiles handle))
                                     (fun () -> sessionHost.Value)
                                     turn.Session
-                                    (Some(HostRepo.id options.Workspace))
+                                    ledgerIds
                         }
 
                     // A goal's worker: the writes its sandbox policy refuses its file bindings are recorded in

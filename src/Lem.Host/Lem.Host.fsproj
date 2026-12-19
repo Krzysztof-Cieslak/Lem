@@ -21,6 +21,7 @@
     <Compile Include="Streaming.fs" />
     <Compile Include="Setup.fs" />
     <Compile Include="EnvConsent.fs" />
+    <Compile Include="LedgerRepoFile.fs" />
     <Compile Include="HostAgents.fs" />
     <Compile Include="HostGoals.fs" />
     <Compile Include="WorkspaceCopy.fs" />

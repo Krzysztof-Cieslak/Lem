@@ -85,6 +85,10 @@ type Projection =
         ByWord: Map<string, Set<DecisionId>>
         /// The decisions with path globs.
         Globbed: Set<DecisionId>
+        /// Older ids of a repository by its portable id (T302a: the workspace's absolute path, which
+        /// decisions promoted before `.lem/repo.json` carry): repository scopes compare through them. Set by
+        /// the host (`LedgerService.alias`), never written to an event.
+        Aliases: Map<string, string>
     }
 
     override this.ToString() =
@@ -177,7 +181,28 @@ module LedgerIndex =
             ByTopic = Map.empty
             ByWord = Map.empty
             Globbed = Set.empty
+            Aliases = Map.empty
         }
+
+    /// The projection with `old` an alias of the repository id `id` (T302a): scopes in either match a
+    /// query in either. An id is never an alias of another.
+    let alias (old: string) (id: string) (projection: Projection) : Projection =
+        if old = id then
+            projection
+        else
+            { projection with
+                Aliases = projection.Aliases |> Map.add old id
+            }
+
+    /// A repository id as scopes compare: the portable id an alias stands for, else itself.
+    let private canonical (projection: Projection) (repo: string) : string =
+        projection.Aliases |> Map.tryFind repo |> Option.defaultValue repo
+
+    /// Whether two scopes are the same, repository ids compared through their aliases.
+    let sameScope (projection: Projection) (a: Scope) (b: Scope) : bool =
+        match a, b with
+        | Scope.Repo a, Scope.Repo b -> canonical projection a.Repo = canonical projection b.Repo && a.Path = b.Path
+        | _ -> a = b
 
     /// Words too common to retrieve by.
     let private stopWords =
@@ -391,7 +416,8 @@ module LedgerIndex =
         | Some a, Some b -> under a b || under b a
 
     /// The decisions a scope concerns: the session's, or the repository's whose path prefix is related
-    /// to the scope's (every decision for `None`).
+    /// to the scope's (every decision for `None`); a repository's
+    /// ids compare through their aliases (`alias`).
     let private inScope (projection: Projection) (scope: Scope option) : Set<DecisionId> =
         match scope with
         | None -> projection.Decisions |> Map.keys |> Set.ofSeq
@@ -400,7 +426,11 @@ module LedgerIndex =
             projection.ByScope
             |> Seq.choose (fun pair ->
                 match pair.Key with
-                | Scope.Repo repo when repo.Repo = wanted.Repo && related repo.Path wanted.Path -> Some pair.Value
+                | Scope.Repo repo when
+                    canonical projection repo.Repo = canonical projection wanted.Repo
+                    && related repo.Path wanted.Path
+                    ->
+                    Some pair.Value
                 | _ -> None)
             |> Set.unionMany
 
@@ -521,7 +551,7 @@ module LedgerIndex =
 
             record.Status = DecisionStatus.Settled
             && (match q with
-                | CheckQuery.Key(scope, key) -> record.Opening.Key = key && record.Scope = scope
+                | CheckQuery.Key(scope, key) -> record.Opening.Key = key && sameScope projection record.Scope scope
                 | CheckQuery.Digest digest ->
                     record.Anchors
                     |> List.exists (fun anchor ->

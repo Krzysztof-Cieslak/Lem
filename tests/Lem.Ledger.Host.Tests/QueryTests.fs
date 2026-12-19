@@ -200,4 +200,69 @@ let tests =
                     (ids (LedgerService.check h.Service (CheckQuery.Key(Scope.Session "s1", Key "style"))))
                     "another scope"
             }
+
+            test "a repository's old id (a path, before T302a) matches its portable id through an alias, never written" {
+                let h, _, whole, billing, spanned, docs = populated ()
+                let path = "/work/project"
+
+                // A session decision promoted before T302a: its repository is the workspace's path (imported
+                // as an old host wrote it; a new promotion to a path is refused).
+                let old = (h.Open { request with Key = Key "old" }).Id
+                let state = ok (h.Run(LedgerService.get h.Service old))
+
+                let promoted =
+                    Hash.chain
+                        state.Head
+                        old
+                        "user:alice"
+                        h.Fakes.Clock.Now.UnixMicroseconds
+                        [ DecisionEvent.Promoted(Scope.Repo { Repo = path; Path = None }) ]
+
+                match wait ((LedgerService.ledgerStore h.Service).Append promoted none) with
+                | Ok _ -> ()
+                | Error e -> failtest (string e)
+
+                h.Settle(old, Answer.Choose(Key "a")) |> ignore
+
+                let inRepo repo =
+                    ids (
+                        LedgerService.query
+                            h.Service
+                            { LedgerQuery.all with
+                                Scope = Some(Scope.Repo { Repo = repo; Path = None })
+                            }
+                    )
+
+                let checkIn repo =
+                    ids (
+                        LedgerService.check
+                            h.Service
+                            (CheckQuery.Key(Scope.Repo { Repo = repo; Path = None }, Key "old"))
+                    )
+
+                Expect.equal (inRepo "r1") (sorted [ whole; billing; spanned; docs ]) "no alias yet"
+                Expect.equal (inRepo path) [ old ] "the old id alone"
+
+                LedgerService.alias h.Service { Id = Some "r1"; Aliases = [ path ] }
+                LedgerService.alias h.Service { Id = Some "r1"; Aliases = [ path ] }
+
+                Expect.equal (inRepo "r1") (sorted [ old; whole; billing; spanned; docs ]) "by the portable id"
+                Expect.equal (inRepo path) (sorted [ old; whole; billing; spanned; docs ]) "by the alias"
+                Expect.isEmpty (inRepo "r2") "another repository"
+                Expect.equal (checkIn "r1") [ old ] "check by key, through the alias"
+
+                let record = ok (h.Run(LedgerService.get h.Service old))
+
+                Expect.equal
+                    record.Decision.Value.Scope
+                    (Scope.Repo { Repo = path; Path = None })
+                    "its event is as it was written"
+
+                // New events never carry a path.
+                let fresh = (h.Open { request with Key = Key "fresh" }).Id
+
+                match h.Run(LedgerService.promote h.Service alice fresh { Repo = path; Path = None }) with
+                | Error(LedgerError.Invalid reason) -> Expect.stringContains reason "never a path" "refused"
+                | other -> failtest (string other)
+            }
         ]

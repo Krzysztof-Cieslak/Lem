@@ -59,7 +59,9 @@ type FindingId =
     override this.ToString() = this.Value
 
 /// A repository, or a path prefix in it (a monorepo subtree). Lem.Ledger's own type, so that the ledger
-/// stays independent of the grants log; the repository id is the host's (`HostRepo.id`).
+/// stays independent of the grants log. The repository id is portable (T302a, `LedgerRepo`): `r-<16 hex>`
+/// from the repository's committed `.lem/repo.json`, never a path; decisions promoted before it carry the
+/// workspace's absolute path, which matches through an alias (`LedgerRepo.Aliases`).
 type RepoScope =
     {
         Repo: string
@@ -83,6 +85,56 @@ type Scope =
         match this with
         | Session session -> "session:" + session
         | Repo repo -> "repo:" + string repo
+
+/// The ids a host's repository goes by in the ledger (spec §12.3, T302a): its portable id (`r-<16 hex>`,
+/// from the repository's committed `.lem/repo.json`; `None` until the first promotion or `lem ledger init`
+/// writes it), which new events carry, and the ids older decisions carry (the workspace's absolute path,
+/// before T302a), which match at read time and are never written or exported.
+type LedgerRepo =
+    {
+        Id: string option
+        Aliases: string list
+    }
+
+    override this.ToString() =
+        (this.Id |> Option.defaultValue "no id")
+        + " ("
+        + string this.Aliases.Length
+        + " aliases)"
+
+[<RequireQualifiedAccess>]
+module LedgerRepo =
+    /// No repository: only session decisions match.
+    let none: LedgerRepo = { Id = None; Aliases = [] }
+
+    /// The prefix of a portable repository id.
+    [<Literal>]
+    let Prefix = "r-"
+
+    /// Whether a repository id names this repository: its portable id or an alias.
+    let matches (repo: LedgerRepo) (id: string) : bool =
+        repo.Id = Some id || List.contains id repo.Aliases
+
+    let private hex (c: char) =
+        (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+
+    /// Whether an id is a portable repository id: `r-` and 16 lowercase hex digits.
+    let isPortable (id: string) : bool =
+        let rec digits (at: int) =
+            at >= id.Length || (hex id[at] && digits (at + 1))
+
+        id.Length = Prefix.Length + 16
+        && id.Substring(0, Prefix.Length) = Prefix
+        && digits Prefix.Length
+
+    /// Whether an id looks like a file path (what repository ids were before T302a): it has a `/` or
+    /// `\`, a drive's `:`, or starts with `~`. New events never carry one (`Decision.handle` refuses it), and
+    /// the git store (T302) refuses to export one.
+    let isPathShaped (id: string) : bool =
+        id.IndexOf '/' >= 0
+        || id.IndexOf '\\' >= 0
+        || id.IndexOf ':' >= 0
+        || (id.Length > 0 && id[0] = '~')
 
 /// Lines of a file, 1-based and inclusive.
 type Span =

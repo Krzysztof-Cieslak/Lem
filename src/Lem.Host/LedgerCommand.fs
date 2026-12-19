@@ -37,6 +37,9 @@ type LedgerCommand =
     | Why of decision: string * text: string
     | Reopen of decision: string * reason: string option
     | Discard of decision: string
+    /// Writes the repository's portable id (`.lem/repo.json`, T302a) if it has none, for the person to
+    /// commit: what the first promotion does otherwise. Needs no ledger.
+    | Init
 
     override this.ToString() =
         match this with
@@ -46,6 +49,7 @@ type LedgerCommand =
         | Why(decision, _) -> "why " + decision
         | Reopen(decision, _) -> "reopen " + decision
         | Discard decision -> "discard " + decision
+        | Init -> "init"
 
 /// What `lem ledger` works through: a ledger in this process (`LedgerOps.local`), or a serving host's
 /// over the client protocol (`LedgerOps.remote`). A record of functions, one argument each.
@@ -121,6 +125,7 @@ module LedgerCommand =
             "ledger why <decision> <text>"
             "ledger reopen <decision> [--reason <text>]"
             "ledger discard <decision>"
+            "ledger init"
         ]
 
     /// The arguments after `ledger`.
@@ -159,9 +164,10 @@ module LedgerCommand =
             flag "--reason" rest
             |> Result.map (fun reason -> LedgerCommand.Reopen(decision, reason))
         | [ "discard"; decision ] when plain decision -> Ok(LedgerCommand.Discard decision)
+        | [ "init" ] -> Ok LedgerCommand.Init
         | _ ->
             let given = String.concat " " args
-            Error $"ledger takes list, show, settle, why, reopen or discard; got: {given}"
+            Error $"ledger takes list, show, settle, why, reopen, discard or init; got: {given}"
 
     /// An answer as a person types it, read against the decision's response: an option's key (one
     /// of), keys separated by commas (many of), text, or yes or no.
@@ -346,4 +352,7 @@ module LedgerCommand =
                     |> EffResult.mapError message
 
                 return [ $"discarded {decision}" ]
+            | LedgerCommand.Init ->
+                // `LedgerClient.run` writes the file itself: it needs no ledger.
+                return! Error [ "ledger init writes .lem/repo.json, through no ledger" ]
         }

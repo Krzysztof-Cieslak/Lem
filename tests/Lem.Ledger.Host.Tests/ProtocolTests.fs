@@ -24,7 +24,9 @@ let private connectWith (h: Harness) (caller: LedgerProtocol.Caller) (notices: C
     let clientSide, serverSide = InProcess.pair 65536 limits limits
 
     let server =
-        Service.create { Name = "host"; Version = "0" } (LedgerProtocol.handlers h.Service "r1" caller clientKey)
+        Service.create
+            { Name = "host"; Version = "0" }
+            (LedgerProtocol.handlers h.Service (LedgerRepoSource.ofId "r1") caller clientKey)
 
     let client =
         Service.create
@@ -159,6 +161,83 @@ let tests =
                     after.Decision.Value.Scope
                     (Scope.Repo { Repo = "r1"; Path = Some "src" })
                     "the host's repository"
+            }
+
+            test
+                "promote writes the repository's portable id on the first promotion; naming the old path promotes to it" {
+                let h = harness ()
+                let decision = (h.Open request).Id
+                let path = "/work/project"
+                let mutable written: string option = None
+
+                let repo: LedgerRepoSource<Env> =
+                    {
+                        Known = Eff.ret { Id = written; Aliases = [ path ] }
+                        Ensure =
+                            fun _ ->
+                                task {
+                                    if written.IsNone then
+                                        written <- Some "r-0123456789abcdef"
+
+                                    return Ok written.Value
+                                }
+                    }
+
+                let limits = ConnectionLimits.frames ConnectionLimits.defaults
+                let clientSide, serverSide = InProcess.pair 65536 limits limits
+
+                let server =
+                    Service.create
+                        { Name = "host"; Version = "0" }
+                        (LedgerProtocol.handlers h.Service repo aliceCalls clientKey)
+
+                let accepting = Eff.run h.Env (Rpc.accept server serverSide)
+
+                let peer =
+                    match
+                        wait (
+                            Eff.run
+                                h.Env
+                                (Rpc.connect (Service.create { Name = "tui"; Version = "0" } []) [] clientSide)
+                        )
+                    with
+                    | Ok peer -> peer
+                    | Error e -> failtest (string e)
+
+                wait accepting |> ignore
+
+                let promote named : PromoteParams =
+                    {
+                        Decision = decision
+                        Repo = named
+                        Path = None
+                        Key = None
+                    }
+
+                match call h peer LedgerProtocol.promote (promote (Some "r-ffffffffffffffff")) with
+                | Error(CallError.Failed(LedgerError.NotPromotable reason)) ->
+                    Expect.stringContains reason path "names the host's repository"
+                | other -> failtest (string other)
+
+                Expect.isNone written "a refused promotion writes no id"
+
+                match call h peer LedgerProtocol.promote (promote (Some path)) with
+                | Ok appended ->
+                    Expect.equal
+                        (appended.Events |> List.map _.Event)
+                        [
+                            DecisionEvent.Promoted(
+                                Scope.Repo
+                                    {
+                                        Repo = "r-0123456789abcdef"
+                                        Path = None
+                                    }
+                            )
+                        ]
+                        "to the portable id, never the path"
+                | other -> failtest (string other)
+
+                Expect.equal written (Some "r-0123456789abcdef") "written on the first promotion"
             }
 
             test "a caller the host refuses a method gets the typed error, and nothing changes" {

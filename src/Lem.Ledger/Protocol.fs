@@ -181,8 +181,9 @@ type SupersedeParams =
 type PromoteParams =
     {
         Decision: DecisionId
-        /// The repository: the host's (its project, `HostRepo.id`) when absent; another is refused
-        /// (`NotPromotable`), since the host's agents see only its own repository's decisions.
+        /// The repository: the host's when absent, named by its portable id or an older id that aliases it;
+        /// another is refused (`NotPromotable`), since the host's agents see only its own repository's
+        /// decisions. The decision goes to the portable id (`.lem/repo.json`, T302a), written first if none is.
         Repo: string option
         /// A repo-relative, `/`-separated path prefix; the whole repository when absent.
         Path: string option

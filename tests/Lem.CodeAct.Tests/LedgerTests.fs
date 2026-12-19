@@ -373,7 +373,7 @@ let tests =
                             let files: WorkspaceFiles<HostEnv> = fun path -> Eff.ret (Ok(Some(f.Read path)))
 
                             let hands: LedgerHands<HostEnv> =
-                                LedgerHands.ofService service (Some files) (fun () -> None) "s1" None
+                                LedgerHands.ofService service (Some files) (fun () -> None) "s1" LedgerRepo.none
 
                             let caller: LedgerCaller =
                                 {
@@ -533,7 +533,7 @@ let tests =
                                 }
 
                             let hands: LedgerHands<HostEnv> =
-                                LedgerHands.ofServiceWith read service None (fun () -> None) "s1" None
+                                LedgerHands.ofServiceWith read service None (fun () -> None) "s1" LedgerRepo.none
 
                             let caller: LedgerCaller =
                                 {
@@ -721,7 +721,7 @@ let tests =
                                     }
 
                             let hands: LedgerHands<HostEnv> =
-                                LedgerHands.ofService (ledger ()) None (fun () -> Some f.Host) "s1" None
+                                LedgerHands.ofService (ledger ()) None (fun () -> Some f.Host) "s1" LedgerRepo.none
 
                             match!
                                 run

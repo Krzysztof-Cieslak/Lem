@@ -277,31 +277,56 @@ module HostClient =
 /// back: a serving host that refuses the connection (a wrong token, a refused sign-in) is the error.
 [<RequireQualifiedAccess>]
 module LedgerClient =
-    let run (options: HostOptions) (command: LedgerCommand) : Task<Result<string list, string list>> =
+    /// `lem ledger init` (T302a): writes the repository's portable id to `.lem/repo.json` if it has none
+    /// (`LedgerRepoFile.ensure`), on the host's machine, with no host or ledger.
+    let init (options: HostOptions) : Task<Result<string list, string list>> =
         task {
             let env = Host.environment options Scope.root
+            let path = HostPaths.projectRepo options.Workspace
 
-            let! served =
-                task {
-                    match! Eff.run env (HostClient.locate options.Paths) with
-                    | Error _ -> return None
-                    | Ok(listener, token) ->
-                        let client = Service.create ClientServer.info []
-
-                        match! Eff.run env (HostClient.dial listener token client (HostClient.members [])) with
-                        | Error(DialError.NotServing _) -> return None
-                        | Error(DialError.Refused reason) ->
-                            return
-                                Some(
-                                    Error [ $"the host serving {options.Paths.Data} refused the connection: {reason}" ]
-                                )
-                        | Ok peer ->
-                            let! result = Eff.run env (LedgerCommand.run (LedgerOps.remote peer) command)
-                            let! _ = peer.CloseAsync()
-                            return Some result
-                }
-
-            match served with
-            | Some result -> return result
-            | None -> return! Commands.ledger options command
+            match! Eff.run env (LedgerRepoFile.ensure options.Workspace) with
+            | Ok(id, true) ->
+                return
+                    Ok
+                        [
+                            $"wrote {path}: the repository's id is {id}"
+                            "commit it, so that every clone's decisions name the same repository"
+                        ]
+            | Ok(id, false) -> return Ok [ $"{path}: the repository's id is {id}" ]
+            | Error e -> return Error [ e ]
         }
+
+    let run (options: HostOptions) (command: LedgerCommand) : Task<Result<string list, string list>> =
+        match command with
+        | LedgerCommand.Init -> init options
+        | _ ->
+            task {
+                let env = Host.environment options Scope.root
+
+                let! served =
+                    task {
+                        match! Eff.run env (HostClient.locate options.Paths) with
+                        | Error _ -> return None
+                        | Ok(listener, token) ->
+                            let client = Service.create ClientServer.info []
+
+                            match! Eff.run env (HostClient.dial listener token client (HostClient.members [])) with
+                            | Error(DialError.NotServing _) -> return None
+                            | Error(DialError.Refused reason) ->
+                                return
+                                    Some(
+                                        Error
+                                            [
+                                                $"the host serving {options.Paths.Data} refused the connection: {reason}"
+                                            ]
+                                    )
+                            | Ok peer ->
+                                let! result = Eff.run env (LedgerCommand.run (LedgerOps.remote peer) command)
+                                let! _ = peer.CloseAsync()
+                                return Some result
+                    }
+
+                match served with
+                | Some result -> return result
+                | None -> return! Commands.ledger options command
+            }

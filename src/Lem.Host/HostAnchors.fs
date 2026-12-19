@@ -53,7 +53,7 @@ module HostAnchors =
                 return List.ofSeq changed
         }
 
-    /// Follows the anchors of the decisions the turn's session sees (its own and the repository `repo`'s)
+    /// Follows the anchors of the decisions the turn's session sees (its own and the repository `repo`'s, by any of its ids)
     /// through the files the turn changed. Returns at once when none of them has a code span that is not
     /// lost; else reads the session's step journal (`journalOf`; the whole journal: it has no index by turn)
     /// and its workspace snapshots (`snapshotsOf`). A failure is traced; the turn is not affected.
@@ -61,7 +61,7 @@ module HostAnchors =
         (ledger: LedgerService<HostEnv>)
         (snapshotsOf: string -> Eff<HostEnv, Result<Snapshots, string>>)
         (journalOf: string -> Eff<HostEnv, StepEvent list>)
-        (repo: string option)
+        (repo: Lem.Ledger.LedgerRepo)
         (turn: TurnStart)
         : Eff<HostEnv, unit> =
         let visible = LedgerHands.visible turn.Session repo
