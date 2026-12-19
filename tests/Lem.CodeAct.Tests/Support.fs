@@ -428,6 +428,7 @@ let createOnClockWith<'K
     and 'K :> IClock
     and 'K :> IScopeWith<'K>>
     (withLedger: bool)
+    (sessionKinds: RequestKinds -> RequestKinds)
     (clock: Clock)
     (name: string)
     (selections: (string * Json) list)
@@ -465,10 +466,12 @@ let createOnClockWith<'K
     let settings =
         { SessionSettings.defaults with
             Kinds =
-                if withLedger then
-                    Lem.Ledger.Host.Delivery.register Questions.kinds
-                else
-                    Questions.kinds
+                sessionKinds (
+                    if withLedger then
+                        Lem.Ledger.Host.Delivery.register Questions.kinds
+                    else
+                        Questions.kinds
+                )
         }
 
     // The decision ledger of the host process running now, when the fixture has one (T301e).
@@ -616,7 +619,7 @@ let createOnClock<'K
     (llm: Llm option)
     (catalog: ModelRef -> ModelInfo option)
     : Fixture =
-    fst (createOnClockWith false clock name selections handsOf llm catalog)
+    fst (createOnClockWith false id clock name selections handsOf llm catalog)
 
 /// A fixture with these variant selections (on top of `baseSelections`) and the hands `handsOf` gives
 /// for its root and workspace, on the system clock.
@@ -706,19 +709,26 @@ let create (name: string) (selections: (string * Json) list) : Fixture =
     createWith name selections (fun _ -> scriptKernel kernelOptions)
 
 /// A fixture with the script kernel and a decision ledger on its store (T301e): its sessions' hands reach
-/// it, and settlements are delivered to them (T301d). The getter gives the running process's ledger.
-let createLedger
+/// it, and settlements are delivered to them (T301d), its sessions taking the request kinds `kinds` gives
+/// (a test leaves `ledger.decision` out so that sessions refuse its requests). The getter gives the running
+/// process's ledger.
+let createLedgerWith
+    (kinds: RequestKinds -> RequestKinds)
     (name: string)
     (selections: (string * Json) list)
     : Fixture * (unit -> Lem.Ledger.Host.LedgerService<HostEnv> option) =
     createOnClockWith
         true
+        kinds
         SystemClock.clock
         name
         selections
         (localHands (fun _ -> scriptKernel kernelOptions))
         None
         (fun _ -> None)
+
+/// A fixture with the script kernel and a decision ledger on its store (`createLedgerWith id`).
+let createLedger (name: string) (selections: (string * Json) list) = createLedgerWith id name selections
 
 let run (f: Fixture) (effect: Eff<HostEnv, 'T>) : Task<'T> =
     (Eff.run f.Env effect).WaitAsync(TimeSpan.FromSeconds 60.0)

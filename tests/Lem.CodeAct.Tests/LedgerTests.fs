@@ -34,13 +34,14 @@ let private withLedger (name: string) (body: Fixture -> (unit -> LedgerService<H
         do! (body f ledger).WaitAsync(TimeSpan.FromSeconds 120.0)
     }
 
-let private withLedgerOn
+let private withLedgerKinds
+    (kinds: RequestKinds -> RequestKinds)
     (name: string)
     (selections: (string * Json) list)
     (body: Fixture -> (unit -> LedgerService<HostEnv>) -> Task<unit>)
     : Task =
     task {
-        let f, ledgerOf = createLedger name selections
+        let f, ledgerOf = createLedgerWith kinds name selections
         use f = f
 
         let ledger () =
@@ -50,6 +51,9 @@ let private withLedgerOn
 
         do! (body f ledger).WaitAsync(TimeSpan.FromSeconds 120.0)
     }
+
+let private withLedgerOn (name: string) (selections: (string * Json) list) body : Task =
+    withLedgerKinds id name selections body
 
 let private idOf (session: string) (key: string) : DecisionId =
     Hash.decisionId (Scope.Session session) (Key key)
@@ -915,6 +919,46 @@ let tests =
                                      |> List.length)
                                     1
                                     "answered once"
+                            })
+            }
+
+            testTask
+                "a reply's question whose request the session refuses (a deterministic refusal) falls back to an agent.question: one request in all, also after a restart (T301j)" {
+                // The sessions know no `ledger.decision` kind: they refuse its requests (`session.unknown-kind`),
+                // from the hands, the ledger's `Ask` intent and `Delivery.recover` alike.
+                do!
+                    withLedgerKinds
+                        (fun _ -> Questions.kinds)
+                        "ledger-question-rejected"
+                        [ "codeact.policy.textOnly", Json.String "ask" ]
+                        (fun f ledger ->
+                            task {
+                                f.Model.AddAll [ Say.text "Deploy to staging or production?" ]
+                                do! start f "s1"
+                                do! prompt f "s1" "p1" "deploy it"
+                                let! ending = ended f "s1" 1
+
+                                let id =
+                                    match completed ending with
+                                    | TurnResult.NeedInput [ id ] -> id
+                                    | other -> failtest $"{other}"
+
+                                let openedRequests () =
+                                    events f "s1"
+                                    |> List.choose (fun r ->
+                                        match r.Event with
+                                        | Event.RequestOpened o -> Some(o.Request.Id, o.Request.Kind)
+                                        | _ -> None)
+
+                                Expect.equal (openedRequests ()) [ id, Questions.KindId ] "only an agent.question"
+
+                                let decisions = (LedgerService.query (ledger ()) LedgerQuery.all).Decisions
+                                Expect.equal decisions.Length 1 "the decision opened"
+
+                                // The host's recovery is refused too: still one request.
+                                do! restart f
+                                let! _ = state f "s1"
+                                Expect.equal (openedRequests ()) [ id, Questions.KindId ] "one request after a restart"
                             })
             }
 
