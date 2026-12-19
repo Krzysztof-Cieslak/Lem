@@ -51,6 +51,10 @@ type LedgerReply =
         | Decisions list -> string list
         | Decision record -> string record
 
+/// Reads a file of the session's workspace now, by its repo-relative path: `Ok None` when there is none, an
+/// error when it cannot be read (T301i: the lazy check of code spans).
+type WorkspaceFiles<'R> = string -> Eff<'R, Result<string option, string>>
+
 /// The decision ledger as a session's hands reach it (T301e): a capability of the hands, like their agents,
 /// so a recording journals what it answered and replay answers from the journal without a ledger.
 [<NoEquality; NoComparison>]
@@ -90,6 +94,90 @@ module LedgerHands =
                 | Error e -> return Error e
         }
 
+    /// Whether a path is a plain repo-relative one (`/`-separated, no `..`, not absolute): the only ones the
+    /// lazy check reads.
+    let private plain (path: string) : bool =
+        path <> ""
+        && path[0] <> '/'
+        && not (path.Contains '\\')
+        && not (path.Contains ':')
+        && path.Split('/') |> Array.forall (fun s -> s <> "" && s <> "..")
+
+    /// What a lazy check of the workspace now finds for a decision's current code spans that are not lost
+    /// (T301i, read-only): each fresh, moved or stale (`Anchors.followSpan` against the file now; a file
+    /// that is gone is stale). Spans in files that cannot be read, or outside the workspace, are left out.
+    let checkSpans<'R>
+        (files: WorkspaceFiles<'R>)
+        (cache: System.Collections.Generic.Dictionary<string, Result<string option, string>>)
+        (record: DecisionRecord)
+        : Eff<'R, AnchorCheck list> =
+        eff {
+            let checks = ResizeArray<AnchorCheck>()
+
+            for anchor in record.Anchors do
+                match anchor with
+                | Anchor.CodeSpan(path, span, digest) when plain path && not (List.contains anchor record.Lost) ->
+                    let! now =
+                        match cache.TryGetValue path with
+                        | true, known -> Eff.ret known
+                        | _ ->
+                            files path
+                            |> Eff.map (fun read ->
+                                cache[path] <- read
+                                read)
+
+                    match now with
+                    | Error _ -> ()
+                    | Ok text ->
+                        let freshness =
+                            match Anchors.followSpan span digest None text with
+                            | Followed.Unchanged -> Freshness.Fresh
+                            | Followed.Moved moved -> Freshness.Moved moved
+                            | Followed.Lost -> Freshness.Stale
+
+                        checks.Add
+                            {
+                                Anchor = anchor
+                                Freshness = freshness
+                            }
+                | _ -> ()
+
+            return List.ofSeq checks
+        }
+
+    /// Summaries with their code spans checked against the workspace now (`checkSpans`); a settled decision
+    /// with a stale span is stale. Nothing is written: the reactor persists only what turns change.
+    let freshen<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
+        (service: LedgerService<'R>)
+        (files: WorkspaceFiles<'R>)
+        (list: DecisionList)
+        : Eff<'R, DecisionList> =
+        eff {
+            let cache =
+                System.Collections.Generic.Dictionary<string, Result<string option, string>>()
+
+            let summaries = ResizeArray<DecisionSummary>()
+
+            for summary in list.Decisions do
+                match LedgerService.recordOf service summary.Id with
+                | None -> summaries.Add summary
+                | Some record ->
+                    let! checks = checkSpans files cache record
+
+                    let stale =
+                        summary.Stale
+                        || (record.Status = DecisionStatus.Settled
+                            && checks |> List.exists (fun c -> c.Freshness = Freshness.Stale))
+
+                    summaries.Add
+                        { summary with
+                            Checks = checks
+                            Stale = stale
+                        }
+
+            return { Decisions = List.ofSeq summaries }
+        }
+
     /// Whether a session may see or touch a decision in `scope`: its own session's, or its repository's
     /// (any path prefix in it). Other sessions' and other repositories' decisions stay hidden.
     let visible (session: string) (repo: string option) (scope: Scope) : bool =
@@ -104,15 +192,17 @@ module LedgerHands =
     let ofServiceWith<'R, 'K when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R> and 'K :> IScope>
         (read: DecisionId -> Eff<'R, Result<DecisionState, LedgerError>>)
         (service: LedgerService<'R>)
+        (files: WorkspaceFiles<'R> option)
         (sessions: unit -> SessionHost<'R> option)
         (session: string)
         (repo: string option)
         : LedgerHands<'K> =
-        let seen (list: DecisionList) : LedgerReply =
-            LedgerReply.Decisions
-                {
-                    Decisions = list.Decisions |> List.filter (fun d -> visible session repo d.Scope)
-                }
+        let visibleOnly (list: DecisionList) : DecisionList =
+            {
+                Decisions = list.Decisions |> List.filter (fun d -> visible session repo d.Scope)
+            }
+
+        let seen (list: DecisionList) : LedgerReply = LedgerReply.Decisions(visibleOnly list)
 
         // The decision, if the session may see it.
         let mine (decision: DecisionId) (then': Eff<'R, Result<LedgerReply, LedgerError>>) =
@@ -130,8 +220,29 @@ module LedgerHands =
 
         let run (caller: LedgerCaller) (call: LedgerCall) : Eff<'R, Result<LedgerReply, LedgerError>> =
             match call with
-            | LedgerCall.Relevant q -> EffResult.ok (seen (LedgerService.relevant service q))
-            | LedgerCall.Check q -> EffResult.ok (seen (LedgerService.check service q))
+            | LedgerCall.Relevant q ->
+                match files with
+                | None -> EffResult.ok (seen (LedgerService.relevant service q))
+                | Some files ->
+                    // The stale filter and ranking take the lazy check's findings too: an edit outside a
+                    // turn makes a decision stale here before anything is written.
+                    eff {
+                        let! checkedList =
+                            freshen service files (visibleOnly (LedgerService.relevant service { q with Stale = None }))
+
+                        let kept =
+                            checkedList.Decisions
+                            |> List.filter (fun d -> q.Stale |> Option.forall (fun wanted -> d.Stale = wanted))
+                            |> List.sortBy _.Stale
+
+                        return Ok(LedgerReply.Decisions { Decisions = kept })
+                    }
+            | LedgerCall.Check q ->
+                match files with
+                | None -> EffResult.ok (seen (LedgerService.check service q))
+                | Some files ->
+                    freshen service files (visibleOnly (LedgerService.check service q))
+                    |> Eff.map (LedgerReply.Decisions >> Ok)
             | LedgerCall.Open request ->
                 opening
                     request
@@ -186,14 +297,16 @@ module LedgerHands =
             Call = fun caller call -> LedgerService.within service (run caller call)
         }
 
-    /// The host's ledger as `session` reaches it (`ofServiceWith`, reading decisions with `LedgerService.get`).
+    /// The host's ledger as `session` reaches it (`ofServiceWith`, reading decisions with `LedgerService.get`),
+    /// its code spans checked lazily against the workspace's `files` when given.
     let ofService<'R, 'K when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R> and 'K :> IScope>
         (service: LedgerService<'R>)
+        (files: WorkspaceFiles<'R> option)
         (sessions: unit -> SessionHost<'R> option)
         (session: string)
         (repo: string option)
         : LedgerHands<'K> =
-        ofServiceWith (LedgerService.get service) service sessions session repo
+        ofServiceWith (LedgerService.get service) service files sessions session repo
 
 /// The JSON of the ledger's calls and answers: what recording journals and replay answers from.
 [<RequireQualifiedAccess>]
@@ -367,6 +480,7 @@ type LedgerSearch =
         Text: string option
         Statuses: DecisionStatus list
         Limit: int option
+        Stale: bool option
     }
 
     override _.ToString() = "search"
@@ -402,6 +516,26 @@ module LedgerBindings =
 
     let private text = Codec.string |> Codec.nonEmpty
 
+    /// An anchor, or lines a cell read (a range of `fs.read` with lines, a match of `repo.grep`): a code span
+    /// of the range's path and lines, with the digest of its text (`Anchors.spanDigest`, T301i).
+    let anchorInput: Codec<Anchor> =
+        let range = CoreBindings.Codecs.fileRange
+
+        Codec.create
+            (Schema.ofKind (SchemaKind.AnyOf [ Codecs.anchor.Schema; range.Schema ]))
+            Codecs.anchor.Encode
+            (fun json ->
+                match json with
+                | Json.Object fields when fields |> List.exists (fun (name, _) -> name = "kind") ->
+                    Codecs.anchor.Decode json
+                | _ ->
+                    range.Decode json
+                    |> Result.bind (fun r ->
+                        if r.End >= r.Start && r.Start >= 1 then
+                            Ok(Anchors.codeSpan r.Path { Start = r.Start; End = r.End } r.Text)
+                        else
+                            Error [ Issue.create "a range of no lines anchors nothing" ]))
+
     let opening: Codec<LedgerOpening> =
         Codec.record {
             let! key =
@@ -428,7 +562,7 @@ module LedgerBindings =
             and! response = Codec.field "response" (fun o -> o.Response) Codecs.response
 
             and! anchors =
-                Codec.defaultField "anchors" (fun o -> o.Anchors) [] (Codec.list Codecs.anchor)
+                Codec.defaultField "anchors" (fun o -> o.Anchors) [] (Codec.list anchorInput)
 
             and! options =
                 Codec.defaultField "options" (fun o -> o.Options) [] (Codec.list Codecs.opt)
@@ -482,6 +616,14 @@ module LedgerBindings =
                      |> Codec.atLeast 1
                      |> Codec.describe $"At most this many decisions ({DefaultLimit} by default).")
 
+            and! stale =
+                Codec.optionalField
+                    "stale"
+                    (fun s -> s.Stale)
+                    (Codec.bool
+                     |> Codec.describe
+                         "Only stale decisions (true: settled, and what they were anchored to changed), or only others (false).")
+
             return
                 {
                     Paths = paths
@@ -489,6 +631,7 @@ module LedgerBindings =
                     Text = words
                     Statuses = statuses
                     Limit = limit
+                    Stale = stale
                 }
         }
         |> Codec.describe "What to look for: decisions whose anchors, paths, topics or words match."
@@ -624,6 +767,7 @@ module LedgerBindings =
                             Text = None
                             Statuses = []
                             Limit = None
+                            Stale = None
                         }
 
                 let query =
@@ -634,6 +778,7 @@ module LedgerBindings =
                         Text = s.Text
                         Statuses = s.Statuses
                         Limit = None
+                        Stale = s.Stale
                     }
 
                 match callerOf ledger "relevant" "" with
@@ -790,6 +935,16 @@ module LedgerBindings =
                 | None -> EffResult.error noTurn
                 | Some(_, caller) -> ledger.Hands.Call caller (LedgerCall.DraftWhy(id, why)) |> Eff.map decision)
 
+    /// `ledger.spanDigest(range)`: the digest of a range's lines (`Anchors.spanDigest`: LF-normalised), as code
+    /// spans anchor them and `ledger.check({digest})` takes it.
+    let spanDigest<'K> : HostBinding<'K> =
+        HostBinding.create1
+            "ledger.spanDigest"
+            "The digest of the lines of a range (from fs.read with lines, or a match of repo.grep), as decisions anchored to them record it: give it to ledger.check to find settled decisions about these lines. A range can also be given as an anchor when opening a decision."
+            (Arg.required "range" "Lines of a file." CoreBindings.Codecs.fileRange)
+            (Codec.string |> Codec.describe "sha256:<hex>")
+            (fun range -> EffResult.ok (Anchors.spanDigest range.Text))
+
     /// The `ledger` bindings of a session whose hands reach a ledger (none otherwise). `cell` is the running
     /// cell's side of `ask` (`SessionKernel.Asking`).
     let all<'K> (session: string) (ledger: SessionLedger<'K>) (cell: CellAwait) : HostBinding<'K> list =
@@ -797,6 +952,7 @@ module LedgerBindings =
             [
                 relevant ledger
                 check session ledger
+                spanDigest
                 openDecision session ledger
                 ask session ledger cell
                 suggest ledger

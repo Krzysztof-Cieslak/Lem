@@ -32,7 +32,7 @@ module Capabilities =
             "history", [ "history.*"; "context.*" ], "The session's history and context pins."
             "agents", [ "agents.*" ], "Invoke other agents."
             "llm", [], "Model calls (every agent's session makes them)."
-            "ledger.read", [ "ledger.relevant"; "ledger.check" ], "Read the decision ledger."
+            "ledger.read", [ "ledger.relevant"; "ledger.check"; "ledger.spanDigest" ], "Read the decision ledger."
             "ledger.write",
             [
                 "ledger.open"
