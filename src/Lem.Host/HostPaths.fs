@@ -99,3 +99,8 @@ module HostPaths =
     /// trusted (spec §18).
     let projectConfig (workspace: string) : string =
         Path.Combine(workspace, Product.projectDirName, "config.json")
+
+    /// The repository's portable id in the decision ledger (`.lem/repo.json` in the workspace, T302a),
+    /// committed with the repository (`LedgerRepoFile`).
+    let projectRepo (workspace: string) : string =
+        Path.Combine(workspace, Product.projectDirName, "repo.json")

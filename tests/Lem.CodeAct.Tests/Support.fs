@@ -543,7 +543,9 @@ let createOnClockWith<'K
                     (Some files)
                     (fun () -> askThrough.Value host.Value)
                     session
-                    (Some "repo-a")
+                    { Lem.Ledger.LedgerRepo.none with
+                        Id = Some "repo-a"
+                    }
             | None -> hands.Ledger
 
         let codeact =

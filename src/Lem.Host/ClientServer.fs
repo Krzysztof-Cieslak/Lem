@@ -1004,7 +1004,7 @@ module ClientServer =
         @ GrantsProtocol.handlers host.Grants person
         @ Lem.Ledger.Host.LedgerProtocol.handlers
             host.Ledger
-            (HostRepo.id host.Options.Workspace)
+            (LedgerRepoFile.source host.Ledger host.Options.Workspace)
             (ledgerCaller host client)
             ledgerKey
 

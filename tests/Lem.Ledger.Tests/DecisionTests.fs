@@ -442,6 +442,38 @@ let tests =
                         .Code
                     "ledger.invalid"
                     "a path prefix inside the repository"
+
+                for path in [ "/work/project"; @"C:\work\project"; "~/project"; "work/project" ] do
+                    Expect.equal
+                        (decideError
+                            (openState ())
+                            (command (person alice) id (at 3) (LedgerOp.Promote { Repo = path; Path = None })))
+                            .Code
+                        "ledger.invalid"
+                        $"a repository id is never a path: {path}"
+            }
+
+            test "a repository's ids: portable ids, path-shaped old ones, and aliases" {
+                Expect.isTrue (LedgerRepo.isPortable "r-0123456789abcdef") "r- and 16 hex digits"
+
+                for other in [ "r1"; "r-0123456789ABCDEF"; "r-0123456789abcde"; "x-0123456789abcdef" ] do
+                    Expect.isFalse (LedgerRepo.isPortable other) other
+
+                Expect.isTrue (LedgerRepo.isPathShaped "/work/project") "absolute"
+                Expect.isTrue (LedgerRepo.isPathShaped @"C:\work") "a drive"
+                Expect.isFalse (LedgerRepo.isPathShaped "r-0123456789abcdef") "portable"
+                Expect.isFalse (LedgerRepo.isPathShaped "r1") "a name"
+
+                let repo: LedgerRepo =
+                    {
+                        Id = Some "r-0123456789abcdef"
+                        Aliases = [ "/work/project" ]
+                    }
+
+                Expect.isTrue (LedgerRepo.matches repo "r-0123456789abcdef") "its id"
+                Expect.isTrue (LedgerRepo.matches repo "/work/project") "its alias"
+                Expect.isFalse (LedgerRepo.matches repo "/work/other") "another"
+                Expect.isFalse (LedgerRepo.matches LedgerRepo.none "/work/project") "no repository"
             }
 
             test "drafts: generations go up by one, the same draft again changes nothing, another text is refused" {

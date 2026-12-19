@@ -10,6 +10,28 @@ open Lem.Rpc
 open Lem.Sdk
 open Lem.Ledger
 
+/// The host's repository as `ledger/promote` needs it (T302a): the ids it goes by now (`Known`: its portable
+/// id once `.lem/repo.json` has one, and the old ids that alias it), and its portable id, written to
+/// `.lem/repo.json` first when it has none yet (`Ensure`: the first promotion). The host reads and writes the
+/// file through its capabilities (`Lem.Host.LedgerRepoFile`).
+[<NoEquality; NoComparison>]
+type LedgerRepoSource<'S> =
+    {
+        Known: Eff<'S, LedgerRepo>
+        Ensure: Eff<'S, Result<string, string>>
+    }
+
+    override _.ToString() = "LedgerRepoSource"
+
+[<RequireQualifiedAccess>]
+module LedgerRepoSource =
+    /// A repository whose portable id is `id` already, with no aliases.
+    let ofId (id: string) : LedgerRepoSource<'S> =
+        {
+            Known = Eff.ret { Id = Some id; Aliases = [] }
+            Ensure = Eff.ret (Ok id)
+        }
+
 /// The decision ledger's client protocol (spec §17 `ledger/*`, §12): each method defined once with its
 /// codecs, for the host server (T301c) to serve and clients to call. Any client with the method's least
 /// role lists, gets, queries and follows decisions; settling, reopening, discarding, superseding and
@@ -102,29 +124,38 @@ module LedgerProtocol =
     /// `client/<client id>/<key>`. A command without a key is keyed by the decision's state.
     type ClientKey = Attribution -> string -> string
 
-    /// Where `ledger/promote` puts a decision: `repo`, the host's repository (`HostRepo.id`), when the
-    /// params name none; another is refused (`NotPromotable`): the host's agents see only its own
-    /// repository's decisions (`LedgerHands.visible`), so a decision promoted elsewhere would vanish.
-    let promotion (repo: string) (p: PromoteParams) : Result<RepoScope, LedgerError> =
+    /// Whether `ledger/promote` may put a decision in the repository its params name: the host's
+    /// repository (`repo`, by its portable id or an alias) when they name one; another is refused
+    /// (`NotPromotable`): the host's agents see only its own repository's decisions
+    /// (`LedgerHands.visible`), so a decision promoted elsewhere would vanish. Whatever the params name,
+    /// the decision goes to the portable id (T302a): new events never carry an alias.
+    let promotion (repo: LedgerRepo) (p: PromoteParams) : Result<unit, LedgerError> =
         match p.Repo with
-        | None -> Ok { Repo = repo; Path = p.Path }
-        | Some named when named = repo -> Ok { Repo = repo; Path = p.Path }
+        | None -> Ok()
+        | Some named when LedgerRepo.matches repo named -> Ok()
         | Some named ->
+            let ours =
+                match repo.Id, repo.Aliases with
+                | Some id, _ -> id
+                | None, alias :: _ -> alias
+                | None, [] -> "unnamed"
+
             Error(
                 LedgerError.NotPromotable(
                     "this host's repository is "
-                    + repo
+                    + ours
                     + ", not "
                     + named
                     + ": promote from a host of that repository"
                 )
             )
 
-    /// The handlers of every method, over a ledger service, for a host whose repository is `repo`
-    /// (`HostRepo.id`). Effects run in the service's environment with the request's cancellation.
+    /// The handlers of every method, over a ledger service, for a host whose repository is `repo` (its
+    /// portable id, written on the first promotion, T302a). Effects run in the service's environment with
+    /// the request's cancellation.
     let handlers<'R, 'S when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R> and 'S :> IScope>
         (service: LedgerService<'R>)
-        (repo: string)
+        (repo: LedgerRepoSource<'S>)
         (caller: Caller)
         (clientKey: ClientKey)
         : Handler<'S> list =
@@ -179,9 +210,23 @@ module LedgerProtocol =
             Handler.request supersede (fun context p ->
                 person context p.Key (fun who -> LedgerService.supersede service who p.Decision p.By))
             Handler.request promote (fun context p ->
-                match promotion repo p with
+                match caller context with
                 | Error e -> Eff.ret (Error e)
-                | Ok target -> person context p.Key (fun who -> LedgerService.promote service who p.Decision target))
+                | Ok _ ->
+                    eff {
+                        let! known = repo.Known
+
+                        match promotion known p with
+                        | Error e -> return Error e
+                        | Ok() ->
+                            // Only a person's promotion that names this repository writes its id.
+                            match! repo.Ensure with
+                            | Error e -> return Error(LedgerError.Unavailable("the repository's id: " + e))
+                            | Ok id ->
+                                return!
+                                    person context p.Key (fun who ->
+                                        LedgerService.promote service who p.Decision { Repo = id; Path = p.Path })
+                    })
             Handler.request subscribe (fun context p ->
                 let scope =
                     match p.Decision with

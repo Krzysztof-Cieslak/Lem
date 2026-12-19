@@ -188,6 +188,12 @@ module WorkingStore =
                 }
                 env.Scope.Cancellation
 
+    /// Makes `old` an alias of the repository id `id` in the projection (`LedgerIndex.alias`, T302a): in
+    /// memory only, so the host sets it again after every start. Setting it again changes nothing.
+    let alias (store: WorkingStore) (old: string) (id: string) : unit =
+        if old <> id && store.Projection.Aliases.TryFind old <> Some id then
+            store.Update(LedgerIndex.alias old id)
+
     /// A working store on the host's event store, its projection rebuilt from the index stream and the
     /// decisions' streams. Each decision's events that the index lacks are indexed (any of them, not only
     /// those after its last entry), so the entries a host lost between an append and its refresh are

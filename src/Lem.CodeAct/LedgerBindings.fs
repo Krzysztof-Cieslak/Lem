@@ -204,14 +204,15 @@ module LedgerHands =
         }
 
     /// Whether a session may see or touch a decision in `scope`: its own session's, or its repository's
-    /// (any path prefix in it). Other sessions' and other repositories' decisions stay hidden.
-    let visible (session: string) (repo: string option) (scope: Scope) : bool =
+    /// (any path prefix in it), by its portable id or an older id it aliases (T302a). Other sessions' and other
+    /// repositories' decisions stay hidden.
+    let visible (session: string) (repo: LedgerRepo) (scope: Scope) : bool =
         match scope with
         | Scope.Session s -> s = session
-        | Scope.Repo r -> Some r.Repo = repo
+        | Scope.Repo r -> LedgerRepo.matches repo r.Repo
 
     /// `read` reads a decision's state (`LedgerService.get`; tests interleave other commands there). The host's ledger (`LedgerService`) as `session` reaches it, in the repository `repo` (the host's
-    /// project, `HostRepo.id`; none: only the session's own decisions), and its session host for `ask` (a
+    /// project's ids, `LedgerRepo`; `LedgerRepo.none`: only the session's own decisions), and its session host for `ask` (a
     /// getter: the host starts the ledger before its sessions). Lists keep only what the session may see;
     /// a call on a decision it may not see is refused as unknown (`UnknownDecision`), revealing nothing.
     let ofServiceWith<'R, 'K when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R> and 'K :> IScope>
@@ -220,7 +221,7 @@ module LedgerHands =
         (files: WorkspaceFiles<'R> option)
         (sessions: unit -> SessionHost<'R> option)
         (session: string)
-        (repo: string option)
+        (repo: LedgerRepo)
         : LedgerHands<'K> =
         let visibleOnly (list: DecisionList) : DecisionList =
             {
@@ -349,7 +350,7 @@ module LedgerHands =
         (files: WorkspaceFiles<'R> option)
         (sessions: unit -> SessionHost<'R> option)
         (session: string)
-        (repo: string option)
+        (repo: LedgerRepo)
         : LedgerHands<'K> =
         ofServiceWith (LedgerService.get service) service files sessions session repo
 
