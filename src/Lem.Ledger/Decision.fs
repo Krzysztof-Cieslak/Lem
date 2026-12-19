@@ -249,16 +249,25 @@ module Decision =
 
     /// What `anchors` move: pairs of a current code span (not lost) and where it goes (the same path and
     /// digest at other lines), in order, each current span moved at most once; and the anchors that move
-    /// none. Anchors that are current already are neither.
-    let private movesOf (decision: DecisionRecord) (anchors: Anchor list) : (Anchor * Anchor) list * Anchor list =
+    /// none. Anchors that are current already are neither. A person (`byPerson`) also restores lost spans:
+    /// a lost span at its lines, or moved to lines with its digest, pairs with that lost span.
+    let private movesOf
+        (byPerson: bool)
+        (decision: DecisionRecord)
+        (anchors: Anchor list)
+        : (Anchor * Anchor) list * Anchor list =
+        let lost (a: Anchor) = List.contains a decision.Lost
+
         let candidates =
             decision.Anchors
-            |> List.filter (fun a -> not (List.contains a decision.Lost) && not (List.contains a anchors))
+            |> List.filter (fun a -> (byPerson || not (lost a)) && not (List.contains a anchors))
 
         anchors
         |> List.fold
             (fun (pairs: (Anchor * Anchor) list, unmatched: Anchor list) target ->
-                if List.contains target decision.Anchors then
+                if byPerson && lost target then
+                    pairs @ [ target, target ], unmatched
+                elif List.contains target decision.Anchors then
                     pairs, unmatched
                 else
                     let taken = List.map fst pairs
@@ -273,8 +282,12 @@ module Decision =
 
     /// What a `Reanchor` moves; refused when an anchor is not a current code span's path and digest (an
     /// anchor is never added, nor a digest changed).
-    let private moves (decision: DecisionRecord) (anchors: Anchor list) : Result<(Anchor * Anchor) list, LedgerError> =
-        match movesOf decision anchors with
+    let private moves
+        (byPerson: bool)
+        (decision: DecisionRecord)
+        (anchors: Anchor list)
+        : Result<(Anchor * Anchor) list, LedgerError> =
+        match movesOf byPerson decision anchors with
         | pairs, [] -> Ok pairs
         | _, unmatched :: _ ->
             invalid (
@@ -609,7 +622,12 @@ module Decision =
                             all (List.map validateCodeSpan anchors)
                         ]
                     |> Result.bind (fun () ->
-                        match moves decision anchors with
+                        let byPerson =
+                            match command.Actor with
+                            | Actor.Person _ -> true
+                            | Actor.Agent _ -> false
+
+                        match moves byPerson decision anchors with
                         | Error e -> Error e
                         | Ok [] -> Ok []
                         | Ok moved -> Ok [ DecisionEvent.Reanchored(List.map snd moved) ])))
@@ -714,6 +732,10 @@ module Decision =
                     Status = DecisionStatus.Settled
                     Settlement = Some settlement
                     SettledSeq = Some state.Seq
+                    // A person settling (again) reviewed the decision as the code is: the code spans lost by
+                    // then are no longer its anchors, so it is not stale (T301i).
+                    Anchors = d.Anchors |> List.filter (fun a -> not (List.contains a d.Lost))
+                    Lost = []
                     // Only a draft that exists at this point of the fold is adopted: a settlement whose
                     // revision names no draft yet (v1 allowed it) never adopts one written after it.
                     AdoptedDraft =
@@ -762,7 +784,8 @@ module Decision =
                     })
         | DecisionEvent.Reanchored anchors ->
             update (fun d ->
-                match movesOf d anchors with
+                // A person's reanchoring also restores lost spans (`movesOf`); the reactor's never does.
+                match movesOf (isPersonId by) d anchors with
                 | [], _ -> d
                 | moved, _ ->
                     { d with
@@ -772,6 +795,9 @@ module Decision =
                                 match moved |> List.tryFind (fun (from, _) -> from = a) with
                                 | Some(_, target) -> target
                                 | None -> a)
+                        Lost =
+                            d.Lost
+                            |> List.filter (fun a -> not (List.exists (fun (from, _) -> from = a) moved))
                     })
         | DecisionEvent.AnchorLost anchor ->
             update (fun d ->

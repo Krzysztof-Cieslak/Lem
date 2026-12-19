@@ -784,6 +784,64 @@ let tests =
                 Expect.equal (Decision.replay stored).Decision lost.Decision "replayed"
             }
 
+            test "a person clears staleness: restoring a lost span, or settling again, which drops the lost spans" {
+                let span =
+                    Anchor.CodeSpan("src/billing/retry.fs", { Start = 10; End = 12 }, "sha256:aa")
+
+                let anchored =
+                    { request with
+                        Key = Key "stale"
+                        Anchors = [ Anchor.Topic "billing"; span ]
+                    }
+
+                let aid = idOf anchored
+                let reactor = Actor.Agent Decision.Anchorer
+                let cmd actor n op = command actor aid (at n) op
+
+                let stale =
+                    through
+                        Decision.initial
+                        [
+                            cmd agent 1 (LedgerOp.Open anchored)
+                            cmd (person alice) 2 (LedgerOp.Settle(Answer.Choose(Key "a"), None, 0))
+                            cmd reactor 3 (LedgerOp.LoseAnchor span)
+                        ]
+
+                Expect.isTrue (decision stale).Stale "stale"
+
+                // The reactor never restores a lost span.
+                let none, _ = decideOk stale (cmd reactor 4 (LedgerOp.Reanchor [ span ]))
+                Expect.isEmpty none "the reactor: nothing"
+
+                // A person who checked the lines restores it, where it was or at other lines.
+                let elsewhere = Anchors.moveTo { Start = 20; End = 22 } span
+
+                let events, restored =
+                    decideOk stale (cmd (person bob) 4 (LedgerOp.Reanchor [ elsewhere ]))
+
+                Expect.equal events [ DecisionEvent.Reanchored [ elsewhere ] ] "restored"
+                Expect.equal (decision restored).Anchors [ Anchor.Topic "billing"; elsewhere ] "at its lines"
+                Expect.isEmpty (decision restored).Lost "no longer lost"
+                Expect.isFalse (decision restored).Stale "not stale"
+
+                let inPlace = through stale [ cmd (person bob) 4 (LedgerOp.Reanchor [ span ]) ]
+                Expect.isFalse (decision inPlace).Stale "restored in place"
+
+                // Or a person reopens and settles again: the lost spans are no longer its anchors.
+                let resettled =
+                    through
+                        stale
+                        [
+                            cmd (person alice) 4 (LedgerOp.Reopen None)
+                            cmd (person alice) 5 (LedgerOp.Settle(Answer.Choose(Key "b"), None, 0))
+                        ]
+
+                Expect.isFalse (decision resettled).Stale "not stale"
+                Expect.equal (decision resettled).Anchors [ Anchor.Topic "billing" ] "the lost span dropped"
+                Expect.isEmpty (decision resettled).Lost "nothing lost"
+                Expect.equal (decision resettled).Opening.Anchors anchored.Anchors "the opening is frozen"
+            }
+
             test "a settlement is delivered to where the decision came from, and again on recovery" {
                 match Decision.handle (openState ()) (settle alice (Answer.Choose(Key "a"))) with
                 | Ok [ settled ] ->
