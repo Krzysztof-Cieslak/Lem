@@ -498,6 +498,47 @@ let tests =
                 Expect.equal (decideError discarded (draft agent 3 "Too late.")).Code "ledger.wrong-status" "discarded"
             }
 
+            test "a settlement adopts only a draft that exists when it settles, even read from old events" {
+                // Version 1 stored a settlement naming draft 2 with no draft yet; decide refuses that now.
+                let opened = openState ()
+
+                let settled =
+                    Hash.chain
+                        opened.Head
+                        id
+                        alice.Value
+                        (at 5)
+                        [
+                            DecisionEvent.Settled(
+                                {
+                                    Answer = Answer.Choose(Key "a")
+                                    By = alice
+                                    Note = None
+                                },
+                                2
+                            )
+                        ]
+                    |> List.fold Decision.evolve opened
+
+                Expect.equal (decision settled).AdoptedDraft None "no draft 2 to adopt"
+                Expect.isSome (DecisionRequest.invite (decision settled)) "invited to draft"
+
+                let drafted =
+                    through
+                        settled
+                        [
+                            command agent id (at 6) (LedgerOp.DraftWhy(1, "First."))
+                            command agent id (at 7) (LedgerOp.DraftWhy(2, "Second."))
+                        ]
+
+                Expect.equal (decision drafted).AdoptedDraft None "still none"
+
+                Expect.equal
+                    (Decision.why (decision drafted) |> Option.map _.Source)
+                    (Some WhySource.Draft)
+                    "a later draft is never adopted"
+            }
+
             test "a delivered settlement invites a draft only when no why was adopted or written" {
                 let draftedState =
                     through (openState ()) [ command agent id (at 2) (LedgerOp.DraftWhy(1, "Cheaper.")) ]
