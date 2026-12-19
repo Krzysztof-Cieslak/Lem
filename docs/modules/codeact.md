@@ -619,10 +619,14 @@ without a ledger, or when the ledger refuses. The slot is read only when a ledge
 so recordings made before it replay unchanged. The turn ends on the decision only when it is open and this
 turn asked it (its origin is `Origin.Session(session, turn)`); otherwise it asks with a request. The key prefix
 `question/` is the strategy's: cells' `lem.ledger.open` and `lem.ledger.ask` refuse it (`reservedKey`). When the
-ledger opens the decision but cannot open its session request (`Delivery.askOpen` fails, `Unavailable`), the
-question falls back to a request and the decision stays open: agents may not discard (only people do), so it
-shows in `lem ledger list` until a person discards it, and `Delivery.recover` at the host's next start may open
-its request too, so the question can be asked twice: answer one, discard the other.
+ledger opens the decision but cannot open its session request now (`Delivery.askOpen` fails, e.g. the session
+stopped, or the host's sessions have not started), the hands return `LedgerError.AskPending(decision, reason)`
+(`ledger.ask-pending`, T301j) and the turn still ends `NeedInput [decision/<id>]`, with no fallback: the
+decision's `Ask` intent (the ledger's reactor) or `Delivery.recover` at the host's next start opens the request,
+keyed by the decision's event, so it opens once. Until then the session holds no such request (it keeps only open
+ones), so it goes idle; the settlement answers the request once it opens and starts the next turn. The
+`agent.question` fallback is only for a question whose decision did not open (the ledger refused it, or it is not
+this turn's), so no question is asked both ways.
 
 ### The time budget (spec §5; T155)
 
