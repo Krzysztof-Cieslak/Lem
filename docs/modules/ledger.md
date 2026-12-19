@@ -149,9 +149,10 @@ own ledger when none serves.
 Repo scopes name a repository by a portable id, `r-<16 hex>`, in the committed `.lem/repo.json`
 (`{"id": …}`, `HostPaths.projectRepo`). `LedgerRepoFile` (Lem.Host, through the host's `IFs`, `IShell` and
 `IIds`) reads it; the first `ledger/promote` (`LedgerRepoSource.Ensure`, only once the promotion is known to be valid: a person,
-this repository, a live session decision, `LedgerProtocol.promotable`) or `lem ledger init` writes it when there is
+this repository, a live session decision, a valid path prefix: `LedgerProtocol.promotable`) or `lem ledger init` writes it when there is
 none. In a full git repository with commits the id is derived (`LedgerRepoFile.ofRoot`) from the SHA-256 of the root
-commit (the least, ordinal, of the roots every ref reaches, `rev-list --max-parents=0 --all`), mixed with the
+commit (the least, ordinal, of the roots HEAD reaches, `rev-list --max-parents=0 HEAD`: never other refs, such as
+notes, orphan branches or remotes, which differ between clones), mixed with the
 workspace's path from the top level (`rev-parse --show-prefix`) when the workspace is below it: clones agree, and
 workspaces nested in one repository (or in an unrelated ancestor's tree) get ids of their own, since they share the
 user's working store. With no git, no commit yet or a shallow clone, the id is random; the file is written under a temporary name and moved into place, so a file
@@ -165,7 +166,7 @@ repository ids (`LedgerRepo.isPathShaped`), and `ScopeQuery.selects` compares id
 
 **Random ids and conflicts.** Only the file says what a repository's id is, and only the workspace path is an
 alias: an id written before another was committed (a random one in a shallow clone or before the first commit, or one
-derived on a branch whose refs did not yet reach another root) is no alias of the committed one. To avoid it, deepen a
+derived on a branch before a merge of unrelated histories, whose HEAD did not yet reach the other root) is no alias of the committed one. To avoid it, deepen a
 shallow clone (or make the first commit) and run `lem ledger init` before the first promotion, then commit the file.
 When a merge or pull brings a `.lem/repo.json` that differs from the one written here, keep the committed id (take
 the incoming version): decisions promoted here under the other id stay in the working store under it and no longer

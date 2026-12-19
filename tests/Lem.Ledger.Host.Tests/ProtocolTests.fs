@@ -233,6 +233,11 @@ let tests =
                 | Error(CallError.Failed(LedgerError.UnknownDecision _)) -> ()
                 | other -> failtest (string other)
 
+                for bad in [ "/src"; "a/../b"; "src/" ] do
+                    match call h peer LedgerProtocol.promote { promote None with Path = Some bad } with
+                    | Error(CallError.Failed(LedgerError.Invalid _)) -> ()
+                    | other -> failtest $"{bad}: {other}"
+
                 Expect.equal (written, ensured) (None, 0) "a promotion that cannot succeed writes no id"
 
                 match call h peer LedgerProtocol.promote (promote (Some path)) with
