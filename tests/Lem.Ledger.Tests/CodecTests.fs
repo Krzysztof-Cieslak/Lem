@@ -434,6 +434,17 @@ let tests =
                         Decision = id
                         Question = "Which?"
                         Response = Response.OneOf
+                        Context = Some "Pick **one**."
+                        Options =
+                            [
+                                {
+                                    Key = Key "a"
+                                    Title = "A"
+                                    Body = None
+                                    Preview = None
+                                }
+                            ]
+                        Reason = Some "reply"
                     }
 
                 let answer: DecisionSettled =
@@ -449,6 +460,36 @@ let tests =
                     }
 
                 Expect.isTrue (roundTrips DecisionRequest.payload ask) "the request's payload"
+
+                // T301d's payloads, without the optional fields T301g added, still decode.
+                Expect.equal
+                    (DecisionRequest.payload.Decode(
+                        Json.Object
+                            [
+                                "decision", Json.String id.Value
+                                "question", Json.String "Which?"
+                                "response", Json.String "oneOf"
+                            ]
+                    ))
+                    (Ok
+                        { ask with
+                            Context = None
+                            Options = []
+                            Reason = None
+                        })
+                    "a T301d payload"
+
+                Expect.equal
+                    (DecisionRequest.reasonOf [ Anchor.Topic DecisionRequest.QuestionTopic; Anchor.Topic "loop" ])
+                    (Some "loop")
+                    "an agent's question, and why"
+
+                Expect.equal
+                    (DecisionRequest.reasonOf [ Anchor.Topic DecisionRequest.QuestionTopic ])
+                    (Some "reply")
+                    "reply by default"
+
+                Expect.equal (DecisionRequest.reasonOf [ Anchor.Topic "cache" ]) None "not a question"
                 Expect.isTrue (roundTrips DecisionRequest.answer answer) "its answer"
                 Expect.equal (DecisionRequest.check ask answer) (Ok()) "it answers the request"
 

@@ -591,6 +591,9 @@ let tests =
                             Decision = idOf request
                             Question = request.Question
                             Response = request.Response
+                            Context = None
+                            Options = []
+                            Reason = None
                         }
 
                 match

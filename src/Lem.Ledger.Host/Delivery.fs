@@ -57,7 +57,8 @@ module Delivery =
     [<Literal>]
     let private TitleChars = 200
 
-    let private title (question: string) : string =
+    /// A request's title for a question: its first line that is not blank, at most `TitleChars` characters.
+    let title (question: string) : string =
         let line =
             question.Split('\n')
             |> Array.map _.Trim()
@@ -114,6 +115,13 @@ module Delivery =
                             Decision = decision.Id
                             Question = decision.Opening.Question
                             Response = decision.Opening.Response
+                            Context =
+                                if decision.Opening.Context.Trim() = "" then
+                                    None
+                                else
+                                    Some decision.Opening.Context
+                            Options = decision.Options
+                            Reason = DecisionRequest.reasonOf decision.Opening.Anchors
                         }
 
                 return! SessionHost.send sessions session (key opened "ask") (byOf stored) (Command.OpenRequest spec)

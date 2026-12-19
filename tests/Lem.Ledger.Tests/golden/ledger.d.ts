@@ -103,7 +103,7 @@ export type DecisionAnswer =
     }
   | { kind: "confirm"; yes: boolean };
 
-/** A decision the session asked for: its id, question and the response it takes. */
+/** A decision the session asked for: its id, question and the response it takes, its context and options, and why the agent asked when it is the agent's question. */
 export interface DecisionAsk {
   /**
    * A decision's id: `d-` and 16 hex digits of the SHA-256 of its scope and key.
@@ -113,6 +113,10 @@ export interface DecisionAsk {
   /** Non-empty. */
   question: string;
   response: DecisionResponse;
+  context?: string;
+  /** @default [] */
+  options?: DecisionOption[];
+  reason?: string;
 }
 
 /** A criterion options are weighed by. */
