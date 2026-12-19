@@ -360,6 +360,9 @@ type Fixture =
         Variants: Variants
         /// What disposing does after closing the kernels (stopping environments), in order.
         Cleanup: ResizeArray<unit -> Task>
+        /// The session host the ledger hands open `ask`'s request through, given the running process's
+        /// (`id` by default): a test gives a stopped one to fail `Delivery.askOpen` (T301j).
+        AskThrough: (SessionHost<HostEnv> option -> SessionHost<HostEnv> option) ref
     }
 
     member this.Host = this.Process.Host
@@ -471,6 +474,9 @@ let createOnClockWith<'K
     // The decision ledger of the host process running now, when the fixture has one (T301e).
     let ledger: Lem.Ledger.Host.LedgerService<HostEnv> option ref = ref None
 
+    let askThrough: (SessionHost<HostEnv> option -> SessionHost<HostEnv> option) ref =
+        ref id
+
     let start () : Process =
         // The process's background jobs: they tell the session host when they end, and die with it.
         let host: SessionHost<HostEnv> option ref = ref None
@@ -529,7 +535,12 @@ let createOnClockWith<'K
                                 Ok None
                         )
 
-                LedgerHands.ofService service (Some files) (fun () -> host.Value) session (Some "repo-a")
+                LedgerHands.ofService
+                    service
+                    (Some files)
+                    (fun () -> askThrough.Value host.Value)
+                    session
+                    (Some "repo-a")
             | None -> hands.Ledger
 
         let codeact =
@@ -584,6 +595,7 @@ let createOnClockWith<'K
         Workspace = workspace
         Variants = variants
         Cleanup = cleanup
+        AskThrough = askThrough
     },
     (fun () -> ledger.Value)
 

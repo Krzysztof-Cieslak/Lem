@@ -504,7 +504,8 @@ type CodeAct<'R, 'K
     /// Opens a question for the user and ends the turn waiting for its answer. With `codeact.questions =
     /// decision` and a ledger in the hands, a reply's question is a decision of the ledger (T301g), asked as
     /// `lem.ledger.ask` asks (through the hands, so recordings journal it): the turn ends waiting for its
-    /// `decision/<id>` request. Otherwise, or when the ledger refuses, an `agent.question` request.
+    /// `decision/<id>` request, also when its request could not open yet (`LedgerError.AskPending`: the host
+    /// opens it later). Otherwise, or when the ledger refuses, an `agent.question` request.
     let ask
         (context: TurnContext<'R>)
         (hands: Hands<'K>)
@@ -543,6 +544,10 @@ type CodeAct<'R, 'K
                             && record.Opening.Origin = opening.Origin
                             ->
                             Some(Lem.Ledger.DecisionRequest.id record.Id)
+                        // Open for this session, its request not yet: the host opens it later, so the turn
+                        // waits for it and asks no other way, or the question would be asked twice (T301j).
+                        | Error(Lem.Ledger.LedgerError.AskPending(decision, _)) ->
+                            Some(Lem.Ledger.DecisionRequest.id decision)
                         | _ -> None)
                 | _ -> Eff.ret None
 
