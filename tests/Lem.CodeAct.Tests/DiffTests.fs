@@ -88,6 +88,49 @@ let private units =
     testList
         "undo"
         [
+            test "a turn's net change runs from the earliest started call's snapshot to the last finished one's" {
+                let snap (n: int) : SnapshotRef = { Commit = $"c{n}"; Tree = $"t{n}" }
+
+                let ref' (index: int) : CallRef =
+                    {
+                        Turn = 1
+                        Step = 1
+                        Index = index
+                        Id = $"call-{index}"
+                        Attempt = 1
+                    }
+
+                let started (index: int) (before: int) =
+                    StepEvent.CallStarted
+                        {
+                            Call = ref' index
+                            Tool = "cell"
+                            Cell = None
+                            Intent = None
+                            Fingerprint = ""
+                            Snapshot = Some(snap before)
+                        }
+
+                let changed (index: int) (after: int) =
+                    StepEvent.CallChanged
+                        {
+                            Call = ref' index
+                            Snapshot = snap after
+                        }
+
+                // Calls 1 and 2 run at once: 2 finishes first, though 1 started first.
+                let journal = [ started 1 0; started 2 1; changed 2 2; changed 1 3 ]
+                Expect.equal (AgentChanges.net (Some 1) journal) (Some(snap 0, snap 3)) "earliest before, last after"
+
+                Expect.equal
+                    ((AgentChanges.spans (Some 1) journal).Head.Before)
+                    (snap 1)
+                    "the first to finish started later"
+
+                Expect.isNone (AgentChanges.net (Some 2) journal) "no change in another turn"
+                Expect.isNone (AgentChanges.net (Some 1) [ started 1 0 ]) "no change"
+            }
+
             test "undo puts back only the files the agent changed" {
                 let root, ws, s = workspace ()
 
