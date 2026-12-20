@@ -3,6 +3,9 @@ namespace Lem.Ledger
 /// A decision's causal history (spec §12.5, T302c): stored events name their parents, so a decision's
 /// events form a DAG. The working store keeps a chain until a fork is imported (a git merge of clones
 /// that changed the decision apart); local events then follow every head, which merges the branches.
+/// The fold keeps its own `DecisionHistory` (`DecisionHistory.Latest`); the functions over a whole list of
+/// events (`heads`, `topological`, `concurrentSettlements`) are for readers of a stream, such as the git
+/// import of T302f, and the tests.
 [<RequireQualifiedAccess>]
 module History =
     /// The history of no events.

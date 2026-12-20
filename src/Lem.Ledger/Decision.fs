@@ -1076,6 +1076,7 @@ module Decision =
             ]
         | _ -> []
 
+    /// The machine's `Recover`: the delivery of the settlement in force, again (delivery is keyed by
     /// the settled event, so it happens once).
     let recover (stream: string) (state: DecisionState) : LedgerIntent list =
         match state.Decision with

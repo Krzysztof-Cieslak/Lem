@@ -90,6 +90,9 @@ module LedgerMachine =
     /// Whether stored events can be imported after a decision's state: one decision's events (`check`)
     /// of the stream (in the store `store`); those it has already change nothing; the rest follow known
     /// events (`unknownParent`: else `ImportConflict`), and a new decision's first event is its opening.
+    /// The known events are those of `state.History`, which is never written: a state folded from the
+    /// stream (`LedgerService.start` rebuilds every actor so) knows them all, but one decoded from a
+    /// snapshot (`Actor.startFrom`) knows none and would take every event as fresh.
     let import
         (store: string)
         (stream: StreamId)

@@ -173,7 +173,7 @@ let tests (name: string) (make: unit -> LedgerStore) : Test =
                 appended store first
                 appended store left
 
-                // Another writer settled after the opening alone: a fork of the chain.
+                // Another writer discarded after the opening alone: a fork of the chain.
                 let right =
                     chain decision (Some first.Head.Hash) 2 [ DecisionEvent.Discarded(UserId "user:bob") ]
 
