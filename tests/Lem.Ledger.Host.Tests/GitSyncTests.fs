@@ -182,6 +182,36 @@ let tests =
                 Expect.isEmpty (inGit h) "nothing in git"
             }
 
+            test "at a start the exporter reads each decision once, not once per trigger" {
+                let h = harness ()
+                let target = harness ()
+                let decision = (h.Open(portable "queue")).Id
+                h.Settle(decision, choose "a") |> ignore
+
+                ok (h.Run(LedgerService.setWhy h.Service alice decision "Simplest.")) |> ignore
+
+                ok (h.Run(LedgerService.reopen h.Service alice decision (Some "new data")))
+                |> ignore
+
+                let exporter =
+                    GitSync.start h.Service (LedgerService.ledgerStore target.Service) repo
+
+                try
+                    let length = int64 (chainOf h decision).Length
+                    until "caught up" (fun () -> LedgerCursor.position decision exporter.Seen >= length)
+                    Expect.equal exporter.Exports 1 "three triggers, one read"
+                    Expect.equal (chainOf target decision) (chainOf h decision) "the whole prefix"
+
+                    // A new trigger is read again.
+                    h.Settle(decision, choose "b") |> ignore
+                    let length = int64 (chainOf h decision).Length
+                    until "the settlement" (fun () -> LedgerCursor.position decision exporter.Seen >= length)
+                    Expect.equal exporter.Exports 2 "one more"
+                    Expect.equal (chainOf target decision) (chainOf h decision) "exported"
+                finally
+                    (GitSync.stop exporter).Wait(TimeSpan.FromSeconds 30.0) |> ignore
+            }
+
             test "the exporter follows the repository's triggers; refusals and failures are traced, and it goes on" {
                 let h = harness ()
                 let target = harness ()

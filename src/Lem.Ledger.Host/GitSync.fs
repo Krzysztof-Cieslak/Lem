@@ -36,6 +36,24 @@ type GitExporter internal (stopping: CancellationTokenSource) =
     let gate = obj ()
     let mutable seen = LedgerCursor.start
     let mutable running: Task = Task.CompletedTask
+    let mutable covered: Map<DecisionId, int64> = Map.empty
+    let mutable exports = 0
+
+    /// How many times the exporter read a decision's chain to export it: once per decision at a start
+    /// (catch-up), then once per new trigger.
+    member _.Exports: int = lock gate (fun () -> exports)
+
+    /// How many events of a decision the last export read: triggers up to there were covered by it.
+    member internal _.Covered(decision: DecisionId) : int64 =
+        lock gate (fun () -> covered |> Map.tryFind decision |> Option.defaultValue 0L)
+
+    member internal _.Cover(decision: DecisionId, length: int64) =
+        lock gate (fun () ->
+            exports <- exports + 1
+
+            covered <-
+                covered
+                |> Map.add decision (max length (covered |> Map.tryFind decision |> Option.defaultValue 0L)))
 
     /// How many events of each decision the exporter has handled.
     member _.Seen: LedgerCursor = lock gate (fun () -> seen)
@@ -60,25 +78,26 @@ type GitExporter internal (stopping: CancellationTokenSource) =
 /// (`ledger.git.refused`, `ledger.git.failed`) and never fail the command that settled.
 [<RequireQualifiedAccess>]
 module GitSync =
-    /// Exports one decision: its exportable prefix, without the events that were in git once.
-    let exportDecision<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
+    /// Exports one decision (as `exportDecision`), and how many events of its chain it read.
+    let private exportRead<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
         (service: LedgerService<'R>)
         (git: LedgerStore)
         (decision: DecisionId)
-        : Eff<'R, GitExport> =
+        : Eff<'R, GitExport * int64> =
         eff {
             let store = service.Store
             let! chain = EventLog.readAll store.Log (LedgerMachine.stream store.Id decision) 0L
+            let length = int64 chain.Length
 
             match Export.exportable (chain |> List.map _.Event) with
-            | Error reason -> return GitExport.Refused reason
-            | Ok [] -> return GitExport.Nothing
+            | Error reason -> return GitExport.Refused reason, length
+            | Ok [] -> return GitExport.Nothing, length
             | Ok prefix ->
                 let once = store.InGit |> Map.tryFind decision |> Option.defaultValue Set.empty
                 let fresh = prefix |> List.filter (fun stored -> not (once.Contains stored.Hash))
 
                 if fresh.IsEmpty then
-                    return GitExport.Nothing
+                    return GitExport.Nothing, length
                 else
                     let append: Eff<'R, Result<EventHash list, LedgerAppendError>> =
                         fun env -> git.Append fresh env.Scope.Cancellation
@@ -95,7 +114,18 @@ module GitSync =
                                 | Error e -> return GitExport.Failed(string e)
                             }
                         )
+                        |> Eff.map (fun outcome -> outcome, length)
         }
+
+    /// Exports one decision: its exportable prefix, without the events that were in git once. A missing
+    /// parent (a file that went away, D5) is `Failed` with a `Conflict` at each of the decision's later
+    /// triggers and starts, traced each time, until T302g flags the loss.
+    let exportDecision<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
+        (service: LedgerService<'R>)
+        (git: LedgerStore)
+        (decision: DecisionId)
+        : Eff<'R, GitExport> =
+        exportRead service git decision |> Eff.map fst
 
     /// Traces what an export did that a person should know: `ledger.git.refused`, `ledger.git.failed`.
     let private report<'R when 'R :> ITrace and 'R :> IScope>
@@ -116,8 +146,10 @@ module GitSync =
         ScopeQuery.within (Scope.Repo { Repo = repo; Path = None })
 
     /// Follows the decisions in the repository's scope from the start of the working store and exports each
-    /// at its triggers (`Export.isTrigger`), until the ledger stops or the scope is cancelled. A defect
-    /// while exporting (a store that throws) is traced as `ledger.git.failed`; the watch goes on.
+    /// at its triggers (`Export.isTrigger`), until the ledger stops or the scope is cancelled. An export reads
+    /// the decision's whole chain, so the triggers it read are not exported again (`GitExporter.Covered`): at a
+    /// start a decision is read once, not once per trigger. A defect while exporting (a store that throws) is
+    /// traced as `ledger.git.failed`; the watch goes on, and the decision's next trigger tries again.
     let follow<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
         (service: LedgerService<'R>)
         (git: LedgerStore)
@@ -128,9 +160,11 @@ module GitSync =
             eff {
                 let decision = notice.Event.Decision
 
-                if Export.isTrigger notice.Event then
-                    match! Eff.catch (exportDecision service git decision) with
-                    | Ok outcome -> do! report decision outcome
+                if Export.isTrigger notice.Event && notice.Seq > exporter.Covered decision then
+                    match! Eff.catch (exportRead service git decision) with
+                    | Ok(outcome, length) ->
+                        exporter.Cover(decision, length)
+                        do! report decision outcome
                     | Error e ->
                         let! env = Eff.ask<'R>
 
@@ -150,16 +184,22 @@ module GitSync =
         let exporter = GitExporter(new CancellationTokenSource())
         let env = service.Env
 
+        // A watch that ends with a defect (not a stop) is traced: nothing is exported until the next start.
+        let running =
+            eff {
+                match! Eff.catch (follow service git repo exporter) with
+                | Error e when not exporter.Stopping.IsCancellationRequested ->
+                    do! Trace.error "ledger.git.stopped" [ Attr.text "reason" (e.GetType().Name + ": " + e.Message) ]
+                | _ -> ()
+            }
+
         exporter.Running <-
-            follow
-                service
-                git
-                repo
-                exporter
-                (env.WithScope
+            running (
+                env.WithScope
                     { env.Scope with
                         Cancellation = exporter.Stopping.Token
-                    })
+                    }
+            )
 
         exporter
 
