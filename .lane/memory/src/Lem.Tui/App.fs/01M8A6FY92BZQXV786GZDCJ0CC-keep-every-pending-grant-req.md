@@ -4,9 +4,9 @@ anchor: '@file'
 created: 2026-11-25T20:31:28Z
 norm: '1'
 sig: 83a2d795dc0a4a38
-body_hash: dcccf8967c476881
-raw_hash: 6420f58e14b82a7e
-vouched: 2026-12-05T21:01:54Z
+body_hash: 2b4f344f93492853
+raw_hash: 59ad9ac5b04454e1
+vouched: 2026-12-20T22:22:05Z
 lines: 1-846
 ---
 
