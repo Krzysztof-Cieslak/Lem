@@ -47,11 +47,13 @@ module GitAnchored =
         else
             transition + "/" + string times
 
-    /// An entry's key: `git/<workspace>/<to>` for a first baseline, else `git/<workspace>/<cause>`'s transition
-    /// (`<from>..<to>`, with `/<n>` as `cause` has it).
+    /// An entry's key: `git/<workspace>/<to>` for a first baseline (with `/<n>` when the workspace took `<to>` as
+    /// a first baseline `n` times before), else `git/<workspace>/<cause>`'s transition (`<from>..<to>`, with
+    /// `/<n>` as `cause` has it).
     let key (entry: GitAnchored) (times: int) : IdempotencyKey =
         match entry.From with
-        | None -> IdempotencyKey("git/" + entry.Workspace + "/" + entry.To)
+        | None when times = 0 -> IdempotencyKey("git/" + entry.Workspace + "/" + entry.To)
+        | None -> IdempotencyKey("git/" + entry.Workspace + "/" + entry.To + "/" + string times)
         | Some from -> IdempotencyKey("git/" + entry.Workspace + "/" + (cause from entry.To times).Substring 4)
 
     /// `{"workspace", "to"}`, and `"from"` when set.
@@ -117,7 +119,8 @@ type WorkingStore
     member _.Baseline(workspace: string) : string option =
         lock gate (fun () -> baselines |> Map.tryFind workspace)
 
-    /// How many times a workspace followed its code spans from one commit to another.
+    /// How many times a workspace followed its code spans from one commit to another (`from` "": how many times
+    /// it took `head` as a first baseline).
     member _.Transitions(workspace: string, from: string, head: string) : int =
         lock gate (fun () -> transitions |> Map.tryFind (workspace, from, head) |> Option.defaultValue 0)
 
@@ -125,14 +128,12 @@ type WorkingStore
         lock gate (fun () ->
             baselines <- baselines |> Map.add entry.Workspace entry.To
 
-            match entry.From with
-            | Some from ->
-                let at = entry.Workspace, from, entry.To
+            // A first baseline counts as the transition from "" (no commit id is empty).
+            let at = entry.Workspace, Option.defaultValue "" entry.From, entry.To
 
-                transitions <-
-                    transitions
-                    |> Map.add at (1 + (transitions |> Map.tryFind at |> Option.defaultValue 0))
-            | None -> ())
+            transitions <-
+                transitions
+                |> Map.add at (1 + (transitions |> Map.tryFind at |> Option.defaultValue 0)))
 
     member internal _.MarkInGit(decision: DecisionId, hash: EventHash) =
         lock gate (fun () ->
@@ -374,10 +375,7 @@ module WorkingStore =
                     To = head
                 }
 
-            let times =
-                match from with
-                | Some from -> store.Transitions(workspace, from, head)
-                | None -> 0
+            let times = store.Transitions(workspace, Option.defaultValue "" from, head)
 
             let meta =
                 {

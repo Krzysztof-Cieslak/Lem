@@ -288,4 +288,32 @@ let tests =
                 finally
                     Scratch.deleteTree dir
             }
+
+            test "the working tree's text: absent is None, a file that cannot be read is a defect" {
+                let dir = workspace ()
+
+                try
+                    File.WriteAllText(Path.Combine(dir, "f.fs"), "x\n")
+                    Directory.CreateDirectory(Path.Combine(dir, "d")) |> ignore
+
+                    let read (env: HostEnv) path =
+                        (Eff.run env (LedgerGitFiles.readWorking dir path)).GetAwaiter().GetResult()
+
+                    Expect.equal (read (hostEnv dir) "f.fs") (Some "x\n") "read"
+                    Expect.isNone (read (hostEnv dir) "gone.fs") "absent"
+                    Expect.isNone (read (hostEnv dir) "d") "a directory now"
+
+                    let denied =
+                        { hostEnv dir with
+                            FsRead =
+                                { LocalFs.read with
+                                    ReadFile =
+                                        fun path _ -> Threading.Tasks.Task.FromResult(Error(FsError.AccessDenied path))
+                                }
+                        }
+
+                    Expect.throws (fun () -> read denied "f.fs" |> ignore) "access denied is not a deletion"
+                finally
+                    Scratch.deleteTree dir
+            }
         ]

@@ -269,6 +269,7 @@ As built (T302h):
 - `GitTree.Changed` returns `None` when git cannot compare (a baseline no longer in the repository): HEAD becomes a fresh baseline, traced `ledger.anchors.unavailable`.
 - A transition the workspace made before (a switch away and back) gets `/<n>` in its cause (`git/<from>..<to>/<n>`) and its stream key, else its keyed commands would be deduplicated as the earlier ones'. A first baseline is an entry without `from`, keyed `git/<workspace>/<to>`.
 - G1 is decided by ancestry only: a checkout of a branch that descends from the baseline is a forward move and is followed fully.
+- After review: the baseline is recorded and moves to HEAD also while no decision has a live code span, so the first commit after the workspace's first anchored decision is followed. `afterImport` leaves the decisions `followImported` followed out of `followHead` (their spans are in the coordinates of the commit that added them). After stays the working tree's text (docs say so); a working-tree file that cannot be read other than absent is a defect (`readWorking` raises), not a deletion. A first baseline taken again (after a rewritten history) is keyed `git/<workspace>/<to>/<n>`, so it is appended and read back at a restart.
 - Host slots are not in the variants or TypeScript goldens (`HostSlots.all` is the host's own list), so no golden or profile id changed for `ledger.anchors.git`.
 
 ## Decisions

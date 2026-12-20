@@ -161,8 +161,13 @@ records `conflicted` as a status and `resolved` as a change (both additive).
   turn followed already sends nothing more). HEAD that does not descend from the baseline (a checkout, a
   reset, a rebase) only moves spans and never loses one (G1): a branch switch is not a loss, and the lazy
   check flags the mismatch while it lasts. A checkout of a branch that does descend from the baseline is a
-  forward move, followed fully. A rename loses the file's spans (G3: `--no-renames`); a person reanchors.
-  Uncommitted edits made outside lem stay with the lazy check.
+  forward move, followed fully: so a span lost by a commit on a feature branch (`git checkout -b`, a commit
+  that edits or deletes it, a sync) stays lost after switching back to the branch it came from; a person
+  reanchors it (or settles the decision again) there. A rename loses the file's spans (G3: `--no-renames`); a
+  person reanchors. The spans are followed to the working tree's text, so an uncommitted edit in a file the
+  commits also changed is followed with them (an edit inside a span loses it, as a turn's edit would); an
+  uncommitted edit in a file no commit changed stays with the lazy check. A file that cannot be read (access
+  denied, locked) is a defect (`ledger.anchors.failed`), never a deletion.
 
 ## Stores
 
@@ -291,14 +296,17 @@ workspace's key, `sha256:` and the SHA-256 of its absolute path; and the slot's 
 - `followImported`: each decision the import gained events for is followed from the commit that added its
   newest imported event (`git log --diff-filter=A`) to the working tree, cause `git/import/<hash>`, so a decision
   settled in another clone lines up with this clone's code; none when no commit of HEAD's history added it.
-- `followHead`: nothing when no visible decision has a live code span; the workspace's first time, HEAD is
-  recorded as its baseline and nothing is followed; when HEAD is another commit than the baseline, the anchored
+- `followHead`: the workspace's first time, HEAD is recorded as its baseline and nothing is followed; while no
+  visible decision has a live code span, the baseline only moves to HEAD (so the first commit after the
+  workspace's first anchored decision is followed); when HEAD is another commit than the baseline, the anchored
   files that changed between them are followed (moves only unless HEAD descends from the baseline, G1) with the
   cause `git/<from>..<to>`, and then HEAD becomes the baseline. A transition the workspace made before (a switch
   away and back) gets `/<n>` (`git/<from>..<to>/<n>`), so its commands are not taken for the earlier ones. A
   baseline git no longer knows (a rewritten history) is replaced by HEAD, traced `ledger.anchors.unavailable`.
+  The decisions `followImported` followed in the same run are left out: their spans are in the coordinates of
+  the commit that added them, not the baseline's.
 - The baselines are the stream `ledger/<store>/git-anchors`, kept forever (`GitAnchored`: `{"workspace", "from"?,
-  "to"}`, keyed `git/<workspace>/<from>..<to>[/<n>]` or `git/<workspace>/<to>` for a first baseline; golden
+  "to"}`, keyed `git/<workspace>/<from>..<to>[/<n>]` or `git/<workspace>/<to>[/<n>]` for a first baseline; golden
   `tests/Lem.Ledger.Host.Tests/golden/git-anchors-v1.jsonl`), read at start (`WorkingStore.anchoredAt`,
   `recordAnchoredAt`). The record follows the commands: a crash in between follows the same transition with
   the same keys, so nothing is sent twice.

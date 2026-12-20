@@ -153,14 +153,79 @@ let tests =
                 Expect.isEmpty (anchorEvents h id) "nothing written"
             }
 
-            test "nothing is recorded while no decision has a code span" {
+            test "while no decision has a code span the baseline is recorded and moves, and nothing is followed" {
                 let h = harness ()
                 let git = FakeGit()
                 git.Commit("c1", [], [ path, before ])
                 Expect.isEmpty (followHead h git) "nothing"
-                Expect.isNone (WorkingStore.anchoredAt h.Store workspace) "no baseline"
+                Expect.equal (WorkingStore.anchoredAt h.Store workspace) (Some "c1") "the first baseline"
+                git.Commit("c2", [ "c1" ], [ path, [ "// a" ] @ before ])
+                Expect.isEmpty (followHead h git) "nothing"
+                Expect.equal (WorkingStore.anchoredAt h.Store workspace) (Some "c2") "the baseline moved"
             }
 
+            test "the first commit after the first anchored decision is followed: an edit inside the span loses it" {
+                let h = harness ()
+                let git = FakeGit()
+                git.Commit("c1", [], [ path, before ])
+                // The sync at a turn's start, before the turn anchors the workspace's first decision.
+                Expect.isEmpty (followHead h git) "nothing anchored yet"
+
+                let id =
+                    (h.Open(repoRequest "retry-span" "Keep the retry loop bounded?" None [ anchor ])).Id
+
+                h.Settle(id, Answer.Choose(Key "a")) |> ignore
+                // A commit made outside lem edits the span; the next client read syncs.
+                git.Commit("c2", [ "c1" ], [ path, before |> List.mapi (fun i l -> if i = 4 then "changed" else l) ])
+                followHead h git |> ignore
+                Expect.equal (anchorEvents h id |> List.map fst) [ DecisionEvent.AnchorLost anchor ] "lost"
+                Expect.isTrue (record h id).Stale "stale"
+            }
+
+            test "a decision an import followed is not followed again from the baseline" {
+                let h = harness ()
+                let git = FakeGit()
+                // Repetitive code: lines 3-4 read the same at c1 and at c2, which inserts two lines above.
+                let cycle =
+                    [
+                        for _ in 1..4 do
+                            yield! [ "let a = 1"; "let b = 2" ]
+                    ]
+
+                let shifted = [ "// n1"; "// n2" ] @ cycle
+                git.Commit("c1", [], [ path, cycle ])
+                Expect.isEmpty (followHead h git) "c1 is the baseline"
+                git.Commit("c2", [ "c1" ], [ path, shifted ])
+                // Another clone anchored lines 3-4 of c2 and committed the decision in c2.
+                let at =
+                    Anchor.CodeSpan(path, { Start = 3; End = 4 }, Anchors.spanDigest (text shifted.[2..3]))
+
+                let id = (h.Open(repoRequest "cycle-span" "Keep the pair?" None [ at ])).Id
+
+                h.Settle(id, Answer.Choose(Key "a")) |> ignore
+
+                let newest =
+                    h.Log.Events(LedgerMachine.stream storeId id)
+                    |> List.last
+                    |> fun recorded ->
+                        match EventSchema.decode LedgerMachine.schema recorded.Event with
+                        | Ok stored -> stored.Hash
+                        | Error reason -> failtest reason
+
+                git.Added(newest, "c2")
+
+                h.Run(
+                    GitAnchors.afterImport
+                        h.Service
+                        repo
+                        (anchoring git GitFollow.Follow)
+                        (Map.ofList [ id, [ newest ] ])
+                )
+
+                Expect.isEmpty (anchorEvents h id) "not moved by c1..c2"
+                Expect.equal (record h id).Anchors [ at ] "where c2 has it"
+                Expect.equal (WorkingStore.anchoredAt h.Store workspace) (Some "c2") "the baseline moved"
+            }
             test "a descendant commit that inserts lines above a settled span moves it once" {
                 let h, git, id = setup ()
                 git.Commit("c2", [ "c1" ], [ path, [ "// a"; "// b"; "// c" ] @ before ])
@@ -426,5 +491,25 @@ let tests =
                 let restarted = restart h
                 Expect.equal (WorkingStore.anchoredAt restarted.Store workspace) (Some "c2") "read back at a start"
                 Expect.equal (restarted.Store.Transitions(workspace, "c1", "c2")) 2 "and the transitions"
+            }
+
+            test "a first baseline taken again gets a key of its own, and a restart reads the same baseline" {
+                let h = harness ()
+                h.Run(WorkingStore.recordAnchoredAt h.Store workspace None "c1")
+                h.Run(WorkingStore.recordAnchoredAt h.Store workspace (Some "c1") "c2")
+                // A rewritten history: the baseline c2 is unknown, and c1 is HEAD again.
+                h.Run(WorkingStore.recordAnchoredAt h.Store workspace None "c1")
+
+                Expect.equal
+                    (h.Log.Events(GitAnchored.stream storeId) |> List.map _.Meta.Key.Value)
+                    [
+                        "git/" + workspace + "/c1"
+                        "git/" + workspace + "/c1..c2"
+                        "git/" + workspace + "/c1/1"
+                    ]
+                    "appended under a key of its own"
+
+                Expect.equal (WorkingStore.anchoredAt h.Store workspace) (Some "c1") "in memory"
+                Expect.equal (WorkingStore.anchoredAt (restart h).Store workspace) (Some "c1") "after a restart"
             }
         ]
