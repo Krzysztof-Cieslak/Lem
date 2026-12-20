@@ -1073,3 +1073,273 @@ let rewriteTests =
                 finally
                     stop host
         ]
+
+// ---- Anchors over git diffs (T302h) ----------------------------------------------------------------
+
+/// `f.fs` as `a` commits it: twenty lines.
+let private code = [ for i in 1..20 -> "let x" + string i + " = " + string i ]
+
+let private textOf (lines: string list) =
+    lines |> List.map (fun l -> l + "\n") |> String.concat ""
+
+/// Lines `start` to `start + 2` of `f.fs` as `lines` has it, anchored.
+let private spanAt (lines: string list) (start: int) : Anchor =
+    Anchor.CodeSpan(
+        "f.fs",
+        { Start = start; End = start + 2 },
+        Anchors.spanDigest (textOf lines.[start - 1 .. start + 1])
+    )
+
+/// Where a decision's code span is now (its lines).
+let private spanOf (record: DecisionRecord) : Span =
+    record.Anchors
+    |> List.pick (fun anchor ->
+        match anchor with
+        | Anchor.CodeSpan(_, span, _) -> Some span
+        | _ -> None)
+
+/// The decision's `Reanchored` and `AnchorLost` events.
+let private anchorEvents (host: Host) (decision: DecisionId) : DecisionEvent list =
+    chainOf host decision
+    |> List.map _.Event
+    |> List.filter (fun e ->
+        match e with
+        | DecisionEvent.Reanchored _
+        | DecisionEvent.AnchorLost _ -> true
+        | _ -> false)
+
+/// `a` settles a repository decision anchored to lines 10-12 of `f.fs`, commits `f.fs` and `.lem/ledger` and
+/// pushes; `b` pulls, and a client of `b`'s host reads (the sync a `ledger/list` runs first).
+let private anchoredShared (a: Place, ha: Host) (b: Place, hb: Host) (repo: string) : DecisionId =
+    a.Write("f.fs", textOf code)
+
+    let caller: LedgerCaller =
+        {
+            Actor = Actor.Agent "build"
+            By = Lem.Machines.Attribution.create "system" "kernel"
+            Key = Some "tests/anchored"
+        }
+
+    let request =
+        { Decisions.request "anchored" with
+            Scope = Scope.Repo { Repo = repo; Path = None }
+            Anchors = [ spanAt code 10 ]
+        }
+
+    let decision =
+        (ok (run ha (LedgerService.openDecision ha.Ledger caller request))).Id
+
+    settle ha decision "a"
+    until "a's files" (fun () -> files a = pathsOf (chainOf ha decision))
+    push a "settle anchored"
+    pull b
+    run hb hb.SyncLedger
+    decision
+
+/// Commits everything in a clone, without pushing.
+let private commit (p: Place) (message: string) =
+    gitIn p [ "add"; "-A" ] |> ignore
+    gitIn p [ "commit"; "-q"; "-m"; message ] |> ignore
+
+[<Tests>]
+let anchorTests =
+    testList
+        "Ledger git anchors"
+        [
+            testCase "pulls move a span once, and an edit inside it makes the decision stale everywhere"
+            <| fun () ->
+                let a, b, repo = clones "ledger-anchors-pull"
+                let ha = start (options a (Model()) [])
+                let hb = start (options b (Model()) [])
+
+                try
+                    let decision = anchoredShared (a, ha) (b, hb) repo
+                    let pulled = recordOf hb decision
+                    Expect.equal pulled.Anchors [ spanAt code 10 ] "the same anchor"
+                    Expect.isFalse pulled.Stale "not stale"
+
+                    // `a` inserts five lines above and pushes; `b` pulls and a client reads.
+                    let inserted = [ for i in 1..5 -> "// " + string i ] @ code
+                    a.Write("f.fs", textOf inserted)
+                    push a "insert above"
+                    pull b
+                    run hb hb.SyncLedger
+                    Expect.equal (spanOf (recordOf hb decision)) { Start = 15; End = 17 } "moved to 15-17"
+                    Expect.isFalse (recordOf hb decision).Stale "a move is not stale"
+
+                    Expect.equal
+                        (anchorEvents hb decision)
+                        [ DecisionEvent.Reanchored [ spanAt inserted 15 ] ]
+                        "one Reanchored"
+
+                    run hb hb.SyncLedger
+                    Expect.equal (anchorEvents hb decision).Length 1 "a read again follows nothing"
+
+                    // `a` edits the span's middle line (11, now 16) and pushes.
+                    a.Write("f.fs", textOf (inserted |> List.mapi (fun i l -> if i = 15 then "let x11 = 42" else l)))
+                    push a "edit the span"
+                    pull b
+                    run hb hb.SyncLedger
+                    let record = recordOf hb decision
+                    Expect.isTrue record.Stale "stale in ledger/get"
+                    Expect.equal record.Lost [ spanAt inserted 15 ] "lost"
+
+                    let listed = (LedgerService.query hb.Ledger LedgerQuery.all).Decisions
+
+                    Expect.equal
+                        (listed |> List.filter (fun s -> s.Id = decision) |> List.map _.Stale)
+                        [ true ]
+                        "stale in ledger/list"
+
+                    let staleLines = ledgerCommand b hb (LedgerCommand.List(true, false))
+                    Expect.equal staleLines.Length 1 "one decision"
+                    Expect.stringContains staleLines.Head "[stale]" "[stale] in lem ledger list --all"
+                    Expect.equal (ledgerCommand b hb (LedgerCommand.List(false, true))) staleLines "and in --stale"
+                finally
+                    stop hb
+                    stop ha
+
+            testCase "a commit made outside lem is followed at the next client read"
+            <| fun () ->
+                let a, b, repo = clones "ledger-anchors-commit"
+                let ha = start (options a (Model()) [])
+                let hb = start (options b (Model()) [])
+
+                try
+                    let decision = anchoredShared (a, ha) (b, hb) repo
+                    b.Write("f.fs", textOf ([ "// 1"; "// 2" ] @ code))
+                    run hb hb.SyncLedger
+
+                    Expect.equal
+                        (spanOf (recordOf hb decision))
+                        { Start = 10; End = 12 }
+                        "an uncommitted edit: not followed"
+
+                    commit b "insert above"
+                    run hb hb.SyncLedger
+                    Expect.equal (spanOf (recordOf hb decision)) { Start = 12; End = 14 } "followed once committed"
+                finally
+                    stop hb
+                    stop ha
+
+            testCase "a merge of a branch that moved the span moves it"
+            <| fun () ->
+                let a, b, repo = clones "ledger-anchors-merge"
+                let ha = start (options a (Model()) [])
+                let hb = start (options b (Model()) [])
+
+                try
+                    let decision = anchoredShared (a, ha) (b, hb) repo
+                    gitIn b [ "checkout"; "-q"; "-b"; "side" ] |> ignore
+                    b.Write("f.fs", textOf ([ "// 1"; "// 2"; "// 3" ] @ code))
+                    commit b "insert above on side"
+                    gitIn b [ "checkout"; "-q"; "main" ] |> ignore
+                    b.Write("other.txt", "other\n")
+                    commit b "another file on main"
+                    gitIn b [ "merge"; "-q"; "--no-ff"; "--no-edit"; "side" ] |> ignore
+                    run hb hb.SyncLedger
+                    Expect.equal (spanOf (recordOf hb decision)) { Start = 13; End = 15 } "moved"
+                    Expect.isFalse (recordOf hb decision).Stale "not stale"
+                finally
+                    stop hb
+                    stop ha
+
+            testCase "a switch to a branch that deleted the span and back is never a loss (G1)"
+            <| fun () ->
+                let a, b, repo = clones "ledger-anchors-switch"
+                let ha = start (options a (Model()) [])
+                let hb = start (options b (Model()) [])
+
+                try
+                    let decision = anchoredShared (a, ha) (b, hb) repo
+                    let settledAt = (gitIn b [ "rev-parse"; "HEAD" ]).Trim()
+                    // `main` moves on (the baseline with it); a branch from the settled commit deletes the span.
+                    b.Write("other.txt", "other\n")
+                    commit b "another file on main"
+                    run hb hb.SyncLedger
+                    gitIn b [ "checkout"; "-q"; "-b"; "gone"; settledAt ] |> ignore
+
+                    b.Write(
+                        "f.fs",
+                        textOf (
+                            code
+                            |> List.mapi (fun i l -> i, l)
+                            |> List.filter (fun (i, _) -> i < 9 || i > 11)
+                            |> List.map snd
+                        )
+                    )
+
+                    commit b "delete the span"
+                    gitIn b [ "checkout"; "-q"; "main" ] |> ignore
+                    gitIn b [ "checkout"; "-q"; "gone" ] |> ignore
+                    run hb hb.SyncLedger
+                    Expect.isFalse (recordOf hb decision).Stale "not stale on the other branch"
+                    Expect.isEmpty (anchorEvents hb decision) "nothing lost"
+
+                    gitIn b [ "checkout"; "-q"; "main" ] |> ignore
+                    run hb hb.SyncLedger
+                    let back = recordOf hb decision
+                    Expect.isFalse back.Stale "not stale back on main"
+                    Expect.equal back.Anchors [ spanAt code 10 ] "where it was"
+                finally
+                    stop hb
+                    stop ha
+
+            testCase "a decision settled in another clone lines up with this clone's code"
+            <| fun () ->
+                let a, b, repo = clones "ledger-anchors-import"
+                let ha = start (options a (Model()) [])
+                let hb = start (options b (Model()) [])
+
+                try
+                    a.Write("f.fs", textOf code)
+                    push a "add f.fs"
+                    pull b
+                    // `b` inserts two lines above, committed but not pushed; then `a` settles at its own code.
+                    b.Write("f.fs", textOf ([ "// 1"; "// 2" ] @ code))
+                    commit b "insert above in b"
+                    run hb hb.SyncLedger
+                    let decision = anchoredShared (a, ha) (b, hb) repo
+                    let record = recordOf hb decision
+                    Expect.equal (spanOf record) { Start = 12; End = 14 } "where b has the lines"
+                    Expect.isFalse record.Stale "not stale"
+                finally
+                    stop hb
+                    stop ha
+
+            testCase "a host restart between a pull and its sync follows once"
+            <| fun () ->
+                let a, b, repo = clones "ledger-anchors-restart"
+                let ha = start (options a (Model()) [])
+                let hb = start (options b (Model()) [])
+
+                let decision =
+                    try
+                        let decision = anchoredShared (a, ha) (b, hb) repo
+                        a.Write("f.fs", textOf ([ "// 1"; "// 2"; "// 3"; "// 4" ] @ code))
+                        push a "insert above"
+                        pull b
+                        decision
+                    finally
+                        stop hb
+
+                // Followed as the host starts.
+                let hb = start (options b (Model()) [])
+
+                try
+                    Expect.equal (spanOf (recordOf hb decision)) { Start = 14; End = 16 } "followed at start"
+                    run hb hb.SyncLedger
+                    Expect.equal (anchorEvents hb decision).Length 1 "once"
+                finally
+                    stop hb
+
+                let hb = start (options b (Model()) [])
+
+                try
+                    run hb hb.SyncLedger
+                    Expect.equal (anchorEvents hb decision).Length 1 "still once after another restart"
+                    Expect.equal (spanOf (recordOf hb decision)) { Start = 14; End = 16 } "where it is"
+                finally
+                    stop hb
+                    stop ha
+        ]

@@ -11,7 +11,7 @@ not here (the grants log, spec §13). Built in T301a–e, with follow-ups T301g 
 | Module | What |
 |---|---|
 | `src/Lem.Ledger` | The pure core (Fable-safe: FSharp.Core, Lem.Contracts, Lem.Identity): the model, `Decision` (decide, evolve, react, recover), `Sha256` (its own SHA-256), `Hash` (ids, event hashes), every codec (event schema v1, goldens never regenerated; `Codecs.readStored` verifies and upcasts kept events), `GitLayout` and `Export` (the git store's files and what it gets, T302b), the `ledger/*` messages and the `ledger.decision` request kind's types. Exposed by `Lem.Sdk`. |
-| `src/Lem.Ledger.Host` | `LedgerMachine` (one actor per decision), `WorkingStore` + `LedgerIndex` (streams, index, projection), `LedgerService`, `LedgerProtocol` (`ledger/*`), `Delivery`, `GitSync` (the exporter to the git store, T302e, and the importer from it, T302f). |
+| `src/Lem.Ledger.Host` | `LedgerMachine` (one actor per decision), `WorkingStore` + `LedgerIndex` (streams, index, projection), `LedgerService`, `LedgerProtocol` (`ledger/*`), `Delivery`, `GitSync` (the exporter to the git store, T302e, and the importer from it, T302f), `GitAnchors` (code spans followed over git commit transitions, T302h). |
 | `src/Lem.Sdk/Ledger.fs` | The `LedgerStore` contract, its providers (`LedgerStoreProvider`, `LedgerStoreSite`, `ILedgerStoreEnv`) and their contribution type (`ledger-store`, privileged). |
 | `extensions/Lem.Ext.LedgerGit` | `lem.ledger.git`, the bundled `git` provider: the git store (below). |
 | `src/Lem.Host/LedgerStores.fs` | `LedgerStoreProviders`: opens contributed providers for the host's workspace, with the host's files (confined to `.lem/ledger`) and shell; `LedgerGitFiles`: the README `lem ledger init` writes, and which decisions have uncommitted files. |
@@ -45,6 +45,15 @@ resolves it with `ResolveConflict(chosen, rejected)` (`ledger/resolveConflict`, 
 candidate; `ConflictResolved` puts the chosen settlement in force. An event concurrent with a discard or
 supersession leaves the decision ended (of two concurrent ends, the lower hash stands). Folding the same
 events in any topological order gives the same status, settlement and candidates (`HistoryTests`).
+
+Anchors fold convergently too (T302h, G2): the fold keeps, per event, the opening's anchors as that event's
+branch leaves them (`DecisionHistory.Slots`, one `AnchorSlot` per opening anchor: `Current`, `Lost` or `Dropped`
+with the event that last changed it). A chain folds `Anchors` and `Lost` with `apply`, exactly as in version 1;
+once an event did not follow every head (`DecisionHistory.Forked`), the record's anchors are the merge of the
+heads' slots: the latest change of a slot when one follows every other; of concurrent changes, a drop (a
+settlement while it was lost), else a loss, else a move, each the one of the lowest event hash. So a span lost
+on any branch stays lost unless a change that follows the loss (a person's reanchoring, or settling again)
+restored it, and every topological order folds to the same `Anchors`, `Lost` and `Stale` (`HistoryTests`).
 
 The fold keeps the ancestry it needs in `DecisionState.History` (each event's parents, the settlements,
 where each was put in force): derived, never written, and left out of equality, so a state read from JSON
@@ -139,8 +148,21 @@ records `conflicted` as a status and `resolved` as a change (both additive).
   the limit after filtering.
   Nothing is written; the reply is journaled, so replay answers the same. Edits outside lem show here.
 - People: `lem ledger list --stale` (stale ones of any status), a `[stale]` mark in `lem ledger list`,
-  and `lem ledger show` lists anchors, lost ones and staleness. T302 follows anchors over git diffs with
-  the same `Anchors.follow`.
+  and `lem ledger show` lists anchors, lost ones and staleness.
+- Over git (T302h, `ledger.anchors.git = follow`, the default; `off`), in an opted-in workspace only (G4): pulls,
+  merges, commits and checkouts made outside lem move or lose the code spans of the repository's open and
+  settled decisions (by its portable id or an alias; session decisions stay with turns' ends and the lazy
+  check) once per commit transition. The host's git importer runs it after each import, i.e. only when the
+  fingerprint changed (host start, turn start, client reads; `lem ledger` without a serving host follows
+  nothing): `GitAnchors.followImported`, then `GitAnchors.followHead` (see Stores). It uses the same
+  `Anchors.follow` from the baseline commit's text (`git show`) to the working tree's, as
+  `Actor.Agent ledger.anchors`, keyed `git/<from>..<to>/reanchor/<decision>/<path>`; a span whose digest does
+  not match at its lines in the baseline's text falls back to the lazy branch on the working tree's (so what a
+  turn followed already sends nothing more). HEAD that does not descend from the baseline (a checkout, a
+  reset, a rebase) only moves spans and never loses one (G1): a branch switch is not a loss, and the lazy
+  check flags the mismatch while it lasts. A checkout of a branch that does descend from the baseline is a
+  forward move, followed fully. A rename loses the file's spans (G3: `--no-renames`); a person reanchors.
+  Uncommitted edits made outside lem stay with the lazy check.
 
 ## Stores
 
@@ -260,6 +282,32 @@ is another branch's, so it binds nothing here) and `relevant` gives it with `git
 runs. The compare runs only when the fingerprint changed; the fingerprint covers the refs (their files'
 listing), so a branch that held `elsewhere` events deleted, or a lost commit kept by a new branch, is seen at
 the next sync.
+
+**Anchors over git (T302h).** After each import (and its compare), the importer follows code spans over git
+(`GitAnchors.afterImport`, with `GitAnchoring`: the workspace's git as functions, `GitTree`, from
+`LedgerGitFiles.gitTree`: `head`, `git merge-base --is-ancestor`, `git diff --name-only --no-renames --relative
+<from> <to> -- <paths>` in batches of 100, `git show <commit>:./<path>`, the working tree and `addedIn`; the
+workspace's key, `sha256:` and the SHA-256 of its absolute path; and the slot's mode):
+- `followImported`: each decision the import gained events for is followed from the commit that added its
+  newest imported event (`git log --diff-filter=A`) to the working tree, cause `git/import/<hash>`, so a decision
+  settled in another clone lines up with this clone's code; none when no commit of HEAD's history added it.
+- `followHead`: nothing when no visible decision has a live code span; the workspace's first time, HEAD is
+  recorded as its baseline and nothing is followed; when HEAD is another commit than the baseline, the anchored
+  files that changed between them are followed (moves only unless HEAD descends from the baseline, G1) with the
+  cause `git/<from>..<to>`, and then HEAD becomes the baseline. A transition the workspace made before (a switch
+  away and back) gets `/<n>` (`git/<from>..<to>/<n>`), so its commands are not taken for the earlier ones. A
+  baseline git no longer knows (a rewritten history) is replaced by HEAD, traced `ledger.anchors.unavailable`.
+- The baselines are the stream `ledger/<store>/git-anchors`, kept forever (`GitAnchored`: `{"workspace", "from"?,
+  "to"}`, keyed `git/<workspace>/<from>..<to>[/<n>]` or `git/<workspace>/<to>` for a first baseline; golden
+  `tests/Lem.Ledger.Host.Tests/golden/git-anchors-v1.jsonl`), read at start (`WorkingStore.anchoredAt`,
+  `recordAnchoredAt`). The record follows the commands: a crash in between follows the same transition with
+  the same keys, so nothing is sent twice.
+- Traces: `ledger.anchors.git` (from, to, files, decisions), `ledger.anchors.followed` per decision and file;
+  a defect is `ledger.anchors.failed`: it never fails the import, and the baseline does not move (the
+  fingerprint is kept as before, so the next change of it follows again).
+- Known limits: worktrees and clones of one repository on one machine share the user's working store and the
+  portable id, so Repo anchors describe whichever workspace followed them last (turn edits share this); an agent
+  running `git checkout` inside a turn is followed by the turn's end as an edit.
 
 ## Service
 

@@ -78,6 +78,19 @@ module HostSlots =
             ]
             Lem.Ledger.Host.FollowMode.Turn
 
+    /// `ledger.anchors.git`: `follow` follows the repository's decisions' code spans over the commits HEAD moves
+    /// through (T302h: pulls, merges, commits and checkouts made outside lem, noticed when the git store's
+    /// fingerprint changed); `off` leaves them to turns' ends and the lazy checks. Read once, by the host.
+    let anchorsGit: Slot<Lem.Ledger.Host.GitFollow> =
+        Slot.enum
+            "ledger.anchors.git"
+            "Whether the repository's decisions' code-span anchors follow git: follow (pulls, merges, commits and checkouts made outside lem, in a workspace whose ledger is in git: moved spans are reanchored, broken ones lost, and a switch to a branch that does not descend only moves them) or off (only turns' ends and the read-only checks of relevant and check)."
+            [
+                Lem.Ledger.Host.GitFollow.Follow, "follow"
+                Lem.Ledger.Host.GitFollow.Off, "off"
+            ]
+            Lem.Ledger.Host.GitFollow.Follow
+
     /// The host's slots.
     let all: SlotInfo list =
         [
@@ -87,6 +100,7 @@ module HostSlots =
             Slot.info profileAttempts
             Slot.info interpreter
             Slot.info anchorsFollow
+            Slot.info anchorsGit
         ]
 
     /// Every core slot a host registers: the variants module's, the prompt render's, the CodeAct

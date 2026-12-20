@@ -673,7 +673,15 @@ module Host =
                             }
                             (LedgerGitFiles.locate options.Workspace paths)
 
-                    Some(Lem.Ledger.Host.GitSync.importer ledger store id locate fingerprint)
+                    // Code spans follow the commits HEAD moves through (T302h), unless `ledger.anchors.git` is off.
+                    let anchoring: Lem.Ledger.Host.GitAnchoring =
+                        {
+                            Tree = LedgerGitFiles.gitTree env2 options.Workspace
+                            Workspace = LedgerGitFiles.workspaceKey options.Workspace
+                            Mode = Setup.value HostSlots.anchorsGit variants
+                        }
+
+                    Some(Lem.Ledger.Host.GitSync.importer ledger store id locate (Some anchoring) fingerprint)
                 | _ -> None
 
             match gitImporter with

@@ -475,3 +475,102 @@ module LedgerGitFiles =
 
             return found
         }
+
+    // ---- Anchors over git diffs (T302h) ------------------------------------------------------------
+
+    /// The workspace's key in the git-anchors stream (`GitAnchored.Workspace`): `sha256:` and the SHA-256 of its
+    /// absolute path.
+    let workspaceKey (workspace: string) : string =
+        "sha256:" + Sha256.ofText (resolve workspace ".")
+
+    /// Whether `ancestor` is `commit` or one of its ancestors (`git merge-base --is-ancestor`); false when git
+    /// cannot tell (an unknown commit).
+    let isAncestor<'R when 'R :> IShell and 'R :> IScope>
+        (workspace: string)
+        (ancestor: string)
+        (commit: string)
+        : Eff<'R, bool> =
+        Shell.run (
+            Command.exec "git" [ "merge-base"; "--is-ancestor"; ancestor; commit ]
+            |> Command.inDir workspace
+        )
+        |> Eff.map (fun result ->
+            match result with
+            | Ok output -> output.ExitCode = 0
+            | Error _ -> false)
+
+    /// Which of `paths` (relative to the workspace) differ between two commits (`git diff --name-only
+    /// --no-renames --relative`, in batches): a renamed file is a deletion and an addition (G3). `None` when git
+    /// cannot compare them (a commit no longer in the repository).
+    let changed<'R when 'R :> IShell and 'R :> IScope>
+        (workspace: string)
+        (from: string)
+        (head: string)
+        (paths: string list)
+        : Eff<'R, string list option> =
+        eff {
+            let mutable found = Some []
+
+            for batch in List.chunkBySize LogBatch paths do
+                match found with
+                | None -> ()
+                | Some known ->
+                    let! lines =
+                        gitLines
+                            workspace
+                            ([ "diff"; "--name-only"; "--no-renames"; "--relative"; from; head; "--" ]
+                             @ batch)
+
+                    found <- lines |> Option.map (fun lines -> known @ lines)
+
+            return found |> Option.map List.distinct
+        }
+
+    /// A file's text at a commit (`git show <commit>:./<path>`, the blob as committed); `None` when it is absent
+    /// there or git cannot read it.
+    let show<'R when 'R :> IShell and 'R :> IScope>
+        (workspace: string)
+        (commit: string)
+        (path: string)
+        : Eff<'R, string option> =
+        Shell.run (Command.exec "git" [ "show"; commit + ":./" + path ] |> Command.inDir workspace)
+        |> Eff.map (fun result ->
+            match result with
+            | Ok output when output.ExitCode = 0 -> Some(Output.stdoutText output)
+            | _ -> None)
+
+    /// A file's text in the workspace's working tree; `None` when it cannot be read (absent).
+    let readWorking<'R when 'R :> IFsRead and 'R :> IScope>
+        (workspace: string)
+        (path: string)
+        : Eff<'R, string option> =
+        Fs.readText (Path.Combine(Array.append [| workspace |] (path.Split '/')))
+        |> Eff.map Result.toOption
+
+    /// The workspace's git for following code spans over commit transitions (`GitAnchors`, T302h), each call
+    /// run in `env` with the caller's cancellation: HEAD (`head`), `isAncestor`, `changed`, `show`, the working
+    /// tree (`readWorking`) and `addedIn`.
+    let gitTree<'R when 'R :> IShell and 'R :> IFsRead and 'R :> IScopeWith<'R>>
+        (env: 'R)
+        (workspace: string)
+        : Lem.Ledger.Host.GitTree =
+        let run (effect: Eff<'R, 'T>) (cancellation: Threading.CancellationToken) =
+            Eff.run
+                (env.WithScope
+                    { env.Scope with
+                        Cancellation = cancellation
+                    })
+                effect
+
+        {
+            Head =
+                run (
+                    head workspace
+                    |> Eff.map (fun commit -> if isObjectId commit then Some commit else None)
+                )
+            IsAncestor = fun ancestor commit -> run (isAncestor workspace ancestor commit)
+            Changed = fun from head paths -> run (changed workspace from head paths)
+            Show = fun commit path -> run (show workspace commit path)
+            Read = fun path -> run (readWorking workspace path)
+            AddedIn = fun decision hash -> run (addedIn workspace decision hash)
+        }
