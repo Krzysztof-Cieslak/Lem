@@ -349,4 +349,78 @@ let tests =
                 Expect.equal ((read store).Events |> List.map _.Event) [ List.head events ] "the file that is left"
             }
 
+
+            test
+                "a merge's files (two branches and a two-parent resolution, as git brings them) read each after its parents" {
+                let dir = optedIn ()
+                let decision, base' = settled repo "k1"
+                let head = (List.last base').Hash
+
+                let branch (at: int64) (answer: string) =
+                    Hash.chain
+                        (Some head)
+                        decision
+                        "user:alice"
+                        at
+                        [
+                            DecisionEvent.Reopened(UserId "user:alice", Some answer)
+                            DecisionEvent.Settled(
+                                {
+                                    Answer = Answer.Text answer
+                                    By = UserId "user:alice"
+                                    Note = None
+                                },
+                                0
+                            )
+                        ]
+
+                let ours = branch (t0 + 1L) "queue"
+                let theirs = branch (t0 + 2L) "retry"
+                let chosen = (List.last theirs).Hash
+
+                let resolution =
+                    Hash.store
+                        [ (List.last ours).Hash; chosen ]
+                        decision
+                        (DecisionEvent.ConflictResolved(chosen, [ (List.last ours).Hash ], UserId "user:alice"))
+                        "user:alice"
+                        (t0 + 3L)
+
+                // Written as a checkout writes them: in no particular order, by another hand than the store's.
+                for e in resolution :: (theirs @ ours @ base') do
+                    let file = fileOf dir e
+                    Directory.CreateDirectory(Path.GetDirectoryName file |> nonNull) |> ignore
+                    File.WriteAllText(file, GitLayout.render e)
+
+                let page = read (storeAt dir)
+                Expect.isEmpty page.Skipped "every file read"
+                let events = page.Events |> List.map _.Event
+
+                Expect.equal
+                    (events |> List.map _.Hash |> Set.ofList)
+                    (base' @ ours @ theirs @ [ resolution ] |> List.map _.Hash |> Set.ofList)
+                    "every event"
+
+                events
+                |> List.iteri (fun i e ->
+                    let before = events |> List.take i |> List.map _.Hash |> Set.ofList
+                    Expect.all e.Parents before.Contains $"{e.Hash} after its parents")
+
+                Expect.equal (List.last events) resolution "the resolution last"
+
+                match (Decision.replay events).Decision with
+                | Some record ->
+                    Expect.equal record.Status DecisionStatus.Settled "settled by the resolution"
+
+                    Expect.equal
+                        (record.Settlement |> Option.map _.Answer)
+                        (Some(Answer.Text "retry"))
+                        "the chosen answer"
+                | None -> failtest "no decision"
+
+                // Without the resolution: both settlements are candidates.
+                match (Decision.replay (events |> List.filter (fun e -> e <> resolution))).Decision with
+                | Some record -> Expect.equal record.Status DecisionStatus.Conflicted "conflicted"
+                | None -> failtest "no decision"
+            }
         ]

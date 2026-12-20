@@ -414,7 +414,11 @@ module Commands =
                             Lem.Ledger.Host.LedgerService.stop
                             (fun service ->
                                 LedgerCommand.run
-                                    (LedgerOps.local service person (LedgerGitFiles.uncommitted options.Workspace))
+                                    (LedgerOps.local
+                                        service
+                                        person
+                                        (LedgerGitFiles.uncommitted options.Workspace)
+                                        (LedgerGitFiles.addedIn options.Workspace))
                                     command)
                 }))
 

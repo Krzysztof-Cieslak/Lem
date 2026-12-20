@@ -15,10 +15,10 @@ open Lem.Ledger.Host
 open Lem.Host
 open Lem.Host.Tests.Support
 
-/// Runs git in a place's workspace.
-let private gitIn (p: Place) (args: string list) : string =
+/// Runs git in a directory.
+let private gitAt (directory: string) (args: string list) : string =
     let start = Diagnostics.ProcessStartInfo("git", args)
-    start.WorkingDirectory <- p.Workspace
+    start.WorkingDirectory <- directory
     start.RedirectStandardOutput <- true
     start.RedirectStandardError <- true
 
@@ -40,6 +40,9 @@ let private gitIn (p: Place) (args: string list) : string =
         failtest $"""git {String.concat " " args}: {err}"""
 
     out
+
+/// Runs git in a place's workspace.
+let private gitIn (p: Place) (args: string list) : string = gitAt p.Workspace args
 
 /// A place whose workspace is a git repository with one commit.
 let private repository (name: string) : Place =
@@ -226,7 +229,7 @@ let tests =
                     let record = (ok (run host (LedgerService.get host.Ledger decision))).Decision.Value
 
                     Expect.contains
-                        (LedgerCommand.show true record)
+                        (LedgerCommand.show true Map.empty record)
                         "  uncommitted: its files in .lem/ledger are not committed"
                         "marked in show"
 
@@ -396,4 +399,383 @@ let tests =
                     Expect.isFalse (host.Ledger.Store.InGit.ContainsKey aliased) "never in git"
                 finally
                     stop host
+        ]
+
+/// Two clones of a bare repository, each with its own host's data (T302f): `a` made the first commit, ran
+/// `lem ledger init` and pushed; `b` cloned it. The repository's portable id.
+let private clones (name: string) : Place * Place * string =
+    let bare = Scratch.directory (name + "-bare")
+    gitAt bare [ "init"; "-q"; "--bare"; "--initial-branch=main" ] |> ignore
+    let a = place (name + "-a")
+    gitIn a [ "clone"; "-q"; bare; "." ] |> ignore
+    gitIn a [ "checkout"; "-q"; "-b"; "main" ] |> ignore
+    a.Write("base.txt", "base\n")
+    let repo = init (options a (Model()) [])
+    gitIn a [ "add"; "-A" ] |> ignore
+    gitIn a [ "commit"; "-q"; "-m"; "base" ] |> ignore
+    gitIn a [ "push"; "-q"; "origin"; "main" ] |> ignore
+    let b = place (name + "-b")
+    gitIn b [ "clone"; "-q"; bare; "." ] |> ignore
+    a, b, repo
+
+/// Commits everything in a clone and pushes it.
+let private push (p: Place) (message: string) =
+    gitIn p [ "add"; "-A" ] |> ignore
+    gitIn p [ "commit"; "-q"; "-m"; message ] |> ignore
+    gitIn p [ "push"; "-q"; "origin"; "main" ] |> ignore
+
+/// Pulls into a clone, merging when the histories diverged.
+let private pull (p: Place) =
+    gitIn p [ "pull"; "-q"; "--no-rebase"; "--no-edit"; "origin"; "main" ] |> ignore
+
+let private importer (host: Host) : GitImporter =
+    match host.GitImporter with
+    | Some importer -> importer
+    | None -> failtest "the host imports nothing"
+
+/// Imports the git store now (what a turn's start and a client's read do).
+let private sync (host: Host) : GitImport =
+    waitFor 60.0 ((importer host).Sync CancellationToken.None)
+
+let private recordOf (host: Host) (decision: DecisionId) : DecisionRecord =
+    match (ok (run host (LedgerService.get host.Ledger decision))).Decision with
+    | Some record -> record
+    | None -> failtest $"no {decision}"
+
+/// `lem ledger <command>` on a host's ledger, as the OS user.
+let private ledgerCommand (p: Place) (host: Host) (command: LedgerCommand) : string list =
+    let ops =
+        LedgerOps.local host.Ledger alice (LedgerGitFiles.uncommitted p.Workspace) (LedgerGitFiles.addedIn p.Workspace)
+
+    match run host (LedgerCommand.run ops command) with
+    | Ok lines -> lines
+    | Error e -> failtest (String.concat "\n" e)
+
+let private reopen (host: Host) (decision: DecisionId) (reason: string) =
+    ok (run host (LedgerService.reopen host.Ledger alice decision (Some reason)))
+    |> ignore
+
+let private hashesOf (chain: StoredEvent list) : Set<EventHash> = chain |> List.map _.Hash |> Set.ofList
+
+/// A decision both clones have, settled `a` on `a`, committed, pushed and pulled into `b`.
+let private shared (a: Place, ha: Host) (b: Place, hb: Host) (repo: string) : DecisionId =
+    let decision = openRepo ha repo "retry"
+    settle ha decision "a"
+    until "a's files" (fun () -> files a = pathsOf (chainOf ha decision))
+    push a "settle retry"
+    pull b
+    sync hb |> ignore
+    decision
+
+[<Tests>]
+let importTests =
+    testList
+        "Ledger git import"
+        [
+            testCase "a settlement committed in one clone is the other's after a pull, with the same hashes"
+            <| fun () ->
+                let a, b, repo = clones "ledger-import-pull"
+                let ha = start (options a (Model()) [])
+                let hb = start (options b (Model()) [])
+
+                try
+                    let decision = openRepo ha repo "retry"
+                    settle ha decision "a"
+                    let chain = chainOf ha decision
+                    until "a's files" (fun () -> files a = pathsOf chain)
+                    push a "settle retry"
+
+                    Expect.isFalse (sync hb).Read "nothing changed in b yet"
+                    Expect.isFalse (hb.Ledger.Store.Projection.Decisions.ContainsKey decision) "not in b yet"
+
+                    pull b
+                    // What a client's `ledger/list` runs first.
+                    run hb hb.SyncLedger
+
+                    Expect.equal (chainOf hb decision) chain "the same events: hashes, parents and order"
+                    Expect.equal (recordOf hb decision).Status DecisionStatus.Settled "settled in b"
+                    Expect.equal (recordOf hb decision).Settlement (recordOf ha decision).Settlement "the same answer"
+
+                    Expect.equal
+                        (hb.Ledger.Store.InGit |> Map.tryFind decision)
+                        (Some(hashesOf chain))
+                        "recorded as in git: never exported again"
+
+                    handled hb decision
+                    Expect.equal (files b) (pathsOf chain) "no new files in b"
+                    Expect.equal (gitIn b [ "status"; "--porcelain" ]) "" "nothing to commit in b"
+                    Expect.isFalse (sync hb).Read "the fingerprint is unchanged: nothing is read"
+                finally
+                    stop hb
+                    stop ha
+
+            testCase
+                "different settlements on two branches conflict after a merge until a person resolves; the resolution travels back"
+            <| fun () ->
+                let a, b, repo = clones "ledger-import-conflict"
+                let ha = start (options a (Model()) [])
+                let hb = start (options b (Model()) [])
+
+                try
+                    let decision = shared (a, ha) (b, hb) repo
+
+                    // a reopens and settles b; b reopens and keeps a, apart.
+                    reopen ha decision "queues are cheaper"
+                    settle ha decision "b"
+                    until "a's files" (fun () -> files a = pathsOf (chainOf ha decision))
+                    push a "settle retry b"
+
+                    reopen hb decision "failing fast is simpler"
+                    settle hb decision "a"
+                    until "b's files" (fun () -> files b = pathsOf (chainOf hb decision))
+                    gitIn b [ "add"; "-A" ] |> ignore
+                    gitIn b [ "commit"; "-q"; "-m"; "settle retry a" ] |> ignore
+
+                    pull b
+                    let imported = sync hb
+
+                    Expect.equal
+                        (imported.Imported |> Map.tryFind decision |> Option.map List.length)
+                        (Some 2)
+                        "a's reopening and settlement"
+
+                    let record = recordOf hb decision
+                    Expect.equal record.Status DecisionStatus.Conflicted "conflicted"
+                    Expect.isNone record.Settlement "no settlement in force"
+
+                    Expect.equal
+                        (record.Conflict |> List.map (_.Settlement.Answer >> string) |> List.sort)
+                        [ string (Answer.Choose(Key "a")); string (Answer.Choose(Key "b")) ]
+                        "both candidates"
+
+                    // Agents see the conflict and no answer.
+                    let checkedList =
+                        LedgerService.check hb.Ledger (CheckQuery.Key(record.Scope, record.Opening.Key))
+
+                    match checkedList.Decisions with
+                    | [ summary ] ->
+                        Expect.equal summary.Status DecisionStatus.Conflicted "check shows it conflicted"
+                        Expect.equal summary.Conflict.Length 2 "with its candidates"
+                    | other -> failtest $"{other}"
+
+                    // `lem ledger show` lists the candidates with the commits that added them.
+                    let shown = ledgerCommand b hb (LedgerCommand.Show decision.Value)
+
+                    let candidates =
+                        shown
+                        |> List.filter (fun line -> line.StartsWith("  candidate ", StringComparison.Ordinal))
+
+                    Expect.equal candidates.Length 2 "two candidates"
+
+                    for line in candidates do
+                        Expect.stringContains line "by user:alice" "who settled"
+                        Expect.stringContains line ", commit " "the commit that added it"
+
+                    // Still conflicted after a restart: only a person resolves it.
+                    stop hb
+                    let hb' = start (options b (Model()) [])
+
+                    try
+                        Expect.equal
+                            (recordOf hb' decision).Status
+                            DecisionStatus.Conflicted
+                            "conflicted after a restart"
+
+                        let chosen =
+                            (recordOf hb' decision).Conflict
+                            |> List.find (fun c -> c.Settlement.Answer = Answer.Choose(Key "b"))
+
+                        let n =
+                            1
+                            + ((recordOf hb' decision).Conflict
+                               |> List.findIndex (fun c -> c.Event = chosen.Event))
+
+                        Expect.equal
+                            (ledgerCommand b hb' (LedgerCommand.Resolve(decision.Value, string n)))
+                            [ "resolved " + decision.Value + ": " + string (Answer.Choose(Key "b")) ]
+                            "resolved"
+
+                        let resolved = recordOf hb' decision
+                        Expect.equal resolved.Status DecisionStatus.Settled "settled"
+                        Expect.equal (resolved.Settlement |> Option.map _.Answer) (Some(Answer.Choose(Key "b"))) "b"
+
+                        let chain = chainOf hb' decision
+                        until "the resolution's file" (fun () -> files b = pathsOf chain)
+
+                        match (List.last chain) with
+                        | {
+                              Event = DecisionEvent.ConflictResolved _
+                              Parents = parents
+                          } -> Expect.equal parents.Length 2 "the resolution merges both branches"
+                        | other -> failtest $"{other}"
+
+                        push b "resolve retry"
+                        pull a
+                        sync ha |> ignore
+
+                        let settled = recordOf ha decision
+                        Expect.equal settled.Status DecisionStatus.Settled "a is settled"
+
+                        Expect.equal
+                            (settled.Settlement |> Option.map _.Answer)
+                            (Some(Answer.Choose(Key "b")))
+                            "with the chosen answer"
+
+                        Expect.equal (hashesOf (chainOf ha decision)) (hashesOf chain) "the same events in both"
+                    finally
+                        stop hb'
+                finally
+                    stop hb
+                    stop ha
+
+            testCase "the same answer on two branches merges without a conflict"
+            <| fun () ->
+                let a, b, repo = clones "ledger-import-same"
+                let ha = start (options a (Model()) [])
+                let hb = start (options b (Model()) [])
+
+                try
+                    let decision = shared (a, ha) (b, hb) repo
+
+                    reopen ha decision "queues are cheaper"
+                    settle ha decision "b"
+                    until "a's files" (fun () -> files a = pathsOf (chainOf ha decision))
+                    push a "settle retry b"
+
+                    reopen hb decision "queues scale"
+                    settle hb decision "b"
+                    until "b's files" (fun () -> files b = pathsOf (chainOf hb decision))
+                    gitIn b [ "add"; "-A" ] |> ignore
+                    gitIn b [ "commit"; "-q"; "-m"; "settle retry b" ] |> ignore
+                    let mine = hashesOf (chainOf hb decision)
+
+                    pull b
+                    sync hb |> ignore
+
+                    let record = recordOf hb decision
+                    Expect.equal record.Status DecisionStatus.Settled "settled"
+                    Expect.isEmpty record.Conflict "no candidates"
+                    Expect.equal (record.Settlement |> Option.map _.Answer) (Some(Answer.Choose(Key "b"))) "b"
+
+                    Expect.equal
+                        (hashesOf (chainOf hb decision))
+                        (Set.union mine (hashesOf (chainOf ha decision)))
+                        "both branches' events"
+                finally
+                    stop hb
+                    stop ha
+
+            testCase "import is idempotent over restarts"
+            <| fun () ->
+                let a, b, repo = clones "ledger-import-restart"
+                let ha = start (options a (Model()) [])
+
+                let decision, chain =
+                    try
+                        let decision = openRepo ha repo "retry"
+                        settle ha decision "a"
+                        let chain = chainOf ha decision
+                        until "a's files" (fun () -> files a = pathsOf chain)
+                        push a "settle retry"
+                        decision, chain
+                    finally
+                        stop ha
+
+                pull b
+                // Imported as the host starts.
+                let hb = start (options b (Model()) [])
+
+                let index =
+                    try
+                        Expect.equal (chainOf hb decision) chain "imported at start"
+                        Expect.equal (importer hb).Reads 1 "read once at start"
+                        handled hb decision
+                        run hb (EventLog.readAll hb.Ledger.Store.Index (LedgerIndex.stream hb.Ledger.Store.Id) 0L)
+                    finally
+                        stop hb
+
+                let hb = start (options b (Model()) [])
+
+                try
+                    let imported = sync hb
+                    Expect.isFalse imported.Read "read at start already"
+                    Expect.equal (chainOf hb decision) chain "nothing imported again"
+                    handled hb decision
+
+                    Expect.equal
+                        (run hb (EventLog.readAll hb.Ledger.Store.Index (LedgerIndex.stream hb.Ledger.Store.Id) 0L))
+                            .Length
+                        index.Length
+                        "no new index entries"
+
+                    Expect.equal (files b) (pathsOf chain) "no new files"
+                finally
+                    stop hb
+
+            testCase "a planted file that names a path-shaped repository is refused"
+            <| fun () ->
+                let a, b, repo = clones "ledger-import-planted"
+                let ha = start (options a (Model()) [])
+
+                let planted =
+                    try
+                        // A session decision promoted to the workspace's path (before T302a), then to the
+                        // portable id: a chain the exporter refuses, written by hand.
+                        let aliased = (Decisions.openOn ha "aliased").Id
+                        settle ha aliased "b"
+                        let head = (chainOf ha aliased |> List.last).Hash
+
+                        let promoted =
+                            Hash.chain
+                                (Some head)
+                                aliased
+                                "user:alice"
+                                1L
+                                [
+                                    DecisionEvent.Promoted(
+                                        Scope.Repo
+                                            {
+                                                Repo = HostRepo.id a.Workspace
+                                                Path = None
+                                            }
+                                    )
+                                    DecisionEvent.Promoted(Scope.Repo { Repo = repo; Path = None })
+                                ]
+
+                        match
+                            waitFor 60.0 ((LedgerService.ledgerStore ha.Ledger).Append promoted CancellationToken.None)
+                        with
+                        | Ok _ -> ()
+                        | Error e -> failtest $"{e}"
+
+                        chainOf ha aliased
+                    finally
+                        stop ha
+
+                for event in planted do
+                    b.Write(GitLayout.path event.Decision event.Hash, GitLayout.render event)
+
+                let decision = (List.head planted).Decision
+                let hb = start (options b (Model()) [])
+
+                try
+                    let imported = sync hb
+                    Expect.isFalse imported.Read "refused at start already"
+                    Expect.isFalse (hb.Ledger.Store.Projection.Decisions.ContainsKey decision) "never imported"
+                    Expect.isFalse (hb.Ledger.Store.InGit.ContainsKey decision) "never in git"
+
+                    // Changed files read again: refused again, with the path.
+                    b.Write("more.txt", "more\n")
+                    gitIn b [ "add"; "more.txt" ] |> ignore
+                    gitIn b [ "commit"; "-q"; "-m"; "more" ] |> ignore
+                    let again = sync hb
+                    Expect.isTrue again.Read "a new HEAD"
+
+                    match again.Refused |> Map.tryFind decision with
+                    | Some reason -> Expect.stringContains reason (HostRepo.id a.Workspace) "the path"
+                    | None -> failtest $"{again}"
+
+                    Expect.isFalse (hb.Ledger.Store.Projection.Decisions.ContainsKey decision) "still not imported"
+                finally
+                    stop hb
         ]

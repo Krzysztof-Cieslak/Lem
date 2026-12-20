@@ -1002,7 +1002,8 @@ module ClientServer =
         @ runHandlers host client
         @ deriveHandlers host client
         @ GrantsProtocol.handlers host.Grants person
-        @ Lem.Ledger.Host.LedgerProtocol.handlers
+        @ Lem.Ledger.Host.LedgerProtocol.handlersWith
+            host.SyncLedger
             host.Ledger
             (LedgerRepoFile.source host.Ledger host.Options.Workspace)
             (ledgerCaller host client)

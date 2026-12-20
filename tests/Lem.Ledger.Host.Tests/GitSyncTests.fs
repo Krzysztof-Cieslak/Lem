@@ -267,3 +267,214 @@ let tests =
                     (GitSync.stop exporter).Wait(TimeSpan.FromSeconds 30.0) |> ignore
             }
         ]
+
+/// Imports a stand-in git store into a harness's working store.
+let private importInto (h: Harness) (git: LedgerStore) : GitImport =
+    h.Run(GitSync.importFrom h.Service git repo)
+
+let private reopen (h: Harness) (decision: DecisionId) (reason: string) =
+    ok (h.Run(LedgerService.reopen h.Service alice decision (Some reason)))
+    |> ignore
+
+[<Tests>]
+let importTests =
+    testList
+        "Git import"
+        [
+            test "a git chain joins the working store with its hashes, recorded InGit; importing again changes nothing" {
+                let git = harness ()
+                let h = harness ()
+                let decision = (git.Open(portable "queue")).Id
+                git.Settle(decision, choose "a") |> ignore
+                let chain = chainOf git decision
+
+                let imported = importInto h (LedgerService.ledgerStore git.Service)
+                Expect.isTrue imported.Read "read"
+                Expect.equal (imported.Imported |> Map.tryFind decision) (Some(chain |> List.map _.Hash)) "every event"
+                Expect.equal (chainOf h decision) chain "byte for byte"
+
+                Expect.equal
+                    (h.Store.InGit |> Map.tryFind decision)
+                    (Some(chain |> List.map _.Hash |> Set.ofList))
+                    "InGit"
+
+                Expect.equal (h.Store.Projection.Decisions[decision].Record.Status) DecisionStatus.Settled "settled"
+
+                Expect.equal
+                    (export h (LedgerService.ledgerStore git.Service) decision)
+                    GitExport.Nothing
+                    "never exported back"
+
+                Expect.isNonEmpty (traced h "ledger.git.imported") "traced"
+
+                let entries = (inGit h).Length
+                let again = importInto h (LedgerService.ledgerStore git.Service)
+                Expect.isEmpty again.Imported "nothing new"
+                Expect.equal (chainOf h decision) chain "the same chain"
+                Expect.equal (inGit h).Length entries "no new entries"
+
+                let h = restart h
+                let afterRestart = importInto h (LedgerService.ledgerStore git.Service)
+                Expect.isEmpty afterRestart.Imported "nothing new after a restart"
+                Expect.equal (inGit h).Length entries "still no new entries"
+            }
+
+            test "a fork with different answers is conflicted, not binding, until a person resolves it" {
+                let git = harness ()
+                let h = harness ()
+                let store = LedgerService.ledgerStore git.Service
+                let decision = (git.Open(portable "queue")).Id
+                git.Settle(decision, choose "a") |> ignore
+                importInto h store |> ignore
+
+                // Apart: the git side settles b, this side a again.
+                reopen git decision "queues are cheaper"
+                git.Settle(decision, choose "b") |> ignore
+                reopen h decision "failing fast is simpler"
+                h.Settle(decision, choose "a") |> ignore
+
+                let imported = importInto h store
+
+                Expect.equal
+                    (imported.Imported |> Map.tryFind decision |> Option.map List.length)
+                    (Some 2)
+                    "the other branch"
+
+                let record = h.Store.Projection.Decisions[decision].Record
+                Expect.equal record.Status DecisionStatus.Conflicted "conflicted"
+                Expect.equal record.Conflict.Length 2 "two candidates"
+                Expect.isNonEmpty (traced h "ledger.git.conflict") "traced"
+
+                // Agents: `check` gives it with its candidates and no answer; `relevant` too.
+                match (LedgerService.check h.Service (CheckQuery.Key(record.Scope, record.Opening.Key))).Decisions with
+                | [ summary ] ->
+                    Expect.equal summary.Status DecisionStatus.Conflicted "check: conflicted"
+                    Expect.equal summary.Conflict.Length 2 "check: the candidates"
+                | other -> failtest $"{other}"
+
+                match (LedgerService.relevant h.Service LedgerQuery.all).Decisions with
+                | [ summary ] -> Expect.equal summary.Conflict.Length 2 "relevant: the candidates"
+                | other -> failtest $"{other}"
+
+                Expect.isEmpty (importInto h store).Imported "importing again changes nothing"
+
+                Expect.equal
+                    h.Store.Projection.Decisions[decision].Record.Status
+                    DecisionStatus.Conflicted
+                    "still conflicted"
+
+                let chosen =
+                    record.Conflict |> List.find (fun c -> c.Settlement.Answer = choose "b")
+
+                let rejected =
+                    record.Conflict |> List.map _.Event |> List.filter (fun e -> e <> chosen.Event)
+
+                ok (h.Run(LedgerService.resolveConflict h.Service alice decision chosen.Event rejected))
+                |> ignore
+
+                let resolved = h.Store.Projection.Decisions[decision].Record
+                Expect.equal resolved.Status DecisionStatus.Settled "settled"
+                Expect.equal (resolved.Settlement |> Option.map _.Answer) (Some(choose "b")) "the chosen answer"
+
+                // The resolution travels: the git side imports it from here and is settled the same.
+                match export h store decision with
+                | GitExport.Wrote _ -> ()
+                | other -> failtest $"{other}"
+
+                let back = git.Store.Projection.Decisions[decision].Record
+                Expect.equal back.Status DecisionStatus.Settled "the other side is settled"
+                Expect.equal (back.Settlement |> Option.map _.Answer) (Some(choose "b")) "with the same answer"
+            }
+
+            test "the same answer on both branches merges without a conflict" {
+                let git = harness ()
+                let h = harness ()
+                let store = LedgerService.ledgerStore git.Service
+                let decision = (git.Open(portable "queue")).Id
+                git.Settle(decision, choose "a") |> ignore
+                importInto h store |> ignore
+                reopen git decision "queues are cheaper"
+                git.Settle(decision, choose "b") |> ignore
+                reopen h decision "queues scale"
+                h.Settle(decision, choose "b") |> ignore
+                importInto h store |> ignore
+                let record = h.Store.Projection.Decisions[decision].Record
+                Expect.equal record.Status DecisionStatus.Settled "settled"
+                Expect.isEmpty record.Conflict "no conflict"
+            }
+
+            test "a chain that names a path-shaped repository is refused and traced; other scopes are left alone" {
+                let git = harness ()
+                let h = harness ()
+                let session = (git.Open request).Id
+                git.Settle(session, choose "a") |> ignore
+                let head = (chainOf git session |> List.last).Hash
+
+                let promoted =
+                    Hash.chain
+                        (Some head)
+                        session
+                        "user:alice"
+                        1L
+                        [
+                            DecisionEvent.Promoted(
+                                Scope.Repo
+                                    {
+                                        Repo = "/home/alice/billing"
+                                        Path = None
+                                    }
+                            )
+                            DecisionEvent.Promoted(Scope.Repo { Repo = repo; Path = None })
+                        ]
+
+                match wait ((LedgerService.ledgerStore git.Service).Append promoted none) with
+                | Ok _ -> ()
+                | Error e -> failtest $"{e}"
+
+                // Another repository's decision: not this host's to import.
+                let other =
+                    (git.Open
+                        { portable "other" with
+                            Scope =
+                                Scope.Repo
+                                    {
+                                        Repo = "r-fedcba9876543210"
+                                        Path = None
+                                    }
+                        })
+                        .Id
+
+                git.Settle(other, choose "a") |> ignore
+
+                let imported = importInto h (LedgerService.ledgerStore git.Service)
+
+                match imported.Refused |> Map.tryFind session with
+                | Some reason -> Expect.stringContains reason "/home/alice/billing" "the path"
+                | None -> failtest $"{imported}"
+
+                Expect.isNonEmpty (traced h "ledger.git.refused") "traced"
+                Expect.isFalse (h.Store.Projection.Decisions.ContainsKey session) "never imported"
+                Expect.isFalse (h.Store.Projection.Decisions.ContainsKey other) "another repository's"
+                Expect.isEmpty (inGit h) "nothing in git"
+            }
+
+            test "an importer reads the store only when the fingerprint changed" {
+                let git = harness ()
+                let h = harness ()
+                let decision = (git.Open(portable "queue")).Id
+                git.Settle(decision, choose "a") |> ignore
+                let mutable fingerprint = "one"
+
+                let importer =
+                    GitSync.importer h.Service (LedgerService.ledgerStore git.Service) repo (fun _ ->
+                        Task.FromResult fingerprint)
+
+                let sync () = wait (importer.Sync none)
+                Expect.isTrue (sync ()).Read "the first sync reads"
+                Expect.isTrue (h.Store.Projection.Decisions.ContainsKey decision) "imported"
+                Expect.isFalse (sync ()).Read "the same fingerprint: nothing read"
+                fingerprint <- "two"
+                Expect.isTrue (sync ()).Read "a new fingerprint"
+                Expect.equal importer.Reads 2 "two reads"
+            }
+        ]

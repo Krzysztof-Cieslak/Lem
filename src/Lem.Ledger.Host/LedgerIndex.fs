@@ -563,12 +563,15 @@ module LedgerIndex =
 
     /// The settled decisions that answer a check (spec §12.6, before judgments), in id order: those
     /// opened with the key whose scope is the check's now, or with a current code span (not lost) with the
-    /// digest. Stale ones are flagged (`DecisionSummary.Stale`), not left out.
+    /// digest. Stale ones are flagged (`DecisionSummary.Stale`), not left out. A conflicted decision (T302f)
+    /// is one too, with its candidates (`DecisionSummary.Conflict`) and no answer: nothing binds until a person
+    /// resolves it.
     let check (projection: Projection) (q: CheckQuery) : DecisionList =
         let matches (entry: DecisionEntry) =
             let record = entry.Record
 
-            record.Status = DecisionStatus.Settled
+            (record.Status = DecisionStatus.Settled
+             || record.Status = DecisionStatus.Conflicted)
             && (match q with
                 | CheckQuery.Key(scope, key) -> record.Opening.Key = key && sameScope projection record.Scope scope
                 | CheckQuery.Digest digest ->
