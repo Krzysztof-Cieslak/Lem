@@ -18,7 +18,7 @@ trust it, how it runs (in the binary, as data, or in another process), and how i
 
 | Assembly | Who references it | Contents |
 |---|---|---|
-| `Lem.Sdk` | extensions, the core, composition roots | manifests, contribution types, hooks and their algebra, extension methods, `Extension`, `ExtensionRuntime`, `IExtensionEnv`, `BasicExtensionEnv`, the `RemotePeer` shape, variant slots, interpreters ([interpreters.md](interpreters.md)), the wire contract and `ModelAccess`, the grants capability and contribution types ([grants.md](grants.md)), `LedgerStore` and its contribution type |
+| `Lem.Sdk` | extensions, the core, composition roots | manifests, contribution types, hooks and their algebra, extension methods, `Extension`, `ExtensionRuntime`, `IExtensionEnv`, `BasicExtensionEnv`, the `RemotePeer` shape, variant slots, interpreters ([interpreters.md](interpreters.md)), the wire contract and `ModelAccess`, the grants capability and contribution types ([grants.md](grants.md)), `LedgerStore`, `LedgerStoreProvider` and its contribution type (`ledger-store`: a provider opened for the host's workspace in `ILedgerStoreEnv`, which adds the host's files and shell, [ledger.md](ledger.md)) |
 | `Lem.Prelude`, `Lem.Contracts`, `Lem.Contracts.TypeScript`, `Lem.Effects`, `Lem.Variants`, `Lem.Models`, `Lem.Grants`, `Lem.Ledger`, `Lem.Identity` | exposed by `Lem.Sdk` | `Product`, JSON and codecs, TypeScript declarations from schemas, `Eff` and capabilities, variant slots, the canonical model ([models.md](models.md)), the grants log's model ([grants.md](grants.md)), the decision ledger's model, principals ([identity.md](identity.md)) |
 | `Lem.Sdk.Process` (with `Lem.Rpc`, `Lem.Effects.Live`) | F# extension processes; the core, for the protocol's messages | `ExtensionProtocol`, `ExtensionServer`, `ExtensionProcess.run` |
 | `Lem.Extensions`, `Lem.Machines(.Host)`, … | the core and composition roots only | — |
@@ -41,7 +41,7 @@ trust it, how it runs (in the binary, as data, or in another process), and how i
 
 ```json
 { "id": "acme.tools", "version": "1.2.0", "description": "…",
-  "sdk": "0.1", "protocol": "1", "placement": "host", "runtime": "process",
+  "sdk": "0.2", "protocol": "1", "placement": "host", "runtime": "process",
   "launch": { "exe": "${root}/bin/tools${exeSuffix}", "args": ["--stdio"], "envAllowlist": ["PATH"],
               "envSet": { "MODE": "fast" }, "envDeny": ["SECRET_*"], "cwd": "owned" },
   "requires": [ { "id": "bun", "version": ">=1.4 <2" } ],
@@ -60,7 +60,7 @@ trust it, how it runs (in the binary, as data, or in another process), and how i
   others); versions are semver; contribution types `kind:point` or dotted (`gate:model-egress`,
   `extension-runtime`, `sample.word`); method names camelCase segments. The patterns are in
   `Manifest.Patterns` and in the JSON Schema (`tests/Lem.Sdk.Tests/golden/manifest.schema.json`).
-- **Versions:** `sdk` is `major.minor` (`Versions.Sdk`, `0.1`); a host admits extensions of its major
+- **Versions:** `sdk` is `major.minor` (`Versions.Sdk`, `0.2`); a host admits extensions of its major
   version with a minor version it has (before 1.0, the same minor). `protocol` is the extension protocol
   (`Versions.Protocol`, `1`).
 - **Hash:** `Manifest.hash` is `sha256:` over the canonical JSON (`Json.serializeCanonical`) of the

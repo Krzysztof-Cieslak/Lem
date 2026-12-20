@@ -73,6 +73,13 @@ Tests (new tests/Lem.Ext.LedgerGit.Tests):
 Done when: conformance and architecture tests pass, with the SDK bumped and documented.
 Check: `dotnet test --project tests/Lem.Ext.LedgerGit.Tests`; `dotnet test --project tests/Lem.Extensions.Tests`.
 
+As built (T302d):
+- The store's `Append` does not apply `Export.exportable` itself: the conformance suite (which the plan links in) appends session-scoped and open decisions under a non-portable repository id, so a store that kept only exportable prefixes could not pass it. The store keeps what it is given, with the working store's chain checks (`LedgerMachine.check`/`unknownParent` moved into `History.check`/`History.unknownParent`, the machine's names delegating), and refuses (`Refused`) path-shaped repository ids in `Opened`/`Promoted` events (D15) and decision ids or hashes that are not a file name of the layout. Choosing the prefix stays with T302e's exporter, which appends `Export.exportable` only.
+- "Bad files reported": extensions have no trace capability, so `LedgerPage` gained `Skipped: string list` (each skipped file with why; empty for the working store), part of the SDK 0.2 change; T302e/f trace them.
+- `Open` gives an `Error` for a repository id that is not portable and when `.lem/ledger` is not a directory. The host confines the provider's files to `<workspace>/.lem/ledger` (`LedgerStoreProviders.env`); the module is `LedgerStoreProviders` (in `LedgerStores.fs`), since `LedgerStores` is the SDK's contribution-type module.
+- Positions: a decision keeps the order a reader saw while it stays causal (new events after it), else falls back to `History.topological`; a store restarted reads the topological order. Imports go by hash, so T302f does not depend on positions.
+- `Watch` polls every 2 s on the extension's clock (`LedgerGit.pollInterval`).
+
 ## T302e: opt-in and export from the host (never commit)
 Code:
 - `lem ledger init` also creates `.lem/ledger/README.md`.
