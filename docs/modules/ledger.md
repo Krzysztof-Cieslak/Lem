@@ -19,12 +19,35 @@ not here (the grants log, spec §13). Built in T301a–e, with follow-ups T301g 
 ## Machine
 
 Each decision is a stream `ledger/<store>/<decision-id>` of `StoredEvent`s (schema version, canonical
-hash, parents = the previous head in the working store, decision, event, sender, time). Its actor is the
+hash, parents = the decision's heads when it was appended, decision, event, sender, time). Its actor is the
 single writer. `Decision.decide` freezes the question; options and criteria are append-only and
 idempotent by key; only an `Actor.Person` whose id is a `user:` principal settles, reopens, discards,
 supersedes, promotes and writes why; agents and people draft why (below); the host's anchoring reactor and
-people move and lose code spans (below); `ConflictResolved` is in the v1 codec but refused for now (T302). `Decision.react` gives intents: `Ask` on `Opened`/`Reopened`,
-`Deliver` on `Settled`, `Withdraw` on `Discarded`/`Superseded`; they run in order.
+people move and lose code spans (below); a person resolves a conflict (`ResolveConflict`, below). `Decision.react` gives intents: `Ask` on `Opened`/`Reopened` that leave it open,
+`Deliver` where a settlement is first put in force (`Settled`, or a resolution or reopening that put one in force the origin never got), `Withdraw` on `Discarded`/`Superseded`, nothing while `Conflicted`; they run in order.
+
+## Causal DAG and conflicts (T302c)
+
+A decision's events form a DAG by their parents (`History`: `heads`, a deterministic `topological`
+order, `ancestors`, `concurrentSettlements`). The working store keeps a chain until a fork is imported
+(`LedgerStore.Append` accepts events whose parents it has; an unknown parent, or a second parentless event,
+is `LedgerAppendError.Conflict`); a local command's first event then follows every head (`Hash.follow`),
+which merges the branches (`DecisionState.Heads`, written as `heads` only when there are several).
+
+`Decision.evolve` folds the settlements from the DAG: the latest `Settled`, `Reopened` and
+`ConflictResolved` events are those no other of them follows. No settlement among them: open. One answer:
+settled (a merge with the same answer keeps the settlement in force, and delivers nothing new). Different
+answers: `Conflicted`, with the candidates in `DecisionRecord.Conflict` (`conflict` in the state and in
+summaries): nothing in force, agents not bound, and every other command refused by status. A person
+resolves it with `ResolveConflict(chosen, rejected)` (`ledger/resolveConflict`, owner only), naming every
+candidate; `ConflictResolved` puts the chosen settlement in force. An event concurrent with a discard or
+supersession leaves the decision ended (of two concurrent ends, the lower hash stands). Folding the same
+events in any topological order gives the same status, settlement and candidates (`HistoryTests`).
+
+The fold keeps the ancestry it needs in `DecisionState.History` (each event's parents, the settlements,
+where each was put in force): derived, never written, and left out of equality, so a state read from JSON
+folds further events of its chain alike, while a fork needs the events (`Decision.replay`). The index
+records `conflicted` as a status and `resolved` as a change (both additive).
 
 ## Ids and keys
 
@@ -256,7 +279,7 @@ replay declares the same and answers from the journal without a ledger.
 
 - **T302** (`lem.ledger.git`): a `LedgerStore` contribution that passes `LedgerStoreConformance`
   (`tests/Lem.Ledger.Host.Tests/Conformance`); stored events carry canonical hashes and causal parents, so
-  chains copy byte for byte; `Conflicted` and `ConflictResolved` arrive there.
+  histories copy byte for byte; imported forks fold to `Conflicted` (T302c, above).
 - **T303** (Decisions panel): `ledger/*` and `ledger/subscribe` (replay, then live, resumable by position).
 - **T306b** (Choice gates): `Delivery.awaitForStep` / `resumeStep`.
 - **T402** (judgments): `relevant` and `check` are the baseline before judgments.

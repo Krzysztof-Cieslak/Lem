@@ -74,6 +74,26 @@ declare namespace lem {
     | { kind: "moved"; span: LineSpan }
     | { kind: "stale" };
 
+  /** A settlement a conflicted decision could take: a settled event no later one follows. */
+  interface ConflictCandidate {
+    /**
+     * A stored event's hash: `sha256:` and the SHA-256 of its canonical JSON.
+     * Matches /^sha256:[0-9a-f]{64}$/.
+     */
+    event: string;
+    /** Integer, at least 1. */
+    seq: number;
+    settlement: DecisionSettlement;
+    /**
+     * Integer, at least 0.
+     *
+     * @default 0
+     */
+    draftRevision?: number;
+    /** Integer. */
+    at: number;
+  }
+
   /** An opened decision: the fold of its events. */
   interface Decision {
     /**
@@ -104,6 +124,8 @@ declare namespace lem {
     anchors?: DecisionAnchor[];
     /** The code spans that were lost: their lines changed, or their file is gone. */
     lost?: DecisionAnchor[];
+    /** While conflicted: the concurrent settlements a person chooses from. */
+    conflict?: ConflictCandidate[];
   }
 
   /** What a decision is about. */
@@ -334,7 +356,7 @@ declare namespace lem {
   }
 
   /** Where a decision stands. */
-  type DecisionStatus = "open" | "settled" | "discarded" | "superseded";
+  type DecisionStatus = "open" | "settled" | "discarded" | "superseded" | "conflicted";
 
   /** An answer suggested, and why. */
   interface DecisionSuggestion {
@@ -370,6 +392,8 @@ declare namespace lem {
     lost?: DecisionAnchor[];
     /** Its code spans as the workspace has them now, when checked. */
     checks?: AnchorCheck[];
+    /** While conflicted: the concurrent settlements a person chooses from. */
+    conflict?: ConflictCandidate[];
   }
 
   /** Why a decision was settled, as a person wrote it. */
