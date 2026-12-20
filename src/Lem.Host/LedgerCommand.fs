@@ -355,7 +355,7 @@ module LedgerCommand =
                 "  uncommitted: its files in .lem/ledger are not committed"
             match git with
             | Some(GitStatus.Missing hashes) ->
-                $"  history missing: {hashes.Length} of its events in .lem/ledger are in no commit any more (history was rewritten); lem does not write them back"
+                $"  history missing: {hashes.Length} of its events in .lem/ledger are no longer on this branch or any other (history rewritten, or the files deleted here); lem does not write them back"
 
                 for hash in hashes do
                     "    " + hash.Value

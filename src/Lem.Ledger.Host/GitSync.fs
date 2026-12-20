@@ -122,7 +122,7 @@ type GitFile =
     | Here
     /// Only in commits of another ref (another branch, a remote's branch, a tag).
     | Elsewhere
-    /// In no ref.
+    /// In no ref, or only in HEAD's earlier commits (deleted or reverted on this branch).
     | Missing
 
     override this.ToString() =
@@ -513,7 +513,8 @@ module GitSync =
     /// Where each decision's history once in git is now (T302g, D5): every event recorded `InGit` is looked
     /// up (`locate`) and the decision is `Present` when each is in the working tree or at HEAD, `Elsewhere`
     /// when some are only in commits of another ref (a branch switch: not a loss), and `Missing` with the
-    /// events in no ref (a reset whose commit expired from the reflog, a force-pull that dropped it). The
+    /// events no longer on this branch or any other (a reset, a force-pull that dropped the commit, or files
+    /// deleted or reverted on this branch). The
     /// result is put in the projection (`Projection.Git`, in memory only, so a restart compares again) and
     /// every missing decision is traced (`ledger.git.history-missing`). Nothing is ever written back to git:
     /// restoring lost history is a person's act.

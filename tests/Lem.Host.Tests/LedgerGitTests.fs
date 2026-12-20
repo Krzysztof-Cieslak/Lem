@@ -998,6 +998,11 @@ let rewriteTests =
 
                     Expect.isFalse ((listed host decision).Contains "[other branch]") "not another branch's"
 
+                    Expect.contains
+                        (ledgerCommand p host (LedgerCommand.Show decision.Value))
+                        $"  history missing: {chain.Length} of its events in .lem/ledger are no longer on this branch or any other (history rewritten, or the files deleted here); lem does not write them back"
+                        "explained in show"
+
                     handled host decision
                     Expect.isEmpty (files p) "not restored"
                 finally
