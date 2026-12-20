@@ -15,6 +15,13 @@ Tests (tests/Lem.Ledger.Tests):
 Done when: tested, goldens unchanged, tasks split.
 Check: `dotnet test --project tests/Lem.Ledger.Tests`; `git diff --exit-code tests/Lem.Ledger.Tests/golden`; `bun scripts/tasks.ts check`.
 
+As built (T302b):
+- `Promoted` is a trigger too: a decision settled in its session and promoted afterwards would otherwise export nothing until its next trigger (or export session-scoped events, if the prefix before the promotion were taken). A prefix must also hold a `Settled` ("never an open decision" = never settled: a never-settled decision that is discarded, or gets a person's why, exports nothing), and it ends in the Repo scope.
+- A repository id that is neither portable nor path-shaped exports nothing (`Ok []`); a path-shaped one anywhere in the chain is an `Error` (to be traced as `ledger.git.refused` by T302e). Events of several decisions are an `Error`.
+- `Sha256` moved from Hash.fs into its own file before Codecs.fs, so `Codecs.readStored` hashes the raw members itself. Besides the raw-member check, a current-version event must hash the same as decoded (an unknown member, hashed with it, would be dropped silently otherwise). Duplicate members are refused (no canonical form).
+- `GitLayout.parseAt path text` (also checks the event is the one its path names) for T302d's reads; `GitLayout.Directory` = `.lem/ledger`.
+- Lem.Ledger's architecture allowlist forbids `System.StringComparison`, `StringSplitOptions` and `System.Exception`, so the layout code compares and splits by hand and `readStored` checks duplicates instead of catching.
+
 ## T302c: causal DAG, Conflicted, ConflictResolved (core + working store)
 Code:
 - Model: `DecisionStatus.Conflicted`; `DecisionState.Heads`; `DecisionRecord.Conflict` (the candidate Settled events). New state fields are written only when set.
