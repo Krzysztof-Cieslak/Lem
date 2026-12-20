@@ -238,9 +238,9 @@ ClientProtocol.prompt …`). The TypeScript types are generated from the codecs
 | `run/*` | `list`, `get`, `subscribe` (`run/event`), `pause`, `resume`, `cancel`, `extendBudget` (a `budget.raise` grant the caller answers): [runs.md](runs.md#the-client-protocol-run-spec-17) | viewer / collaborator / owner |
 | `grants/*` | `GrantsProtocol` ([grants.md](grants.md)); answering, granting and revoking need an owner who is a person (`notAPerson` otherwise) | viewer / owner |
 | `ledger/list` | `{scope?, statuses}` → `DecisionList` (in id order) | viewer |
-| `ledger/get` (the state, with `why {text, source, generation}` beside it) | `{decision}` → `DecisionState`; `unknown-decision` | viewer |
+| `ledger/get` (the state, with `why {text, source, generation}` and, T302g, `git` beside it) | `{decision}` → `LedgerDecisionView`; `unknown-decision` | viewer |
 | `ledger/query` | `LedgerQuery` → `DecisionList`, best first (`LedgerService.relevant`: anchors, path prefixes, topics, words) | viewer |
-| `ledger/subscribe` | `{decision?, after}` (`after`: decision id → seq of the last event seen) → sends `ledger/event` `{seq, event}`: each selected decision's stored events after `after` (from its first for a decision left out), then live (decisions that open later included), each once. Cancelling it (or the connection ending) ends it with the cancelled error; the ledger's stop ends it with the position past the last event sent | viewer |
+| `ledger/subscribe` | `{decision?, after}` (`after`: decision id → seq of the last event seen) → sends `ledger/event` `{seq, event}`: each selected decision's stored events after `after` (from its first for a decision left out), then live (decisions that open later included), each once. It also sends `ledger/gitStatus` (decision id → `{status: present \| elsewhere \| missing, missing?}`, T302g) for the selected decisions with history in git, when it starts and whenever that changes. Cancelling it (or the connection ending) ends it with the cancelled error; the ledger's stop ends it with the position past the last event sent | viewer |
 | `ledger/settle`, `ledger/setWhy`, `ledger/reopen`, `ledger/discard`, `ledger/supersede`, `ledger/promote`, `ledger/resolveConflict` (`{decision, chosen, rejected}`: every other candidate rejected) | `{…, key?}` → `{decision, events}` (`LedgerProtocol`, Lem.Ledger.Host): a person's command, attributed to the caller; with the client's `key`, keyed `client/<client id>/<key>`, so the same key again (also on a new connection of the same client) gets the first outcome; without one, keyed by the decision's state (a second settle is refused). A caller without the owner role gets `ledger.not-a-person` | owner |
 | `identity/whoami` | → `SessionInfo` (no token) | viewer |
 | `identity/sessions` | → the live client sessions | owner |
@@ -448,6 +448,10 @@ refused.
 when, its event's hash and the commit that added its file (`LedgerGitFiles.addedIn`, or `not committed`).
 `resolve` puts one in force by its number or its hash (or a unique start of the hex, 4 digits or more) and rejects
 the others (`ledger/resolveConflict`); the resolution is exported like any trigger, for the person to commit.
+
+`list` marks decisions whose history in git was rewritten `[history missing]` and those whose history is only
+on another branch `[other branch]` (T302g, `GitStatus`); `show` explains them and lists the missing events. lem
+never writes the files back. Without a serving host, the command compares git first (`GitSync.compare`).
 
 ## Running unattended
 

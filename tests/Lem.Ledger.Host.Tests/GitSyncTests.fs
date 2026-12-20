@@ -34,6 +34,10 @@ let private inGit (h: Harness) : Recorded<IndexEntry> list =
 let private export (h: Harness) (git: LedgerStore) (decision: DecisionId) : GitExport =
     h.Run(GitSync.exportDecision h.Service git decision)
 
+/// A locator (`GitLocate`) that finds every file in the working tree.
+let private here: GitLocate =
+    fun paths _ -> Task.FromResult(paths |> List.map (fun path -> path, GitFile.Here) |> Map.ofList)
+
 let private choose (key: string) = Answer.Choose(Key key)
 
 /// The trace events recorded so far, by message.
@@ -491,7 +495,7 @@ let importTests =
                 let mutable fingerprint = "one"
 
                 let importer =
-                    GitSync.importer h.Service (LedgerService.ledgerStore git.Service) repo (fun _ ->
+                    GitSync.importer h.Service (LedgerService.ledgerStore git.Service) repo here (fun _ ->
                         Task.FromResult fingerprint)
 
                 let sync () = wait (importer.Sync none)
@@ -545,7 +549,7 @@ let importTests =
                 Expect.equal apart.Id decision "the same decision, opened apart"
 
                 let importer =
-                    GitSync.importer h.Service (LedgerService.ledgerStore git.Service) repo (fun _ ->
+                    GitSync.importer h.Service (LedgerService.ledgerStore git.Service) repo here (fun _ ->
                         Task.FromResult "one")
 
                 let first = wait (importer.Sync none)
@@ -588,7 +592,7 @@ let importTests =
                     }
 
                 let importer =
-                    GitSync.importer h.Service twice repo (fun _ -> Task.FromResult fingerprint)
+                    GitSync.importer h.Service twice repo here (fun _ -> Task.FromResult fingerprint)
 
                 let first = wait (importer.Sync none)
 
@@ -619,7 +623,7 @@ let importTests =
                 git.Settle(decision, choose "a") |> ignore
 
                 let importer =
-                    GitSync.importer h.Service (LedgerService.ledgerStore git.Service) repo (fun _ ->
+                    GitSync.importer h.Service (LedgerService.ledgerStore git.Service) repo here (fun _ ->
                         Task.FromResult "one")
 
                 h.Run(LedgerService.stop h.Service)
@@ -654,7 +658,7 @@ let importTests =
                     }
 
                 let importer =
-                    GitSync.importer h.Service throwing repo (fun _ -> Task.FromResult "one")
+                    GitSync.importer h.Service throwing repo here (fun _ -> Task.FromResult "one")
 
                 Expect.throws (fun () -> wait (importer.Sync none) |> ignore) "the import throws"
                 Expect.isNonEmpty (traced h "ledger.git.failed") "traced"
@@ -680,7 +684,7 @@ let importTests =
                 let mutable fingerprint = "one"
 
                 let importer =
-                    GitSync.importer h.Service (LedgerService.ledgerStore git.Service) repo (fun _ ->
+                    GitSync.importer h.Service (LedgerService.ledgerStore git.Service) repo here (fun _ ->
                         Task.FromResult fingerprint)
 
                 let mutable seen: bool list = []
@@ -708,5 +712,85 @@ let importTests =
                 turn () |> ignore
                 Expect.equal importer.Reads 2 "a new fingerprint: imported at the turn's start"
                 Expect.equal seen [ true; true; true ] "every turn ran"
+            }
+        ]
+
+[<Tests>]
+let compareTests =
+    testList
+        "Git history"
+        [
+            test "compare flags history only on another branch and history lost; check leaves out what is elsewhere" {
+                let h = harness ()
+                let target = harness ()
+                let git = LedgerService.ledgerStore target.Service
+                let decision = (h.Open(portable "queue")).Id
+                h.Settle(decision, choose "a") |> ignore
+                let chain = chainOf h decision
+                Expect.equal (export h git decision) (GitExport.Wrote(chain |> List.map _.Hash)) "exported"
+                let record = h.Store.Projection.Decisions[decision].Record
+                let mutable where: string -> GitFile option = fun _ -> Some GitFile.Here
+
+                let locate: GitLocate =
+                    fun paths _ ->
+                        Task.FromResult(paths |> List.choose (fun p -> where p |> Option.map (fun w -> p, w)) |> Map.ofList)
+
+                let compareNow () = h.Run(GitSync.compare h.Store locate)
+
+                let summary () =
+                    (LedgerService.query h.Service LedgerQuery.all).Decisions |> List.exactlyOne
+
+                let checkKey () =
+                    (LedgerService.check h.Service (CheckQuery.Key(record.Scope, record.Opening.Key))).Decisions
+
+                Expect.isNone (summary ()).Git "never compared: nothing to say"
+                Expect.equal (compareNow ()) (Map.ofList [ decision, GitStatus.Present ]) "every file here"
+                Expect.equal (summary ()).Git (Some GitStatus.Present) "the summary carries it"
+                Expect.equal (checkKey ()).Length 1 "it binds"
+
+                // A branch switch: the files are only in another branch's commits.
+                where <- fun _ -> Some GitFile.Elsewhere
+                Expect.equal (compareNow ()) (Map.ofList [ decision, GitStatus.Elsewhere ]) "elsewhere"
+                Expect.equal (summary ()).Git (Some GitStatus.Elsewhere) "flagged"
+                Expect.isEmpty (checkKey ()) "it does not bind here"
+                Expect.isEmpty (traced h "ledger.git.history-missing") "not a loss"
+
+                // Back: present again.
+                where <- fun _ -> Some GitFile.Here
+                compareNow () |> ignore
+                Expect.equal (checkKey ()).Length 1 "binds again"
+
+                // A rewrite dropped the last file (and the locator says nothing of another).
+                let last = (List.last chain).Hash
+                let first = (List.head chain).Hash
+
+                where <-
+                    fun path ->
+                        if path = GitLayout.path decision last then Some GitFile.Missing
+                        elif path = GitLayout.path decision first then None
+                        else Some GitFile.Here
+
+                let lost = List.sort [ first; last ]
+
+                Expect.equal
+                    (compareNow () |> Map.tryFind decision |> Option.map (fun s -> match s with GitStatus.Missing hs -> GitStatus.Missing(List.sort hs) | other -> other))
+                    (Some(GitStatus.Missing lost))
+                    "missing, with its events"
+
+                Expect.equal
+                    (ok (h.Run(LedgerService.view h.Service decision))).Git
+                    (h.Store.Projection.Git.TryFind decision)
+                    "the view carries it"
+
+                Expect.equal (checkKey ()).Length 1 "a loss is flagged, not hidden: it still binds"
+
+                match traced h "ledger.git.history-missing" with
+                | [ attrs ] ->
+                    Expect.contains attrs ("decision", decision.Value) "the decision"
+                    Expect.contains attrs ("events", "2") "two events"
+                | other -> failtest $"{other}"
+
+                // Never restored: nothing is exported again.
+                Expect.equal (export h git decision) GitExport.Nothing "not written back"
             }
         ]

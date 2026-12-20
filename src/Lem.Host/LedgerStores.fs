@@ -353,3 +353,81 @@ module LedgerGitFiles =
                 | "" -> None
                 | commit -> Some commit
             | _ -> None)
+
+    /// The lines git printed, when it ran and exited with 0; `None` otherwise (not a repository, no HEAD yet).
+    let private gitLines<'R when 'R :> IShell and 'R :> IScope>
+        (workspace: string)
+        (args: string list)
+        : Eff<'R, string list option> =
+        Shell.run (Command.exec "git" args |> Command.inDir workspace)
+        |> Eff.map (fun result ->
+            match result with
+            | Ok output when output.ExitCode = 0 ->
+                (Output.stdoutText output).Split('\n')
+                |> Array.map _.Trim()
+                |> Array.filter (fun line -> line <> "")
+                |> List.ofArray
+                |> Some
+            | _ -> None)
+
+    /// How many paths one `git log` is given at most (command lines are bounded).
+    let private LogBatch = 100
+
+    /// Where the git store's files are now (T302g, `GitSync.GitLocate`), for event files' paths relative to the
+    /// workspace (`GitLayout.path`): `Here` when the file is in the working tree or at HEAD (`git ls-tree`),
+    /// `Elsewhere` when a commit reachable from another ref touched it (`git log --all -- <path>`: another
+    /// branch, a remote's branch, a tag, the stash; not the reflog), `Missing` otherwise. Outside a repository
+    /// a file not in the working tree is `Missing`.
+    let locate<'R when 'R :> IShell and 'R :> IFsRead and 'R :> IScope>
+        (workspace: string)
+        (paths: string list)
+        : Eff<'R, Map<string, Lem.Ledger.Host.GitFile>> =
+        eff {
+            let mutable found: Map<string, Lem.Ledger.Host.GitFile> = Map.empty
+            let mutable left = []
+
+            for path in paths |> List.distinct do
+                match! Fs.stat (Path.Combine(Array.append [| workspace |] (path.Split '/'))) with
+                | Ok entry when entry.Kind = EntryKind.File -> found <- found.Add(path, Lem.Ledger.Host.GitFile.Here)
+                | _ -> left <- path :: left
+
+            if not left.IsEmpty then
+                // Paths relative to the workspace, as given (ls-tree prints them relative to where it runs).
+                let! atHead =
+                    gitLines workspace [ "ls-tree"; "-r"; "--name-only"; "HEAD"; "--"; GitLayout.Directory ]
+
+                let atHead = atHead |> Option.defaultValue [] |> Set.ofList
+                let inTree, notInTree = List.rev left |> List.partition atHead.Contains
+
+                for path in inTree do
+                    found <- found.Add(path, Lem.Ledger.Host.GitFile.Here)
+
+                for batch in List.chunkBySize LogBatch notInTree do
+                    let! touched =
+                        gitLines
+                            workspace
+                            ([
+                                "log"
+                                "--all"
+                                "--no-renames"
+                                "--relative"
+                                "--format="
+                                "--name-only"
+                                "--"
+                             ]
+                             @ batch)
+
+                    let touched = touched |> Option.defaultValue [] |> Set.ofList
+
+                    for path in batch do
+                        found <-
+                            found.Add(
+                                path,
+                                if touched.Contains path then
+                                    Lem.Ledger.Host.GitFile.Elsewhere
+                                else
+                                    Lem.Ledger.Host.GitFile.Missing
+                            )
+
+            return found
+        }

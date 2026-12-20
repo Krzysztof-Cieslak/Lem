@@ -1413,7 +1413,7 @@ let tests =
                     | Error(CallError.Failed(Lem.Ledger.LedgerError.WrongStatus _)) -> ()
                     | other -> failtest $"a second settle: {other}"
 
-                    let state = viewer.Call(LedgerProtocol.get, { Decision = decision })
+                    let state = (viewer.Call(LedgerProtocol.get, { Decision = decision })).State
 
                     Expect.equal
                         (state.Decision |> Option.map _.Status)
@@ -1860,7 +1860,7 @@ let tests =
 
                         let settled = first.Call(LedgerProtocol.settle, settle)
                         Expect.equal settled.Events.Length 1 "settled"
-                        let seq = (first.Call(LedgerProtocol.get, { Decision = decision })).Seq
+                        let seq = (first.Call(LedgerProtocol.get, { Decision = decision })).State.Seq
                         first.Close()
 
                         // The response was lost, say: the client connects again (its session token as
@@ -1873,7 +1873,7 @@ let tests =
                         Expect.equal (second.Call(LedgerProtocol.settle, settle)) settled "the first outcome"
 
                         Expect.equal
-                            (second.Call(LedgerProtocol.get, { Decision = decision })).Seq
+                            (second.Call(LedgerProtocol.get, { Decision = decision })).State.Seq
                             seq
                             "nothing appended again"
 
@@ -1903,7 +1903,7 @@ let tests =
                     let first = (Decisions.openOn h "retry").Id
                     let notices = ConcurrentQueue<Lem.Ledger.LedgerNotice>()
                     let c = ledgerClient h notices
-                    let replayed = (c.Call(LedgerProtocol.get, { Decision = first })).Seq
+                    let replayed = (c.Call(LedgerProtocol.get, { Decision = first })).State.Seq
 
                     Eff.run
                         (clientEnv c.Lifetime.Token)
@@ -1947,7 +1947,7 @@ let tests =
 
                     let second = (Decisions.openOn h "timeouts").Id
 
-                    let opened = (c.Call(LedgerProtocol.get, { Decision = second })).Seq
+                    let opened = (c.Call(LedgerProtocol.get, { Decision = second })).State.Seq
 
                     until "a new decision streams" (fun () -> int64 notices.Count = replayed + 1L + opened)
                     Thread.Sleep 100
@@ -3124,7 +3124,7 @@ let tests =
                     let moved = Lem.Ledger.Anchor.CodeSpan("a.txt", { Start = 3; End = 4 }, digest)
 
                     let record () =
-                        match (c.Call(LedgerProtocol.get, { Decision = decision })).Decision with
+                        match (c.Call(LedgerProtocol.get, { Decision = decision })).State.Decision with
                         | Some record -> record
                         | None -> failtest "no decision"
 

@@ -408,6 +408,19 @@ module Commands =
                 (eff {
                     let! store = Lem.Ledger.Host.WorkingStore.start Host.Name owner.Stores.Log
 
+                    // Where the history once in git is now (T302g), for the marks of `list` and `show`.
+                    let locate (paths: string list) (cancellation: Threading.CancellationToken) =
+                        Eff.run
+                            { owner.Env with
+                                Scope =
+                                    { owner.Env.Scope with
+                                        Cancellation = cancellation
+                                    }
+                            }
+                            (LedgerGitFiles.locate options.Workspace paths)
+
+                    let! _ = Lem.Ledger.Host.GitSync.compare store locate
+
                     return!
                         Eff.bracket
                             (Lem.Ledger.Host.LedgerService.start (Lem.Ledger.Host.LedgerSettings.create store))

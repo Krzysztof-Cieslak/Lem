@@ -392,6 +392,7 @@ declare namespace lem {
     checks?: AnchorCheck[];
     /** While conflicted: the concurrent settlements a person chooses from. */
     conflict?: ConflictCandidate[];
+    git?: LedgerGitStatus;
   }
 
   /** Why a decision was settled, as a person wrote it. */
@@ -512,6 +513,19 @@ declare namespace lem {
      */
     criterion?: string;
   }
+
+  /** Where a decision's history in the repository's git store is now: present (in the working tree or at HEAD); elsewhere (only on another branch: its settlement does not bind here, do not reuse it); missing (history was rewritten and these events are in no ref any more). */
+  type LedgerGitStatus =
+    | { status: "present" }
+    | { status: "elsewhere" }
+    | {
+        status: "missing";
+        /**
+         * The events that are in no ref any more.
+         * Items: A stored event's hash: `sha256:` and the SHA-256 of its canonical JSON. Matches /^sha256:[0-9a-f]{64}$/.
+         */
+        missing: string[];
+      };
 
   /** A decision to open in this session: its question, what it is about and its options. */
   interface LedgerOpening {

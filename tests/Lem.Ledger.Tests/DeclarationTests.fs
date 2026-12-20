@@ -20,6 +20,7 @@ let private file: DeclarationFile =
                 ProtocolCodecs.decisionList.Schema
                 ProtocolCodecs.getParams.Schema
                 ProtocolCodecs.view.Schema
+                ProtocolCodecs.decisionView.Schema
                 ProtocolCodecs.query.Schema
                 ProtocolCodecs.settleParams.Schema
                 ProtocolCodecs.setWhyParams.Schema
@@ -31,6 +32,7 @@ let private file: DeclarationFile =
                 ProtocolCodecs.appended.Schema
                 ProtocolCodecs.subscribeParams.Schema
                 ProtocolCodecs.notice.Schema
+                ProtocolCodecs.gitStatuses.Schema
             ]
         Members = []
     }

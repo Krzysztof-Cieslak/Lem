@@ -480,6 +480,7 @@ export interface DecisionSummary {
   checks?: AnchorCheck[];
   /** While conflicted: the concurrent settlements a person chooses from. */
   conflict?: ConflictCandidate[];
+  git?: LedgerGitStatus;
 }
 
 /** A decision's state, and its effective why with its source. */
@@ -559,6 +560,30 @@ export interface LedgerAppended {
    */
   decision: string;
   events: StoredDecisionEvent[];
+}
+
+/** A decision's state, its effective why with its source, and where its history in git is now. */
+export interface LedgerDecisionView {
+  decision?: Decision;
+  /**
+   * A sequence number of a decision (0 before its first event).
+   * Integer, at least 0.
+   */
+  seq: number;
+  /**
+   * A stored event's hash: `sha256:` and the SHA-256 of its canonical JSON.
+   * Matches /^sha256:[0-9a-f]{64}$/.
+   */
+  head?: string;
+  /**
+   * The events no other names as a parent, when not the head alone.
+   * Items: A stored event's hash: `sha256:` and the SHA-256 of its canonical JSON. Matches /^sha256:[0-9a-f]{64}$/.
+   */
+  heads?: string[];
+  why?: DecisionEffectiveWhy;
+  /** Settled with a code span lost: what it was anchored to changed. */
+  stale?: boolean;
+  git?: LedgerGitStatus;
 }
 
 /** A person discards a decision. */
@@ -672,6 +697,22 @@ export interface LedgerGetParams {
    */
   decision: string;
 }
+
+/** Where a decision's history in the repository's git store is now: present (in the working tree or at HEAD); elsewhere (only on another branch: its settlement does not bind here, do not reuse it); missing (history was rewritten and these events are in no ref any more). */
+export type LedgerGitStatus =
+  | { status: "present" }
+  | { status: "elsewhere" }
+  | {
+      status: "missing";
+      /**
+       * The events that are in no ref any more.
+       * Items: A stored event's hash: `sha256:` and the SHA-256 of its canonical JSON. Matches /^sha256:[0-9a-f]{64}$/.
+       */
+      missing: string[];
+    };
+
+/** Where each decision's history in the repository's git store is now, by decision id: sent when a subscription starts and whenever it changes. */
+export type LedgerGitStatuses = { [key: string]: LedgerGitStatus };
 
 /** Which decisions to list: in a scope, with a status (all when left out). */
 export interface LedgerListParams {

@@ -229,7 +229,7 @@ let tests =
                     let record = (ok (run host (LedgerService.get host.Ledger decision))).Decision.Value
 
                     Expect.contains
-                        (LedgerCommand.show true Map.empty record)
+                        (LedgerCommand.show true Map.empty None record)
                         "  uncommitted: its files in .lem/ledger are not committed"
                         "marked in show"
 
@@ -778,4 +778,186 @@ let importTests =
                     Expect.isFalse (hb.Ledger.Store.Projection.Decisions.ContainsKey decision) "still not imported"
                 finally
                     stop hb
+        ]
+
+// ---- History rewrites (T302g) ------------------------------------------------------------------
+
+/// Where a decision's history in git is now, as the host's last sync found it.
+let private gitOf (host: Host) (decision: DecisionId) : GitStatus option =
+    host.Ledger.Store.Projection.Git.TryFind decision
+
+/// Expires the reflog and prunes what no ref reaches: commits only the reflog kept are gone.
+let private expire (p: Place) =
+    gitIn p [ "reflog"; "expire"; "--expire=now"; "--all" ] |> ignore
+    gitIn p [ "gc"; "-q"; "--prune=now" ] |> ignore
+
+/// Commits everything in a place's workspace.
+let private commitAll (p: Place) (message: string) =
+    gitIn p [ "add"; "-A" ] |> ignore
+    gitIn p [ "commit"; "-q"; "-m"; message ] |> ignore
+
+/// What `lem ledger list --all` prints for a decision.
+let private listed (host: Host) (decision: DecisionId) : string =
+    LedgerCommand.render true false Set.empty (LedgerService.query host.Ledger LedgerQuery.all)
+    |> List.find (fun line -> line.StartsWith(decision.Value, StringComparison.Ordinal))
+
+/// Whether a decision answers a check of its key (what binds an agent).
+let private binds (host: Host) (decision: DecisionId) : bool =
+    let record =
+        match (ok (run host (LedgerService.get host.Ledger decision))).Decision with
+        | Some record -> record
+        | None -> failtest $"no {decision}"
+
+    (LedgerService.check host.Ledger (CheckQuery.Key(record.Scope, record.Opening.Key))).Decisions
+    |> List.exists (fun s -> s.Id = decision)
+
+[<Tests>]
+let rewriteTests =
+    testList
+        "Ledger git history rewrites"
+        [
+            testCase "a reset whose commit left the reflog flags the history missing, never restored, also after a restart"
+            <| fun () ->
+                let p = repository "ledger-rewrite-reset"
+                let opts = options p (Model()) []
+                let repo = init opts
+                commitAll p "init"
+                let host = start opts
+
+                let decision, chain =
+                    try
+                        let decision = openRepo host repo "retry"
+                        settle host decision "a"
+                        let chain = chainOf host decision
+                        until "the files" (fun () -> files p = pathsOf chain)
+                        commitAll p "decisions"
+                        sync host |> ignore
+                        Expect.equal (gitOf host decision) (Some GitStatus.Present) "present"
+
+                        gitIn p [ "reset"; "-q"; "--hard"; "HEAD~1" ] |> ignore
+                        expire p
+                        Expect.isTrue (sync host).Read "a new HEAD"
+
+                        match gitOf host decision with
+                        | Some(GitStatus.Missing hashes) ->
+                            Expect.equal (Set.ofList hashes) (hashesOf chain) "every event is missing"
+                        | other -> failtest $"{other}"
+
+                        Expect.stringEnds (listed host decision) " [history missing]" "marked in the list"
+
+                        Expect.exists
+                            (ledgerCommand p host (LedgerCommand.Show decision.Value))
+                            (fun line -> line.StartsWith("  history missing: ", StringComparison.Ordinal))
+                            "explained in show"
+
+                        Expect.isTrue (binds host decision) "a loss is flagged, the decision still stands"
+                        decision, chain
+                    finally
+                        stop host
+
+                Expect.isEmpty (files p) "not restored"
+                let host = start opts
+
+                try
+                    match gitOf host decision with
+                    | Some(GitStatus.Missing hashes) ->
+                        Expect.equal (Set.ofList hashes) (hashesOf chain) "still missing after a restart"
+                    | other -> failtest $"{other}"
+
+                    handled host decision
+                    Expect.isEmpty (files p) "never restored"
+                finally
+                    stop host
+
+            testCase "a squash that keeps the files changes nothing"
+            <| fun () ->
+                let p = repository "ledger-rewrite-squash"
+                let opts = options p (Model()) []
+                let repo = init opts
+                commitAll p "init"
+                let host = start opts
+
+                try
+                    let decision = openRepo host repo "retry"
+                    settle host decision "a"
+                    until "the files" (fun () -> files p = pathsOf (chainOf host decision))
+                    commitAll p "decisions"
+                    p.Write("more.txt", "more\n")
+                    commitAll p "more"
+                    gitIn p [ "reset"; "-q"; "--soft"; "HEAD~2" ] |> ignore
+                    commitAll p "squashed"
+                    expire p
+                    Expect.isTrue (sync host).Read "a new HEAD"
+                    Expect.equal (gitOf host decision) (Some GitStatus.Present) "present"
+                    Expect.equal (listed host decision) (string (LedgerService.query host.Ledger LedgerQuery.all).Decisions.Head) "no mark"
+                finally
+                    stop host
+
+            testCase "a force-pull that drops the commit flags the history missing"
+            <| fun () ->
+                let a, b, repo = clones "ledger-rewrite-force"
+                let ha = start (options a (Model()) [])
+                let hb = start (options b (Model()) [])
+
+                try
+                    let decision = shared (a, ha) (b, hb) repo
+                    Expect.equal (gitOf hb decision) (Some GitStatus.Present) "present in b"
+
+                    // a drops the commit and force-pushes; b takes the remote's history.
+                    gitIn a [ "reset"; "-q"; "--hard"; "HEAD~1" ] |> ignore
+                    gitIn a [ "push"; "-q"; "-f"; "origin"; "main" ] |> ignore
+                    gitIn b [ "fetch"; "-q"; "origin" ] |> ignore
+                    gitIn b [ "reset"; "-q"; "--hard"; "origin/main" ] |> ignore
+                    expire b
+                    Expect.isTrue (sync hb).Read "a new HEAD"
+
+                    match gitOf hb decision with
+                    | Some(GitStatus.Missing hashes) ->
+                        Expect.equal (Set.ofList hashes) (hashesOf (chainOf hb decision)) "every event"
+                    | other -> failtest $"{other}"
+
+                    Expect.isEmpty (files b) "not restored"
+                finally
+                    stop hb
+                    stop ha
+
+            testCase "a branch switch is not a loss: elsewhere and not binding, then present again"
+            <| fun () ->
+                let p = repository "ledger-rewrite-switch"
+                let opts = options p (Model()) []
+                let repo = init opts
+                commitAll p "init"
+                let first = (gitIn p [ "rev-parse"; "--abbrev-ref"; "HEAD" ]).Trim()
+                let mutable host = start opts
+
+                try
+                    gitIn p [ "checkout"; "-q"; "-b"; "feature" ] |> ignore
+                    let decision = openRepo host repo "retry"
+                    settle host decision "a"
+                    let chain = chainOf host decision
+                    until "the files" (fun () -> files p = pathsOf chain)
+                    commitAll p "decisions"
+                    sync host |> ignore
+                    Expect.equal (gitOf host decision) (Some GitStatus.Present) "present on feature"
+                    Expect.isTrue (binds host decision) "binds on feature"
+
+                    gitIn p [ "checkout"; "-q"; first ] |> ignore
+                    Expect.isEmpty (files p) "not on the first branch"
+                    Expect.isTrue (sync host).Read "a new HEAD"
+                    Expect.equal (gitOf host decision) (Some GitStatus.Elsewhere) "elsewhere"
+                    Expect.isFalse (binds host decision) "does not bind here"
+                    Expect.stringEnds (listed host decision) " [other branch]" "marked in the list"
+                    handled host decision
+                    Expect.isEmpty (files p) "not written back"
+
+                    // Still elsewhere after a restart.
+                    stop host
+                    host <- start opts
+                    Expect.equal (gitOf host decision) (Some GitStatus.Elsewhere) "elsewhere after a restart"
+                    gitIn p [ "checkout"; "-q"; "feature" ] |> ignore
+                    Expect.isTrue (sync host).Read "back"
+                    Expect.equal (gitOf host decision) (Some GitStatus.Present) "present again"
+                    Expect.isTrue (binds host decision) "binds again"
+                finally
+                    stop host
         ]

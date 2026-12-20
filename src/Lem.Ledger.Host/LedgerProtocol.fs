@@ -44,10 +44,11 @@ module LedgerProtocol =
         Method.define "ledger/list" ProtocolCodecs.listParams ProtocolCodecs.decisionList
         |> Method.withErrors Codecs.error
 
-    /// A decision's state as of its last event (`Codecs.state`), with its effective why beside it
-    /// (`ProtocolCodecs.view`); `UnknownDecision` if it has not opened.
-    let get: Method<GetParams, DecisionState, LedgerError> =
-        Method.define "ledger/get" ProtocolCodecs.getParams ProtocolCodecs.view
+    /// A decision's state as of its last event (`Codecs.state`), with its effective why beside it and where its
+    /// history in the git store is now (`ProtocolCodecs.decisionView`, T302g); `UnknownDecision` if it has
+    /// not opened.
+    let get: Method<GetParams, DecisionView, LedgerError> =
+        Method.define "ledger/get" ProtocolCodecs.getParams ProtocolCodecs.decisionView
         |> Method.withErrors Codecs.error
 
     /// The decisions relevant to a query, best first (spec §12.6, before judgments): anchors, path
@@ -103,6 +104,11 @@ module LedgerProtocol =
 
     /// One stored event of a decision, sent while a `ledger/subscribe` request runs.
     let event = Notification.define "ledger/event" ProtocolCodecs.notice
+
+    /// Where the history in git of the decisions a `ledger/subscribe` request selects is now (T302g:
+    /// `GitStatus`, by decision): sent when the request starts and again whenever it changes (a sync after a
+    /// checkout, a pull, a reset), for clients that flag rewritten history (T303).
+    let gitStatus = Notification.define "ledger/gitStatus" ProtocolCodecs.gitStatuses
 
     /// The methods that read (a viewer's), for the host's registry of least roles.
     let reads: string list = [ list.Name; get.Name; query.Name; subscribe.Name ]
@@ -218,7 +224,7 @@ module LedgerProtocol =
                                 }
                         )
                     )))
-            Handler.request get (fun context p -> reading context (fun () -> LedgerService.get service p.Decision))
+            Handler.request get (fun context p -> reading context (fun () -> LedgerService.view service p.Decision))
             Handler.request query (fun context q ->
                 reading context (fun () -> Eff.ret (Ok(LedgerService.relevant service q))))
             Handler.request settle (fun context p ->
@@ -264,10 +270,43 @@ module LedgerProtocol =
                     | Some decision -> ScopeQuery.decision decision
                     | None -> ScopeQuery.all
 
-                let follow =
+                let watching =
                     LedgerService.watch service scope { Seen = p.After } (fun notice ->
                         Rpc.notify context.Peer event notice |> Eff.map Result.isOk)
                     |> Eff.map (fun cursor -> Ok cursor.Seen)
+
+                // The git statuses of the decisions selected, now and at each change, until the watch ends
+                // (it ends the race) or the request is cancelled.
+                let statuses: Eff<'R, Result<Map<DecisionId, int64>, LedgerError>> =
+                    fun env ->
+                        task {
+                            let store = service.Store
+                            let cancellation = env.Scope.Cancellation
+                            let mutable sent = None
+
+                            while not cancellation.IsCancellationRequested do
+                                let changed = store.Changed
+
+                                let now =
+                                    store.Projection.Git
+                                    |> Map.filter (fun decision _ ->
+                                        match p.Decision with
+                                        | Some wanted -> decision = wanted
+                                        | None -> true)
+
+                                if sent <> Some now then
+                                    let! _ = Rpc.notify context.Peer gitStatus now env
+                                    sent <- Some now
+
+                                try
+                                    do! changed.WaitAsync cancellation
+                                with :? OperationCanceledException ->
+                                    ()
+
+                            return raise (OperationCanceledException cancellation)
+                        }
+
+                let follow = Eff.race [ watching; statuses ]
 
                 match caller context with
                 | Error e -> Eff.ret (Error e)

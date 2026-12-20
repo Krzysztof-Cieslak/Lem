@@ -64,6 +64,10 @@ they are packaged and versioned, and how to write an extension with them. The ex
   references only Contracts and Identity (Fable: clients fold decisions with it), and keeps its own
   `LedgerRef` rather than the machine host's `EventRef`, so `Lem.Machines` stays private; the machine
   record, the actor, the working store and the service are in `Lem.Ledger.Host`, which is not public.
+  The protocol types a client reads (`DecisionSummary`, `DecisionView`, `GitStatus`: where a decision's
+  history in the git store is now, T302g) are in `Lem.Ledger` too; a store needs none of them: comparing git
+  with the working store is the host's (`GitSync.compare`), not the `LedgerStore` contract's, so T302g changed
+  no SDK type a store implements and `Versions.Sdk` stays `0.2`.
 - **`Lem.Identity` is exposed** (T122): extensions contribute identity providers (spec §11.2, §16.2), whose
   contract speaks principals, credentials and roles, and the grants log reads a principal's kind from its
   id. It is pure and references only Contracts (Fable: clients decode `initialize`'s identity members

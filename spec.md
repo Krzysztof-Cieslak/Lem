@@ -898,13 +898,13 @@ type LedgerStore =
 ```
 
 - **Working store** (host-local, built-in): open decisions, suggestions, drafts, in-flight findings, Session-scope decisions.
-- **Git store** (`lem.ledger.git`, built-in, same API): **only settled history** of Repo-scope decisions (settle/reopen/supersede/discard/conflict-resolution + question definition + findings at settle time).
+- **Git store** (`lem.ledger.git`, built-in, same API): the **settled history** of Repo-scope decisions: at each trigger (settle, reopen, supersede, discard, conflict resolution, promotion, a person's why) the working chain's **prefix** up to it, byte for byte (the question, options, suggestions, findings and drafts inside it included; never a decision that was never settled).
 - **Layout:** `.lem/ledger/<decision-id>/<event-hash>.json` — **one file per event**, content-addressed names, causal `parents`, no textual merge conflicts.
 - **Branches:** decisions **follow the branch** (written to the working tree, committed with normal commits/PRs); others see them **only via git pull/merge**.
-- **Merge conflicts:** causally unrelated `Settled` events → **Conflicted** until a human records `ConflictResolved`.
+- **Merge conflicts:** the working store is a DAG of events (local events' parents are all heads); `Conflicted` is **folded** from it, not an event: causally unrelated `Settled` events with **different answers** → Conflicted until a human records `ConflictResolved` (naming every candidate); unrelated settlements with the **same answer merge** silently. Nothing binds agents while Conflicted.
 - **Opt-in:** git store used only if `.lem/ledger/` exists (`lem ledger init`); otherwise host-local.
 - **Schema versioning:** every stored event carries `schemaVersion`; readers **upcast** old events; committed files are **never rewritten**; upcasters are conformance-tested.
-- **History rewrites:** after rebase/squash/force-pull, lem compares git with the working store and **flags missing settled events with a warning** in the Decisions panel; no automatic restore.
+- **History rewrites:** at each sync (host start, turn start, client reads, when HEAD or the store's files changed) lem compares the events it once had in git with git: **present** (working tree or HEAD), **elsewhere** (only in another ref's commits: a branch switch, not a loss; such settlements do not bind agents here) or **missing** (in no ref: a reset, a rebase or a force-pull that dropped the commit; the reflog does not count). Missing events are **flagged with a warning** (protocol `git`, `ledger/gitStatus`, the CLI, the Decisions panel); no automatic restore.
 - Other backends (e.g. team server) are extensions on the same API.
 
 ### 12.6 Use
@@ -914,7 +914,7 @@ type LedgerStore =
 - Baseline without judgments: anchors/paths/lexical retrieval, exact digest reuse, explicit capture, anchor-based staleness.
 - Settled decisions can trigger runs.
 
-### 12.7 Decisions taken (T301)
+### 12.7 Decisions taken (T301, T302)
 
 - **Settle via RPC:** `lem.ledger` has no settle; people settle, reopen, discard, supersede and promote through owner-only `ledger/*` client methods and the `lem ledger` CLI.
 - **Delivery:** a session gets a `ledger.decision` request (`decision/<id>`, answered as input), keyed by the ledger event, so a settlement reaches it exactly once; `lem.ledger.ask` ends the turn waiting for that request. Run steps pull with `await`, keyed by the terminal event.
@@ -922,6 +922,7 @@ type LedgerStore =
 - **Hashing:** the working store keeps full stored events with canonical hashes and linear parents, so the git store copies them byte for byte.
 - **Portable repository ids:** new events name repositories by `.lem/repo.json`'s id (§12.3), never a local path, so copying them into git leaks nothing and every clone agrees; the git store (T302) refuses path-shaped repository ids.
 - **Core versus extension:** the ledger is core (`Lem.Ledger*`); stores are extensions through the `LedgerStore` contribution type. Module spec: docs/modules/ledger.md.
+- **Git store (T302, docs/plans/t302-ledger-git.md D1–D16):** export is the chain prefix up to a trigger, shared hashes and parents (no mapping), written by the host into its workspace as untracked files (temporary file and move, never overwritten, never staged or committed) as soon as the trigger is in the working store; imports run when the workspace's fingerprint (HEAD and the store's listing) changed; events once in git are recorded (`InGit`) and never written again, so a lost file is flagged, never restored; path-shaped repository ids are refused on export and import; the store is the bundled `lem.ledger.git` extension on the public SDK (a privileged `ledger-store` provider with the host's files and shell).
 
 ---
 

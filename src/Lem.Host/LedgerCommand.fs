@@ -61,7 +61,8 @@ type LedgerCommand =
 type LedgerOps<'R> =
     {
         List: ListParams -> Eff<'R, Result<DecisionList, LedgerError>>
-        Get: DecisionId -> Eff<'R, Result<DecisionState, LedgerError>>
+        /// A decision's state and where its history in git is now (`ledger/get`).
+        Get: DecisionId -> Eff<'R, Result<DecisionView, LedgerError>>
         Settle: SettleParams -> Eff<'R, Result<Appended, LedgerError>>
         SetWhy: SetWhyParams -> Eff<'R, Result<Appended, LedgerError>>
         Reopen: ReopenParams -> Eff<'R, Result<Appended, LedgerError>>
@@ -104,7 +105,7 @@ module LedgerOps =
                                 }
                         )
                     )
-            Get = fun decision -> LedgerService.get service decision
+            Get = fun decision -> LedgerService.view service decision
             Settle = fun p -> LedgerService.settle service person p.Decision p.Answer p.Note p.DraftRevision
             SetWhy = fun p -> LedgerService.setWhy service person p.Decision p.Text
             Reopen = fun p -> LedgerService.reopen service person p.Decision p.Reason
@@ -236,7 +237,8 @@ module LedgerCommand =
             | other -> Error $"{record.Id.Value} asks yes or no, not {other}"
 
     /// What `lem ledger list` prints: one decision a line, in id order, stale ones marked `[stale]`, those
-    /// with git store files that are not committed `[uncommitted]` (T302e).
+    /// with git store files that are not committed `[uncommitted]` (T302e), those whose history in git was
+    /// rewritten `[history missing]` and those whose history is only on another branch `[other branch]` (T302g).
     let render (all: bool) (stale: bool) (uncommitted: Set<DecisionId>) (decisions: DecisionList) : string list =
         match decisions.Decisions with
         | [] when stale -> [ "no stale decisions" ]
@@ -247,7 +249,12 @@ module LedgerCommand =
             |> List.map (fun s ->
                 string s
                 + (if s.Stale then " [stale]" else "")
-                + (if uncommitted.Contains s.Id then " [uncommitted]" else ""))
+                + (if uncommitted.Contains s.Id then " [uncommitted]" else "")
+                + (match s.Git with
+                   | Some(GitStatus.Missing _) -> " [history missing]"
+                   | Some GitStatus.Elsewhere -> " [other branch]"
+                   | Some GitStatus.Present
+                   | None -> ""))
 
     /// A conflict's candidate as a person names it (`lem ledger resolve`): its number in `show` (1 for the
     /// first), its event's hash, or the start of the hash's hex digits when only one candidate has it.
@@ -284,8 +291,14 @@ module LedgerCommand =
             .UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", Globalization.CultureInfo.InvariantCulture)
 
     /// What `lem ledger show` prints; `uncommitted`: the decision has git store files that are not committed;
-    /// `addedIn`: the commits that added the files of its conflict's candidates (T302f).
-    let show (uncommitted: bool) (addedIn: Map<EventHash, string>) (record: DecisionRecord) : string list =
+    /// `addedIn`: the commits that added the files of its conflict's candidates (T302f); `git`: where its history
+    /// in git is now (T302g).
+    let show
+        (uncommitted: bool)
+        (addedIn: Map<EventHash, string>)
+        (git: GitStatus option)
+        (record: DecisionRecord)
+        : string list =
         let opening = record.Opening
 
         [
@@ -340,17 +353,33 @@ module LedgerCommand =
                 "  stale: what it is anchored to changed since it was settled"
             if uncommitted then
                 "  uncommitted: its files in .lem/ledger are not committed"
+            match git with
+            | Some(GitStatus.Missing hashes) ->
+                $"  history missing: {hashes.Length} of its events in .lem/ledger are in no commit any more (history was rewritten); lem does not write them back"
+
+                for hash in hashes do
+                    "    " + hash.Value
+            | Some GitStatus.Elsewhere ->
+                "  other branch: some of its history in .lem/ledger is only on another branch; it does not bind agents here"
+            | Some GitStatus.Present
+            | None -> ()
         ]
 
     let private message (e: LedgerError) : string list = [ e.Message ]
 
-    let private recordOf (ops: LedgerOps<'R>) (decision: string) : Eff<'R, Result<DecisionRecord, string list>> =
+    let private viewOf
+        (ops: LedgerOps<'R>)
+        (decision: string)
+        : Eff<'R, Result<DecisionRecord * GitStatus option, string list>> =
         ops.Get(DecisionId decision)
         |> Eff.map (fun result ->
             match result with
-            | Ok { Decision = Some record } -> Ok record
+            | Ok { State = { Decision = Some record }; Git = git } -> Ok(record, git)
             | Ok _ -> Error(message (LedgerError.UnknownDecision(DecisionId decision)))
             | Error e -> Error(message e))
+
+    let private recordOf (ops: LedgerOps<'R>) (decision: string) : Eff<'R, Result<DecisionRecord, string list>> =
+        viewOf ops decision |> EffResult.map fst
 
     /// Runs a command as a person: the lines to print. A command line is not retried, so its commands
     /// carry no key (they are keyed by the decision's state: a second settle is refused).
@@ -372,7 +401,7 @@ module LedgerCommand =
                 let! uncommitted = ops.Uncommitted() |> Eff.map Ok
                 return render all stale uncommitted listed
             | LedgerCommand.Show decision ->
-                let! record = recordOf ops decision
+                let! record, git = viewOf ops decision
                 let! uncommitted = ops.Uncommitted() |> Eff.map Ok
                 let mutable addedIn = Map.empty
 
@@ -381,7 +410,7 @@ module LedgerCommand =
                     | Some commit -> addedIn <- addedIn.Add(candidate.Event, commit)
                     | None -> ()
 
-                return show (uncommitted.Contains record.Id) addedIn record
+                return show (uncommitted.Contains record.Id) addedIn git record
             | LedgerCommand.Resolve(decision, given) ->
                 let! record = recordOf ops decision
                 let! chosen = candidate record given |> Result.mapError List.singleton
