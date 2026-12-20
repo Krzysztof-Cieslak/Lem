@@ -187,6 +187,22 @@ module Scripts =
                 |> Gen.map (fun revision -> LedgerOp.Settle(Answer.Choose(Key "a"), None, revision))
             ]
 
+    /// Commands by anyone to the decision of `request`, a second apart after `from`.
+    let steps (from: int) (most: int) : Gen<LedgerCommand list> =
+        gen {
+            let! count = Gen.choose (0, most)
+
+            return!
+                [ 1..count ]
+                |> List.map (fun i ->
+                    gen {
+                        let! a = actor
+                        let! o = op a
+                        return command a (idOf request) (at (from + i)) o
+                    })
+                |> Gen.sequenceToList
+        }
+
     /// A script that opens the decision first, then does anything.
     let script: Gen<LedgerCommand list> =
         gen {
@@ -203,4 +219,97 @@ module Scripts =
                 |> Gen.sequenceToList
 
             return command agent (idOf request) (at 0) (LedgerOp.Open request) :: steps
+        }
+
+/// A fork of a decision's history (T302c): a script, then two branches run apart from where it left the
+/// decision (each first settled by a person, mostly with different answers, then anything; the second branch a thousand seconds later,
+/// so their events differ), merged, then people and agents trying to resolve the conflict.
+type Fork =
+    {
+        Prefix: LedgerCommand list
+        Left: LedgerCommand list
+        Right: LedgerCommand list
+        /// Who tries to resolve, and which candidate they choose (an index, modulo their count).
+        Resolvers: (Actor * int) list
+    }
+
+/// What a fork came to: the state, every stored event (the prefix's, the left's, the right's, the
+/// resolutions'), and the commands after the prefix with their outcomes.
+type Forked =
+    {
+        State: DecisionState
+        Events: StoredEvent list
+        Outcomes: (LedgerCommand * Result<DecisionEvent list, LedgerError>) list
+    }
+
+module Forks =
+    let private branch (from: int) (answers: Answer list) : Gen<LedgerCommand list> =
+        gen {
+            let! actor = Gen.elements [ person alice; person bob ]
+            let! answer = Gen.elements answers
+            let! rest = Scripts.steps from 8
+
+            return
+                command actor (idOf request) (at from) (LedgerOp.Settle(answer, None, 0))
+                :: rest
+        }
+
+    let fork: Gen<Fork> =
+        gen {
+            let! prefix = Scripts.steps 0 3
+            let! left = branch 100 [ Answer.Choose(Key "a") ]
+            // Mostly another answer (a conflict), sometimes the same one (a merge).
+            let! right =
+                branch 1000 [ Answer.Choose(Key "a"); Answer.Choose(Key "b"); Answer.Choose(Key "b") ]
+
+            let! resolvers =
+                Gen.listOfLength
+                    4
+                    (Gen.zip
+                        (Gen.elements [ person alice; person bob; agent; person (UserId "agent:x") ])
+                        (Gen.choose (0, 3)))
+
+            return
+                {
+                    Prefix = command agent (idOf request) (at 0) (LedgerOp.Open request) :: prefix
+                    Left = left
+                    Right = right
+                    Resolvers = resolvers
+                }
+        }
+
+    /// The resolution a resolver tries: the candidate they pick and every other one, or a made-up one.
+    let private resolution (state: DecisionState) (pick: int) : LedgerOp =
+        match state.Decision with
+        | Some { Conflict = candidates } when not candidates.IsEmpty ->
+            let chosen = candidates[abs pick % candidates.Length].Event
+            LedgerOp.ResolveConflict(chosen, candidates |> List.map _.Event |> List.filter (fun e -> e <> chosen))
+        | _ -> LedgerOp.ResolveConflict(EventHash("sha256:" + String.replicate 64 "0"), [])
+
+    /// Runs a fork: the right branch's events are folded after the left's (imported), then the resolvers try.
+    let run (fork: Fork) : Forked =
+        let start, prefix, _ = run Decision.initial fork.Prefix
+        let left, leftEvents, leftOutcomes = run start fork.Left
+        let _, rightEvents, rightOutcomes = run start fork.Right
+        let merged = List.fold Decision.evolve left rightEvents
+
+        let state, resolved, outcomes =
+            fork.Resolvers
+            |> List.indexed
+            |> List.fold
+                (fun (state, events, outcomes) (i, (actor, pick)) ->
+                    let c = command actor (idOf request) (at (2000 + i)) (resolution state pick)
+
+                    match Decision.handle state c with
+                    | Ok stored ->
+                        List.fold Decision.evolve state stored,
+                        events @ stored,
+                        outcomes @ [ c, Ok(stored |> List.map _.Event) ]
+                    | Error e -> state, events, outcomes @ [ c, Error e ])
+                (merged, [], [])
+
+        {
+            State = state
+            Events = prefix @ leftEvents @ rightEvents @ resolved
+            Outcomes = List.zip fork.Left leftOutcomes @ List.zip fork.Right rightOutcomes @ outcomes
         }

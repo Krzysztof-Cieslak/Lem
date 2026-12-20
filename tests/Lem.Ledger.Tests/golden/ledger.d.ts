@@ -12,6 +12,26 @@ export type AnchorFreshness =
   | { kind: "moved"; span: LineSpan }
   | { kind: "stale" };
 
+/** A settlement a conflicted decision could take: a settled event no later one follows. */
+export interface ConflictCandidate {
+  /**
+   * A stored event's hash: `sha256:` and the SHA-256 of its canonical JSON.
+   * Matches /^sha256:[0-9a-f]{64}$/.
+   */
+  event: string;
+  /** Integer, at least 1. */
+  seq: number;
+  settlement: DecisionSettlement;
+  /**
+   * Integer, at least 0.
+   *
+   * @default 0
+   */
+  draftRevision?: number;
+  /** Integer. */
+  at: number;
+}
+
 /** An opened decision: the fold of its events. */
 export interface Decision {
   /**
@@ -42,6 +62,8 @@ export interface Decision {
   anchors?: DecisionAnchor[];
   /** The code spans that were lost: their lines changed, or their file is gone. */
   lost?: DecisionAnchor[];
+  /** While conflicted: the concurrent settlements a person chooses from. */
+  conflict?: ConflictCandidate[];
 }
 
 /** What a decision is about. */
@@ -412,10 +434,15 @@ export interface DecisionState {
    * Matches /^sha256:[0-9a-f]{64}$/.
    */
   head?: string;
+  /**
+   * The events no other names as a parent, when not the head alone.
+   * Items: A stored event's hash: `sha256:` and the SHA-256 of its canonical JSON. Matches /^sha256:[0-9a-f]{64}$/.
+   */
+  heads?: string[];
 }
 
 /** Where a decision stands. */
-export type DecisionStatus = "open" | "settled" | "discarded" | "superseded";
+export type DecisionStatus = "open" | "settled" | "discarded" | "superseded" | "conflicted";
 
 /** An answer suggested, and why. */
 export interface DecisionSuggestion {
@@ -451,6 +478,8 @@ export interface DecisionSummary {
   lost?: DecisionAnchor[];
   /** Its code spans as the workspace has them now, when checked. */
   checks?: AnchorCheck[];
+  /** While conflicted: the concurrent settlements a person chooses from. */
+  conflict?: ConflictCandidate[];
 }
 
 /** A decision's state, and its effective why with its source. */
@@ -466,6 +495,11 @@ export interface DecisionView {
    * Matches /^sha256:[0-9a-f]{64}$/.
    */
   head?: string;
+  /**
+   * The events no other names as a parent, when not the head alone.
+   * Items: A stored event's hash: `sha256:` and the SHA-256 of its canonical JSON. Matches /^sha256:[0-9a-f]{64}$/.
+   */
+  heads?: string[];
   why?: DecisionEffectiveWhy;
   /** Settled with a code span lost: what it was anchored to changed. */
   stale?: boolean;
@@ -713,6 +747,30 @@ export interface LedgerReopenParams {
    */
   decision: string;
   reason?: string;
+  /**
+   * The client's idempotency key: the same key again, also on another connection, gets the first outcome; without one, the command is keyed by the decision's state.
+   * Non-empty.
+   */
+  key?: string;
+}
+
+/** A person resolves a conflicted decision: one candidate in force, every other rejected. */
+export interface LedgerResolveConflictParams {
+  /**
+   * A decision's id: `d-` and 16 hex digits of the SHA-256 of its scope and key.
+   * Matches /^d-[0-9a-f]{16}$/.
+   */
+  decision: string;
+  /**
+   * The candidate's settled event to put in force.
+   * Matches /^sha256:[0-9a-f]{64}$/.
+   */
+  chosen: string;
+  /**
+   * Every other candidate's settled event.
+   * Items: A stored event's hash: `sha256:` and the SHA-256 of its canonical JSON. Matches /^sha256:[0-9a-f]{64}$/.
+   */
+  rejected: string[];
   /**
    * The client's idempotency key: the same key again, also on another connection, gets the first outcome; without one, the command is keyed by the decision's state.
    * Non-empty.

@@ -37,9 +37,10 @@ module Hash =
             At = at
         }
 
-    /// Stored events in a linear chain after `head` (the working store's parents: the previous head).
-    let chain
-        (head: EventHash option)
+    /// Stored events in a chain after `parents` (a decision's heads, T302c): the first event's parents
+    /// are `parents`, and each next event's the one before it.
+    let follow
+        (parents: EventHash list)
         (decision: DecisionId)
         (by: string)
         (at: int64)
@@ -47,13 +48,22 @@ module Hash =
         : StoredEvent list =
         events
         |> List.fold
-            (fun (head, stored) event ->
-                let parents = Option.toList head
+            (fun (parents, stored) event ->
                 let next = store parents decision event by at
-                Some next.Hash, next :: stored)
-            (head, [])
+                [ next.Hash ], next :: stored)
+            (parents, [])
         |> snd
         |> List.rev
+
+    /// Stored events in a linear chain after `head` (`follow` of the head alone).
+    let chain
+        (head: EventHash option)
+        (decision: DecisionId)
+        (by: string)
+        (at: int64)
+        (events: DecisionEvent list)
+        : StoredEvent list =
+        follow (Option.toList head) decision by at events
 
     /// Whether a stored event's hash is the hash of its members.
     let verify (stored: StoredEvent) : bool =

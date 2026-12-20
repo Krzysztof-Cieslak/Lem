@@ -344,6 +344,120 @@ let tests =
                 Expect.equal (state.Decision |> Option.map _.Status) (Some DecisionStatus.Open) "still open"
             }
 
+            test "resolveConflict is a person's: lists and get show the conflict, and the resolution settles it" {
+                let h = harness ()
+                let decision = (h.Open(repoRequest "schema" "Which schema?" None [])).Id
+                h.Settle(decision, Answer.Choose(Key "a")) |> ignore
+                let events = (ok (h.Run(LedgerService.get h.Service decision))).Seq
+                Expect.equal events 4L "opened with two options, settled"
+
+                let store = LedgerService.ledgerStore h.Service
+
+                let local =
+                    (wait (store.Read (Lem.Sdk.ScopeQuery.decision decision) Lem.Sdk.LedgerCursor.start 10 none)).Events
+                    |> List.map _.Event
+
+                let theirs =
+                    Hash.chain
+                        (Some local[2].Hash)
+                        decision
+                        bob.User.Value
+                        1_800_000_000_000_000L
+                        [
+                            DecisionEvent.Settled(
+                                {
+                                    Answer = Answer.Choose(Key "b")
+                                    By = bob.User
+                                    Note = None
+                                },
+                                0
+                            )
+                        ]
+
+                match wait (store.Append theirs none) with
+                | Ok _ -> ()
+                | Error e -> failtest (string e)
+
+                let mine, other = local[3].Hash, (List.head theirs).Hash
+
+                let viewer: LedgerProtocol.Caller =
+                    fun context ->
+                        if List.contains context.Method LedgerProtocol.people then
+                            Error(LedgerError.NotAPerson "user:viewer has no role owner")
+                        else
+                            Ok(Attribution.create "user:viewer" "web")
+
+                let peer = connect h viewer
+
+                let resolve: ResolveConflictParams =
+                    {
+                        Decision = decision
+                        Chosen = other
+                        Rejected = [ mine ]
+                        Key = Some "resolve-1"
+                    }
+
+                match call h peer LedgerProtocol.resolveConflict resolve with
+                | Error(CallError.Failed(LedgerError.NotAPerson _)) -> ()
+                | other -> failtest (string other)
+
+                match
+                    call
+                        h
+                        peer
+                        LedgerProtocol.list
+                        {
+                            Scope = None
+                            Statuses = [ DecisionStatus.Conflicted ]
+                            Stale = None
+                        }
+                with
+                | Ok listed ->
+                    Expect.equal
+                        (listed.Decisions |> List.map (fun s -> s.Id, s.Conflict |> List.map _.Event))
+                        [ decision, [ mine; other ] ]
+                        "a conflicted summary, with its candidates"
+                | other -> failtest (string other)
+
+                match call h peer LedgerProtocol.get { Decision = decision } with
+                | Ok state ->
+                    Expect.equal state.Decision.Value.Status DecisionStatus.Conflicted "conflicted"
+                    Expect.equal state.Heads.Length 2 "two heads"
+                | other -> failtest (string other)
+
+                let owner = connect h aliceCalls
+
+                match
+                    call
+                        h
+                        owner
+                        LedgerProtocol.resolveConflict
+                        { resolve with
+                            Rejected = []
+                            Key = Some "resolve-0"
+                        }
+                with
+                | Error(CallError.Failed(LedgerError.Invalid _)) -> ()
+                | other -> failtest (string other)
+
+                let resolved =
+                    match call h owner LedgerProtocol.resolveConflict resolve with
+                    | Ok appended -> appended
+                    | other -> failtest (string other)
+
+                Expect.equal
+                    (resolved.Events |> List.map _.Event)
+                    [ DecisionEvent.ConflictResolved(other, [ mine ], alice.User) ]
+                    "resolved"
+
+                match call h owner LedgerProtocol.resolveConflict resolve with
+                | Ok again -> Expect.equal again resolved "a retry gets the first outcome"
+                | other -> failtest (string other)
+
+                let state = ok (h.Run(LedgerService.get h.Service decision))
+                Expect.equal (state.Decision |> Option.map _.Status) (Some DecisionStatus.Settled) "settled"
+            }
+
             test "setWhy is a person's; get shows the effective why and its source" {
                 let h = harness ()
                 let decision = (h.Open request).Id

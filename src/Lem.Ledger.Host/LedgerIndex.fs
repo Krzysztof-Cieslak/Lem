@@ -15,6 +15,8 @@ type IndexChange =
     | Discarded
     | Superseded
     | Promoted
+    /// A conflict was resolved (T302c).
+    | Resolved
 
     override this.ToString() =
         match this with
@@ -24,6 +26,7 @@ type IndexChange =
         | Discarded -> "discarded"
         | Superseded -> "superseded"
         | Promoted -> "promoted"
+        | Resolved -> "resolved"
 
 /// One entry of a store's index stream (`ledger/<store>/index`): a decision opened, changed status or
 /// was promoted, at an event of its stream (the entry's idempotency key is that event's `EventRef`).
@@ -124,6 +127,7 @@ module LedgerIndex =
         | DecisionEvent.Discarded _ -> Some IndexChange.Discarded
         | DecisionEvent.Superseded _ -> Some IndexChange.Superseded
         | DecisionEvent.Promoted _ -> Some IndexChange.Promoted
+        | DecisionEvent.ConflictResolved _ -> Some IndexChange.Resolved
         | DecisionEvent.OptionAppended _
         | DecisionEvent.CriterionAppended _
         | DecisionEvent.Suggested _
@@ -132,8 +136,7 @@ module LedgerIndex =
         | DecisionEvent.WhyDrafted _
         | DecisionEvent.WhySet _
         | DecisionEvent.Reanchored _
-        | DecisionEvent.AnchorLost _
-        | DecisionEvent.ConflictResolved _ -> None
+        | DecisionEvent.AnchorLost _ -> None
 
     let private changeCodec: Codec<IndexChange> =
         Codec.enum
@@ -144,6 +147,7 @@ module LedgerIndex =
                 IndexChange.Discarded, "discarded"
                 IndexChange.Superseded, "superseded"
                 IndexChange.Promoted, "promoted"
+                IndexChange.Resolved, "resolved"
             ]
 
     /// `{"decision", "seq", "change", "scope", "status"}`.
@@ -399,6 +403,7 @@ module LedgerIndex =
             Stale = record.Stale
             Lost = record.Lost
             Checks = []
+            Conflict = record.Conflict
         }
 
     let private lookup (index: Map<'K, Set<DecisionId>>) (key: 'K) : Set<DecisionId> =

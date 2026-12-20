@@ -5,6 +5,7 @@
     <Compile Include="DecisionTests.fs" />
     <Compile Include="AnchorsTests.fs" />
     <Compile Include="PropertyTests.fs" />
+    <Compile Include="HistoryTests.fs" />
     <Compile Include="HashTests.fs" />
     <Compile Include="CodecTests.fs" />
     <Compile Include="UpcasterConformance.fs" />

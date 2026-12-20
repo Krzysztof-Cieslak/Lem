@@ -395,6 +395,7 @@ let recordedLedger: LedgerHands<HandsEnv> =
                             SupersededBy = None
                             Anchors = request.Anchors
                             Lost = []
+                            Conflict = []
                         }
 
                     EffResult.ok (LedgerReply.Decision record)

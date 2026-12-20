@@ -47,10 +47,12 @@ type LedgerPage =
 [<RequireQualifiedAccess>]
 type LedgerAppendError =
     /// The events are malformed: not one decision's, a hash that is not their members' hash, a schema
-    /// version the store cannot read, or a chain whose parents do not link.
+    /// version the store cannot read, an event twice, or an event before one of its parents.
     | Invalid of reason: string
-    /// The first new event's parents are not the decision's head in the store: another writer appended
-    /// first. Read again and retry.
+    /// A new event's parent is not in the store (nor among the events before it), or a new event has no
+    /// parents while the decision has events (another history of it): the events it follows must come
+    /// first. `head` is the decision's last event in the store. A fork whose parents the store has is no
+    /// conflict (T302c): the store keeps it, and the decision may become `Conflicted`.
     | Conflict of decision: DecisionId * head: EventHash option
     /// The store does not keep these events (a git store keeps only repositories' settled history).
     | Refused of reason: string
@@ -74,9 +76,10 @@ type LedgerStore =
     {
         /// Names the store, e.g. `host`.
         Id: string
-        /// Appends stored events of one decision, in chain order: events whose hash the store holds
-        /// change nothing, and the rest must follow the decision's head (each event's parents are the
-        /// one before it). Returns the hashes of all the events given, now in the store.
+        /// Appends stored events of one decision, each after its parents (`History.topological`): events
+        /// whose hash the store holds change nothing, and each of the rest must follow events the store
+        /// holds or that come before it (forks too: the decision's history is a DAG, T302c). Returns the
+        /// hashes of all the events given, now in the store.
         Append: StoredEvent list -> CancellationToken -> Task<Result<EventHash list, LedgerAppendError>>
         /// At most `max` events of the decisions the query selects, after the cursor: what the store has
         /// now (none at the head).

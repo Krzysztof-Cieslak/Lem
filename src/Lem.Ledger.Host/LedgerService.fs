@@ -478,6 +478,18 @@ module LedgerService =
         : Eff<'R, Result<Appended, LedgerError>> =
         sendFor service person decision (LedgerOp.Promote repo)
 
+    /// A person resolves a conflicted decision (T302c): `chosen` (a candidate's `Settled` event) is put
+    /// in force, and `rejected` names every other candidate. The resolution follows every head, so it
+    /// merges the fork.
+    let resolveConflict<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
+        (service: LedgerService<'R>)
+        (person: Person)
+        (decision: DecisionId)
+        (chosen: EventHash)
+        (rejected: EventHash list)
+        : Eff<'R, Result<Appended, LedgerError>> =
+        sendFor service person decision (LedgerOp.ResolveConflict(chosen, rejected))
+
     // ---- Reading --------------------------------------------------------------------------------
 
     /// A decision's state as of its stream's head.
@@ -586,7 +598,8 @@ module LedgerService =
             | DecisionStatus.Settled
             | DecisionStatus.Discarded
             | DecisionStatus.Superseded -> true
-            | DecisionStatus.Open -> false
+            | DecisionStatus.Open
+            | DecisionStatus.Conflicted -> false
         | None -> false
 
     let private statusOf (state: DecisionState) = state.Decision |> Option.map _.Status
@@ -660,6 +673,9 @@ module LedgerService =
 
     // ---- The LedgerStore contract over the working store ----------------------------------------
 
+    /// Imports another store's events of one decision through its actor (`LedgerInput.Import`): those the
+    /// stream has change nothing; the rest must follow events it has, a fork included (T302c: it may make
+    /// the decision `Conflicted`); an unknown parent is a `Conflict` with the stream's last event.
     let private importInto<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
         (service: LedgerService<'R>)
         (events: StoredEvent list)
@@ -673,13 +689,13 @@ module LedgerService =
                 let! existing = EventLog.readAll service.Store.Log stream 0L
                 let known = existing |> List.map _.Event.Hash |> Set.ofList
                 let head = existing |> List.tryLast |> Option.map _.Event.Hash
-                let fresh = events |> List.skipWhile (fun e -> known.Contains e.Hash)
+                let fresh = events |> List.filter (fun e -> not (known.Contains e.Hash))
 
                 match fresh with
                 | [] -> return Ok hashes
-                | _ when fresh |> List.exists (fun e -> known.Contains e.Hash) ->
-                    return Error(LedgerAppendError.Invalid "a known event follows a new one")
-                | first :: _ when first.Parents <> Option.toList head ->
+                | first :: _ when existing.IsEmpty && not first.Parents.IsEmpty ->
+                    return Error(LedgerAppendError.Conflict(decision, head))
+                | _ when (LedgerMachine.unknownParent known fresh).IsSome ->
                     return Error(LedgerAppendError.Conflict(decision, head))
                 | first :: _ ->
                     match first.Event, existing with
