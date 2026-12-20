@@ -51,7 +51,11 @@ let private connectGit (h: Harness) (statuses: ConcurrentQueue<Map<DecisionId, G
     let server =
         Service.create
             { Name = "host"; Version = "0" }
-            (LedgerProtocol.handlers h.Service (LedgerRepoSource.ofId "r1") (fun _ -> Ok(Attribution.create alice.User.Value "tui")) clientKey)
+            (LedgerProtocol.handlers
+                h.Service
+                (LedgerRepoSource.ofId "r1")
+                (fun _ -> Ok(Attribution.create alice.User.Value "tui"))
+                clientKey)
 
     let client =
         Service.create
@@ -564,7 +568,13 @@ let tests =
                         { h.Env with
                             Scope = Scope.ofCancellation cancel.Token
                         }
-                        (Rpc.call peer LedgerProtocol.subscribe { Decision = Some decision; After = Map.empty })
+                        (Rpc.call
+                            peer
+                            LedgerProtocol.subscribe
+                            {
+                                Decision = Some decision
+                                After = Map.empty
+                            })
 
                 until "the first status" (fun () -> statuses.Count = 1)
                 Expect.equal (Seq.head statuses) Map.empty "nothing in git yet"
@@ -593,11 +603,22 @@ let tests =
                         "on the wire"
                 | other -> failtest (string other)
 
-                match call h peer LedgerProtocol.list { Scope = None; Statuses = []; Stale = None } with
+                match
+                    call
+                        h
+                        peer
+                        LedgerProtocol.list
+                        {
+                            Scope = None
+                            Statuses = []
+                            Stale = None
+                        }
+                with
                 | Ok listed ->
                     Expect.equal
                         (listed.Decisions |> List.map (fun s -> s.Id, s.Git))
-                        ([ decision, Some GitStatus.Elsewhere; other, Some(GitStatus.Missing []) ] |> List.sortBy fst)
+                        ([ decision, Some GitStatus.Elsewhere; other, Some(GitStatus.Missing []) ]
+                         |> List.sortBy fst)
                         "summaries carry it"
                 | other -> failtest (string other)
 

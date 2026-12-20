@@ -114,7 +114,11 @@ type DecisionView =
     }
 
     override this.ToString() =
-        string this.State.Seq + " events" + (this.Git |> Option.map (fun git -> ", git " + string git) |> Option.defaultValue "")
+        string this.State.Seq
+        + " events"
+        + (this.Git
+           |> Option.map (fun git -> ", git " + string git)
+           |> Option.defaultValue "")
 
 /// `ledger/query` params (`relevant` before judgments, spec §12.6): decisions whose anchors, path
 /// prefix, topics or words match, in a scope, with a status.
@@ -526,10 +530,7 @@ module ProtocolCodecs =
                      |> Codec.describe "The events no other names as a parent, when not the head alone.")
 
             and! _ =
-                Codec.optionalField
-                    "why"
-                    (fun v -> v.State.Decision |> Option.bind Decision.why)
-                    Codecs.effectiveWhy
+                Codec.optionalField "why" (fun v -> v.State.Decision |> Option.bind Decision.why) Codecs.effectiveWhy
 
             and! _ =
                 Codec.optionalField

@@ -733,7 +733,11 @@ let compareTests =
 
                 let locate: GitLocate =
                     fun paths _ ->
-                        Task.FromResult(paths |> List.choose (fun p -> where p |> Option.map (fun w -> p, w)) |> Map.ofList)
+                        Task.FromResult(
+                            paths
+                            |> List.choose (fun p -> where p |> Option.map (fun w -> p, w))
+                            |> Map.ofList
+                        )
 
                 let compareNow () = h.Run(GitSync.compare h.Store locate)
 
@@ -766,14 +770,22 @@ let compareTests =
 
                 where <-
                     fun path ->
-                        if path = GitLayout.path decision last then Some GitFile.Missing
-                        elif path = GitLayout.path decision first then None
-                        else Some GitFile.Here
+                        if path = GitLayout.path decision last then
+                            Some GitFile.Missing
+                        elif path = GitLayout.path decision first then
+                            None
+                        else
+                            Some GitFile.Here
 
                 let lost = List.sort [ first; last ]
 
                 Expect.equal
-                    (compareNow () |> Map.tryFind decision |> Option.map (fun s -> match s with GitStatus.Missing hs -> GitStatus.Missing(List.sort hs) | other -> other))
+                    (compareNow ()
+                     |> Map.tryFind decision
+                     |> Option.map (fun s ->
+                         match s with
+                         | GitStatus.Missing hs -> GitStatus.Missing(List.sort hs)
+                         | other -> other))
                     (Some(GitStatus.Missing lost))
                     "missing, with its events"
 
