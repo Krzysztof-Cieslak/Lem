@@ -182,3 +182,88 @@ Check: each line is approved or changed before T302b starts, and recorded in doc
 - D14 Extension vs core: (a) `lem.ledger.git` on Lem.Sdk only, through a privileged provider factory with IFs + IShell (SDK minor bump), and the pure DAG/layout code in Lem.Ledger; (b) core in Lem.Ledger.Host. Recommend (a).
 - D15 Path-shaped ids: (a) refused on export and on file import, traced; (b) on export only. Recommend (a).
 - D16 Anchors over git diffs (ledger.md mentions it; the T302 row does not): (a) a new task after T302g; (b) in T302f. Recommend (a).
+
+
+# T302h: anchors over git diffs
+
+The decisions G1–G4 at the end were approved as recommended (G1 b, G2 b, G3 a, G4 a).
+
+## T302h: follow Repo decisions' code spans over git commit transitions
+Settled by existing decisions (not asked):
+- Sender: only the host's reactor, as Actor.Agent ledger.anchors (Anchoring.caller); no kernel binding (T301 D11).
+- Digest and follow semantics are unchanged (D8). A before text whose digest at the span does not match falls back to the lazy branch on the after text.
+- Stale = settled with a lost span. A moved span is not stale, nothing reopens a decision, and the reactor never restores a lost span (D10, T301i as built).
+- Reanchoring is persisted at a keyed causal point, never through a file watch (D9). Here the cause is the commit transition git/<from>..<to>.
+- Uncommitted edits made outside lem stay with the read-only lazy check.
+- Changes are noticed at the T302 D6 gate (host start, GitSync.runner at turn start, LedgerProtocol.handlersWith before client reads), only when LedgerGitFiles.fingerprint changed. `lem ledger` without a serving host follows nothing, just as it imports nothing.
+- New host slot ledger.anchors.git = follow|off, default follow, next to the code that reads it (AGENTS.md:97-99). It is separate from the per-turn ledger.anchors.follow, because git following runs outside any turn.
+- Only live (Open/Settled) Repo-scope decisions of this repository (its portable id and aliases) are followed. Session decisions stay with turn-end following and the lazy check, since session environments may be copies.
+- Git runs only from Lem.Host and is handed to Lem.Ledger.Host as functions, as GitLocate is (T302g).
+
+Code map:
+- src/Lem.Ledger.Host/GitAnchors.fs (new, after GitSync.fs):
+  - type GitTree = {Head; IsAncestor from to; Changed from to paths (workspace-relative, no renames); Show commit path (None when absent); Read path (the working tree); AddedIn decision hash}, all Task-returning functions taking a CancellationToken.
+  - followHead service visible tree baseline:
+    - When no decision has a live code span (Anchoring.anyAnchored), return at once.
+    - With no baseline for this workspace, record HEAD and write nothing.
+    - When baseline B = HEAD H, do nothing.
+    - Otherwise: paths = Anchoring.anchored visible (Changed B H). For each path, ChangedFile {Before = Show B path; After = Read path}. Run Anchoring.follow with cause git/B..H and the G1 rule (when IsAncestor B H is false, follow moves only and drop losses). Then record B->H.
+  - followImported: decisions that GitImport.Imported gained are followed from AddedIn of their newest imported event, with cause git/import/<hash>. Skipped when AddedIn is None.
+  - Traces: ledger.anchors.git (from, to, files, decisions); ledger.anchors.followed through Anchoring.follow; ledger.anchors.failed on a defect, which never fails the import and never advances the baseline.
+- src/Lem.Ledger.Host/WorkingStore.fs:
+  - Stream ledger/<store>/git-anchors, with entries {workspace: sha256 of the absolute workspace path, from, to}, keyed git/<workspace>/<from>..<to>.
+  - WorkingStore.anchoredAt and recordAnchoredAt.
+  - The stream is kept forever: new golden tests/Lem.Ledger.Host.Tests/golden/git-anchors-v1.jsonl. The index stream and its golden are not changed.
+- src/Lem.Ledger.Host/GitSync.fs: GitSync.importer takes the anchors arguments (GitTree, workspace key, enabled). Its run becomes importFrom -> compare -> followImported -> followHead. The rule for keeping the fingerprint is unchanged.
+- src/Lem.Ledger.Host/Anchoring.fs: reuse key, follow and followIn as they are. Add only a moves-only filter for G1.
+- src/Lem.Host/LedgerStores.fs, LedgerGitFiles.gitTree workspace:
+  - Commands: `git merge-base --is-ancestor`; `git diff --name-only --no-renames --relative <from> <to> -- <paths>` in batches of LogBatch; `git show <commit>:./<path>`; Fs.readText for the working tree.
+  - Reuses head, gitLines and addedIn.
+- src/Lem.Host/Host.fs (around line 655): pass gitTree options.Workspace and the slot value to GitSync.importer. HostSlots.anchorsGit (Slot.enum) goes next to anchorsFollow.
+- Only if G2 (b) is chosen: a convergent anchor fold in src/Lem.Ledger/Decision.fs evolve, decided from DecisionHistory like settlements.
+- Docs:
+  - docs/modules/ledger.md: the git paragraph in "Anchors and staleness" (replacing line 142) and the follow step in "Stores"/Import.
+  - A T302h section in docs/plans/t302-ledger-git.md (plan, as built, decisions).
+  - The variants list for the new slot.
+  - tasks.md row T302h set to done, then `bun scripts/tasks.ts`.
+
+Tests:
+- tests/Lem.Ledger.Host.Tests/GitAnchorsTests.fs (fake GitTree, FakeClock):
+  - No baseline: HEAD is recorded and nothing is written.
+  - A descendant commit inserts lines above a settled span: one Reanchored keyed git/<B>..<H>/reanchor/<d>/<path>, not stale, baseline H.
+  - An edit inside the span: AnchorLost and stale. A deleted file: lost.
+  - A non-descendant move follows G1: with the recommendation, moves are written and no AnchorLost.
+  - A crash between the commands and the baseline record, then a re-sync: still exactly one event each.
+  - A turn already followed an edit, then the commit of that edit is followed: nothing more is sent.
+  - Session-scoped and discarded decisions are untouched.
+  - Slot off writes nothing.
+  - An imported decision whose commit predates a code change is followed from AddedIn.
+  - The baseline golden reads back.
+- tests/Lem.Host.Tests/LedgerGitTests.fs (real git, two clones of a bare repo; the CI gate's merge and history-rewrite tests):
+  - A settles a Repo decision anchored to f.fs lines 10-12, commits f.fs and .lem/ledger, and pushes. B pulls: same anchor, not stale.
+  - A inserts 5 lines above and pushes. B pulls; at turn start or ledger/get the span is at 15-17.
+  - A edits line 11 and pushes. B pulls: lost, stale in ledger/list, and `[stale]` in `lem ledger list`.
+  - A commit made in B outside lem (insert above) is followed at the next client read.
+  - A merge of a branch that moved the span: moved.
+  - Checkout of a branch that deleted the span, then back: as G1 decides. Recommended: not stale on either; the lazy check flags it while on the other branch.
+  - A host restart between the pull and the sync follows once.
+- tests/Lem.Ledger.Tests (only if G2 (b) is chosen): the HistoryTests property 'every topological order folds to the same Anchors/Lost/Stale' for concurrent Reanchored/AnchorLost from two clones.
+- Slot goldens: tests/Lem.Variants.Tests/golden, tests/Lem.Contracts.TypeScript.Tests/golden (variants.d.ts, fixtures.ts), profile ids (AGENTS.md:99).
+
+Done when:
+- Pulls, merges and commits made outside lem move or lose the code spans of the repository's decisions in an opted-in workspace exactly once per commit transition, across a crash or restart.
+- Decisions imported from another clone line up with this clone's code.
+- Stale shows in ledger/list, ledger/get and `lem ledger list`.
+- Branch switches behave as G1 decides.
+- These goldens are byte for byte unchanged: the v1 event and state goldens, the index golden, the CodeAct ledger goldens and the replay goldens.
+- Docs and tasks.md are updated.
+
+Known limits:
+- Worktrees and clones of one repository on one machine share the user's working store and the portable id, so Repo anchors describe whichever workspace followed them last. Turn edits already have this problem.
+- An agent running `git checkout` inside a turn is followed by the turn-end reactor as an edit (T301i behaviour).
+
+## Decisions
+G1 Branch switches. Question: what to do when HEAD moves to a commit that does not descend from the old one (checkout, reset, rebase)? The reactor never restores a lost span, so losses written on a switch would leave decisions stale after switching back. Options: (a) follow every move fully, losses included; (b) forward moves (fast-forward, merge, commit, an imported decision's commit) follow fully, and other moves write only Reanchored, never AnchorLost, while the lazy check flags mismatches on that branch; (c) non-forward moves write nothing and only move the baseline. Recommend (b): a switch is not a loss (as in T302g), and no person's act is needed after switching back.
+G2 Clones disagreeing on stale. Question: reactor anchor events sit inside the exported prefix (T302 D1), so two clones that follow the same pull write concurrent Reanchored/AnchorLost events in the shared DAG (D3). Decision.apply is order-dependent for them, and the T302c property checks only status, answer, candidates and heads. Options: (a) accept and document it (anchor state is best-effort; the next settlement converges, and the lazy check shows the truth now); (b) a convergent fold: a span lost on any branch stays lost unless a person's Reanchored descends from that loss, concurrent moves are resolved by the lower event hash, and the topological-order property gains Anchors/Lost/Stale; linear v1 chains fold as before; (c) write no git-driven anchor events and keep an in-memory anchor view instead (departs from D9). Recommend (b): stale is status-like and shown to people and agents (D10). If it is too big for this lane, (a) now and (b) as a follow-up.
+G3 Renamed files. Question: a git rename loses the file's spans, because Reanchor keeps a span's path. Options: (a) lost, and a person reanchors; (b) follow renames with a new path-changing reanchor (new event semantics, codec and goldens). Recommend (a) in T302h, with (b) as a follow-up if renames prove common.
+G4 Workspaces not opted in. Question: should commits made outside lem in a workspace without .lem/ledger (no git store) also be followed? Options: (a) only opted-in workspaces, inside GitImporter's run; (b) also any git workspace with Repo decisions, behind a HEAD-only gate. Recommend (a): it serves the goal (decisions travelling between clones) with the one existing gate; (b) can follow later.
