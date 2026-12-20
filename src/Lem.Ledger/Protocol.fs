@@ -59,6 +59,8 @@ type DecisionSummary =
         /// Its current code spans as a lazy check of the workspace found them (`relevant` and `check` in a
         /// session's hands); empty when not checked.
         Checks: AnchorCheck list
+        /// While conflicted: the concurrent settlements a person chooses from (T302c).
+        Conflict: Candidate list
     }
 
     override this.ToString() =
@@ -199,6 +201,24 @@ type PromoteParams =
         + (this.Repo |> Option.defaultValue "the host's repository")
         + (this.Path |> Option.map (fun p -> ":" + p) |> Option.defaultValue "")
 
+/// `ledger/resolveConflict` params (owner only, T302c): a person puts one candidate of a conflicted
+/// decision in force, and names every other one as rejected (a candidate that arrived since the person
+/// looked makes the resolution invalid).
+type ResolveConflictParams =
+    {
+        Decision: DecisionId
+        /// The `Settled` event put in force.
+        Chosen: EventHash
+        /// Every other candidate.
+        Rejected: EventHash list
+        /// The client's idempotency key: the same key again (a retry, also on another connection) gets
+        /// the first outcome. Without one, the command is keyed by the decision's state.
+        Key: string option
+    }
+
+    override this.ToString() =
+        "resolve " + this.Decision.Value + ": " + this.Chosen.Value
+
 /// What a command appended: the decision's new stored events (none when it changed nothing).
 type Appended =
     {
@@ -332,6 +352,13 @@ module ProtocolCodecs =
                     (Codec.list anchorCheck
                      |> Codec.describe "Its code spans as the workspace has them now, when checked.")
 
+            and! conflict =
+                Codec.optionalField
+                    "conflict"
+                    (fun s -> if s.Conflict.IsEmpty then None else Some s.Conflict)
+                    (Codec.list Codecs.candidate
+                     |> Codec.describe "While conflicted: the concurrent settlements a person chooses from.")
+
             return
                 {
                     Id = id
@@ -344,6 +371,7 @@ module ProtocolCodecs =
                     Stale = Option.defaultValue false stale
                     Lost = Option.defaultValue [] lost
                     Checks = Option.defaultValue [] checks
+                    Conflict = Option.defaultValue [] conflict
                 }
         }
         |> Codec.describe "A decision in a list."
@@ -379,6 +407,17 @@ module ProtocolCodecs =
             and! sq = Codec.field "seq" (fun s -> s.Seq) seq
             and! head = Codec.optionalField "head" (fun s -> s.Head) Codecs.eventHash
 
+            and! heads =
+                Codec.optionalField
+                    "heads"
+                    (fun s ->
+                        if s.Heads = Option.toList s.Head then
+                            None
+                        else
+                            Some s.Heads)
+                    (Codec.list Codecs.eventHash
+                     |> Codec.describe "The events no other names as a parent, when not the head alone.")
+
             and! _ =
                 Codec.optionalField "why" (fun s -> s.Decision |> Option.bind Decision.why) Codecs.effectiveWhy
 
@@ -397,6 +436,8 @@ module ProtocolCodecs =
                     Decision = decision
                     Seq = sq
                     Head = head
+                    Heads = heads |> Option.defaultWith (fun () -> Option.toList head)
+                    History = DecisionHistory.Empty
                 }
         }
         |> Codec.describe "A decision's state, and its effective why with its source."
@@ -559,6 +600,39 @@ module ProtocolCodecs =
         }
         |> Codec.describe "A person promotes a session decision to a repository."
         |> Codec.named "LedgerPromoteParams"
+
+    let resolveConflictParams: Codec<ResolveConflictParams> =
+        Codec.record {
+            let! decision =
+                Codec.field "decision" (fun (p: ResolveConflictParams) -> p.Decision) Codecs.decisionId
+
+            and! chosen =
+                Codec.field
+                    "chosen"
+                    (fun p -> p.Chosen)
+                    (Codecs.eventHash
+                     |> Codec.describe "The candidate's settled event to put in force.")
+
+            and! rejected =
+                Codec.field
+                    "rejected"
+                    (fun p -> p.Rejected)
+                    (Codec.list Codecs.eventHash
+                     |> Codec.describe "Every other candidate's settled event.")
+
+            and! key =
+                Codec.optionalField "key" (fun (p: ResolveConflictParams) -> p.Key) clientKey
+
+            return
+                {
+                    Decision = decision
+                    Chosen = chosen
+                    Rejected = rejected
+                    Key = key
+                }
+        }
+        |> Codec.describe "A person resolves a conflicted decision: one candidate in force, every other rejected."
+        |> Codec.named "LedgerResolveConflictParams"
 
     let appended: Codec<Appended> =
         Codec.record {

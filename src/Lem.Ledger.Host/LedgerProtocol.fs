@@ -34,8 +34,8 @@ module LedgerRepoSource =
 
 /// The decision ledger's client protocol (spec §17 `ledger/*`, §12): each method defined once with its
 /// codecs, for the host server (T301c) to serve and clients to call. Any client with the method's least
-/// role lists, gets, queries and follows decisions; settling, reopening, discarding, superseding and
-/// promoting are a person's (an owner's, spec §12.2): the server says who is on the other end of a
+/// role lists, gets, queries and follows decisions; settling, reopening, discarding, superseding,
+/// promoting and resolving conflicts are a person's (an owner's, spec §12.2): the server says who is on the other end of a
 /// connection (`Caller`) and what a person's request is keyed by (`RequestKey`).
 [<RequireQualifiedAccess>]
 module LedgerProtocol =
@@ -86,6 +86,11 @@ module LedgerProtocol =
         Method.define "ledger/promote" ProtocolCodecs.promoteParams ProtocolCodecs.appended
         |> Method.withErrors Codecs.error
 
+    /// A person resolves a conflicted decision (T302c): one candidate in force, every other one rejected.
+    let resolveConflict: Method<ResolveConflictParams, Appended, LedgerError> =
+        Method.define "ledger/resolveConflict" ProtocolCodecs.resolveConflictParams ProtocolCodecs.appended
+        |> Method.withErrors Codecs.error
+
     /// Follows one decision's events, or every decision's: `ledger/event` notices, each decision's in
     /// order, replayed after `after` (from its first event for a decision left out) and then live
     /// (decisions that open later included). Clients fold each decision's events with
@@ -111,6 +116,7 @@ module LedgerProtocol =
             discard.Name
             supersede.Name
             promote.Name
+            resolveConflict.Name
         ]
 
     /// Who is on the other end of a connection, as the host server knows it: the attribution of a
@@ -220,6 +226,9 @@ module LedgerProtocol =
                 person context p.Key (fun who -> LedgerService.discard service who p.Decision))
             Handler.request supersede (fun context p ->
                 person context p.Key (fun who -> LedgerService.supersede service who p.Decision p.By))
+            Handler.request resolveConflict (fun context p ->
+                person context p.Key (fun who ->
+                    LedgerService.resolveConflict service who p.Decision p.Chosen p.Rejected))
             Handler.request promote (fun context p ->
                 match caller context with
                 | Error e -> Eff.ret (Error e)

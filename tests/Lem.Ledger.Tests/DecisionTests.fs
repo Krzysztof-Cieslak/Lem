@@ -701,7 +701,7 @@ let tests =
                     "the latest draft again"
             }
 
-            test "conflicts are deferred" {
+            test "only a conflicted decision is resolved" {
                 let state = settledState ()
 
                 let op =
@@ -709,7 +709,7 @@ let tests =
 
                 Expect.equal
                     (decideError state (command (person alice) id (at 9) op)).Code
-                    "ledger.deferred"
+                    "ledger.wrong-status"
                     (string op)
             }
 

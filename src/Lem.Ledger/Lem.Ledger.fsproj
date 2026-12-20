@@ -20,6 +20,7 @@
     <Compile Include="Sha256.fs" />
     <Compile Include="Codecs.fs" />
     <Compile Include="Hash.fs" />
+    <Compile Include="History.fs" />
     <Compile Include="GitLayout.fs" />
     <Compile Include="Anchors.fs" />
     <Compile Include="Decision.fs" />

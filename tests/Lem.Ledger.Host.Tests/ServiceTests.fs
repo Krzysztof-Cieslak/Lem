@@ -355,6 +355,109 @@ let tests =
                 Expect.equal (statusOf awaited) (Some DecisionStatus.Superseded) "superseded after the restart"
             }
 
+            test "an imported fork is conflicted until a person resolves it, and stays resolved after a restart" {
+                let h = harness ()
+                let decision = (h.Open(repoRequest "schema" "Which schema?" None [])).Id
+                h.Settle(decision, choose "a") |> ignore
+                let store = LedgerService.ledgerStore h.Service
+
+                let local =
+                    (wait (store.Read (ScopeQuery.decision decision) LedgerCursor.start 100 none)).Events
+                    |> List.map _.Event
+
+                let opening = local |> List.take 3
+                let mine = List.last local
+
+                // Bob's clone settled b after the same opening: its event arrives as an import.
+                let theirs =
+                    Hash.chain
+                        (Some (List.last opening).Hash)
+                        decision
+                        "user:bob"
+                        1_800_000_000_000_000L
+                        [
+                            DecisionEvent.Settled(
+                                {
+                                    Answer = choose "b"
+                                    By = UserId "user:bob"
+                                    Note = None
+                                },
+                                0
+                            )
+                        ]
+
+                match wait (store.Append theirs none) with
+                | Ok hashes -> Expect.equal hashes (theirs |> List.map _.Hash) "imported"
+                | Error e -> failtest (string e)
+
+                let conflicted = ok (h.Run(LedgerService.get h.Service decision))
+                let record = conflicted.Decision.Value
+                Expect.equal record.Status DecisionStatus.Conflicted "conflicted"
+
+                Expect.equal
+                    (record.Conflict |> List.map _.Event)
+                    [ mine.Hash; (List.head theirs).Hash ]
+                    "both settlements are candidates"
+
+                let listed =
+                    LedgerService.query
+                        h.Service
+                        { LedgerQuery.all with
+                            Statuses = [ DecisionStatus.Conflicted ]
+                        }
+
+                Expect.equal
+                    (listed.Decisions |> List.map (fun s -> s.Id, s.Conflict.Length))
+                    [ decision, 2 ]
+                    "listed as conflicted, with its candidates"
+
+                Expect.equal
+                    (error (h.Run(LedgerService.settle h.Service alice decision (choose "a") None 0))).Code
+                    "ledger.wrong-status"
+                    "no settle while conflicted"
+
+                Expect.equal
+                    (error (h.Run(LedgerService.resolveConflict h.Service alice decision (List.head theirs).Hash [])))
+                        .Code
+                    "ledger.invalid"
+                    "every candidate is named"
+
+                let resolved =
+                    ok (
+                        h.Run(
+                            LedgerService.resolveConflict h.Service alice decision (List.head theirs).Hash [ mine.Hash ]
+                        )
+                    )
+
+                match resolved.Events with
+                | [ event ] ->
+                    Expect.equal event.Parents conflicted.Heads "one event with both heads as parents"
+                    Expect.equal event.Parents.Length 2 "two parents"
+                | other -> failtest (string other)
+
+                let settled = ok (h.Run(LedgerService.get h.Service decision))
+                Expect.equal settled.Decision.Value.Status DecisionStatus.Settled "settled"
+
+                Expect.equal
+                    (settled.Decision.Value.Settlement |> Option.map _.Answer)
+                    (Some(choose "b"))
+                    "bob's settlement in force"
+
+                Expect.equal
+                    (LedgerService.query h.Service LedgerQuery.all).Decisions.Head.Status
+                    DecisionStatus.Settled
+                    "the projection"
+
+                h.Run(LedgerService.stop h.Service)
+                let restarted = startOn h.Fakes (copyOf h.Log)
+                Expect.equal (ok (restarted.Run(LedgerService.get restarted.Service decision))) settled "the same state"
+
+                Expect.equal
+                    (LedgerService.query restarted.Service LedgerQuery.all).Decisions
+                    (LedgerService.query h.Service LedgerQuery.all).Decisions
+                    "the same projection"
+            }
+
             test "a settlement asks for its delivery, and again after a restart" {
                 // The opening asks first (Ask); this test follows the settlement's delivery.
                 let fakes = fakes ()

@@ -27,6 +27,7 @@ let private file: DeclarationFile =
                 ProtocolCodecs.discardParams.Schema
                 ProtocolCodecs.supersedeParams.Schema
                 ProtocolCodecs.promoteParams.Schema
+                ProtocolCodecs.resolveConflictParams.Schema
                 ProtocolCodecs.appended.Schema
                 ProtocolCodecs.subscribeParams.Schema
                 ProtocolCodecs.notice.Schema

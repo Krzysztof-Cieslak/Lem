@@ -1566,7 +1566,8 @@ module ClientProtocol =
         | "ledger/reopen"
         | "ledger/discard"
         | "ledger/supersede"
-        | "ledger/promote" -> Role.Owner
+        | "ledger/promote"
+        | "ledger/resolveConflict" -> Role.Owner
         | _ -> Role.Collaborator
 
     /// The protocol's types, for clients' declarations (`client.d.ts`).

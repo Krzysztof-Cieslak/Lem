@@ -118,6 +118,46 @@ let private scenario (h: Harness) : DecisionId list =
     ok (h.Run(LedgerService.discard h.Service alice third)) |> ignore
     [ first; second; third ]
 
+/// A fork (T302c): a repository decision settled here, a settlement another clone made after the same
+/// opening imported (`LedgerStore.Append`), the conflict resolved by a person, and a why after it.
+let private forkScenario (h: Harness) : DecisionId =
+    let decision = (h.Open(repoRequest "schema" "Which schema format?" None [])).Id
+    h.Fakes.Clock.Advance(TimeSpan.FromSeconds 1.0)
+    h.Settle(decision, Answer.Choose(Key "a")) |> ignore
+    let opening = decoded h.Log decision |> List.take 3
+    let mine = decoded h.Log decision |> List.last
+
+    let theirs =
+        Hash.chain
+            (Some (List.last opening).Hash)
+            decision
+            "user:bob"
+            (h.Fakes.Clock.Now.UnixMicroseconds + 500_000L)
+            [
+                DecisionEvent.Settled(
+                    {
+                        Answer = Answer.Choose(Key "b")
+                        By = bob.User
+                        Note = None
+                    },
+                    0
+                )
+            ]
+
+    match wait ((LedgerService.ledgerStore h.Service).Append theirs none) with
+    | Ok _ -> ()
+    | Error e -> failtest (string e)
+
+    h.Fakes.Clock.Advance(TimeSpan.FromSeconds 1.0)
+
+    ok (h.Run(LedgerService.resolveConflict h.Service alice decision (List.head theirs).Hash [ mine.Hash ]))
+    |> ignore
+
+    ok (h.Run(LedgerService.setWhy h.Service alice decision "Bob's schema is smaller."))
+    |> ignore
+
+    decision
+
 /// Every stream of the log: each event's JSON and metadata.
 let private lines (log: InMemoryEventLog<Payload>) : string list =
     log.Streams
@@ -181,6 +221,52 @@ let tests =
                 Expect.isTrue
                     (decisions |> List.forall (fun d -> decoded h.Log d |> List.forall Hash.verify))
                     "every stored event's hash verifies"
+            }
+
+            test "a fork: the same inputs give the same log, and a restarted ledger is its fold" {
+                let run () =
+                    let h = harness ()
+                    forkScenario h |> ignore
+                    lines h.Log
+
+                let first = run ()
+                Expect.equal (run ()) first "identical"
+
+                let h = harness ()
+                let decision = forkScenario h
+                let before = h.Run(LedgerService.get h.Service decision)
+                let events = decoded h.Log decision
+                Expect.equal (events |> List.map _.Parents.Length) [ 0; 1; 1; 1; 1; 2; 1 ] "a fork, merged once"
+
+                Expect.equal
+                    (before |> Result.map (fun s -> s.Decision.Value.Status))
+                    (Ok DecisionStatus.Settled)
+                    "resolved"
+
+                let projection = h.Store.Projection
+                let restarted = restart h
+                let after = restarted.Run(LedgerService.get restarted.Service decision)
+                Expect.equal after before "the same state"
+                Expect.equal after (Ok(Decision.replay events)) "the fold of the stream"
+                Expect.equal restarted.Store.Projection projection "the same projection"
+
+                // The index records the conflict and its resolution (additive: a status and a change).
+                let entries =
+                    h.Log.Events(LedgerIndex.stream storeId)
+                    |> List.map (fun recorded ->
+                        match EventSchema.decode LedgerIndex.schema recorded.Event with
+                        | Ok entry -> entry.Change, entry.Status
+                        | Error reason -> failtest reason)
+
+                Expect.equal
+                    entries
+                    [
+                        IndexChange.Opened, DecisionStatus.Open
+                        IndexChange.Settled, DecisionStatus.Settled
+                        IndexChange.Settled, DecisionStatus.Conflicted
+                        IndexChange.Resolved, DecisionStatus.Settled
+                    ]
+                    "the index entries"
             }
 
             test "the index stream's version 1, as kept" {

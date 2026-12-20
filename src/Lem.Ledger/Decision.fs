@@ -3,7 +3,7 @@ namespace Lem.Ledger
 open Lem.Identity
 
 /// The decision machine's functions (spec §12.2): one machine per decision, whose events are stored
-/// events in a linear chain. Questions are frozen; options and criteria are append-only and idempotent
+/// events in a causal DAG (a chain until a fork is imported, T302c). Questions are frozen; options and criteria are append-only and idempotent
 /// by key; only people settle, reopen, discard, supersede, promote and write why; agents open, suggest,
 /// add findings and draft why.
 [<RequireQualifiedAccess>]
@@ -22,6 +22,8 @@ module Decision =
             Decision = None
             Seq = 0L
             Head = None
+            Heads = []
+            History = History.empty
         }
 
     /// The name of a decision's stream in a store: `ledger/<store>/<decision-id>`.
@@ -656,12 +658,29 @@ module Decision =
                             Ok [ DecisionEvent.AnchorLost anchor ]
                         else
                             invalid ("the anchor " + string anchor + " is not a current anchor of the decision"))))
-        | LedgerOp.ResolveConflict _ -> Error(LedgerError.Deferred "resolving a conflict")
+        | LedgerOp.ResolveConflict(chosen, rejected) ->
+            person command
+            |> Result.bind (fun user ->
+                opened state command
+                |> Result.bind (fun decision ->
+                    inStatus [ DecisionStatus.Conflicted ] decision
+                    |> Result.bind (fun () ->
+                        let candidates = decision.Conflict |> List.map _.Event
+                        let named = chosen :: rejected
+
+                        if List.distinct named <> named then
+                            invalid "a candidate is named twice"
+                        elif not (List.contains chosen candidates) then
+                            invalid ("no candidate of the conflict is " + chosen.Value)
+                        elif Set.ofList named <> Set.ofList candidates then
+                            invalid "a resolution names every candidate: the chosen one, and the others as rejected"
+                        else
+                            Ok [ DecisionEvent.ConflictResolved(chosen, rejected, user) ])))
 
     /// The state after one event of a decision, sent by the principal `by`. Total: it accepts every
     /// event any version decided. `Reanchored` and `AnchorLost` change only code spans (version 1 could
-    /// store others; they change nothing); the deferred `ConflictResolved` changes nothing but the sequence
-    /// number for now.
+    /// store others; they change nothing); `ConflictResolved` changes nothing here: `evolve` puts
+    /// the chosen settlement in force (T302c), as it settles concurrent settlements from the history.
     let apply (decision: DecisionId) (by: string) (state: DecisionState) (event: DecisionEvent) : DecisionState =
         let state = { state with Seq = state.Seq + 1L }
 
@@ -695,6 +714,7 @@ module Decision =
                                 SupersededBy = None
                                 Anchors = opening.Anchors
                                 Lost = []
+                                Conflict = []
                             }
                 }
         | DecisionEvent.OptionAppended opt ->
@@ -819,17 +839,207 @@ module Decision =
                 | _ -> d)
         | DecisionEvent.ConflictResolved _ -> state
 
-    /// The machine's `Evolve`: the event's fold, and its hash becomes the head.
-    let evolve (state: DecisionState) (stored: StoredEvent) : DecisionState =
-        { apply stored.Decision stored.By state stored.Event with
-            Head = Some stored.Hash
-        }
+    /// The candidate a settled or resolved event stands for: its settlement, or the one the resolution chose.
+    let private candidateOf (history: DecisionHistory) (hash: EventHash) : Candidate option =
+        match history.Settlements.TryFind hash with
+        | Some candidate -> Some candidate
+        | None -> history.Resolutions.TryFind hash |> Option.bind history.Settlements.TryFind
 
-    /// What a command appends: `decide`'s events stored in a linear chain after the state's head,
-    /// with the command's sender and time.
+    /// Where the settlements leave a decision after an event that changes them (`History.changesSettlement`),
+    /// from the history (T302c, D9): the latest settled, reopened and resolved events are those no other of
+    /// them follows. Without a settlement among them the decision is open; with settlements of one answer
+    /// it is settled (a merge with the same answer keeps the settlement in force); with different answers,
+    /// conflicted. An event concurrent with a discard or supersession leaves the decision ended. `before`
+    /// is the record before the event, `after` the event's own fold (`apply`), `seq` the event's.
+    let private settle
+        (before: DecisionRecord)
+        (after: DecisionRecord)
+        (seq: int64)
+        (history: DecisionHistory)
+        (stored: StoredEvent)
+        : DecisionRecord * DecisionHistory =
+        let ancestors = History.ancestorsIn history.Parents stored.Hash
+
+        let history =
+            { history with
+                Latest =
+                    (history.Latest |> List.filter (fun h -> not (ancestors.Contains h)))
+                    @ [ stored.Hash ]
+            }
+
+        // An event concurrent with a discard or supersession leaves the decision ended (its settlements are
+        // still folded, so any order gives the same record).
+        let ended =
+            match history.Ended with
+            | Some ended when not (ancestors.Contains ended) -> Some before.Status
+            | _ -> None
+
+        let record, history =
+            let candidates =
+                history.Latest |> List.choose (candidateOf history) |> List.distinctBy _.Event
+
+            match candidates |> List.map _.Settlement.Answer |> List.distinct with
+            | [] ->
+                { after with
+                    Status = DecisionStatus.Open
+                    Settlement = None
+                    SettledSeq = None
+                    AdoptedDraft = None
+                    Conflict = []
+                },
+                history
+            | [ _ ] ->
+                let inForce =
+                    if before.Status = DecisionStatus.Settled then
+                        candidates
+                        |> List.tryFind (fun c ->
+                            before.SettledSeq.IsSome && history.InForce.TryFind c.Event = before.SettledSeq)
+                    else
+                        None
+
+                match inForce with
+                | Some _ ->
+                    { after with
+                        Status = DecisionStatus.Settled
+                        Settlement = before.Settlement
+                        SettledSeq = before.SettledSeq
+                        AdoptedDraft = before.AdoptedDraft
+                        Conflict = []
+                    },
+                    history
+                | None ->
+                    let named =
+                        match stored.Event with
+                        | DecisionEvent.ConflictResolved(chosen, _, _) -> Some chosen
+                        | DecisionEvent.Settled _ -> Some stored.Hash
+                        | _ -> None
+
+                    let chosen =
+                        named
+                        |> Option.bind (fun hash -> candidates |> List.tryFind (fun c -> c.Event = hash))
+                        |> Option.defaultWith (fun () -> candidates |> List.maxBy _.Seq)
+
+                    // A settlement is delivered where it is first put in force: at its own event, or at the
+                    // resolution or reopening that put it in force (the state there has it).
+                    let deliveredAt, history =
+                        match history.InForce.TryFind chosen.Event with
+                        | Some at -> at, history
+                        | None ->
+                            seq,
+                            { history with
+                                InForce = history.InForce.Add(chosen.Event, seq)
+                            }
+
+                    { after with
+                        Status = DecisionStatus.Settled
+                        Settlement = Some chosen.Settlement
+                        SettledSeq = Some deliveredAt
+                        AdoptedDraft =
+                            if after.Drafts |> List.exists (fun d -> d.Generation = chosen.DraftRevision) then
+                                Some chosen.DraftRevision
+                            else
+                                None
+                        Conflict = []
+                    },
+                    history
+            | _ ->
+                { after with
+                    Status = DecisionStatus.Conflicted
+                    Settlement = None
+                    SettledSeq = None
+                    AdoptedDraft = None
+                    Conflict = candidates |> List.sortBy _.Seq
+                },
+                history
+
+        match ended with
+        | Some status -> { record with Status = status }, history
+        | None -> record, history
+
+    /// The machine's `Evolve`: the event's fold (`apply`), its place in the history (its hash becomes the
+    /// head, and replaces its parents among the heads), and where the settlements leave the decision when
+    /// it changes them (`settle`): a concurrent `Settled` with another answer makes it `Conflicted`, and
+    /// `ConflictResolved` puts the chosen settlement in force (T302c).
+    let evolve (state: DecisionState) (stored: StoredEvent) : DecisionState =
+        let next = apply stored.Decision stored.By state stored.Event
+        let parents = stored.Parents
+
+        let heads =
+            stored.Hash
+            :: (state.Heads |> List.filter (fun h -> not (List.contains h parents)))
+            |> List.sortBy _.Value
+
+        let history =
+            let history =
+                { state.History with
+                    Parents = state.History.Parents.Add(stored.Hash, parents)
+                }
+
+            match stored.Event with
+            | DecisionEvent.Settled(settlement, revision) ->
+                { history with
+                    Settlements =
+                        history.Settlements.Add(
+                            stored.Hash,
+                            {
+                                Event = stored.Hash
+                                Seq = next.Seq
+                                Settlement = settlement
+                                DraftRevision = revision
+                                At = stored.At
+                            }
+                        )
+                }
+            | DecisionEvent.ConflictResolved(chosen, _, _) ->
+                { history with
+                    Resolutions = history.Resolutions.Add(stored.Hash, chosen)
+                }
+            | DecisionEvent.Discarded _
+            | DecisionEvent.Superseded _ ->
+                { history with
+                    Ended = Some stored.Hash
+                }
+            | _ -> history
+
+        let folded =
+            { next with
+                Head = Some stored.Hash
+                Heads = heads
+                History = history
+            }
+
+        // Of two concurrent ends (a discard and a supersession on two branches), the one with the lower hash
+        // stands, whichever is folded last; an end that follows another replaces it, as in a chain.
+        let concurrentEnd =
+            match stored.Event, state.History.Ended with
+            | (DecisionEvent.Discarded _ | DecisionEvent.Superseded _), Some ended ->
+                let ancestors = History.ancestorsIn history.Parents stored.Hash
+                ended.Value < stored.Hash.Value && not (ancestors.Contains ended)
+            | _ -> false
+
+        match state.Decision, next.Decision with
+        | Some _, Some _ when concurrentEnd ->
+            { folded with
+                Decision = state.Decision
+                History =
+                    { history with
+                        Ended = state.History.Ended
+                    }
+            }
+        | Some before, Some after when History.changesSettlement stored.Event ->
+            let record, history = settle before after next.Seq history stored
+
+            { folded with
+                Decision = Some record
+                History = history
+            }
+        | _ -> folded
+
+    /// What a command appends: `decide`'s events stored in a chain after the state's heads (all of them:
+    /// the first event merges a fork, T302c), with the command's sender and time.
     let handle (state: DecisionState) (command: LedgerCommand) : Result<StoredEvent list, LedgerError> =
         decide state command
-        |> Result.map (Hash.chain state.Head command.Decision command.By command.At)
+        |> Result.map (Hash.follow state.Heads command.Decision command.By command.At)
 
     let private deliver (stream: string) (decision: DecisionRecord) : LedgerIntent list =
         match decision.Opening.Origin, decision.SettledSeq with
@@ -838,17 +1048,26 @@ module Decision =
         | origin, Some seq -> [ LedgerIntent.Deliver(origin, { Stream = stream; Seq = seq }) ]
 
     /// The machine's `React` for a decision on the stream named `stream` (`state` is the state after the event,
-    /// so its `Seq` is the event's): a settlement goes to where the decision came from; an opening or a
-    /// reopening asks there, a discard or a supersession withdraws the question (T301d). Nothing for
-    /// decisions opened directly.
+    /// so its `Seq` is the event's): a settlement goes to where the decision came from when this event put it
+    /// in force (a settlement, or a resolution or reopening that put one in force the origin never got); an
+    /// opening or a reopening that leaves it open asks there, a discard or a supersession withdraws the
+    /// question (T301d). Nothing while it is conflicted (T302c, D11), and nothing for decisions opened
+    /// directly.
     let react (stream: string) (state: DecisionState) (stored: StoredEvent) : LedgerIntent list =
         let at: LedgerRef = { Stream = stream; Seq = state.Seq }
 
         match stored.Event, state.Decision with
         | _, Some { Opening = { Origin = Origin.Direct } } -> []
-        | DecisionEvent.Settled _, Some decision -> deliver stream decision
-        | DecisionEvent.Opened _, Some decision
-        | DecisionEvent.Reopened _, Some decision -> [ LedgerIntent.Ask(decision.Opening.Origin, at) ]
+        | _, Some { Status = DecisionStatus.Conflicted } -> []
+        | DecisionEvent.Settled _, Some decision
+        | DecisionEvent.ConflictResolved _, Some decision
+        | DecisionEvent.Reopened _, Some decision when
+            decision.Status = DecisionStatus.Settled && decision.SettledSeq = Some state.Seq
+            ->
+            deliver stream decision
+        | DecisionEvent.Opened _, Some decision -> [ LedgerIntent.Ask(decision.Opening.Origin, at) ]
+        | DecisionEvent.Reopened _, Some decision when decision.Status = DecisionStatus.Open ->
+            [ LedgerIntent.Ask(decision.Opening.Origin, at) ]
         | DecisionEvent.Discarded _, Some decision ->
             [ LedgerIntent.Withdraw(decision.Opening.Origin, at, "discarded") ]
         | DecisionEvent.Superseded by, Some decision ->
@@ -857,7 +1076,6 @@ module Decision =
             ]
         | _ -> []
 
-    /// The machine's `Recover`: the delivery of the settlement in force, again (delivery is keyed by
     /// the settled event, so it happens once).
     let recover (stream: string) (state: DecisionState) : LedgerIntent list =
         match state.Decision with

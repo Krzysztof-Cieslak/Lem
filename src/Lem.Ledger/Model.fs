@@ -412,9 +412,8 @@ type Opening =
     override this.ToString() =
         this.Key.Value + ": " + this.Question + " (" + string this.Scope + ")"
 
-/// What happens to a decision (spec §12.4): version 1 of the ledger's event schema has every case,
-/// though `Decision.decide` refuses `ConflictResolved` for now (deferred, T302), so that no upcaster is
-/// needed when it arrives. `Reanchored` moves current code spans (the same path and digest at new
+/// What happens to a decision (spec §12.4): version 1 of the ledger's event schema has every case
+/// (`ConflictResolved` was decided from T302c on, with no upcaster). `Reanchored` moves current code spans (the same path and digest at new
 /// lines); `AnchorLost` marks a current code span lost (T301i).
 [<RequireQualifiedAccess>]
 type DecisionEvent =
@@ -455,8 +454,8 @@ type DecisionEvent =
         | Discarded by -> "discarded by " + by.Value
         | ConflictResolved(chosen, _, by) -> "conflict resolved by " + by.Value + ": " + chosen.Value
 
-/// An event as stores keep it (spec §12.4): its schema version, its hash, its causal parents (in the
-/// working store, the previous head: a linear chain), its decision, who sent it and when. Git stores
+/// An event as stores keep it (spec §12.4): its schema version, its hash, its causal parents (the heads
+/// it followed: one while the history is a chain, several for a merge, T302c), its decision, who sent it and when. Git stores
 /// copy it byte for byte (T302).
 type StoredEvent =
     {
@@ -474,13 +473,17 @@ type StoredEvent =
     override this.ToString() =
         this.Decision.Value + " " + this.Hash.Value + ": " + string this.Event
 
-/// Where a decision stands. (`Conflicted` is reserved for the git store, T302.)
+/// Where a decision stands.
 [<RequireQualifiedAccess>]
 type DecisionStatus =
     | Open
     | Settled
     | Discarded
     | Superseded
+    /// Concurrent settlements with different answers (T302c, D9): two clones settled it apart and their
+    /// histories met. Nothing is in force, agents are not bound, and only a person resolving it
+    /// (`ConflictResolved`) settles it again.
+    | Conflicted
 
     override this.ToString() =
         match this with
@@ -488,6 +491,7 @@ type DecisionStatus =
         | Settled -> "settled"
         | Discarded -> "discarded"
         | Superseded -> "superseded"
+        | Conflicted -> "conflicted"
 
 /// A finding and where it stands.
 type FindingEntry =
@@ -498,6 +502,24 @@ type FindingEntry =
 
     override this.ToString() =
         string this.Finding + " (" + string this.Status + ")"
+
+/// A settlement a conflicted decision could take (T302c): a `Settled` event no later settlement,
+/// reopening or resolution follows in its history.
+type Candidate =
+    {
+        /// The `Settled` event.
+        Event: EventHash
+        /// Its sequence number in the decision's stream.
+        Seq: int64
+        Settlement: Settlement
+        /// The drafted why it adopted (0 for none).
+        DraftRevision: int
+        /// When it was settled (microseconds since the Unix epoch).
+        At: int64
+    }
+
+    override this.ToString() =
+        this.Event.Value + ": " + string this.Settlement
 
 /// An opened decision: the fold of its events.
 type DecisionRecord =
@@ -530,6 +552,8 @@ type DecisionRecord =
         /// The code spans among `Anchors` that were lost (`AnchorLost`): their lines changed, or their
         /// file is gone. Kept across promotion and reopening.
         Lost: Anchor list
+        /// While `Conflicted`: the concurrent settlements, in the order they were folded (T302c). Empty otherwise.
+        Conflict: Candidate list
     }
 
     /// Settled with at least one code span lost (D10): flagged and ranked lower, never reopened by itself.
@@ -539,6 +563,45 @@ type DecisionRecord =
     override this.ToString() =
         this.Id.Value + " (" + string this.Status + "): " + this.Opening.Question
 
+/// What the fold keeps of a decision's causal history (T302c): every folded event's parents, and what
+/// settlements need of it. Derived from the events and never written (`Codecs.state` leaves it out), so
+/// it takes no part in equality: states are equal when what they record is. A state read from JSON folds
+/// further events of its chain alike, but only `Decision.replay` of the events knows a fork's ancestry.
+[<CustomEquality; NoComparison>]
+type DecisionHistory =
+    {
+        /// Each folded event's parents.
+        Parents: Map<EventHash, EventHash list>
+        /// The `Settled` events, as candidates.
+        Settlements: Map<EventHash, Candidate>
+        /// The `Settled` event each `ConflictResolved` chose.
+        Resolutions: Map<EventHash, EventHash>
+        /// The settlements put in force, and the sequence number they were delivered at (`SettledSeq`).
+        InForce: Map<EventHash, int64>
+        /// The settled, reopened and resolved events no other of them follows.
+        Latest: EventHash list
+        /// The event that discarded or superseded the decision.
+        Ended: EventHash option
+    }
+
+    /// The history of no events.
+    static member Empty: DecisionHistory =
+        {
+            Parents = Map.empty
+            Settlements = Map.empty
+            Resolutions = Map.empty
+            InForce = Map.empty
+            Latest = []
+            Ended = None
+        }
+
+    override this.Equals(other: obj) = other :? DecisionHistory
+
+    override this.GetHashCode() = 0
+
+    override this.ToString() =
+        "DecisionHistory(" + string this.Parents.Count + " events)"
+
 /// One decision's state: the fold of its stored events.
 type DecisionState =
     {
@@ -546,8 +609,13 @@ type DecisionState =
         Decision: DecisionRecord option
         /// How many events were folded: the sequence number of the last one.
         Seq: int64
-        /// The hash of the last stored event: the parent of the next one.
+        /// The hash of the last stored event folded.
         Head: EventHash option
+        /// The events no other event names as a parent, by hash (T302c): the parents of the next local
+        /// event. One (`Head`) while the history is a chain; several after a fork is imported.
+        Heads: EventHash list
+        /// The causal history the fold needs (not written).
+        History: DecisionHistory
     }
 
     override this.ToString() =
@@ -599,7 +667,8 @@ type LedgerOp =
     | Reanchor of anchors: Anchor list
     /// The anchoring reactor or a person marks a current code span lost; one lost already changes nothing.
     | LoseAnchor of anchor: Anchor
-    /// Deferred (T302): refused for now.
+    /// A person resolves a conflicted decision (T302c): `chosen` is the candidate put in force, and
+    /// `rejected` names every other candidate.
     | ResolveConflict of chosen: EventHash * rejected: EventHash list
 
     override this.ToString() =

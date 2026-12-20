@@ -666,6 +666,7 @@ module Codecs =
                 DecisionStatus.Settled, "settled"
                 DecisionStatus.Discarded, "discarded"
                 DecisionStatus.Superseded, "superseded"
+                DecisionStatus.Conflicted, "conflicted"
             ]
         |> Codec.describe "Where a decision stands."
         |> Codec.named "DecisionStatus"
@@ -678,6 +679,29 @@ module Codecs =
         }
         |> Codec.describe "A finding and where it stands."
         |> Codec.named "FindingEntry"
+
+    let candidate: Codec<Candidate> =
+        Codec.record {
+            let! event = Codec.field "event" (fun (c: Candidate) -> c.Event) eventHash
+            and! sq = Codec.field "seq" (fun c -> c.Seq) (Codec.int64 |> Codec.atLeast 1L)
+            and! s = Codec.field "settlement" (fun c -> c.Settlement) settlement
+
+            and! revision =
+                Codec.defaultField "draftRevision" (fun c -> c.DraftRevision) 0 (Codec.int |> Codec.atLeast 0)
+
+            and! at = Codec.field "at" (fun c -> c.At) Codec.int64
+
+            return
+                {
+                    Event = event
+                    Seq = sq
+                    Settlement = s
+                    DraftRevision = revision
+                    At = at
+                }
+        }
+        |> Codec.describe "A settlement a conflicted decision could take: a settled event no later one follows."
+        |> Codec.named "ConflictCandidate"
 
     let record: Codec<DecisionRecord> =
         Codec.record {
@@ -733,6 +757,14 @@ module Codecs =
                     (Codec.list anchor
                      |> Codec.describe "The code spans that were lost: their lines changed, or their file is gone.")
 
+            // Optional (T302c): only while conflicted.
+            and! conflict =
+                Codec.optionalField
+                    "conflict"
+                    (fun d -> if d.Conflict.IsEmpty then None else Some d.Conflict)
+                    (Codec.list candidate
+                     |> Codec.describe "While conflicted: the concurrent settlements a person chooses from.")
+
             return
                 {
                     Id = id
@@ -751,6 +783,7 @@ module Codecs =
                     SupersededBy = supersededBy
                     Anchors = Option.defaultValue o.Anchors anchors
                     Lost = Option.defaultValue [] lost
+                    Conflict = Option.defaultValue [] conflict
                 }
         }
         |> Codec.describe "An opened decision: the fold of its events."
@@ -764,11 +797,25 @@ module Codecs =
             and! seq = Codec.field "seq" (fun s -> s.Seq) (Codec.int64 |> Codec.atLeast 0L)
             and! head = Codec.optionalField "head" (fun s -> s.Head) eventHash
 
+            // Optional (T302c): only when they are not the head alone (a fork was imported).
+            and! heads =
+                Codec.optionalField
+                    "heads"
+                    (fun s ->
+                        if s.Heads = Option.toList s.Head then
+                            None
+                        else
+                            Some s.Heads)
+                    (Codec.list eventHash
+                     |> Codec.describe "The events no other names as a parent, when not the head alone.")
+
             return
                 {
                     Decision = decision
                     Seq = seq
                     Head = head
+                    Heads = heads |> Option.defaultWith (fun () -> Option.toList head)
+                    History = DecisionHistory.Empty
                 }
         }
         |> Codec.describe "One decision's state: the fold of its stored events."

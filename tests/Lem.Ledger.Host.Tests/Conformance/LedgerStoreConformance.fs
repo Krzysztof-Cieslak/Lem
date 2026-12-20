@@ -136,7 +136,7 @@ let tests (name: string) (make: unit -> LedgerStore) : Test =
                 Expect.equal ((read store ScopeQuery.all).Events |> List.map _.Event) (first @ second) "each event once"
             }
 
-            test "an event that does not follow the head is a conflict" {
+            test "an event with an unknown parent is a conflict" {
                 let store = make ()
                 let decision, first = opened (repo None) "k1"
                 appended store first
@@ -146,17 +146,64 @@ let tests (name: string) (make: unit -> LedgerStore) : Test =
                 Expect.equal
                     (append store elsewhere)
                     (Error(LedgerAppendError.Conflict(decision, Some (List.last first).Hash)))
-                    "another chain"
+                    "another history"
 
-                let late =
-                    chain decision (Some first.Head.Hash) 5 [ DecisionEvent.Discarded(UserId "user:bob") ]
+                let missing =
+                    chain
+                        decision
+                        (Some (List.last first).Hash)
+                        5
+                        [
+                            DecisionEvent.WhyDrafted(1, "draft")
+                            DecisionEvent.Discarded(UserId "user:bob")
+                        ]
 
                 Expect.equal
-                    (append store late)
+                    (append store (List.tail missing))
                     (Error(LedgerAppendError.Conflict(decision, Some (List.last first).Hash)))
-                    "a fork of the chain"
+                    "an unknown parent"
 
                 Expect.equal (read store ScopeQuery.all).Events.Length 2 "nothing appended"
+            }
+
+            test "a fork with known parents is accepted, and so is its merge" {
+                let store = make ()
+                let decision, first = opened (repo None) "k1"
+                let left = settled decision first 1
+                appended store first
+                appended store left
+
+                // Another writer settled after the opening alone: a fork of the chain.
+                let right =
+                    chain decision (Some first.Head.Hash) 2 [ DecisionEvent.Discarded(UserId "user:bob") ]
+
+                appended store right
+
+                let merge =
+                    [
+                        Hash.store
+                            (List.sortBy _.Value [ (List.last left).Hash; (List.last right).Hash ])
+                            decision
+                            (DecisionEvent.WhySet
+                                {
+                                    Text = "Because."
+                                    By = UserId "user:alice"
+                                })
+                            "user:alice"
+                            (t0 + 3_000_000L)
+                    ]
+
+                appended store merge
+                appended store (right @ merge)
+
+                let page = read store ScopeQuery.all
+
+                Expect.equal
+                    (page.Events |> List.map _.Event)
+                    (first @ left @ right @ merge)
+                    "every event once, as appended"
+
+                Expect.equal (page.Events |> List.map _.Seq) [ 1L .. 5L ] "positions"
             }
 
             test "malformed events are invalid" {
