@@ -307,6 +307,7 @@ that names no command says so.
 | `/sessions` | picks another session of the host (`session/list`, newest first) and shows it |
 | `/runs` | the runs panel (below) |
 | `/decisions` | the decisions panel (below) |
+| `/grants` | the grants view (below) |
 | `/workflow [name [key=value…]]` | starts a workflow of the catalog (`workflow/list`): without a name, a picker; a name alone opens the form for its inputs (below); `key=value…` starts it at once (a value is JSON, else text; the missing required inputs are named with their types) |
 | `/<name>` | a workflow with `command: true`, as `/workflow <name>` |
 | `/model provider/model` | sets `model.role.main` for the session from its next turn on (`session/overrides`) |
@@ -411,6 +412,37 @@ closes it. A workflow started here closes it for the runs panel.
 - **Sidebar and footer**: once the panel listed them, a `Decisions` section with the open and conflicted counts
   (wide terminals), or `◆ N decisions` in the footer.
 
+## The grants view (spec §19.4, T303b)
+
+`/grants` opens it in the transcript's place (closing the decisions and runs panels, which close it in turn;
+a workflow started here closes it for the runs panel); it has the keyboard until `Esc` closes it. The cards
+stay as they are, one at a time.
+
+- **Feed**: `grants/list {all: false}` when it opens, and again on `a`, which switches between the grants in
+  force and every grant (`{all: true}`, with each one's status). After that the grants log's events the TUI
+  already follows (`grants/subscribe` → `Msg.Grant`) keep it live, each once (by the list's sequence number): a
+  grant made is added, a revoked or expired one changes its status and leaves the grants in force (a `once`
+  grant is spent as it is made). A list older than the events already folded is asked for again. No polling.
+- **Pending requests**: every request a card would show (this session's and the host's), oldest first: its
+  summary, who asks (the agent or extension, else the principal), the scopes it offers and its age.
+- **Grants**: oldest first: effect (`allow`, `deny`), action, resource, scope (`this session`, `session`,
+  `repo <repo>[:<path>]`, `host`, `once`), who made it, `until <time>` when it expires, and the status when
+  every grant shows. Grants of `approvals.auto` and `approvals.yolo` show like any other.
+- **Keys**: `↑` `↓` select across both sections. `Enter` on a request shows it in full (action, resource, the
+  requester, when it was asked, the scopes offered, its evidence) and answers it with its card's keys (`y` once,
+  `s` session, `r` repo, `a` host: only the scopes it offers; `n` deny), so any request can be answered out of
+  order; `Tab` picks a suggestion for a persistent answer, as on the card. `Enter` on a grant shows every field
+  (id, effect, action, resource, scope, who made it and when, expiry, reason, origin, status, and a revocation's
+  person, time and reason). `R` there writes an optional reason on the panel's last line; `Enter` sends
+  `grants/revoke {grant, reason}`, `Esc` cancels. The host's refusal shows on the panel's line. `Esc` goes back,
+  then closes.
+- **Viewers** (`Setup.Owner` false; identity.md: viewers see the grants view, owners revoke) see the same rows
+  without answer or revoke keys.
+- Revoking an `approvals.auto` or `approvals.yolo` grant switches the approvals off; the footer's mode is asked
+  for again on the `Revoked` event, as for `lem grants revoke`.
+- Not here: making grants (`grants/grant`; `lem grants allow|deny` does), answering several requests with one
+  key, grouping requests by turn or call.
+
 ## Cards: what the person is asked (spec §19.4)
 
 The first open card has the keyboard; `(1 of N)` says more wait (batched, oldest first). Permissions
@@ -421,14 +453,20 @@ only another client can answer (or decisions, for a viewer) are listed as waitin
 
 | Card | Shows | Answers |
 |---|---|---|
-| Permission (`grants/pending`, this session's or the host's: an install, T127b's shell commands, writes and connections) | summary, action and resource, evidence (up to six: which turn and call asked, the command line, …) | `[y]` once, `[s]` this session, `[r]` this repo, `[a]` always on this host (only the scopes the request offers; the keys `lem run` uses, `GrantPrompts`), `[n]` deny once |
+| Permission (`grants/pending`, this session's or the host's: an install, T127b's shell commands, writes and connections) | summary, action and resource, evidence (up to six: which turn and call asked, the command line, …) | `[y]` once, `[s]` this session, `[r]` this repo, `[a]` always on this host (only the scopes the request offers; the keys `lem run` uses, `GrantPrompts`), `[n]` deny once; with suggestions, `Tab` picks the pattern a persistent answer grants (below) |
 | Decision (`decision.outcomeUnknown`, crash recovery) | the question, the call (its code), the end of what it printed, the selected option's detail | `[c]`ompleted, `[f]`ailed, `[r]`erun, `[i]`nspect (an option's first letter, or its number) |
 | Confirm | the message | `[y]` `[n]` |
 | Choice | the question | `[1]`…`[n]` |
 | Question (`agent.question`) | that the agent waits for an answer (the question itself only when the transcript does not show it) | the prompt's text and `Enter` |
 | Decision of the ledger (`ledger.decision`: `lem.ledger.ask`, or the agent's question, T301g; owners only) | the question (an agent's question only when the transcript does not show it), a cell's decision's context (its first 6 lines), the options and the selected one's body (4 lines) | `ledger/settle` keyed `<request id>/<request seq>/<answer digest>` (the same answer again settles once; another, e.g. after a refusal, is sent anew): text: the prompt's text and `Enter`; yes/no: `[y]` `[n]`; one of: `[1]`…`[n]`; many of: `[1]`…`[n]` mark (marks belong to their card), `[s]` sends; `[x]` twice in a row (`Ctrl+X` twice for text) discards (`ledger/discard`), any other key in between takes it back; the card asks `ledger/get` once for the decision's latest drafted why and shows it (T301h): `[a]` (`Alt+A` for text) adopts it, sent as the settlement's `draftRevision` |
 
-`←` `→` (or `Tab`, `Shift+Tab`) select an option and `Enter` answers with it. An answer being sent
+`←` `→` (or `Tab`, `Shift+Tab`) select an option and `Enter` answers with it. On a permission whose request
+suggests broader patterns (`Suggestions`, e.g. `npm run *` for `npm run build`) and offers a persistent scope,
+`Tab` (`Shift+Tab` back) cycles the pattern a session, repo or host answer grants instead: the resource asked
+for, each suggestion, and back; a row (`s/r/a grant npm run *  · tab 1/2`) says which, and it is sent as
+`GrantAnswer.Resource` (`None` for the resource asked for). Once and deny always answer the resource asked for.
+A broader grant lets the host close sibling requests it covers (`Covered`). Cards without suggestions keep
+`Tab` for the options. An answer being sent
 shows as sending and is not sent twice; one the host refuses can be given again.
 
 ## The client protocol
@@ -519,6 +557,5 @@ terminal check's P/Invoke without a terminal).
 | What | Task |
 |---|---|
 | More `/` commands (`/compact`, `/env`, `/goal`; `/context` came with T201c), a model picker from the catalog, the environment picker | T215, later |
-| The grants view (active grants, revoke, batched pending requests) | T303b |
 | Reconnecting `lem attach` after the listener restarts; notifications outside the terminal | T507 |
 | Clicks on cards, the prompt and the footer; asking the terminal for its background (OSC 11) | later |
