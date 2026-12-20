@@ -1,0 +1,23 @@
+────────────────────────────────────────
+ ▸ deny fs.write /etc/**         active
+────────────────────────────────────────
+   grant      gr-2
+   effect     deny
+   action     fs.write
+   resource   /etc/**
+   scope      host
+   made by    user:local-os-user:alice
+ reason: too strict   optional · enter …
+┃ Permission  (1 of 2)
+┃ Run npm run build
+┃ shell.exec  npm run build
+┃ s/r/a grant npm run build  · tab broa…
+┃ command: npm run build
+┃ [y] once  [s] this session
+┃ [r] this repo  [a] always on this host
+┃ [n] deny
+┃ ›
+┃ anthropic/claude-sonnet-5-5 · env: de…
+lem · …/src/billing:main · sessi… ● idle
+────────────────────────────────────────
+cursor hidden

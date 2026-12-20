@@ -1,0 +1,17 @@
+────────────────────────
+ R revoke · esc back
+┃ Permission  (1 of 2)
+┃ Run npm run build
+┃ shell.exec  npm run b…
+┃ s/r/a grant npm run b…
+┃ command: npm run build
+┃ [y] once
+┃ [s] this session
+┃ [r] this repo
+┃ [a] always on this ho…
+┃ [n] deny
+┃ ›
+┃ anthropic/claude-sonn…
+lem · …/src/bill… ● idle
+────────────────────────
+cursor hidden

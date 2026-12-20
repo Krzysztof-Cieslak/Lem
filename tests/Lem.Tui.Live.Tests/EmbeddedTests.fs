@@ -224,6 +224,95 @@ let tests =
                 finally
                     stop host
 
+            testCase "the grants view: a card's suggestion granted for the session, seen in /grants, revoked there"
+            <| fun () ->
+                let p = place "tui-grants"
+                withoutKernel p
+                let host = start (options p (Model()) [ "model.role.main", Json.String modelId ])
+
+                try
+                    let t = tui host (SessionChoice.New(Some "grants"))
+                    t.WaitFor "env: default"
+
+                    let session =
+                        HostSessions.entries host |> List.exactlyOne |> fun entry -> entry.Session
+
+                    let ask: GrantAsk =
+                        {
+                            Key = "tests/build"
+                            Action = ActionName.create "shell.exec"
+                            Resource = "npm run build"
+                            Context =
+                                {
+                                    Session = Some session
+                                    Run = None
+                                    Repo = None
+                                }
+                            Requester =
+                                {
+                                    Principal = "system"
+                                    Agent = None
+                                    Extension = None
+                                }
+                            Summary = "Run npm run build"
+                            Evidence = []
+                            Suggestions = [ "npm run *" ]
+                            Scopes = []
+                            Expires = None
+                        }
+
+                    let asking = Eff.run host.Env (GrantsService.request host.Grants ask)
+                    t.WaitFor "Run npm run build"
+                    t.WaitFor "tab broader"
+                    // Tab picks the suggestion; `s` grants it for the session.
+                    t.Type "\t"
+                    t.WaitFor "tab 1/1"
+                    t.Type "s"
+
+                    let granted =
+                        match waitFor 60.0 asking with
+                        | Ok(AskOutcome.Pending id) ->
+                            let deadline = DateTime.UtcNow.AddSeconds 30.0
+
+                            while (GrantsService.snapshot host.Grants).State.Requests[id].Status = RequestStatus.Pending do
+                                if DateTime.UtcNow > deadline then
+                                    failtest "the permission was not answered"
+
+                                Thread.Sleep 20
+
+                            match (GrantsService.snapshot host.Grants).State.Requests[id].Status with
+                            | RequestStatus.Answered grant ->
+                                Expect.equal grant.Resource "npm run *" "the suggestion"
+                                Expect.equal grant.Scope (GrantScope.Session session) "for this session"
+                                grant
+                            | other -> failtest $"{other}"
+                        | other -> failtest $"{other}"
+
+                    t.WaitUntil("the card gone", fun text -> not (text.Contains "Permission"))
+                    t.Type "/grants\r"
+                    t.WaitFor "Grants in force"
+                    t.WaitFor "npm run *"
+                    t.Type "\r"
+                    t.WaitFor "R revoke"
+                    t.Type "R"
+                    t.WaitFor "reason:"
+                    t.Type "done with it\r"
+                    t.WaitFor("revoked " + granted.Id.Value)
+
+                    match (GrantsService.snapshot host.Grants).State.Grants[granted.Id].Status with
+                    | GrantStatus.Revoked revocation ->
+                        Expect.equal revocation.Reason (Some "done with it") "the reason"
+                        Expect.stringStarts revocation.By "user:" "by a person"
+                    | other -> failtest $"{other}"
+
+                    // Back in the list, the revoked grant is no longer in force.
+                    t.Type "\u001b"
+                    t.WaitUntil("the grant gone", fun text -> not (text.Contains "npm run *"))
+                    let final = t.Quit()
+                    Expect.isTrue final.Quitting "quit"
+                finally
+                    stop host
+
             testCase "the decisions panel: /decisions lists a decision, Enter shows it, a number settles it"
             <| fun () ->
                 let p = place "tui-decisions"

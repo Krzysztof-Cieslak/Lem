@@ -1011,6 +1011,64 @@ let decisionPromote (width: int) (height: int) : Model =
             (fun _ -> typing "src/billing")
         ]
 
+/// The grants view (T303b): `/grants` typed, two requests arriving (one suggesting broader patterns, one of the
+/// host) and `grants/list` answering, then each step's messages, made from the model the steps before left.
+let private grantsAfter (width: int) (height: int) (steps: (Model -> Msg list) list) : Model =
+    let s, msgs = finishedTurn ()
+
+    let model =
+        ready
+            s
+            width
+            height
+            (msgs
+             @ typing "/grants"
+             @ [
+                 key KeyCode.Enter
+                 Grants.suggesting 7L "g-7"
+                 grantRequest 8L "g-8" None "Install Bun 1.4.5"
+                 Msg.GrantList(false, Grants.listed false)
+             ])
+
+    steps |> List.fold (fun model step -> fst (play model (step model))) model
+
+/// Keys a step presses, by code.
+let private pressing (codes: KeyCode list) (_: Model) : Msg list = codes |> List.map key
+
+/// The pending requests (the second selected) and the grants in force: a session's, a host-wide deny with an
+/// expiry, auto approvals.
+let grants (width: int) (height: int) : Model =
+    grantsAfter width height [ pressing [ KeyCode.Down ] ]
+
+/// Every grant (`a`): also a revoked one and a spent once answer, with their status.
+let grantsAll (width: int) (height: int) : Model =
+    grantsAfter width height [ press [ "a" ]; (fun _ -> [ Msg.GrantList(true, Grants.listed true) ]) ]
+
+/// A pending request opened in the view, `Tab` having picked its first suggestion for a persistent answer.
+let grantsRequest (width: int) (height: int) : Model =
+    grantsAfter width height [ pressing [ KeyCode.Enter; KeyCode.Tab ] ]
+
+/// A grant in detail: the host-wide deny, its reason and expiry, `R` to revoke it.
+let grantDetail (width: int) (height: int) : Model =
+    grantsAfter width height [ pressing [ KeyCode.Down; KeyCode.Down; KeyCode.Down; KeyCode.Enter ] ]
+
+/// Revoking it: the optional reason written on the view's last line.
+let grantRevoke (width: int) (height: int) : Model =
+    grantsAfter
+        width
+        height
+        [
+            pressing [ KeyCode.Down; KeyCode.Down; KeyCode.Down; KeyCode.Enter ]
+            press [ "R" ]
+            (fun _ -> typing "too strict")
+        ]
+
+/// A permission card whose request suggests broader patterns, `Tab` having picked the first: the card says what a
+/// persistent answer grants.
+let grantBroader (width: int) (height: int) : Model =
+    let s, msgs = finishedTurn ()
+    ready s width height (msgs @ [ Grants.suggesting 7L "g-7"; key KeyCode.Tab ])
+
 /// Every screen, by name.
 let all: (string * (int -> int -> Model)) list =
     [
@@ -1052,6 +1110,12 @@ let all: (string * (int -> int -> Model)) list =
         "decision-conflicted", decisionConflicted
         "decision-missing", decisionMissing
         "decision-promote", decisionPromote
+        "grants", grants
+        "grants-all", grantsAll
+        "grants-request", grantsRequest
+        "grant-detail", grantDetail
+        "grant-revoke", grantRevoke
+        "grant-broader", grantBroader
     ]
 
 /// A frame as text, with the cursor's place.

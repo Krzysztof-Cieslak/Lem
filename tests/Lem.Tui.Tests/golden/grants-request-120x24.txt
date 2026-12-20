@@ -1,0 +1,27 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ▸ Permission  Run npm run build                                                      │
+──────────────────────────────────────────────────────────────────────────────────────│ billing
+   action     shell.exec                                                              │
+   resource   npm run build                                                           │ Context
+   asked by   user:local-os-user:alice agent build                                    │ nothing yet
+   asked      2026-11-25 10:00 (1m39s ago)                                            │
+   offers     once/session/repo/host                                                  │
+   command    npm run build                                                           │
+                                                                                      │
+   s/r/a grant npm run *  · tab 1/2                                                   │
+   [y] once  [s] this session  [r] this repo  [a] always on this host  [n] deny       │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+ keys in [ ] answer · tab broader · esc back                                          │
+┃ Permission  (1 of 2)                                                                │
+┃ Run npm run build                                                                   │
+┃ shell.exec  npm run build                                                           │
+┃ s/r/a grant npm run *  · tab 1/2                                                    │
+┃ command: npm run build                                                              │
+┃ [y] once  [s] this session  [r] this repo  [a] always on this host  [n] deny        │
+┃ ›                                                                                   │
+┃ anthropic/claude-sonnet-5-5 · env: default (local) · sandbox: off                   │ …/src/billing:main
+lem · …/src/billing:main · session …00000000     keys in [ ] answer · ←→ Enter  ● idle│
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+cursor hidden
