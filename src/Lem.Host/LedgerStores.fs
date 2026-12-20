@@ -165,15 +165,26 @@ module LedgerGitFiles =
             | Ok output when output.ExitCode = 0 -> decisionsOf (Output.stdoutText output)
             | _ -> Set.empty)
 
-    /// Where a workspace's git directory is: the \`.git\` of the workspace or its nearest ancestor that has
-    /// one (a directory, or a worktree's file naming it with \`gitdir: \`), and its common directory (a
-    /// worktree's \`commondir\`, where branches and packed refs are kept); \`None\` outside a repository or
+    /// A path against a directory, normalised without the filesystem (`.` and `..` segments folded): the
+    /// path itself when it is fully qualified, else under `directory`. A `directory` that is not fully
+    /// qualified is joined as it is.
+    let private resolve (directory: string) (path: string) : string =
+        if Path.IsPathFullyQualified path then
+            Path.GetFullPath(path, path)
+        elif Path.IsPathFullyQualified directory then
+            Path.GetFullPath(path, directory)
+        else
+            Path.Combine(directory, path)
+
+    /// Where a workspace's git directory is: the `.git` of the workspace or its nearest ancestor that has
+    /// one (a directory, or a worktree's file naming it with `gitdir: `), and its common directory (a
+    /// worktree's `commondir`, where branches and packed refs are kept); `None` outside a repository or
     /// when it cannot be read.
     let private gitDirs<'R when 'R :> IFsRead and 'R :> IScope>
         (workspace: string)
         : Eff<'R, (string * string) option> =
         eff {
-            let mutable at = Path.GetFullPath workspace
+            let mutable at = resolve workspace "."
             let mutable found: (string * string) option = None
             let mutable looking = true
 
@@ -189,10 +200,10 @@ module LedgerGitFiles =
 
                     match! Fs.readText dotGit with
                     | Ok text when text.StartsWith("gitdir: ", StringComparison.Ordinal) ->
-                        let gitDir = Path.GetFullPath(Path.Combine(at, text.Substring(8).Trim()))
+                        let gitDir = resolve at (text.Substring(8).Trim())
 
                         match! Fs.readText (Path.Combine(gitDir, "commondir")) with
-                        | Ok common -> found <- Some(gitDir, Path.GetFullPath(Path.Combine(gitDir, common.Trim())))
+                        | Ok common -> found <- Some(gitDir, resolve gitDir (common.Trim()))
                         | Error _ -> found <- Some(gitDir, gitDir)
                     | _ -> ()
                 | Error _ ->
@@ -209,9 +220,9 @@ module LedgerGitFiles =
     let private isObjectId (text: string) : bool =
         (text.Length = 40 || text.Length = 64) && text |> Seq.forall Uri.IsHexDigit
 
-    /// The commit the workspace's HEAD names, read from the git directory's files (\`HEAD\`, then its ref,
-    /// loose or packed) without starting git, so the fingerprint stays cheap on the hot path; \`git rev-parse
-    /// HEAD\` when the files say otherwise (a reftable store, a symbolic ref to a symbolic ref), and \`no head\`
+    /// The commit the workspace's HEAD names, read from the git directory's files (`HEAD`, then its ref,
+    /// loose or packed) without starting git, so the fingerprint stays cheap on the hot path; `git rev-parse
+    /// HEAD` when the files say otherwise (a reftable store, a symbolic ref to a symbolic ref), and `no head`
     /// outside a repository or before its first commit.
     let head<'R when 'R :> IShell and 'R :> IFsRead and 'R :> IScope> (workspace: string) : Eff<'R, string> =
         let revParse: Eff<'R, string> =
