@@ -16,7 +16,8 @@ open Lem.Ledger.Host
 type LedgerCall =
     /// The decisions relevant to a query (`LedgerIndex.relevant`: anchors, path prefixes, topics, words).
     | Relevant of LedgerQuery
-    /// The settled decisions that answer a check (`LedgerIndex.check`: an exact key or code-span digest).
+    /// The settled decisions that answer a check (`LedgerIndex.check`: an exact key or code-span digest), and
+    /// the conflicted ones (T302f), which have no answer until a person resolves them.
     | Check of CheckQuery
     /// Opens a decision for people (idempotent per scope and key); nothing is delivered to the session.
     | Open of OpenRequest
@@ -833,11 +834,12 @@ module LedgerBindings =
                     ledger.Hands.Call caller (LedgerCall.Relevant query)
                     |> Eff.map (decisions (s.Limit |> Option.defaultValue DefaultLimit)))
 
-    /// `ledger.check(check)`: the settled decisions that answer a key in this session, or a code span's digest.
+    /// `ledger.check(check)`: the settled decisions that answer a key in this session, or a code span's digest,
+    /// and the conflicted ones, which answer nothing until a person resolves them.
     let check<'K> (session: string) (ledger: SessionLedger<'K>) : HostBinding<'K> =
         HostBinding.create1
             "ledger.check"
-            "The settled decisions that already answer this: a decision's key in this session, or the digest of a code span decisions are anchored to. Reuse their answers instead of asking again."
+            "The settled decisions that already answer this: a decision's key in this session, or the digest of a code span decisions are anchored to. Reuse their answers instead of asking again. A conflicted one (status conflicted, its conflict the candidate settlements) has no answer: a person must resolve it first, so do not pick a candidate yourself."
             (Arg.required "check" "A key or a digest." checking)
             ProtocolCodecs.decisionList
             (fun (key, digest) ->

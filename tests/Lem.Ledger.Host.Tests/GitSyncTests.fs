@@ -268,6 +268,31 @@ let tests =
             }
         ]
 
+/// A harness whose working store counts the reads of each stream of its log.
+let private counting () : Harness * Collections.Concurrent.ConcurrentDictionary<StreamId, int> =
+    let fakes = fakes ()
+    let log = InMemoryEventLog<Lem.Store.Payload>()
+    let reads = Collections.Concurrent.ConcurrentDictionary<StreamId, int>()
+
+    let counted: EventLog<Lem.Store.Payload> =
+        { log.Log with
+            Read =
+                fun stream after max cancellation ->
+                    reads.AddOrUpdate(stream, 1, (fun _ n -> n + 1)) |> ignore
+                    log.Log.Read stream after max cancellation
+        }
+
+    let store = runIn fakes.Env (WorkingStore.start storeId counted)
+
+    ({
+        Fakes = fakes
+        Log = log
+        Store = store
+        Service = runIn fakes.Env (LedgerService.start (LedgerSettings.create store))
+    }
+    : Harness),
+    reads
+
 /// Imports a stand-in git store into a harness's working store.
 let private importInto (h: Harness) (git: LedgerStore) : GitImport =
     h.Run(GitSync.importFrom h.Service git repo)
@@ -476,5 +501,180 @@ let importTests =
                 fingerprint <- "two"
                 Expect.isTrue (sync ()).Read "a new fingerprint"
                 Expect.equal importer.Reads 2 "two reads"
+            }
+
+            test "an import skips a decision whose chain is InGit already without reading the working store" {
+                let h, reads = counting ()
+                let target = harness ()
+                let git = LedgerService.ledgerStore target.Service
+                let decision = (h.Open(portable "queue")).Id
+                h.Settle(decision, choose "a") |> ignore
+                let chain = chainOf h decision
+                Expect.equal (export h git decision) (GitExport.Wrote(chain |> List.map _.Hash)) "exported"
+                let stream = LedgerMachine.stream h.Store.Id decision
+                reads.Clear()
+                let entries = (inGit h).Length
+
+                let imported = importInto h git
+                Expect.isTrue imported.Read "read"
+                Expect.isEmpty imported.Imported "nothing new"
+                Expect.isFalse imported.Retry "nothing to retry"
+                Expect.isFalse (reads.ContainsKey stream) "the host's own export: its stream is not read"
+                Expect.equal (inGit h).Length entries "no new entries"
+
+                // A new event on the git side: the decision is read and imported again.
+                reopen target decision "another look"
+                let imported = importInto h git
+                Expect.isTrue (imported.Imported.ContainsKey decision) "the new event"
+                Expect.equal (chainOf h decision) (chainOf target decision) "the same chain"
+                Expect.isTrue (reads.ContainsKey stream) "read now"
+            }
+
+            test "another history of a decision fails as a conflict, not retried until the fingerprint changes" {
+                let git = harness ()
+                let h = harness ()
+                let decision = (git.Open(portable "queue")).Id
+                git.Settle(decision, choose "a") |> ignore
+
+                let apart =
+                    h.Open
+                        { portable "queue" with
+                            Question = "Which queue, asked apart?"
+                        }
+
+                Expect.equal apart.Id decision "the same decision, opened apart"
+
+                let importer =
+                    GitSync.importer h.Service (LedgerService.ledgerStore git.Service) repo (fun _ ->
+                        Task.FromResult "one")
+
+                let first = wait (importer.Sync none)
+
+                match first.Failed |> Map.tryFind decision with
+                | Some reason -> Expect.stringContains reason "conflict" "a second history"
+                | None -> failtest $"{first}"
+
+                Expect.isFalse first.Retry "a conflict is not retried"
+                Expect.isFalse (wait (importer.Sync none)).Read "the same fingerprint: nothing read"
+                Expect.equal importer.Reads 1 "one read"
+            }
+
+            test "an append the working store rejects keeps no fingerprint: the next sync imports again" {
+                let git = harness ()
+                let h = harness ()
+                let decision = (git.Open(portable "queue")).Id
+                git.Settle(decision, choose "a") |> ignore
+                let store = LedgerService.ledgerStore git.Service
+                let mutable broken = true
+
+                // While broken, the store gives an event twice: the working store's append is invalid.
+                let twice =
+                    { store with
+                        Read =
+                            fun query cursor max cancellation ->
+                                task {
+                                    let! page = store.Read query cursor max cancellation
+
+                                    if broken && not page.Events.IsEmpty then
+                                        return
+                                            { page with
+                                                Events = page.Events @ [ List.last page.Events ]
+                                            }
+                                    else
+                                        return page
+                                }
+                    }
+
+                let importer =
+                    GitSync.importer h.Service twice repo (fun _ -> Task.FromResult "one")
+
+                let first = wait (importer.Sync none)
+                Expect.isTrue first.Retry $"to retry: {first.Failed}"
+                Expect.isTrue (first.Failed.ContainsKey decision) "failed"
+                Expect.isNonEmpty (traced h "ledger.git.failed") "traced"
+                Expect.isFalse (h.Store.Projection.Decisions.ContainsKey decision) "not imported"
+
+                broken <- false
+                let second = wait (importer.Sync none)
+                Expect.isTrue second.Read "the same fingerprint, read again"
+                Expect.isFalse second.Retry "imported"
+                Expect.isTrue (h.Store.Projection.Decisions.ContainsKey decision) "imported now"
+                Expect.isFalse (wait (importer.Sync none)).Read "kept now: nothing read"
+                Expect.equal importer.Reads 2 "two reads"
+            }
+
+            test "an import that throws keeps no fingerprint: the next sync imports again" {
+                let git = harness ()
+                let h = harness ()
+                let decision = (git.Open(portable "queue")).Id
+                git.Settle(decision, choose "a") |> ignore
+                let store = LedgerService.ledgerStore git.Service
+                let mutable failing = true
+
+                let throwing =
+                    { store with
+                        Read =
+                            fun query cursor max cancellation ->
+                                if failing then
+                                    raise (IO.IOException "the disk is gone")
+
+                                store.Read query cursor max cancellation
+                    }
+
+                let importer =
+                    GitSync.importer h.Service throwing repo (fun _ -> Task.FromResult "one")
+
+                Expect.throws (fun () -> wait (importer.Sync none) |> ignore) "the import throws"
+                Expect.isNonEmpty (traced h "ledger.git.failed") "traced"
+                Expect.equal importer.Reads 0 "no read ran to its end"
+
+                // \`sync\` (turn starts, client reads) never fails its caller.
+                h.Run(GitSync.sync importer)
+                Expect.equal importer.Reads 0 "still none"
+
+                failing <- false
+                let again = wait (importer.Sync none)
+                Expect.isTrue again.Read "the same fingerprint, read again"
+                Expect.isTrue (h.Store.Projection.Decisions.ContainsKey decision) "imported"
+                Expect.isFalse (wait (importer.Sync none)).Read "kept now"
+                Expect.equal importer.Reads 1 "one read"
+            }
+
+            test "a turn runner imports from the git store before the turn runs" {
+                let git = harness ()
+                let h = harness ()
+                let decision = (git.Open(portable "queue")).Id
+                git.Settle(decision, choose "a") |> ignore
+                let mutable fingerprint = "one"
+
+                let importer =
+                    GitSync.importer h.Service (LedgerService.ledgerStore git.Service) repo (fun _ ->
+                        Task.FromResult fingerprint)
+
+                let mutable seen: bool list = []
+
+                let inner =
+                    Lem.Sessions.Host.TurnRunner.create (fun _ ->
+                        eff {
+                            seen <- seen @ [ h.Store.Projection.Decisions.ContainsKey decision ]
+                            return Error "done"
+                        })
+
+                let runner = GitSync.runner importer inner
+
+                let turn () =
+                    h.Run(runner.Run Unchecked.defaultof<_>)
+
+                Expect.equal (turn ()) (Error "done") "the inner runner's result"
+                Expect.equal seen [ true ] "imported before the turn ran"
+                Expect.equal importer.Reads 1 "one import"
+
+                turn () |> ignore
+                Expect.equal importer.Reads 1 "the same fingerprint: no import"
+
+                fingerprint <- "two"
+                turn () |> ignore
+                Expect.equal importer.Reads 2 "a new fingerprint: imported at the turn's start"
+                Expect.equal seen [ true; true; true ] "every turn ran"
             }
         ]
