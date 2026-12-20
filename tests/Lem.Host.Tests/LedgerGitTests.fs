@@ -965,4 +965,106 @@ let rewriteTests =
                     Expect.isTrue (binds host decision) "binds again"
                 finally
                     stop host
+
+            testCase "a deletion on this branch is missing and still binds, not another branch's"
+            <| fun () ->
+                let p = repository "ledger-rewrite-delete"
+                let opts = options p (Model()) []
+                let repo = init opts
+                commitAll p "init"
+                let host = start opts
+
+                try
+                    let decision = openRepo host repo "retry"
+                    settle host decision "a"
+                    let chain = chainOf host decision
+                    until "the files" (fun () -> files p = pathsOf chain)
+                    commitAll p "decisions"
+                    sync host |> ignore
+                    Expect.equal (gitOf host decision) (Some GitStatus.Present) "present"
+
+                    // Only HEAD's own history touched the files: no other ref exists.
+                    gitIn p ([ "rm"; "-q"; "--" ] @ pathsOf chain) |> ignore
+                    gitIn p [ "commit"; "-q"; "-m"; "drop the decisions" ] |> ignore
+                    Expect.isTrue (sync host).Read "a new HEAD"
+
+                    match gitOf host decision with
+                    | Some(GitStatus.Missing hashes) ->
+                        Expect.equal (Set.ofList hashes) (hashesOf chain) "every event is missing"
+                    | other -> failtest $"{other}"
+
+                    Expect.isTrue (binds host decision) "a loss is flagged, the decision still stands"
+                    Expect.stringEnds (listed host decision) " [history missing]" "marked missing"
+
+                    Expect.isFalse ((listed host decision).Contains "[other branch]") "not another branch's"
+
+                    handled host decision
+                    Expect.isEmpty (files p) "not restored"
+                finally
+                    stop host
+
+            testCase "a revert on this branch is missing and still binds"
+            <| fun () ->
+                let p = repository "ledger-rewrite-revert"
+                let opts = options p (Model()) []
+                let repo = init opts
+                commitAll p "init"
+                let host = start opts
+
+                try
+                    let decision = openRepo host repo "retry"
+                    settle host decision "a"
+                    let chain = chainOf host decision
+                    until "the files" (fun () -> files p = pathsOf chain)
+                    commitAll p "decisions"
+                    sync host |> ignore
+                    gitIn p [ "revert"; "--no-edit"; "HEAD" ] |> ignore
+                    Expect.isTrue (sync host).Read "a new HEAD"
+
+                    match gitOf host decision with
+                    | Some(GitStatus.Missing _) -> ()
+                    | other -> failtest $"{other}"
+
+                    Expect.isTrue (binds host decision) "still binds"
+                    Expect.stringEnds (listed host decision) " [history missing]" "marked missing"
+                finally
+                    stop host
+
+            testCase "refs that come or go change the status without a new HEAD or new files"
+            <| fun () ->
+                let p = repository "ledger-rewrite-refs"
+                let opts = options p (Model()) []
+                let repo = init opts
+                commitAll p "init"
+                let first = (gitIn p [ "rev-parse"; "--abbrev-ref"; "HEAD" ]).Trim()
+                let host = start opts
+
+                try
+                    gitIn p [ "checkout"; "-q"; "-b"; "feature" ] |> ignore
+                    let decision = openRepo host repo "retry"
+                    settle host decision "a"
+                    until "the files" (fun () -> files p = pathsOf (chainOf host decision))
+                    commitAll p "decisions"
+                    let commit = (gitIn p [ "rev-parse"; "HEAD" ]).Trim()
+                    gitIn p [ "checkout"; "-q"; first ] |> ignore
+                    sync host |> ignore
+                    Expect.equal (gitOf host decision) (Some GitStatus.Elsewhere) "elsewhere"
+
+                    // The branch that held the events goes: HEAD and the store stay the same.
+                    gitIn p [ "branch"; "-q"; "-D"; "feature" ] |> ignore
+                    Expect.isTrue (sync host).Read "the refs changed"
+
+                    match gitOf host decision with
+                    | Some(GitStatus.Missing _) -> ()
+                    | other -> failtest $"{other}"
+
+                    Expect.isTrue (binds host decision) "a loss still binds"
+
+                    // A new branch keeps the lost commit: elsewhere again.
+                    gitIn p [ "branch"; "backup"; commit ] |> ignore
+                    Expect.isTrue (sync host).Read "the refs changed again"
+                    Expect.equal (gitOf host decision) (Some GitStatus.Elsewhere) "elsewhere again"
+                    Expect.isFalse (sync host).Read "nothing changed since"
+                finally
+                    stop host
         ]

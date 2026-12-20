@@ -234,7 +234,8 @@ without reading the working store. Imports also trace `ledger.git.imported`, `le
 starts), at each turn's start (`GitSync.runner`, around `Anchoring.runner`) and before `ledger/list`, `get` and
 `query` (`LedgerProtocol.handlersWith`); it imports only when the workspace's fingerprint changed
 (`LedgerGitFiles.fingerprint`: the HEAD commit, read from git's files without starting git (`git rev-parse
-HEAD` only when they cannot say, e.g. a reftable store), and a digest of the `.lem/ledger` listing, D6), one
+HEAD` only when they cannot say, e.g. a reftable store), a digest of the `.lem/ledger` listing (D6) and a
+digest of the refs' files (`refs` and `reftable` of the common git directory, and `packed-refs`, T302g)), one
 import at a time; the fingerprint is kept only once its import ran to its end without a failure to retry.
 The listing costs one directory read per decision at every turn start and client read: T303's polling panel
 may want a cheaper gate. Agents: `check` also gives conflicted
@@ -244,20 +245,21 @@ does not import: what a pull brought is imported at the next host start.
 
 **History rewrites (T302g).** Each import is followed by `GitSync.compare`: every event recorded `InGit` is
 looked up in git (`LedgerGitFiles.locate`: the working tree, then `git ls-tree -r HEAD -- .lem/ledger`, then
-`git log --all --relative --name-only -- <paths>` in batches of 100) and each decision with events once in git
+`git log --all --not HEAD --relative --name-only -- <paths>` in batches of 100) and each decision with events once in git
 gets a `GitStatus` in the projection (`Projection.Git`, in memory only: a restart compares again at its first
 sync, so the flags survive it): `present` (every file in the working tree or at HEAD), `elsewhere` (some only in
-another ref's commits: a branch switch is not a loss) or `missing` with the events in no ref (a reset, a rebase
-or a force-pull that dropped the commit; the reflog does not count, so a reset is missing before the reflog
+another ref's commits, which HEAD does not reach: a branch switch is not a loss) or `missing` with the events in no
+ref (a reset, a rebase or a force-pull that dropped the commit) or deleted in HEAD's own history (a `git rm` or a
+revert on this branch, which no other ref keeps; the reflog does not count, so a reset is missing before the reflog
 expires too). A missing decision is traced `ledger.git.history-missing` (a warning) at each compare; its files
 are never written back (D5: `InGit` keeps the exporter from it; its next trigger fails with a `Conflict` until a
 person restores the files). Agents: `check` leaves out a decision whose history is `elsewhere` (its settlement
 is another branch's, so it binds nothing here) and `relevant` gives it with `git`; a `missing` one still answers
 (the loss is flagged, the decision stands). `lem ledger list` marks `[history missing]` and `[other branch]`,
 `show` explains them (and lists the missing events); `lem ledger` without a serving host compares before it
-runs. Limits: the compare runs only when the fingerprint changed, so a ref deleted or moved without HEAD or
-the store's files changing (deleting the branch that held `elsewhere` events) is seen at the next change or
-start.
+runs. The compare runs only when the fingerprint changed; the fingerprint covers the refs (their files'
+listing), so a branch that held `elsewhere` events deleted, or a lost commit kept by a new branch, is seen at
+the next sync.
 
 ## Service
 
