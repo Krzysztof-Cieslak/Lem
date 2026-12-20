@@ -133,68 +133,83 @@ module GitAnchors =
                 Attr.int "decisions" (int64 (followed |> List.map _.Decision |> List.distinct |> List.length))
             ]
 
-    /// Follows the code spans of the decisions visible here from the workspace's baseline to its HEAD now:
-    /// nothing when none has a code span that is not lost; the first time (no baseline) HEAD becomes the
-    /// baseline and nothing is followed; then, whenever HEAD is another commit, the files anchored to that
-    /// changed between the two are followed (`Anchoring.followWith`, moves only unless HEAD descends from the
-    /// baseline, G1) with the cause `git/<baseline>..<head>` (`GitAnchored.cause`), and HEAD becomes the
-    /// baseline. A crash before that record follows the same transition again with the same keys: nothing is
-    /// sent twice. A baseline git no longer knows (a rewritten history) is replaced by HEAD, nothing followed.
+    /// Follows the code spans of the decisions visible here, but those in `skip`, from the workspace's
+    /// baseline to its HEAD now: the first time (no baseline) HEAD becomes the baseline and nothing is followed;
+    /// while no decision has a code span that is not lost, the baseline only moves to HEAD (so the first
+    /// commit after a decision is anchored is followed from where it was anchored); then, whenever HEAD is
+    /// another commit, the files anchored to that changed between the two are followed
+    /// (`Anchoring.followWith`, moves only unless HEAD descends from the baseline, G1) with the cause
+    /// `git/<baseline>..<head>` (`GitAnchored.cause`), and HEAD becomes the baseline. A crash before that
+    /// record follows the same transition again with the same keys: nothing is sent twice. A baseline git no
+    /// longer knows (a rewritten history) is replaced by HEAD, nothing followed.
+    let internal followHeadExcept<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
+        (service: LedgerService<'R>)
+        (visible: Scope -> bool)
+        (skip: Set<DecisionId>)
+        (tree: GitTree)
+        (workspace: string)
+        : Eff<'R, AnchorsFollowed list> =
+        eff {
+            match! call tree.Head with
+            | None -> return []
+            | Some head ->
+                match WorkingStore.anchoredAt service.Store workspace with
+                | None ->
+                    do! WorkingStore.recordAnchoredAt service.Store workspace None head
+                    return []
+                | Some from when from = head -> return []
+                | Some from when not (Anchoring.anyAnchored service visible) ->
+                    do! WorkingStore.recordAnchoredAt service.Store workspace (Some from) head
+                    return []
+                | Some from ->
+                    match! call (tree.Changed from head (anchoredPaths service visible)) with
+                    | None ->
+                        do!
+                            Trace.warning
+                                "ledger.anchors.unavailable"
+                                [ Attr.text "from" from; Attr.text "to" head; Attr.text "reason" "no diff" ]
+
+                        do! WorkingStore.recordAnchoredAt service.Store workspace None head
+                        return []
+                    | Some changed ->
+                        let! forward = call (tree.IsAncestor from head)
+                        let times = service.Store.Transitions(workspace, from, head)
+                        let cause = GitAnchored.cause from head times
+                        let! files = filesFrom tree from (Anchoring.anchored service visible changed)
+
+                        let! followed =
+                            Anchoring.followWith
+                                service
+                                visible
+                                (fun record -> not (skip.Contains record.Id))
+                                (not forward)
+                                cause
+                                files
+
+                        do! traced from head files followed
+                        do! WorkingStore.recordAnchoredAt service.Store workspace (Some from) head
+                        return followed
+        }
+
+    /// `followHeadExcept` for every decision visible here.
     let followHead<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
         (service: LedgerService<'R>)
         (visible: Scope -> bool)
         (tree: GitTree)
         (workspace: string)
         : Eff<'R, AnchorsFollowed list> =
-        eff {
-            if not (Anchoring.anyAnchored service visible) then
-                return []
-            else
-                match! call tree.Head with
-                | None -> return []
-                | Some head ->
-                    match WorkingStore.anchoredAt service.Store workspace with
-                    | None ->
-                        do! WorkingStore.recordAnchoredAt service.Store workspace None head
-                        return []
-                    | Some from when from = head -> return []
-                    | Some from ->
-                        match! call (tree.Changed from head (anchoredPaths service visible)) with
-                        | None ->
-                            do!
-                                Trace.warning
-                                    "ledger.anchors.unavailable"
-                                    [ Attr.text "from" from; Attr.text "to" head; Attr.text "reason" "no diff" ]
+        followHeadExcept service visible Set.empty tree workspace
 
-                            do! WorkingStore.recordAnchoredAt service.Store workspace None head
-                            return []
-                        | Some changed ->
-                            let! forward = call (tree.IsAncestor from head)
-                            let times = service.Store.Transitions(workspace, from, head)
-                            let cause = GitAnchored.cause from head times
-                            let! files = filesFrom tree from (Anchoring.anchored service visible changed)
-
-                            let! followed =
-                                Anchoring.followWith service visible (fun _ -> true) (not forward) cause files
-
-                            do! traced from head files followed
-                            do! WorkingStore.recordAnchoredAt service.Store workspace (Some from) head
-                            return followed
-        }
-
-    /// Follows the code spans of the decisions an import brought (`GitImport.Imported`: the events each gained)
-    /// from the commit that added the newest of them (`GitTree.AddedIn`), where the clone that wrote them had
-    /// its code, to the working tree, with the cause `git/import/<hash>`: so a decision settled in another
-    /// clone lines up with this clone's code. Decisions whose events no commit of HEAD's history added yet are
-    /// left alone.
-    let followImported<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
+    /// `followImported`, and the decisions it followed (those a commit of HEAD's history added).
+    let internal followImportedWith<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
         (service: LedgerService<'R>)
         (visible: Scope -> bool)
         (tree: GitTree)
         (imported: Map<DecisionId, EventHash list>)
-        : Eff<'R, AnchorsFollowed list> =
+        : Eff<'R, Set<DecisionId> * AnchorsFollowed list> =
         eff {
             let results = ResizeArray<AnchorsFollowed>()
+            let mutable handled = Set.empty
 
             for KeyValue(decision, hashes) in imported do
                 match
@@ -210,6 +225,7 @@ module GitAnchors =
                             match! call (tree.Changed commit head (pathsOf record)) with
                             | None -> ()
                             | Some changed ->
+                                handled <- handled.Add decision
                                 let! files = filesFrom tree commit changed
 
                                 let! followed =
@@ -225,12 +241,27 @@ module GitAnchors =
                                 results.AddRange followed
                 | _ -> ()
 
-            return List.ofSeq results
+            return handled, List.ofSeq results
         }
 
-    /// What the git importer runs after each import (T302h): `followImported`, then `followHead`, unless the
-    /// mode is `Off`. A defect (git or the store failing) is traced as `ledger.anchors.failed`; it never fails
-    /// the import, and the baseline does not move, so the next change of the fingerprint follows again.
+    /// Follows the code spans of the decisions an import brought (`GitImport.Imported`: the events each gained)
+    /// from the commit that added the newest of them (`GitTree.AddedIn`), where the clone that wrote them had
+    /// its code, to the working tree, with the cause `git/import/<hash>`: so a decision settled in another
+    /// clone lines up with this clone's code. Decisions whose events no commit of HEAD's history added yet are
+    /// left alone.
+    let followImported<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
+        (service: LedgerService<'R>)
+        (visible: Scope -> bool)
+        (tree: GitTree)
+        (imported: Map<DecisionId, EventHash list>)
+        : Eff<'R, AnchorsFollowed list> =
+        followImportedWith service visible tree imported |> Eff.map snd
+
+    /// What the git importer runs after each import (T302h): `followImported`, then `followHead` for the other
+    /// decisions (those `followImported` followed have spans in the coordinates of the commit that added them,
+    /// not the baseline's), unless the mode is `Off`. A defect (git or the store failing) is traced as
+    /// `ledger.anchors.failed`; it never fails the import, and the baseline does not move, so the next change of
+    /// the fingerprint follows again.
     let afterImport<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
         (service: LedgerService<'R>)
         (repo: string)
@@ -245,8 +276,8 @@ module GitAnchors =
             eff {
                 let following =
                     eff {
-                        let! _ = followImported service visible anchoring.Tree imported
-                        let! _ = followHead service visible anchoring.Tree anchoring.Workspace
+                        let! handled, _ = followImportedWith service visible anchoring.Tree imported
+                        let! _ = followHeadExcept service visible handled anchoring.Tree anchoring.Workspace
                         return ()
                     }
 

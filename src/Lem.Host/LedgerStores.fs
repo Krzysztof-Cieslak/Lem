@@ -539,13 +539,21 @@ module LedgerGitFiles =
             | Ok output when output.ExitCode = 0 -> Some(Output.stdoutText output)
             | _ -> None)
 
-    /// A file's text in the workspace's working tree; `None` when it cannot be read (absent).
+    /// A file's text in the workspace's working tree; `None` when it is absent (not found, or a directory or
+    /// under a file now). Any other failure (access denied, a file locked) is a defect, raised: a deleted file
+    /// loses its spans, an unreadable one must not.
     let readWorking<'R when 'R :> IFsRead and 'R :> IScope>
         (workspace: string)
         (path: string)
         : Eff<'R, string option> =
         Fs.readText (Path.Combine(Array.append [| workspace |] (path.Split '/')))
-        |> Eff.map Result.toOption
+        |> Eff.map (fun result ->
+            match result with
+            | Ok text -> Some text
+            | Error(FsError.NotFound _)
+            | Error(FsError.NotADirectory _)
+            | Error(FsError.IsADirectory _) -> None
+            | Error e -> raise (IO.IOException("cannot read " + path + ": " + string e)))
 
     /// The workspace's git for following code spans over commit transitions (`GitAnchors`, T302h), each call
     /// run in `env` with the caller's cancellation: HEAD (`head`), `isAncestor`, `changed`, `show`, the working

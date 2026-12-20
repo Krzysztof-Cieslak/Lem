@@ -1222,6 +1222,51 @@ let anchorTests =
                     stop hb
                     stop ha
 
+            testCase "the workspace's first anchored decision is followed over the next commit made outside lem"
+            <| fun () ->
+                let _, b, repo = clones "ledger-anchors-first"
+                let hb = start (options b (Model()) [])
+
+                try
+                    b.Write("f.fs", textOf code)
+                    commit b "add f.fs"
+                    // A turn's start syncs while nothing is anchored; the turn then settles the first decision.
+                    run hb hb.SyncLedger
+
+                    let caller: LedgerCaller =
+                        {
+                            Actor = Actor.Agent "build"
+                            By = Lem.Machines.Attribution.create "system" "kernel"
+                            Key = Some "tests/first"
+                        }
+
+                    let request =
+                        { Decisions.request "first" with
+                            Scope = Scope.Repo { Repo = repo; Path = None }
+                            Anchors = [ spanAt code 10 ]
+                        }
+
+                    let decision =
+                        (ok (run hb (LedgerService.openDecision hb.Ledger caller request))).Id
+
+                    settle hb decision "a"
+                    // The person edits the span's middle line and commits outside lem; a client reads.
+                    b.Write("f.fs", textOf (code |> List.mapi (fun i l -> if i = 10 then "let x11 = 42" else l)))
+                    commit b "edit the span"
+                    run hb hb.SyncLedger
+                    let record = recordOf hb decision
+                    Expect.equal (anchorEvents hb decision) [ DecisionEvent.AnchorLost(spanAt code 10) ] "lost"
+                    Expect.isTrue record.Stale "stale"
+
+                    Expect.equal
+                        ((LedgerService.query hb.Ledger LedgerQuery.all).Decisions
+                         |> List.filter (fun s -> s.Id = decision)
+                         |> List.map _.Stale)
+                        [ true ]
+                        "stale in ledger/list"
+                finally
+                    stop hb
+
             testCase "a merge of a branch that moved the span moves it"
             <| fun () ->
                 let a, b, repo = clones "ledger-anchors-merge"
