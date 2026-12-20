@@ -563,6 +563,30 @@ type DecisionRecord =
     override this.ToString() =
         this.Id.Value + " (" + string this.Status + "): " + this.Opening.Question
 
+/// One of a decision's opening anchors as a branch of its history leaves it (T302h, G2: the convergent anchor
+/// fold), with the event that last changed it (`None`: the opening, or a state read from JSON).
+[<RequireQualifiedAccess>]
+type AnchorSlot =
+    /// Current, where it is now (moved, or as opened).
+    | Current of anchor: Anchor * at: EventHash option
+    /// Lost (`AnchorLost`).
+    | Lost of anchor: Anchor * at: EventHash option
+    /// No longer an anchor: a person settled while it was lost.
+    | Dropped of at: EventHash option
+
+    /// The event that last changed it.
+    member this.At =
+        match this with
+        | Current(_, at)
+        | Lost(_, at)
+        | Dropped at -> at
+
+    override this.ToString() =
+        match this with
+        | Current(anchor, _) -> string anchor
+        | Lost(anchor, _) -> "lost " + string anchor
+        | Dropped _ -> "dropped"
+
 /// What the fold keeps of a decision's causal history (T302c): every folded event's parents, and what
 /// settlements need of it. Derived from the events and never written (`Codecs.state` leaves it out), so
 /// it takes no part in equality: states are equal when what they record is. A state read from JSON folds
@@ -582,6 +606,11 @@ type DecisionHistory =
         Latest: EventHash list
         /// The event that discarded or superseded the decision.
         Ended: EventHash option
+        /// The opening's anchors after each folded event, as its branch leaves them (T302h, G2).
+        Slots: Map<EventHash, AnchorSlot list>
+        /// Whether an event was folded that did not follow every head: from then on the anchors are the
+        /// convergent merge of the heads' slots, not the fold's order (T302h, G2).
+        Forked: bool
     }
 
     /// The history of no events.
@@ -593,6 +622,8 @@ type DecisionHistory =
             InForce = Map.empty
             Latest = []
             Ended = None
+            Slots = Map.empty
+            Forked = false
         }
 
     override this.Equals(other: obj) = other :? DecisionHistory

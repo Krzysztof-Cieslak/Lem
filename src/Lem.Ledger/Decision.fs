@@ -956,6 +956,130 @@ module Decision =
         | Some status -> { record with Status = status }, history
         | None -> record, history
 
+    // ---- The convergent anchor fold (T302h, G2) -----------------------------------------------------
+
+    /// The slots of a record whose history is unknown (a state read from JSON): its anchors, the lost ones lost.
+    let private slotsOf (record: DecisionRecord) : AnchorSlot list =
+        record.Anchors
+        |> List.map (fun a ->
+            if List.contains a record.Lost then
+                AnchorSlot.Lost(a, None)
+            else
+                AnchorSlot.Current(a, None))
+
+    /// A record with the anchors slots leave: the current and lost ones, in the opening's order.
+    let private withSlots (slots: AnchorSlot list) (record: DecisionRecord) : DecisionRecord =
+        { record with
+            Anchors =
+                slots
+                |> List.choose (fun slot ->
+                    match slot with
+                    | AnchorSlot.Current(a, _)
+                    | AnchorSlot.Lost(a, _) -> Some a
+                    | AnchorSlot.Dropped _ -> None)
+            Lost =
+                slots
+                |> List.choose (fun slot ->
+                    match slot with
+                    | AnchorSlot.Lost(a, _) -> Some a
+                    | _ -> None)
+        }
+
+    /// Whether the event `later` follows the event `earlier` (`None`: the opening, which every event follows).
+    let private follows
+        (parents: Map<EventHash, EventHash list>)
+        (later: EventHash option)
+        (earlier: EventHash option)
+        : bool =
+        match later, earlier with
+        | None, _ -> false
+        | Some _, None -> true
+        | Some l, Some e -> l <> e && (History.ancestorsIn parents l).Contains e
+
+    let private slotOrder (slot: AnchorSlot) =
+        (slot.At |> Option.map _.Value |> Option.defaultValue ""), string slot
+
+    /// One slot as branches leave it: the latest change of it, if one follows every other; of concurrent
+    /// changes, a drop, else a loss, else a move, each the one of the lowest event hash. A span lost on any
+    /// branch stays lost unless a change that follows the loss (a person's reanchoring) restored it.
+    let private mergeSlot (parents: Map<EventHash, EventHash list>) (entries: AnchorSlot list) : AnchorSlot =
+        let entries = List.distinct entries
+
+        let latest =
+            entries
+            |> List.filter (fun e -> not (entries |> List.exists (fun o -> follows parents o.At e.At)))
+
+        let first (slots: AnchorSlot list) = slots |> List.minBy slotOrder
+
+        let dropped =
+            latest
+            |> List.filter (fun slot ->
+                match slot with
+                | AnchorSlot.Dropped _ -> true
+                | _ -> false)
+
+        let lost =
+            latest
+            |> List.filter (fun slot ->
+                match slot with
+                | AnchorSlot.Lost _ -> true
+                | _ -> false)
+
+        match latest with
+        | [ one ] -> one
+        | [] -> first entries
+        | _ when not dropped.IsEmpty -> first dropped
+        | _ when not lost.IsEmpty -> first lost
+        | several -> first several
+
+    /// The slots of several branches merged, slot by slot (`mergeSlot`).
+    let private mergeSlots
+        (parents: Map<EventHash, EventHash list>)
+        (branches: AnchorSlot list list)
+        : AnchorSlot list =
+        match List.distinct branches with
+        | [] -> []
+        | [ one ] -> one
+        | several ->
+            let width = several |> List.map List.length |> List.min
+
+            [
+                for i in 0 .. width - 1 -> mergeSlot parents (several |> List.map (fun branch -> branch[i]))
+            ]
+
+    /// The slots after one event, from the slots its parents leave (`record`: the state before it, for its
+    /// opening and for which spans a reanchoring moves): as `apply` changes `Anchors` and `Lost`.
+    let private stepSlots (record: DecisionRecord option) (stored: StoredEvent) (slots: AnchorSlot list) =
+        let at = Some stored.Hash
+
+        match stored.Event, record with
+        | DecisionEvent.Opened opening, None -> opening.Anchors |> List.map (fun a -> AnchorSlot.Current(a, None))
+        | DecisionEvent.Settled _, Some _ ->
+            slots
+            |> List.map (fun slot ->
+                match slot with
+                | AnchorSlot.Lost _ -> AnchorSlot.Dropped at
+                | _ -> slot)
+        | DecisionEvent.Reanchored anchors, Some record ->
+            let moved, _ = movesOf (isPersonId stored.By) (withSlots slots record) anchors
+
+            slots
+            |> List.map (fun slot ->
+                match slot with
+                | AnchorSlot.Current(a, _)
+                | AnchorSlot.Lost(a, _) ->
+                    match moved |> List.tryFind (fun (from, _) -> from = a) with
+                    | Some(_, target) -> AnchorSlot.Current(target, at)
+                    | None -> slot
+                | AnchorSlot.Dropped _ -> slot)
+        | DecisionEvent.AnchorLost(Anchor.CodeSpan _ as anchor), Some _ ->
+            slots
+            |> List.map (fun slot ->
+                match slot with
+                | AnchorSlot.Current(a, _) when a = anchor -> AnchorSlot.Lost(a, at)
+                | _ -> slot)
+        | _ -> slots
+
     /// The machine's `Evolve`: the event's fold (`apply`), its place in the history (its hash becomes the
     /// head, and replaces its parents among the heads), and where the settlements leave the decision when
     /// it changes them (`settle`): a concurrent `Settled` with another answer makes it `Conflicted`, and
@@ -969,10 +1093,25 @@ module Decision =
             :: (state.Heads |> List.filter (fun h -> not (List.contains h parents)))
             |> List.sortBy _.Value
 
+        // The anchors' slots after the event, from those its parents leave (T302h, G2); a state read from
+        // JSON does not know them, and its record stands for them.
+        let graph = state.History.Parents.Add(stored.Hash, parents)
+
+        let before =
+            match parents |> List.choose state.History.Slots.TryFind with
+            | found when found.Length = parents.Length -> mergeSlots graph found
+            | _ -> state.Decision |> Option.map slotsOf |> Option.defaultValue []
+
+        let forked =
+            state.History.Forked
+            || List.sortBy (fun (h: EventHash) -> h.Value) parents <> state.Heads
+
         let history =
             let history =
                 { state.History with
-                    Parents = state.History.Parents.Add(stored.Hash, parents)
+                    Parents = graph
+                    Slots = state.History.Slots.Add(stored.Hash, stepSlots state.Decision stored before)
+                    Forked = forked
                 }
 
             match stored.Event with
@@ -1017,23 +1156,36 @@ module Decision =
                 ended.Value < stored.Hash.Value && not (ancestors.Contains ended)
             | _ -> false
 
-        match state.Decision, next.Decision with
-        | Some _, Some _ when concurrentEnd ->
-            { folded with
-                Decision = state.Decision
-                History =
-                    { history with
-                        Ended = state.History.Ended
-                    }
-            }
-        | Some before, Some after when History.changesSettlement stored.Event ->
-            let record, history = settle before after next.Seq history stored
+        let result =
+            match state.Decision, next.Decision with
+            | Some _, Some _ when concurrentEnd ->
+                { folded with
+                    Decision = state.Decision
+                    History =
+                        { history with
+                            Ended = state.History.Ended
+                        }
+                }
+            | Some before, Some after when History.changesSettlement stored.Event ->
+                let record, history = settle before after next.Seq history stored
 
-            { folded with
-                Decision = Some record
-                History = history
-            }
-        | _ -> folded
+                { folded with
+                    Decision = Some record
+                    History = history
+                }
+            | _ -> folded
+
+        // Once the history forked, the anchors are the merge of the heads' slots, whichever order the events
+        // were folded in (T302h, G2); a chain folds as `apply` does, as in version 1.
+        match result.Decision with
+        | Some record when forked ->
+            match heads |> List.choose result.History.Slots.TryFind with
+            | found when found.Length = heads.Length ->
+                { result with
+                    Decision = Some(withSlots (mergeSlots result.History.Parents found) record)
+                }
+            | _ -> result
+        | _ -> result
 
     /// What a command appends: `decide`'s events stored in a chain after the state's heads (all of them:
     /// the first event merges a fork, T302c), with the command's sender and time.
