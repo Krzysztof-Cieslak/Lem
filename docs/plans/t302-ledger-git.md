@@ -99,6 +99,14 @@ Tests (Lem.Host.Tests, real git):
 Done when: settled Repo decisions appear as working-tree files of an opted-in workspace.
 Check: `dotnet test --project tests/Lem.Host.Tests` (ledger-git tests); `dotnet test --project tests/Lem.Ledger.Host.Tests`.
 
+As built (T302e):
+- `GitSync` (Lem.Ledger.Host) gets the store already opened: Lem.Ledger.Host cannot reference Lem.Host, so Host.fs opens the providers (`LedgerStoreProviders.openAll` for `{options.Workspace; the portable id}`, the binary's providers only, the first store that opens) and hands it to `GitSync.start`; the exporter's handle is `Host.GitExporter` (`Seen`: how far it followed each decision, what the tests wait on).
+- `InGit` is not a new entry type: `IndexEntry` gained an optional `hash` and `IndexChange` the case `in-git`, with the decision's scope and status after the event (the index stream has one schema; v1 entries read and write as before, the index golden is unchanged). `WorkingStore.start` keeps them apart from the decision's own entries (they share sequence numbers) in `WorkingStore.InGit`.
+- Every event the store holds after an append is recorded (files a pull brought too); events once recorded are left out of later appends, so a deleted file is not written back and the decision's next trigger fails with a `Conflict` (traced, `ledger.git.failed`) until T302g flags it. The append and its record are shielded from cancellation.
+- The exporter acts at triggers only (`Export.isTrigger`); defects (a store that throws) are traced as `ledger.git.failed` and the watch goes on.
+- `lem ledger list`/`show` mark `[uncommitted]` from `git status --porcelain -z -- .lem/ledger` in the workspace the command runs in (`LedgerOps.Uncommitted`).
+- Providers are opened at host start only, and `lem ledger settle` without a serving host runs its own ledger with no exporter: what it settles is exported at the next host start.
+
 ## T302f: import from git (branches, pulls, merges) and resolving conflicts
 Code:
 - GitSync import runs at host start, at turn start (beside `Anchoring.runner`) and before client `ledger/list|get|query`.
