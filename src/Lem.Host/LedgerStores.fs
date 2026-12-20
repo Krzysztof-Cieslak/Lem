@@ -282,10 +282,14 @@ module LedgerGitFiles =
         }
 
     /// The workspace's fingerprint for imports from the git store (T302f, D6): its HEAD commit (`head`) and a
-    /// digest of the store's listing (each entry of `.lem/ledger` and of its decisions' directories: name,
-    /// size and time written). A commit, a checkout, a pull or a merge changes it, and so do files that come
-    /// or go in the store; an import is needed only then. It is taken at every turn start and every client
-    /// read of the ledger: one read of HEAD and its ref (no process), and one listing per decision.
+    /// digest of the store's listing (each entry of `.lem/ledger` and of its decisions' directories: a file's
+    /// name, size and time written; a directory's name only). A commit, a checkout, a pull or a merge changes
+    /// it, and so do files that come or go in the store; an import is needed only then. It is taken at every
+    /// turn start and every client read of the ledger: one read of HEAD and its ref (no process), and one
+    /// listing per decision. A directory's own time is left out: its files are listed already, and on Windows
+    /// the time a parent's listing gives for it is NTFS's copy in the parent, brought up to date only once
+    /// the directory itself is opened (by this very listing), so it would differ between two fingerprints
+    /// of an unchanged store.
     let fingerprint<'R when 'R :> IShell and 'R :> IFsRead and 'R :> IScope> (workspace: string) : Eff<'R, string> =
         eff {
             let! head = head workspace
@@ -293,15 +297,18 @@ module LedgerGitFiles =
             let listing = ResizeArray<string>()
 
             let add (entry: Entry) =
-                listing.Add(
-                    entry.Name
-                    + " "
-                    + string entry.Kind
-                    + " "
-                    + string entry.Size
-                    + " "
-                    + string entry.Modified.UnixMicroseconds
-                )
+                if entry.Kind = EntryKind.Directory then
+                    listing.Add(entry.Name + " " + string entry.Kind)
+                else
+                    listing.Add(
+                        entry.Name
+                        + " "
+                        + string entry.Kind
+                        + " "
+                        + string entry.Size
+                        + " "
+                        + string entry.Modified.UnixMicroseconds
+                    )
 
             match! Fs.list (LedgerStoreProviders.directory workspace) with
             | Error e -> listing.Add(string e)

@@ -9,6 +9,7 @@ open Lem.Effects
 open Lem.Effects.Live
 open Lem.Sdk
 open Lem.Host
+open Lem.Host.Tests.Support
 
 let private repo = "r-0123456789abcdef"
 
@@ -96,6 +97,10 @@ let private headOf (noShell: bool) (dir: string) : string =
 
     (Eff.run env (LedgerGitFiles.head dir)).GetAwaiter().GetResult()
 
+/// The workspace's fingerprint for imports (`LedgerGitFiles.fingerprint`).
+let private fingerprintOf (dir: string) : string =
+    (Eff.run (hostEnv dir) (LedgerGitFiles.fingerprint dir)).GetAwaiter().GetResult()
+
 [<Tests>]
 let tests =
     testList
@@ -116,8 +121,8 @@ let tests =
 
                     Expect.isEmpty (openAll other [ git ]) "not opted in"
                 finally
-                    Directory.Delete(optedIn, true)
-                    Directory.Delete(other, true)
+                    Scratch.deleteTree optedIn
+                    Scratch.deleteTree other
             }
 
             test "a provider's files are confined to .lem/ledger, and what it throws is a named failure" {
@@ -171,7 +176,7 @@ let tests =
 
                     Expect.isFalse (File.Exists(Path.Combine(dir, "outside.txt"))) "nothing written outside"
                 finally
-                    Directory.Delete(dir, true)
+                    Scratch.deleteTree dir
             }
 
             test "the fingerprint's HEAD is read from git's files, as git rev-parse HEAD gives it" {
@@ -218,11 +223,39 @@ let tests =
                     try
                         Expect.equal (headOf false outside) "no head" "outside a repository"
                     finally
-                        Directory.Delete(outside, true)
+                        Scratch.deleteTree outside
                 finally
                     if Directory.Exists worktree then
-                        Directory.Delete(worktree, true)
+                        Scratch.deleteTree worktree
 
-                    Directory.Delete(dir, true)
+                    Scratch.deleteTree dir
+            }
+
+            test "the fingerprint follows the store's files, not its directories' times" {
+                let dir = workspace ()
+
+                try
+                    let decision =
+                        Path.Combine(LedgerStoreProviders.directory dir, "d-0123456789abcdef")
+
+                    Directory.CreateDirectory decision |> ignore
+                    let file = Path.Combine(decision, String.replicate 64 "a" + ".json")
+                    File.WriteAllText(file, "{}\n")
+                    let first = fingerprintOf dir
+
+                    // On Windows a parent's listing gives a directory's time as NTFS last copied it there, which
+                    // opening the directory brings up to date: a directory's time alone changes nothing.
+                    Directory.SetLastWriteTimeUtc(decision, DateTime.UtcNow.AddHours -1.0)
+                    Directory.SetLastWriteTimeUtc(LedgerStoreProviders.directory dir, DateTime.UtcNow.AddHours -2.0)
+                    Expect.equal (fingerprintOf dir) first "a directory's time"
+
+                    File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddHours -3.0)
+                    let touched = fingerprintOf dir
+                    Expect.notEqual touched first "a file's time"
+
+                    File.WriteAllText(Path.Combine(decision, String.replicate 64 "b" + ".json"), "{}\n")
+                    Expect.notEqual (fingerprintOf dir) touched "a new file"
+                finally
+                    Scratch.deleteTree dir
             }
         ]
