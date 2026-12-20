@@ -225,10 +225,10 @@ has no settlement in force and nothing is delivered until a person resolves it (
 `ledger/resolveConflict`); the resolution follows both heads, is exported as a two-parent file and, once
 committed and pulled, settles the other clones. The same answer on both branches merges without a conflict.
 A chain that names a path-shaped repository is refused (D15, `ledger.git.refused`); decisions of another
-repository or a session are left alone; a decision the working store does not take (an unknown parent, or a
-second history: two clones that opened the same scope and key apart) is traced as `ledger.git.failed` and
-tried again when the files change; any other append error (the ledger stopping) is tried again at the next
-sync (`GitImport.Retry`). A chain whose every event is `InGit` already (the host's own exports) is skipped
+repository or a session are left alone; a decision the working store does not take (an unknown parent, a
+second history: two clones that opened the same scope and key apart, or an invalid chain: a malformed file)
+is traced as `ledger.git.failed` and tried again when the files change; only an import the ledger refused
+because it was stopping is tried again at the next sync (`GitImport.Retry`). A chain whose every event is `InGit` already (the host's own exports) is skipped
 without reading the working store. Imports also trace `ledger.git.imported`, `ledger.git.conflict` and
 `ledger.git.skipped` (each file the store skipped). `GitImporter.Sync` runs at host start (before the exporter
 starts), at each turn's start (`GitSync.runner`, around `Anchoring.runner`) and before `ledger/list`, `get` and

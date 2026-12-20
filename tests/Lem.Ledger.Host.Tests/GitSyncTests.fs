@@ -559,15 +559,17 @@ let importTests =
                 Expect.equal importer.Reads 1 "one read"
             }
 
-            test "an append the working store rejects keeps no fingerprint: the next sync imports again" {
+            test "an invalid chain fails until the fingerprint changes; it is not retried at every sync" {
                 let git = harness ()
                 let h = harness ()
                 let decision = (git.Open(portable "queue")).Id
                 git.Settle(decision, choose "a") |> ignore
                 let store = LedgerService.ledgerStore git.Service
                 let mutable broken = true
+                let mutable fingerprint = "one"
 
-                // While broken, the store gives an event twice: the working store's append is invalid.
+                // While broken, the store gives an event twice (a malformed file): the working store's append
+                // is invalid, which the files decide.
                 let twice =
                     { store with
                         Read =
@@ -586,20 +588,50 @@ let importTests =
                     }
 
                 let importer =
-                    GitSync.importer h.Service twice repo (fun _ -> Task.FromResult "one")
+                    GitSync.importer h.Service twice repo (fun _ -> Task.FromResult fingerprint)
 
                 let first = wait (importer.Sync none)
-                Expect.isTrue first.Retry $"to retry: {first.Failed}"
-                Expect.isTrue (first.Failed.ContainsKey decision) "failed"
-                Expect.isNonEmpty (traced h "ledger.git.failed") "traced"
-                Expect.isFalse (h.Store.Projection.Decisions.ContainsKey decision) "not imported"
 
+                match first.Failed |> Map.tryFind decision with
+                | Some reason -> Expect.stringContains reason "invalid" "an invalid chain"
+                | None -> failtest $"{first}"
+
+                Expect.isFalse first.Retry "not retried"
+                Expect.isNonEmpty (traced h "ledger.git.failed") "traced"
+                let failures = (traced h "ledger.git.failed").Length
+                Expect.isFalse (h.Store.Projection.Decisions.ContainsKey decision) "not imported"
+                Expect.isFalse (wait (importer.Sync none)).Read "the same fingerprint: nothing read"
+                Expect.equal (traced h "ledger.git.failed").Length failures "not traced again"
+
+                // The file is fixed: the listing, so the fingerprint, changes.
                 broken <- false
-                let second = wait (importer.Sync none)
-                Expect.isTrue second.Read "the same fingerprint, read again"
-                Expect.isFalse second.Retry "imported"
+                fingerprint <- "two"
+                let fixedUp = wait (importer.Sync none)
+                Expect.isTrue fixedUp.Read "a new fingerprint"
                 Expect.isTrue (h.Store.Projection.Decisions.ContainsKey decision) "imported now"
-                Expect.isFalse (wait (importer.Sync none)).Read "kept now: nothing read"
+                Expect.equal importer.Reads 2 "two reads"
+            }
+
+            test "an import into a stopping ledger keeps no fingerprint: the next sync imports again" {
+                let git = harness ()
+                let h = harness ()
+                let decision = (git.Open(portable "queue")).Id
+                git.Settle(decision, choose "a") |> ignore
+
+                let importer =
+                    GitSync.importer h.Service (LedgerService.ledgerStore git.Service) repo (fun _ ->
+                        Task.FromResult "one")
+
+                h.Run(LedgerService.stop h.Service)
+                let first = wait (importer.Sync none)
+
+                match first.Failed |> Map.tryFind decision with
+                | Some reason -> Expect.stringContains reason "stopped" "the ledger stopped"
+                | None -> failtest $"{first}"
+
+                Expect.isTrue first.Retry "retried"
+                Expect.isNonEmpty (traced h "ledger.git.failed") "traced"
+                Expect.isTrue (wait (importer.Sync none)).Read "the same fingerprint, read again"
                 Expect.equal importer.Reads 2 "two reads"
             }
 

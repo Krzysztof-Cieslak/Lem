@@ -80,10 +80,11 @@ type GitImport =
         /// The decisions never imported, with why: their files name a path-shaped repository (D15).
         Refused: Map<DecisionId, string>
         /// The decisions the working store did not take, with why: a `Conflict` (an unknown parent; another
-        /// history of the same decision, opened apart in two clones) is tried again when the store's files
-        /// change; any other failure (the ledger stopping, an append it rejected) sets `Retry`.
+        /// history of the same decision, opened apart in two clones) or an `Invalid` chain (a malformed or
+        /// hand-written file, an import the actor rejected) is tried again when the store's files change; the
+        /// ledger stopping meanwhile sets `Retry`.
         Failed: Map<DecisionId, string>
-        /// Whether a decision failed for a reason that may pass (not a `Conflict`): the importer does not keep
+        /// Whether a decision failed for a reason that may pass (the ledger stopped): the importer does not keep
         /// this import's fingerprint, so its next sync imports again.
         Retry: bool
         /// The files the store skipped, with why (`LedgerPage.Skipped`).
@@ -340,7 +341,7 @@ module GitSync =
         | Appended of EventHash list
         | Refused of string
         | Failed of string
-        /// A failure that may pass (the ledger stopping, an append the working store rejected).
+        /// A failure that may pass: the working store refused the append (the ledger stopping).
         | Retry of string
 
     /// Imports one decision's events from the git store (its chain there, in the store's order): those the
@@ -349,7 +350,8 @@ module GitSync =
     /// recorded `InGit`. A chain whose every event is recorded `InGit` already (the host's own exports)
     /// is skipped without reading the working store. A chain that names a path-shaped repository is refused
     /// (D15); a decision outside the repository's scope (another repository's, a session's) is left alone.
-    /// A `Conflict` fails until the store's files change; other append errors are retried (`Retry`).
+    /// A `Conflict` or an `Invalid` chain fails until the store's files change (the files decide it: retrying
+    /// would defeat the D6 gate); only a refused append (the ledger stopping) is retried (`Retry`).
     let private importDecision<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
         (service: LedgerService<'R>)
         (repo: string)
@@ -397,8 +399,8 @@ module GitSync =
                     match appended with
                     | Ok _ when fresh.IsEmpty -> return Imported.Nothing
                     | Ok _ -> return Imported.Appended(fresh |> List.map _.Hash)
-                    | Error(LedgerAppendError.Conflict _ as e) -> return Imported.Failed(string e)
-                    | Error e -> return Imported.Retry(string e)
+                    | Error(LedgerAppendError.Refused _ as e) -> return Imported.Retry(string e)
+                    | Error e -> return Imported.Failed(string e)
                 | _ -> return Imported.Nothing
         }
 
