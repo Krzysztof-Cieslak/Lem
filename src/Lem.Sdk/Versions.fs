@@ -11,7 +11,7 @@ module Versions =
     /// The version of the extension API this SDK implements: `major.minor`. Before 1.0 every minor
     /// version may break extensions; from 1.0 on, minor versions only add.
     [<Literal>]
-    let Sdk = "0.1"
+    let Sdk = "0.2"
 
     /// The version of the extension protocol (host ↔ extension process, over JSON-RPC) this SDK
     /// speaks.

@@ -323,7 +323,7 @@ export interface ErrorCodes {
 export interface ExtensionConstants {
   rpcVersion: "1";
   protocolVersion: "1";
-  sdkVersion: "0.1";
+  sdkVersion: "0.2";
   versionMember: "extensionProtocol";
   servesMember: "serves";
 }

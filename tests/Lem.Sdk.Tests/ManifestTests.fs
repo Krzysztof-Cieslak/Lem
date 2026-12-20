@@ -64,7 +64,7 @@ let tests =
             test "defaults: placement host, empty lists; required fields are reported" {
                 Expect.equal
                     (Manifest.parse
-                        """{"id": "a", "version": "1.0.0", "sdk": "0.1", "protocol": "1", "runtime": "native"}""")
+                        $"""{{"id": "a", "version": "1.0.0", "sdk": "{Versions.Sdk}", "protocol": "1", "runtime": "native"}}""")
                     (Ok(Manifest.create "a" "1.0.0" Runtimes.Native))
                     "defaults"
 
@@ -123,7 +123,7 @@ let tests =
 
                 Expect.equal
                     (check { full with Sdk = "1" })
-                    [ "$.sdk: expected a version major.minor, e.g. \"0.1\"" ]
+                    [ "$.sdk: expected a version major.minor, e.g. \"" + Versions.Sdk + "\"" ]
                     "sdk"
 
                 Expect.equal

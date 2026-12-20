@@ -3,7 +3,7 @@
     "id": "lem.sample",
     "version": "1.0.0",
     "description": "The sample extension: one of each hook kind, data and methods.",
-    "sdk": "0.1",
+    "sdk": "0.2",
     "protocol": "1",
     "placement": "host",
     "runtime": "bun",
@@ -183,5 +183,5 @@
     },
     "replaces": []
   },
-  "hash": "sha256:d427ee4d7c10d0aa785bc34921a2f3a9e19bf5d9e9c5ff33c7d38e0ad5a8842b"
+  "hash": "sha256:d5585fbb8e82ab14a84363a092bfed16938a2c26cb75cc2b15f7ee30447100e0"
 }

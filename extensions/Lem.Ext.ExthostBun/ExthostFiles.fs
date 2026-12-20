@@ -1841,7 +1841,7 @@ let private packages_sdk_src_generated_product_ts =
         "export const productVersion = \"0.0.0\";"
         ""
         "/** The extension API version this SDK implements (`Versions.Sdk`): a manifest's `sdk`. */"
-        "export const sdkVersion = \"0.1\";"
+        "export const sdkVersion = \"0.2\";"
         ""
         "/** The extension protocol version this SDK speaks (`Versions.Protocol`): a manifest's `protocol`. */"
         "export const protocolVersion = \"1\";"

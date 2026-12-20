@@ -35,57 +35,14 @@ module LedgerMachine =
     [<Literal>]
     let ImportInvalid = "ledger.import-invalid"
 
-    /// Whether stored events can be one decision's: not empty, of one decision, of a schema version this
-    /// host reads, each hash its event's, each event once, and each event after those of its parents that
-    /// are among them (a topological order, `History.topological`). The decision.
-    let check (events: StoredEvent list) : Result<DecisionId, string> =
-        match events with
-        | [] -> Error "no events"
-        | first :: _ ->
-            let ordered =
-                events
-                |> List.fold
-                    (fun (ok, seen: Set<EventHash>) e ->
-                        let later =
-                            e.Parents
-                            |> List.exists (fun p ->
-                                not (seen.Contains p) && events |> List.exists (fun x -> x.Hash = p))
+    /// Whether stored events can be one decision's (`History.check`): the decision.
+    let check (events: StoredEvent list) : Result<DecisionId, string> = History.check events
 
-                        ok && not later, seen.Add e.Hash)
-                    (true, Set.empty)
-                |> fst
-
-            match events |> List.tryFind (fun e -> e.Decision <> first.Decision) with
-            | Some other -> Error("events of " + first.Decision.Value + " and " + other.Decision.Value)
-            | None ->
-                match events |> List.tryFind (fun e -> e.SchemaVersion > Codecs.SchemaVersion) with
-                | Some e -> Error("schema version " + string e.SchemaVersion + " of " + e.Hash.Value)
-                | None ->
-                    match events |> List.tryFind (Hash.verify >> not) with
-                    | Some e -> Error(e.Hash.Value + " is not the hash of its event")
-                    | None when (events |> List.distinctBy _.Hash).Length <> events.Length ->
-                        Error "an event comes twice"
-                    | None when not ordered -> Error "an event comes before one of its parents"
-                    | None -> Ok first.Decision
-
-    /// Why the events a decision lacks cannot follow the events it has (`known`), if they cannot: each
-    /// event's parents are known or among the events before it, and only a new decision's opening has
-    /// none. An unknown parent (another writer's events must come first) or a second history of the
-    /// decision is a conflict (T302c: a fork whose parents are known is accepted).
+    /// Why the events a decision lacks cannot follow the events it has (`History.unknownParent`): an
+    /// unknown parent or a second history of the decision is a conflict (T302c: a fork whose parents are
+    /// known is accepted).
     let unknownParent (known: Set<EventHash>) (fresh: StoredEvent list) : string option =
-        fresh
-        |> List.fold
-            (fun (found: string option, seen: Set<EventHash>) e ->
-                match found with
-                | Some _ -> found, seen
-                | None ->
-                    match e.Parents |> List.tryFind (fun p -> not (seen.Contains p)) with
-                    | Some p -> Some("the parent " + p.Value + " of " + e.Hash.Value + " is unknown"), seen
-                    | None when e.Parents.IsEmpty && not seen.IsEmpty ->
-                        Some(e.Hash.Value + " has no parents: another history of the decision"), seen
-                    | None -> None, seen.Add e.Hash)
-            (None, known)
-        |> fst
+        History.unknownParent known fresh
 
     /// Whether stored events can be imported after a decision's state: one decision's events (`check`)
     /// of the stream (in the store `store`); those it has already change nothing; the rest follow known
