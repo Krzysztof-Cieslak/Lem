@@ -422,6 +422,7 @@ lem ledger settle <decision> <answer> [--note <text>] [--adopt-draft[=<generatio
 lem ledger why <decision> <text>
 lem ledger reopen <decision> [--reason <text>]
 lem ledger discard <decision>
+lem ledger resolve <decision> <candidate number | hash>
 ```
 
 `LedgerClient.run` lets the person who runs it settle the decisions agents asked (spec §12.2):
@@ -442,6 +443,11 @@ options, suggestions, findings and settlement. `settle` reads the answer against
 response: an option's key (one of), keys separated by commas (many of), text, or yes/no. A command
 line is not retried, so its commands carry no key (keyed by the decision's state): a second settle is
 refused.
+
+`show` of a conflicted decision (T302f) lists its candidates, numbered: each one's answer, who settled it and
+when, its event's hash and the commit that added its file (`LedgerGitFiles.addedIn`, or `not committed`).
+`resolve` puts one in force by its number or its hash (or a unique start of the hex, 4 digits or more) and rejects
+the others (`ledger/resolveConflict`); the resolution is exported like any trigger, for the person to commit.
 
 ## Running unattended
 
