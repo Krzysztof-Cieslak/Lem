@@ -82,3 +82,29 @@ Q3 Making grants directly. Question: should the panel create grants (`grants/gra
 Q4 Revoke confirmation and reason. Options: (a) `R` twice, no reason; (b) `R` opens a one-line editor for an optional reason, Enter revokes. Recommend (b): the reason is recorded in the grants log, and Enter is the confirmation.
 
 Q5 Approvals grants. Question: `approvals.auto`/`approvals.yolo` grants are ordinary grants in the log. Should they show and be revocable in the panel? Options: (a) yes, like any other grant (revoking switches approvals off, as `/approvals` does); (b) hidden; the footer and `/approvals` manage them. Recommend (a): the view should show everything in force, and revoking already refreshes the approvals footer.
+
+## As built (T303b)
+
+Built as proposed with Q1 a, Q2 a, Q3 b, Q4 b and Q5 a. Choices made while building:
+
+- The panel keeps every grant it has seen (`GrantsPanel.Entries`) and changes their status in place; which ones
+  show (in force, or all) is decided when drawing, so a grant revoked while shown in detail stays there with its
+  revocation. `a` lists again with the other `all`; an answer to the earlier list is ignored.
+- Events fold only after the list's sequence number; while the list is on its way they are not folded, and a list
+  older than the events the TUI already folded (`Model.GrantsSeq`) is asked for again, so no event is lost or
+  applied twice.
+- Grants are sorted oldest first (by time made, then id); `grants/list` gives them by id.
+- Answering from the panel goes through the card's own code (`App.choices`, `answer`, `sendAnswer` with the
+  request's `Card.Grant`), so the keys, the `Answering` guard and the answer are the card's; the panel goes back to
+  the list at once, where the request shows `sending…` until the grants log settles it.
+- The suggestion picked is one per request (`Model.Broader`, keyed by the card's id), shared by the card and the
+  panel; Shift+Tab cycles back. Tab keeps moving among options on cards without suggestions (or that offer only
+  once), so those cards and their goldens are unchanged.
+- Viewers can open a request or a grant read-only. The permission cards themselves still answer for anyone, as
+  before T303b (unchanged here).
+- Revoke has no idempotency key (`RevokeParams` has none; the host keys it `revoke/<grant>/<person>`). A revoke's
+  result shows on the panel's line (`revoked <id>`, or the host's message); after the panel closed, only a refusal
+  shows, as a notice.
+- No sidebar or footer count: pending requests already show as cards with `(1 of N)`.
+- The live test (`Lem.Tui.Live.Tests`) grants a card's suggestion for the session on an embedded host, sees it in
+  `/grants`, and revokes it there with a reason.
