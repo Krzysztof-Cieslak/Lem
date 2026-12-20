@@ -828,6 +828,8 @@ type Msg =
     | CardDecided of card: string
     /// The grants (`grants/list`), every one or those in force (`all`), for the grants view (T303b).
     | GrantList of all: bool * GrantList
+    /// `grants/list` failed (`all` as asked), with why.
+    | GrantListFailed of all: bool * reason: string
     /// A revoke from the grants view was taken (`Ok`), or refused or failed, with why.
     | GrantRevoked of GrantId * Result<unit, string>
 
@@ -871,6 +873,7 @@ type Msg =
         | Decided(command, Error e) -> string command + " refused: " + e
         | CardDecided card -> card + " decided"
         | GrantList(_, list) -> string list
+        | GrantListFailed(_, reason) -> "grants/list failed: " + reason
         | GrantRevoked(grant, Ok()) -> grant.Value + " revoked"
         | GrantRevoked(grant, Error e) -> grant.Value + " not revoked: " + e
 
@@ -1179,9 +1182,9 @@ type Model =
         DecisionsListedAt: int64
         /// The grants view (`/grants`, T303b), while it is open: it has the keyboard.
         GrantsPanel: GrantsPanel option
-        /// The pattern a persistent answer to a permission grants, by its card: 0 the requested resource, `n` the
-        /// request's `n`th suggestion (`Tab`, T303b). A card that went away never lends its choice to another.
-        Broader: string * int
+        /// The pattern a persistent answer to a permission grants, by request: 0 the requested resource, `n` the
+        /// request's `n`th suggestion (`Tab`, T303b). One per pending request: a request's goes when it closes.
+        Broader: Map<RequestId, int>
         /// What the agent changed in each turn that ended, as `session/changes` last gave it (T205b).
         Changes: Map<int, ChangesInfo>
         /// The turns whose result cards show their patch (`d`).
@@ -1247,7 +1250,7 @@ module App =
             LedgerWorkspace = None
             DecisionsListedAt = 0L
             GrantsPanel = None
-            Broader = "", 0
+            Broader = Map.empty
             Changes = Map.empty
             Diffs = Set.empty
             Undo = None
@@ -1536,8 +1539,8 @@ module App =
 
     /// Which pattern a persistent answer to a permission grants: 0 the resource asked for, `n` its `n`th suggestion.
     let broaderOf (model: Model) (request: GrantRequest) : int =
-        match model.Broader with
-        | card, index when card = (Card.Grant request).Id && broadens request -> min index request.Suggestions.Length
+        match model.Broader.TryFind request.Id with
+        | Some index when broadens request -> min index request.Suggestions.Length
         | _ -> 0
 
     /// The pattern a persistent answer to a permission grants (`GrantAnswer.Resource`): `None` for exactly the
@@ -1559,7 +1562,7 @@ module App =
                 (index + 1) % count
 
         { model with
-            Broader = (Card.Grant request).Id, next
+            Broader = model.Broader.Add(request.Id, next)
         }
 
     // ---- sending --------------------------------------------------------------------------------
@@ -3718,6 +3721,10 @@ module App =
             { model with
                 Grants = grants
                 GrantsSeq = notice.Seq
+                Broader =
+                    match settled with
+                    | Some id -> model.Broader.Remove id
+                    | None -> model.Broader
                 Answering =
                     match settled with
                     | Some id -> model.Answering.Remove("grant/" + id.Value)
@@ -3923,9 +3930,12 @@ module App =
 
             { model with Streaming = Some writing }, []
         | Msg.GrantsPending pending ->
+            let open' = pending.Requests |> List.map _.Id |> Set.ofList
+
             { model with
                 Grants = pending.Requests
                 GrantsSeq = pending.Seq
+                Broader = model.Broader |> Map.filter (fun id _ -> open'.Contains id)
             },
             []
         | Msg.Grant n ->
@@ -3945,10 +3955,39 @@ module App =
 
             let model = grant n model
 
-            { model with
-                GrantsPanel = model.GrantsPanel |> Option.map (GrantsPanel.fold n.Seq n.Event)
-            },
-            refresh
+            let model =
+                { model with
+                    GrantsPanel = model.GrantsPanel |> Option.map (GrantsPanel.fold n.Seq n.Event)
+                }
+
+            // The grant whose revoke's reason is being written stopped being in force: the editor closes.
+            match model.GrantsPanel, panelGrant model with
+            | Some({ Revoking = Some _ } as panel), Some entry when entry.Status <> GrantStatus.Active ->
+                { model with
+                    GrantsPanel =
+                        Some
+                            { panel with
+                                Revoking = None
+                                Line = Some($"{entry.Grant.Id.Value} is no longer in force", true)
+                            }
+                },
+                refresh
+            | _ -> model, refresh
+        | Msg.GrantListFailed(all, reason) ->
+            match model.GrantsPanel with
+            // Not loading any more: events fold from here on, and `a` lists again.
+            | Some panel when panel.All = all ->
+                { model with
+                    GrantsPanel =
+                        Some
+                            { panel with
+                                Loading = false
+                                Seq = max panel.Seq model.GrantsSeq
+                                Line = Some($"grants/list: {reason}", true)
+                            }
+                },
+                []
+            | _ -> model, []
         | Msg.GrantList(all, listed) ->
             match model.GrantsPanel with
             // Events folded here since the list was made are not in it: it is asked for again.

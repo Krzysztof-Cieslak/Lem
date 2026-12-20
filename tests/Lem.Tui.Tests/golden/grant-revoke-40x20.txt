@@ -7,15 +7,15 @@
    resource   /etc/**
    scope      host
    made by    user:local-os-user:alice
+   made       2026-11-25 09:00
+   expires    2026-11-26 10:00
+   reason     system files stay untouch…
+   origin     direct via cli
+   status     active
+
+
+
  reason: too strict   optional · enter …
-┃ Permission  (1 of 2)
-┃ Run npm run build
-┃ shell.exec  npm run build
-┃ s/r/a grant npm run build  · tab broa…
-┃ command: npm run build
-┃ [y] once  [s] this session
-┃ [r] this repo  [a] always on this host
-┃ [n] deny
 ┃ ›
 ┃ anthropic/claude-sonnet-5-5 · env: de…
 lem · …/src/billing:main · sessi… ● idle

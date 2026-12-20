@@ -436,6 +436,10 @@ stay as they are, one at a time.
   person, time and reason). `R` there writes an optional reason on the panel's last line; `Enter` sends
   `grants/revoke {grant, reason}`, `Esc` cancels. The host's refusal shows on the panel's line. `Esc` goes back,
   then closes.
+- **Cards wait**: while the view is open, permission cards are not shown (the view lists and answers them; their
+  keys mean other things there); other cards show as under the other panels. A failed `grants/list` stops loading
+  and shows why on the panel's line (`a` lists again). A revoke whose grant stops being in force meanwhile closes its
+  editor and says so.
 - **Viewers** (`Setup.Owner` false; identity.md: viewers see the grants view, owners revoke) see the same rows
   without answer or revoke keys.
 - Revoking an `approvals.auto` or `approvals.yolo` grant switches the approvals off; the footer's mode is asked

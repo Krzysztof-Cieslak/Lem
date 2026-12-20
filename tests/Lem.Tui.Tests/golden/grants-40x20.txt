@@ -2,20 +2,20 @@
  Grants  2 pending · 3 grants  in force
 
  Pending requests
-  build · once/session/repo/host · 1m39…
- ▸ ? …   system · once/host · 1m39s ago
+   ? Run npm run b…   build · once/sess…
+ ▸ ? Install Bun 1…   system · once/hos…
 
  Grants in force
-   allow shell.…   this session · alice
+   allow shell.exe…   this session · al…
+   deny  fs.write …   host · alice · un…
+   allow approvals…   this session · al…
+
+
+
+
+
+
  ↑↓ · enter answer/open · a all · esc c…
-┃ Permission  (1 of 2)
-┃ Run npm run build
-┃ shell.exec  npm run build
-┃ s/r/a grant npm run build  · tab broa…
-┃ command: npm run build
-┃ [y] once  [s] this session
-┃ [r] this repo  [a] always on this host
-┃ [n] deny
 ┃ ›
 ┃ anthropic/claude-sonnet-5-5 · env: de…
 lem · …/src/billing:main · sessi… ● idle

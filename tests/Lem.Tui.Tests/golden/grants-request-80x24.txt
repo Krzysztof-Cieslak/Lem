@@ -13,13 +13,13 @@
 
 
 
+
+
+
+
+
+
  keys in [ ] answer · tab broader · esc back
-┃ Permission  (1 of 2)
-┃ Run npm run build
-┃ shell.exec  npm run build
-┃ s/r/a grant npm run *  · tab 1/2
-┃ command: npm run build
-┃ [y] once  [s] this session  [r] this repo  [a] always on this host  [n] deny
 ┃ ›
 ┃ anthropic/claude-sonnet-5-5 · env: default (local) · sandbox: off
 lem · …/src/billing:main · session …00000000          keys in [ ] answer  ● idle
