@@ -65,13 +65,13 @@ building:
 
 # T303b: the grants view
 
-Status: plan; decisions Q1–Q5 below are open.
+Status: plan; decisions Q1–Q5 below were approved as recommended (Q1 a, Q2 a, Q3 b, Q4 b, Q5 a).
 
 What exists: pending requests show as permission cards, one at a time with "(1 of N)", answered once/session/repo/host with `Resource = None` (`App.sendAnswer`). The TUI follows `grants/pending` + `grants/subscribe` (Requested/Granted/Denied/Closed fold into `model.Grants`; Revoked/Expired only refresh approvals). Unused so far: `grants/list` (`All` toggle, `GrantEntry` with status), `grants/revoke` (owner), `grants/grant` (`GrantDraft`), and each request's `Suggestions` (broader patterns for a persistent answer). Viewers may see the grants view, only owners revoke (identity.md:78-80).
 
 Proposed: `/grants` opens a panel built like the decisions panel. Its first section lists the pending requests, oldest first, with their summary, requester and age. The second section lists grants: active ones by default, all with `a`. Each row shows effect, action, resource, scope, who made it, and when it expires. `grants/list` runs when the panel opens; after that, the grants log's events (already subscribed) keep the list live, with no polling. Enter on a grant shows its details. `R` revokes it (owner only, confirmed with a second press), with an optional reason.
 
-## Decisions (open)
+## Decisions (approved as recommended)
 
 Q1 Broader patterns. Question: where can a person answer with a request's `Suggestions` (e.g. `npm run *` instead of `npm run build`)? Options: (a) on the permission card and in the panel: a persistent answer (session/repo/host) first picks the exact resource or one of the suggestions (`Tab` cycles them, the card shows which), sent as `GrantAnswer.Resource`; (b) only in the panel; (c) not in T303b. Recommend (a): the card is where people answer, and a broader answer lets `Await` close sibling requests as `Covered` (grants.md:214-216), which is the batching the host already does.
 
