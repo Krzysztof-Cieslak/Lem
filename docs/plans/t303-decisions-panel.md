@@ -1,6 +1,6 @@
 # T303: Decisions panel and grants view
 
-Spec §19.4. Status: plan; decisions P1–P6 below are open.
+Spec §19.4. Status: plan; decisions P1–P6 below were approved as recommended (P1 b, P2 b, P3 a, P4 a, P5 a, P6 b).
 
 ## What exists (from reading the code)
 
@@ -23,7 +23,7 @@ T303b Grants view (`/grants`): active grants (`grants/list`, `--all` toggle) wit
 
 Tests: golden screens of the panel's list, detail, conflicted, history-lost and filters at the usual sizes; key-driven tests that every action sends the right `ledger/*` / `grants/*` call; a `Lem.Tui.Live.Tests` case on an embedded host (list, settle, promote, resolve). Docs: `docs/modules/tui.md` (panel sections, remove T303 from "left to later"), `docs/modules/ledger.md` (plug-in point as built), tasks.md.
 
-## Decisions (open)
+## Decisions (approved as recommended)
 
 P1 Split. Question: one lane for the decisions panel and the grants view, or two? Options: (a) one task T303; (b) T303a decisions panel, T303b grants view (depends on T303a only for shared panel code). Recommend (b): two reviewable PRs; the grants view is independent of the ledger.
 
