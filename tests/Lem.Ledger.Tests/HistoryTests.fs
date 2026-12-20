@@ -485,6 +485,7 @@ let tests =
                     samples
                     |> Array.filter (fun ((_, left, right, _), (events, _)) ->
                         let after = events |> List.filter (fun e -> e.At >= at 100 && e.At < at 2000)
+
                         not left.IsEmpty
                         && not right.IsEmpty
                         && (after |> List.filter (fun e -> e.At < at 1000) |> List.exists anchorEvent)
@@ -492,7 +493,9 @@ let tests =
                     |> Array.length
 
                 let stale =
-                    samples |> Array.filter (fun (_, (_, final)) -> (decision final).Stale) |> Array.length
+                    samples
+                    |> Array.filter (fun (_, (_, final)) -> (decision final).Stale)
+                    |> Array.length
 
                 Expect.isGreaterThan concurrent 100 "both branches change anchors in a fifth of the forks"
                 Expect.isGreaterThan stale 100 "a fifth end stale"
