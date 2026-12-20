@@ -12,7 +12,9 @@ not here (the grants log, spec §13). Built in T301a–e, with follow-ups T301g 
 |---|---|
 | `src/Lem.Ledger` | The pure core (Fable-safe: FSharp.Core, Lem.Contracts, Lem.Identity): the model, `Decision` (decide, evolve, react, recover), `Sha256` (its own SHA-256), `Hash` (ids, event hashes), every codec (event schema v1, goldens never regenerated; `Codecs.readStored` verifies and upcasts kept events), `GitLayout` and `Export` (the git store's files and what it gets, T302b), the `ledger/*` messages and the `ledger.decision` request kind's types. Exposed by `Lem.Sdk`. |
 | `src/Lem.Ledger.Host` | `LedgerMachine` (one actor per decision), `WorkingStore` + `LedgerIndex` (streams, index, projection), `LedgerService`, `LedgerProtocol` (`ledger/*`), `Delivery`. |
-| `src/Lem.Sdk/Ledger.fs` | The `LedgerStore` contract and its contribution type (`ledger-store`, privileged). |
+| `src/Lem.Sdk/Ledger.fs` | The `LedgerStore` contract, its providers (`LedgerStoreProvider`, `LedgerStoreSite`, `ILedgerStoreEnv`) and their contribution type (`ledger-store`, privileged). |
+| `extensions/Lem.Ext.LedgerGit` | `lem.ledger.git`, the bundled `git` provider: the git store (below). |
+| `src/Lem.Host/LedgerStores.fs` | `LedgerStoreProviders`: opens contributed providers for the host's workspace, with the host's files (confined to `.lem/ledger`) and shell. |
 | `src/Lem.CodeAct/LedgerBindings.fs` | The kernel API (`lem.ledger`), `LedgerHands` on the hands. |
 | `src/Lem.Host/LedgerCommand.fs` | `lem ledger list|show|settle|why|reopen|discard`. |
 
@@ -164,6 +166,31 @@ inside it too); nothing for a decision whose current scope is a session or a rep
 portable, or whose prefix holds no settlement (never settled); refused when the chain names a path-shaped
 repository.
 
+**Git store (T302d).** Ledger stores besides the working store come from `ledger-store` contributions
+(privileged, native only): a `LedgerStoreProvider {Id; Description; Open}` whose `Open` takes a
+`LedgerStoreSite {Workspace; Repo}` and runs in `ILedgerStoreEnv` (the extension's environment, the host's
+`IFs` and `IShell`; `LedgerStoreEnv`, `LedgerStoreEnv.withScope` for the store's later calls). `None` means the
+workspace has not opted in. The host opens providers with `LedgerStoreProviders.openAt`/`openAll`
+(`src/Lem.Host/LedgerStores.fs`), its files confined to `<workspace>/.lem/ledger`; nothing uses them yet
+(T302e exports to them). The bundled `lem.ledger.git` (`git`) opens only for a portable repository id, and
+gives `None` without a `.lem/ledger` directory. Its store:
+- `Append` checks the events as the working store does (`History.check`, `History.unknownParent`: the same
+  `Invalid` and `Conflict` cases), refuses (`Refused`) a path-shaped repository id in an `Opened` or `Promoted`
+  event and a decision id or hash that `GitLayout.parsePath` would not read back (a path in the id), and writes
+  each new event to a temporary file (`.<name>.tmp`, beside it) that it then moves into place. It never
+  overwrites: a file already at the name must hold the event, else the append is refused and the file stays.
+  It keeps what it is given: choosing the prefix (`Export.exportable`) is the exporter's job (T302e), so the
+  conformance suite's session and open decisions are kept too.
+- `Read` lists `.lem/ledger/<decision id>/` (other names are ignored, as are files starting with `.`), parses
+  each file with `GitLayout.parseAt` (a BOM and CRLF are fine; a file is read again only when its size or
+  time changes), orders each decision's events topologically and selects decisions by the scope their events
+  fold to. A decision keeps the order a reader saw while it holds: new events come after it (else the order is
+  topological again, and positions may shift). Files that are not sound events (corrupt, a later version, an
+  event their path does not name, not a file) are left out and listed in `LedgerPage.Skipped` (empty for the
+  working store), for the host to report.
+- `Watch` wakes on its own appends and polls the directory every `LedgerGit.pollInterval` (2 s, on the
+  extension's clock) for files a checkout or pull brought.
+
 ## Service
 
 `LedgerService`: `openDecision`, `appendOption`, `appendCriterion`, `suggest`, `addFinding`,
@@ -277,8 +304,8 @@ replay declares the same and answers from the journal without a ledger.
 
 ## Plug-in points
 
-- **T302** (`lem.ledger.git`): a `LedgerStore` contribution that passes `LedgerStoreConformance`
-  (`tests/Lem.Ledger.Host.Tests/Conformance`); stored events carry canonical hashes and causal parents, so
+- **T302** (`lem.ledger.git`): a `LedgerStoreProvider` contribution whose store passes `LedgerStoreConformance`
+  (`tests/Lem.Ledger.Host.Tests/Conformance`, linked into `tests/Lem.Ext.LedgerGit.Tests`); stored events carry canonical hashes and causal parents, so
   histories copy byte for byte; imported forks fold to `Conflicted` (T302c, above).
 - **T303** (Decisions panel): `ledger/*` and `ledger/subscribe` (replay, then live, resumable by position).
 - **T306b** (Choice gates): `Delivery.awaitForStep` / `resumeStep`.
