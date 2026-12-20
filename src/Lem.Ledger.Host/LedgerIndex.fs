@@ -17,6 +17,10 @@ type IndexChange =
     | Promoted
     /// A conflict was resolved (T302c).
     | Resolved
+    /// The event is in the workspace's git store (T302e): exported there, or read from it. Never a change of
+    /// the decision's place: the projection does not read it; the git exporter does, so that an event once in
+    /// git is never exported again (T302 D5: a file that disappeared is a loss to flag, not to restore).
+    | InGit
 
     override this.ToString() =
         match this with
@@ -27,9 +31,11 @@ type IndexChange =
         | Superseded -> "superseded"
         | Promoted -> "promoted"
         | Resolved -> "resolved"
+        | InGit -> "in-git"
 
 /// One entry of a store's index stream (`ledger/<store>/index`): a decision opened, changed status or
-/// was promoted, at an event of its stream (the entry's idempotency key is that event's `EventRef`).
+/// was promoted, at an event of its stream (the entry's idempotency key is that event's `EventRef`), or
+/// the event is in the git store (`InGit`, T302e: keyed `<stream>#<seq>/git`, with the event's hash).
 /// Kept forever: add fields as optional, never change an old entry's JSON without a new schema version
 /// and an upcaster (golden: tests/Lem.Ledger.Host.Tests/golden/index-events-v1.jsonl).
 type IndexEntry =
@@ -42,6 +48,8 @@ type IndexEntry =
         Scope: Scope
         /// The decision's status after the event.
         Status: DecisionStatus
+        /// The event's hash, for `InGit` entries (written only when set).
+        Hash: EventHash option
     }
 
     override this.ToString() =
@@ -118,6 +126,9 @@ module LedgerIndex =
     /// The index entry's key: the event it records, `stream#seq`.
     let key (event: EventRef) : IdempotencyKey = IdempotencyKey(string event)
 
+    /// An `InGit` entry's key (T302e): `<stream>#<seq>/git`.
+    let gitKey (event: EventRef) : IdempotencyKey = IdempotencyKey(string event + "/git")
+
     /// What an event changes in the index, if anything.
     let change (event: DecisionEvent) : IndexChange option =
         match event with
@@ -148,9 +159,10 @@ module LedgerIndex =
                 IndexChange.Superseded, "superseded"
                 IndexChange.Promoted, "promoted"
                 IndexChange.Resolved, "resolved"
+                IndexChange.InGit, "in-git"
             ]
 
-    /// `{"decision", "seq", "change", "scope", "status"}`.
+    /// `{"decision", "seq", "change", "scope", "status"}`, and `"hash"` when set (`InGit`).
     let entry: Codec<IndexEntry> =
         Codec.record {
             let! decision =
@@ -160,6 +172,7 @@ module LedgerIndex =
             and! change = Codec.field "change" (fun e -> e.Change) changeCodec
             and! scope = Codec.field "scope" (fun e -> e.Scope) Codecs.scope
             and! status = Codec.field "status" (fun e -> e.Status) Codecs.status
+            and! hash = Codec.optionalField "hash" (fun e -> e.Hash) Codecs.eventHash
 
             return
                 {
@@ -168,6 +181,7 @@ module LedgerIndex =
                     Change = change
                     Scope = scope
                     Status = status
+                    Hash = hash
                 }
         }
 

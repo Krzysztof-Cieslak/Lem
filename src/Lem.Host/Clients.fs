@@ -277,23 +277,34 @@ module HostClient =
 /// back: a serving host that refuses the connection (a wrong token, a refused sign-in) is the error.
 [<RequireQualifiedAccess>]
 module LedgerClient =
-    /// `lem ledger init` (T302a): writes the repository's portable id to `.lem/repo.json` if it has none
-    /// (`LedgerRepoFile.ensure`), on the host's machine, with no host or ledger.
+    /// `lem ledger init` (T302a, T302e): writes the repository's portable id to `.lem/repo.json` if it has none
+    /// (`LedgerRepoFile.ensure`) and `.lem/ledger/README.md` (`LedgerGitFiles.ensureReadme`: the directory opts
+    /// the workspace into the git store), on the host's machine, with no host or ledger. A host that runs
+    /// exports from its next start.
     let init (options: HostOptions) : Task<Result<string list, string list>> =
         task {
             let env = Host.environment options Scope.root
             let path = HostPaths.projectRepo options.Workspace
+            let readme = LedgerGitFiles.readmePath options.Workspace
 
             match! Eff.run env (LedgerRepoFile.ensure options.Workspace) with
-            | Ok(id, true) ->
-                return
-                    Ok
-                        [
-                            $"wrote {path}: the repository's id is {id}"
-                            "commit it, so that every clone's decisions name the same repository"
-                        ]
-            | Ok(id, false) -> return Ok [ $"{path}: the repository's id is {id}" ]
             | Error e -> return Error [ e ]
+            | Ok(id, wrote) ->
+                match! Eff.run env (LedgerGitFiles.ensureReadme options.Workspace) with
+                | Error e -> return Error [ e ]
+                | Ok wroteReadme ->
+                    return
+                        Ok
+                            [
+                                if wrote then
+                                    $"wrote {path}: the repository's id is {id}"
+                                else
+                                    $"{path}: the repository's id is {id}"
+                                if wroteReadme then
+                                    $"wrote {readme}: settled decisions are exported to its directory"
+                                if wrote || wroteReadme then
+                                    "commit them, so that every clone's decisions name the same repository and are shared"
+                            ]
         }
 
     let run (options: HostOptions) (command: LedgerCommand) : Task<Result<string list, string list>> =
@@ -321,7 +332,13 @@ module LedgerClient =
                                             ]
                                     )
                             | Ok peer ->
-                                let! result = Eff.run env (LedgerCommand.run (LedgerOps.remote peer) command)
+                                let! result =
+                                    Eff.run
+                                        env
+                                        (LedgerCommand.run
+                                            (LedgerOps.remote peer (LedgerGitFiles.uncommitted options.Workspace))
+                                            command)
+
                                 let! _ = peer.CloseAsync()
                                 return Some result
                     }

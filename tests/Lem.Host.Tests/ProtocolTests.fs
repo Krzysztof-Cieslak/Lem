@@ -1145,9 +1145,9 @@ let tests =
                         (List.sort [ decision; old ])
                         "listed by the portable id, the old one through its alias"
 
-                    // `lem ledger init` finds the file: the file wins.
+                    // `lem ledger init` finds the file: the file wins (and it writes the git store's README).
                     match waitFor 60.0 (LedgerClient.run opts LedgerCommand.Init) with
-                    | Ok [ line ] -> Expect.stringContains line expected "the id there"
+                    | Ok(line :: _) -> Expect.stringContains line expected "the id there"
                     | other -> failtest $"{other}"
                 finally
                     stop h

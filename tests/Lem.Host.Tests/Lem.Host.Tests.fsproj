@@ -12,6 +12,7 @@
     <Compile Include="Support.fs" />
     <Compile Include="UnitTests.fs" />
     <Compile Include="LedgerStoreTests.fs" />
+    <Compile Include="LedgerGitTests.fs" />
     <Compile Include="HostTests.fs" />
     <Compile Include="LiveTests.fs" />
     <Compile Include="DotnetSdkTests.fs" />

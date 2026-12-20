@@ -62,18 +62,23 @@ type LedgerOps<'R> =
         SetWhy: SetWhyParams -> Eff<'R, Result<Appended, LedgerError>>
         Reopen: ReopenParams -> Eff<'R, Result<Appended, LedgerError>>
         Discard: DiscardParams -> Eff<'R, Result<Appended, LedgerError>>
+        /// The decisions whose git store files (T302e) are not committed in the workspace the command runs
+        /// in (`LedgerGitFiles.uncommitted`).
+        Uncommitted: unit -> Eff<'R, Set<DecisionId>>
     }
 
     override _.ToString() = "LedgerOps"
 
 [<RequireQualifiedAccess>]
 module LedgerOps =
-    /// A ledger in this process, as a person.
+    /// A ledger in this process, as a person; `uncommitted` marks decisions with uncommitted files.
     let local<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
         (service: LedgerService<'R>)
         (person: Person)
+        (uncommitted: Eff<'R, Set<DecisionId>>)
         : LedgerOps<'R> =
         {
+            Uncommitted = fun () -> uncommitted
             List =
                 fun p ->
                     Eff.ret (
@@ -100,9 +105,11 @@ module LedgerOps =
         | Error(Lem.Rpc.CallError.Failed e) -> Error e
         | Error other -> Error(LedgerError.Unavailable(string other))
 
-    /// A serving host's ledger, over a client connection (`ledger/*`).
-    let remote<'R when 'R :> IScope> (peer: Lem.Rpc.Peer) : LedgerOps<'R> =
+    /// A serving host's ledger, over a client connection (`ledger/*`); `uncommitted` marks decisions with
+    /// uncommitted files.
+    let remote<'R when 'R :> IScope> (peer: Lem.Rpc.Peer) (uncommitted: Eff<'R, Set<DecisionId>>) : LedgerOps<'R> =
         {
+            Uncommitted = fun () -> uncommitted
             List = fun p -> Lem.Rpc.Rpc.call peer LedgerProtocol.list p |> Eff.map outcome
             Get =
                 fun decision ->
@@ -207,18 +214,22 @@ module LedgerCommand =
             | "n" -> Ok(Answer.Confirm false)
             | other -> Error $"{record.Id.Value} asks yes or no, not {other}"
 
-    /// What `lem ledger list` prints: one decision a line, in id order, stale ones marked `[stale]`.
-    let render (all: bool) (stale: bool) (decisions: DecisionList) : string list =
+    /// What `lem ledger list` prints: one decision a line, in id order, stale ones marked `[stale]`, those
+    /// with git store files that are not committed `[uncommitted]` (T302e).
+    let render (all: bool) (stale: bool) (uncommitted: Set<DecisionId>) (decisions: DecisionList) : string list =
         match decisions.Decisions with
         | [] when stale -> [ "no stale decisions" ]
         | [] when all -> [ "no decisions" ]
         | [] -> [ "no open decisions" ]
         | summaries ->
             summaries
-            |> List.map (fun s -> if s.Stale then string s + " [stale]" else string s)
+            |> List.map (fun s ->
+                string s
+                + (if s.Stale then " [stale]" else "")
+                + (if uncommitted.Contains s.Id then " [uncommitted]" else ""))
 
-    /// What `lem ledger show` prints.
-    let show (record: DecisionRecord) : string list =
+    /// What `lem ledger show` prints; `uncommitted`: the decision has git store files that are not committed.
+    let show (uncommitted: bool) (record: DecisionRecord) : string list =
         let opening = record.Opening
 
         [
@@ -258,6 +269,8 @@ module LedgerCommand =
                     $"  anchor {a}"
             if record.Stale then
                 "  stale: what it is anchored to changed since it was settled"
+            if uncommitted then
+                "  uncommitted: its files in .lem/ledger are not committed"
         ]
 
     let private message (e: LedgerError) : string list = [ e.Message ]
@@ -287,10 +300,12 @@ module LedgerCommand =
                         }
                     |> EffResult.mapError message
 
-                return render all stale listed
+                let! uncommitted = ops.Uncommitted() |> Eff.map Ok
+                return render all stale uncommitted listed
             | LedgerCommand.Show decision ->
                 let! record = recordOf ops decision
-                return show record
+                let! uncommitted = ops.Uncommitted() |> Eff.map Ok
+                return show (uncommitted.Contains record.Id) record
             | LedgerCommand.Settle(decision, typed, note, adopt) ->
                 let! record = recordOf ops decision
                 let! chosen = answer record typed |> Result.mapError List.singleton
