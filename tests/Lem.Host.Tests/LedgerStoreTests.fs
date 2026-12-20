@@ -81,7 +81,7 @@ let private gitAt (directory: string) (args: string list) : string =
 
     out.Trim()
 
-/// The HEAD the fingerprint reads (\`LedgerGitFiles.head\`); with \`noShell\`, in an environment whose shell
+/// The HEAD the fingerprint reads (`LedgerGitFiles.head`); with `noShell`, in an environment whose shell
 /// throws, so the value can only come from git's files.
 let private headOf (noShell: bool) (dir: string) : string =
     let env = hostEnv dir
