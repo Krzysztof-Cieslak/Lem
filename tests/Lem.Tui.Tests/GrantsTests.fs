@@ -255,7 +255,7 @@ let tests =
 
                 let model, _ = play model [ key KeyCode.Tab ]
                 Expect.equal model.Selected 1 "next option"
-                Expect.equal model.Broader ("", 0) "no pattern picked"
+                Expect.equal model.Broader Map.empty "no pattern picked"
             }
 
             test "Tab in the view picks a suggestion for the request answered there" {
@@ -331,11 +331,78 @@ let tests =
                 Expect.isSome (App.panelRequest model) "the request shows"
                 let model, cmds = play model (chars [ "y"; "s"; "n" ] @ [ key KeyCode.Tab ])
                 Expect.isEmpty cmds "no answer"
-                Expect.equal model.Broader ("", 0) "no pattern"
+                Expect.equal model.Broader Map.empty "no pattern"
                 let model, _ = play model [ key KeyCode.Escape ]
                 let model, _ = play model openEtc
                 let model, cmds = play model (chars [ "R" ] @ [ key KeyCode.Enter ])
                 Expect.isNone model.GrantsPanel.Value.Revoking "no revoke"
                 Expect.isEmpty cmds "nothing sent"
+            }
+
+            test "a failed list stops loading and says why; events fold from then on" {
+                let model, _ = play (started true) (typing "/grants" @ [ key KeyCode.Enter ])
+                let model, _ = play model [ Msg.GrantListFailed(false, "the host is gone") ]
+                let panel = model.GrantsPanel.Value
+                Expect.isFalse panel.Loading "not loading"
+                Expect.equal panel.Line (Some("grants/list: the host is gone", true)) "why, on the panel's line"
+                let model, _ = play model [ Grants.made 21L "gr-9" "make *" ]
+                Expect.equal (shown model) [ "gr-9" ] "events fold"
+                let _, cmds = play model (chars [ "a" ])
+                Expect.equal cmds [ Cmd.ListGrants true ] "and a lists again"
+            }
+
+            test "permission cards wait while the grants view is open" {
+                let model, _ = listed true
+                let text (model: Model) = Frame.text (View.view model)
+                Expect.isFalse ((text model).Contains "[a] always on this host") "no card under the view"
+                let model, _ = play model [ key KeyCode.Escape ]
+                Expect.isTrue ((text model).Contains "[a] always on this host") "the card once it closed"
+            }
+
+            test "each request keeps its own suggestion, until it closes" {
+                let model, _ =
+                    play (started true) [ Grants.suggesting 7L "g-7"; Grants.suggesting 8L "g-6" ]
+                // On the card (g-7), then in the view on the second request (g-6).
+                let model, _ = play model [ key KeyCode.Tab ]
+
+                let model, _ =
+                    play model (typing "" @ [ ctrl 'p' ] @ typing "grants" @ [ key KeyCode.Enter ])
+
+                let model, _ =
+                    play model (keys [ KeyCode.Down; KeyCode.Enter; KeyCode.Tab; KeyCode.Tab ])
+
+                let pattern (id: string) =
+                    App.pendingGrants model
+                    |> List.find (fun r -> r.Id = RequestId id)
+                    |> App.grantPattern model
+
+                Expect.equal (pattern "g-7") (Some "npm run *") "the card's choice stays"
+                Expect.equal (pattern "g-6") (Some "npm *") "the view's"
+
+                let model, _ =
+                    play
+                        model
+                        [
+                            Grants.event
+                                9L
+                                (GrantEvent.Closed
+                                    {
+                                        Request = RequestId "g-7"
+                                        At = start
+                                        Why = CloseReason.Withdrawn "turn ended"
+                                    })
+                        ]
+
+                Expect.equal (model.Broader |> Map.keys |> List.ofSeq) [ RequestId "g-6" ] "a closed request's goes"
+            }
+
+            test "the revoke editor closes when its grant stops being in force" {
+                let model, _ = listed true
+                let model, _ = play model (openEtc @ chars [ "R" ] @ typing "too")
+                Expect.isSome model.GrantsPanel.Value.Revoking "writing"
+                let model, _ = play model [ Grants.revoked 21L Grants.etc ]
+                Expect.isNone model.GrantsPanel.Value.Revoking "closed"
+                Expect.equal model.GrantsPanel.Value.Line (Some("gr-2 is no longer in force", true)) "said so"
+                Expect.isSome (App.panelGrant model) "still on the grant"
             }
         ]

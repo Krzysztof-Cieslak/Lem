@@ -13,13 +13,13 @@
    origin     direct via cli                                                          │
    status     active                                                                  │
                                                                                       │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
  reason: too strict   optional · enter revoke · esc cancel                            │
-┃ Permission  (1 of 2)                                                                │
-┃ Run npm run build                                                                   │
-┃ shell.exec  npm run build                                                           │
-┃ s/r/a grant npm run build  · tab broader                                            │
-┃ command: npm run build                                                              │
-┃ [y] once  [s] this session  [r] this repo  [a] always on this host  [n] deny        │
 ┃ ›                                                                                   │
 ┃ anthropic/claude-sonnet-5-5 · env: default (local) · sandbox: off                   │ …/src/billing:main
 lem · …/src/billing:main · session …00000000     keys in [ ] answer · ←→ Enter  ● idle│

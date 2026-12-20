@@ -1234,7 +1234,16 @@ module View =
     let asked (model: Model) : Row list =
         let t = theme model
 
-        match App.cards model with
+        // The grants view lists the permissions and answers them itself: their cards, whose keys mean other things
+        // there, wait until it closes.
+        let cards =
+            App.cards model
+            |> List.filter (fun card ->
+                match card with
+                | Card.Grant _ -> model.GrantsPanel.IsNone
+                | _ -> true)
+
+        match cards with
         | card :: _ as all -> cardRows model card all.Length |> raise t model.Width
         | [] ->
             App.others model
@@ -2694,11 +2703,13 @@ module View =
                         Row.spread
                             width
                             [ marker i; s t.Permission "? "; s style request.Summary ]
-                            [
-                                s
-                                    t.Muted
-                                    $"  {requesterText request.Requester} · {offerText request.Offer} · {duration (model.Now - request.At)} ago{sending} "
-                            ])
+                            (Row.fit
+                                (width / 2)
+                                [
+                                    s
+                                        t.Muted
+                                        $"  {requesterText request.Requester} · {offerText request.Offer} · {duration (model.Now - request.At)} ago{sending} "
+                                ]))
 
                 let actionWidth =
                     grants
@@ -2729,11 +2740,13 @@ module View =
                                 s t.Muted (Text.pad actionWidth grant.Action.Value + " ")
                                 s style (Text.firstLine grant.Resource)
                             ]
-                            [
-                                s
-                                    t.Muted
-                                    $"  {grantScopeText model grant.Scope} · {shortPrincipal grant.By}{expires}{status} "
-                            ])
+                            (Row.fit
+                                (width / 2)
+                                [
+                                    s
+                                        t.Muted
+                                        $"  {grantScopeText model grant.Scope} · {shortPrincipal grant.By}{expires}{status} "
+                                ]))
 
                 let section (title: string) =
                     [ s (Style.withBold t.Muted) (" " + title) ]

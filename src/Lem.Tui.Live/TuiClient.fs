@@ -417,7 +417,7 @@ module TuiClient =
             | Cmd.ListGrants all ->
                 match! Rpc.call peer GrantsProtocol.list { All = all } with
                 | Ok listed -> inbox.Post(Msg.GrantList(all, listed))
-                | Error e -> inbox.Post(Msg.Sent("grants/list", Error(string e)))
+                | Error e -> inbox.Post(Msg.GrantListFailed(all, string e))
             | Cmd.RevokeGrant revoke ->
                 let! result = Rpc.call peer GrantsProtocol.revoke revoke
 

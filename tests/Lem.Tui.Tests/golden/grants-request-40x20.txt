@@ -7,15 +7,15 @@
    asked      2026-11-25 10:00 (1m39s a…
    offers     once/session/repo/host
    command    npm run build
+
+   s/r/a grant npm run *  · tab 1/2
+   [y] once  [s] this session
+   [r] this repo
+   [a] always on this host  [n] deny
+
+
+
  keys in [ ] answer · tab broader · esc…
-┃ Permission  (1 of 2)
-┃ Run npm run build
-┃ shell.exec  npm run build
-┃ s/r/a grant npm run *  · tab 1/2
-┃ command: npm run build
-┃ [y] once  [s] this session
-┃ [r] this repo  [a] always on this host
-┃ [n] deny
 ┃ ›
 ┃ anthropic/claude-sonnet-5-5 · env: de…
 lem · …/src/billing:main · sessi… ● idle

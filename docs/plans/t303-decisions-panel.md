@@ -97,11 +97,20 @@ Built as proposed with Q1 a, Q2 a, Q3 b, Q4 b and Q5 a. Choices made while build
 - Answering from the panel goes through the card's own code (`App.choices`, `answer`, `sendAnswer` with the
   request's `Card.Grant`), so the keys, the `Answering` guard and the answer are the card's; the panel goes back to
   the list at once, where the request shows `sending…` until the grants log settles it.
-- The suggestion picked is one per request (`Model.Broader`, keyed by the card's id), shared by the card and the
-  panel; Shift+Tab cycles back. Tab keeps moving among options on cards without suggestions (or that offer only
+- The suggestion picked is one per pending request (`Model.Broader`, a map by request id, pruned when a request
+  closes), shared by the card and the panel; Shift+Tab cycles back. Tab keeps moving among options on cards without suggestions (or that offer only
   once), so those cards and their goldens are unchanged.
 - Viewers can open a request or a grant read-only. The permission cards themselves still answer for anyone, as
   before T303b (unchanged here).
+- While the grants view is open, permission cards wait (they are listed and answered in the view; their keys mean
+  other things there); other cards show as under the runs and decisions panels.
+- A failed `grants/list` stops loading and shows why on the panel's line; events fold from then on, `a` lists again.
+- When the grant whose revoke reason is being written stops being in force, the editor closes and the panel's line
+  says so.
+
+| Follow-up | Why |
+|---|---|
+| Viewers answering through permission cards: guard the card (`Setup.Owner`) or enforce on the host | identity.md gives answering to owners; the grants view blocks viewers, the cards do not |
 - Revoke has no idempotency key (`RevokeParams` has none; the host keys it `revoke/<grant>/<person>`). A revoke's
   result shows on the panel's line (`revoked <id>`, or the host's message); after the panel closed, only a refusal
   shows, as a notice.
