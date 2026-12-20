@@ -37,7 +37,7 @@ module Export =
     let exportable (chain: StoredEvent list) : Result<StoredEvent list, string> =
         match chain |> List.map _.Decision |> List.distinct with
         | [] -> Ok []
-        | _ :: _ :: _ -> Error "a chain holds the events of one decision"
+        | _ :: _ :: _ -> Error "the events are of several decisions, not one decision's chain"
         | [ decision ] ->
             match (Decision.replay chain).Decision with
             | None

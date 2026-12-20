@@ -184,13 +184,55 @@ let tests =
                     | Ok events -> failtest $"{path}: exported {events.Length}"
                     | Error reason -> Expect.stringContains reason path "names the path"
 
+                // Opened directly in a repository named by its path (before T302a), then settled.
+                let openedIn (repoId: string) =
+                    session
+                    |> List.map (fun stored ->
+                        match stored.Event with
+                        | DecisionEvent.Opened opening ->
+                            DecisionEvent.Opened
+                                { opening with
+                                    Scope = Scope.Repo { Repo = repoId; Path = None }
+                                }
+                        | other -> other)
+                    |> Hash.chain None id alice.Value (at 0)
+
+                for path in [ "/home/alice/repo"; @"C:\src\repo" ] do
+                    match Export.exportable (openedIn path) with
+                    | Ok events -> failtest $"opened in {path}: exported {events.Length}"
+                    | Error reason -> Expect.stringContains reason path "names the path it opened in"
+
+                Expect.equal (exported (openedIn repo.Repo)).Length session.Length "opened in a portable repository"
+
                 Expect.isEmpty (exported (promotedTo "r1")) "not portable"
                 Expect.equal (exported (promotedTo repo.Repo)).Length (session.Length + 1) "portable"
+            }
+
+            test "a conflict's resolution is a trigger" {
+                // `Decision.decide` refuses ConflictResolved until T302c: the event is stored by hand.
+                let settled = chain inRepo [ settle; draft 1 ]
+                let chosen = (List.last settled).Hash
+
+                let resolved =
+                    settled
+                    @ Hash.chain
+                        (Some chosen)
+                        (idOf inRepo)
+                        alice.Value
+                        (at 9)
+                        [ DecisionEvent.ConflictResolved(chosen, [], alice) ]
+
+                Expect.isTrue (Export.isTrigger (List.last resolved)) "a trigger"
+                Expect.equal (exported resolved) resolved "through the resolution"
+                Expect.equal (exported settled).Length (settled.Length - 1) "before it, up to the settlement"
             }
 
             test "events of two decisions are not one chain" {
                 let a = chain inRepo [ settle ]
                 let b = chain request [ settle ]
-                Expect.isError (Export.exportable (a @ b)) "two decisions"
+
+                match Export.exportable (a @ b) with
+                | Ok events -> failtest $"exported {events.Length}"
+                | Error reason -> Expect.stringContains reason "several decisions" "says what failed"
             }
         ]
