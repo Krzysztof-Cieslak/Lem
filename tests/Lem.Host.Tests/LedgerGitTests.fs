@@ -816,7 +816,8 @@ let rewriteTests =
     testList
         "Ledger git history rewrites"
         [
-            testCase "a reset whose commit left the reflog flags the history missing, never restored, also after a restart"
+            testCase
+                "a reset whose commit left the reflog flags the history missing, never restored, also after a restart"
             <| fun () ->
                 let p = repository "ledger-rewrite-reset"
                 let opts = options p (Model()) []
@@ -889,7 +890,11 @@ let rewriteTests =
                     expire p
                     Expect.isTrue (sync host).Read "a new HEAD"
                     Expect.equal (gitOf host decision) (Some GitStatus.Present) "present"
-                    Expect.equal (listed host decision) (string (LedgerService.query host.Ledger LedgerQuery.all).Decisions.Head) "no mark"
+
+                    Expect.equal
+                        (listed host decision)
+                        (string (LedgerService.query host.Ledger LedgerQuery.all).Decisions.Head)
+                        "no mark"
                 finally
                     stop host
 

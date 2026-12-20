@@ -374,7 +374,10 @@ module LedgerCommand =
         ops.Get(DecisionId decision)
         |> Eff.map (fun result ->
             match result with
-            | Ok { State = { Decision = Some record }; Git = git } -> Ok(record, git)
+            | Ok {
+                     State = { Decision = Some record }
+                     Git = git
+                 } -> Ok(record, git)
             | Ok _ -> Error(message (LedgerError.UnknownDecision(DecisionId decision)))
             | Error e -> Error(message e))
 
