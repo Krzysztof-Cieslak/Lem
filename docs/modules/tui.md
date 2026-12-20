@@ -306,6 +306,7 @@ that names no command says so.
 | `/new` | leaves the session shown for a new one in the workspace (`session/create`) |
 | `/sessions` | picks another session of the host (`session/list`, newest first) and shows it |
 | `/runs` | the runs panel (below) |
+| `/decisions` | the decisions panel (below) |
 | `/workflow [name [key=value…]]` | starts a workflow of the catalog (`workflow/list`): without a name, a picker; a name alone opens the form for its inputs (below); `key=value…` starts it at once (a value is JSON, else text; the missing required inputs are named with their types) |
 | `/<name>` | a workflow with `command: true`, as `/workflow <name>` |
 | `/model provider/model` | sets `model.role.main` for the session from its next turn on (`session/overrides`) |
@@ -374,6 +375,41 @@ workflow with no inputs starts at once. It has the keyboard until `Esc` closes i
   session that started them (`RunEntry`); `run/list` gives each one's status, spend and what it waits on
   (`RunListed`).
 - Attach, fork, relaunch and raising a budget from here: T215b. The graph layout (`Tab`): T307.
+
+## The decisions panel (spec §19.4, T303a)
+
+`/decisions` opens it in the transcript's place (closing the runs panel); it has the keyboard until `Esc`
+closes it. A workflow started here closes it for the runs panel.
+
+- **Feed** (P4 a): `ledger/list` with every status and `ledger/workspace` when it opens, on `r`, and every
+  20 s while it is open (`Msg.Tick`); nothing is polled while it is closed.
+- **The list**: a status mark and word (`◆ conflicted`, `● open`, `✓ settled`, `✗ discarded`, `→ superseded`),
+  the scope (`this session`, `session`, `repo`, `repo:<path>`) and the question, with marks for `stale`,
+  `history missing` (`GitStatus.Missing`), `other branch` (`Elsewhere`) and `uncommitted` (in `ledger/workspace`'s
+  `Uncommitted`); conflicted first, then open, settled, the rest. The header has the open and conflicted
+  counts, the branch (`detached` without one) and `N uncommitted` when the host has a git store. `↑` `↓`
+  select, `Enter` opens one.
+- **Filters** (pure, on the summaries listed: `App.decisionShown`), keys on the panel's last line: `s` status
+  (open + conflicted, the default; open; settled; conflicted; all), `c` scope (all; this session; this repo),
+  `b` branch (all; this branch: present or never in git; other branches; history missing).
+- **A decision** (`Enter`): `ledger/get`, and `ledger/subscribe {decision}` replayed from its first event and
+  then live (`Decision.evolve`, each event once; `ledger/gitStatus` updates its git line); `Esc` goes back and
+  cancels the subscription (`TuiClient`'s `DecisionFeeds`). It shows scope, key, response, who opened it and
+  when, stale, where its history in git is (history missing says that restoring the `.lem/ledger` files from
+  git is a person's act, outside lem), uncommitted, the context, options, criteria, findings with their status,
+  suggestions, the settlement and its note, the effective why with its source and the drafts, anchors (lost
+  ones marked), a conflict's candidates (answer, by, time, hash) and the history (time, event, by). `↑` `↓`
+  `PgUp` `PgDn` `Home` scroll (no further than its last row); `r` gets it and the list again.
+- **Actions** (owners only, `Setup.Owner`; offered by status, `App.decisionControlsOf`, and listed on the last
+  line): an open decision settles with the decision card's keys (`y`/`n`, the options' numbers, numbers mark
+  and `s` settles many, `t` writes a text answer), `N` writes a note sent with it, `a` adopts the latest drafted
+  why; `w` writes why (open, settled); `o` reopens (settled); `x` twice discards (open, settled); `P` promotes a
+  session decision to the host's repository, a path prefix written first (empty: all of it); a candidate's
+  number resolves a conflict (`ledger/resolveConflict`, every other candidate rejected). Keys of these commands
+  are `<decision>/<seq seen>/<action>[/<digest>]`, as decision cards key theirs. The host's refusal shows on the
+  panel's line; once taken, the decision, the list and the workspace are asked for again. No supersede (P6 b).
+- **Sidebar and footer**: once the panel listed them, a `Decisions` section with the open and conflicted counts
+  (wide terminals), or `◆ N decisions` in the footer.
 
 ## Cards: what the person is asked (spec §19.4)
 
@@ -483,6 +519,6 @@ terminal check's P/Invoke without a terminal).
 | What | Task |
 |---|---|
 | More `/` commands (`/compact`, `/env`, `/goal`; `/context` came with T201c), a model picker from the catalog, the environment picker | T215, later |
-| The grants view (active grants, revoke) and the decisions panel | T303 |
+| The grants view (active grants, revoke, batched pending requests) | T303b |
 | Reconnecting `lem attach` after the listener restarts; notifications outside the terminal | T507 |
 | Clicks on cards, the prompt and the footer; asking the terminal for its background (OSC 11) | later |

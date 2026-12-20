@@ -36,3 +36,25 @@ P4 Feed and history. Question: how does the panel get its data and a decision's 
 P5 Settling in the panel. Question: should the panel settle open decisions, or only show them and leave settling to the cards? Options: (a) settle in the panel with the card's choice UI (choose / many / text / yes-no, note, adopt a draft); (b) no settling: open decisions in the panel jump to their card when one exists. Recommend (a): a repo decision opened by another session or clone has no card here.
 
 P6 Supersede. Question: offer supersede (pick the decision that replaces it)? Options: (a) yes, with a picker over the listed decisions; (b) not in T303. Recommend (b): not in §19.4's list, and the CLI lacks it too; a follow-up row.
+
+## As built (T303a)
+
+Built as proposed with P2 b (`ledger/workspace`), P3 a, P4 a, P5 a and P6 b. Deviations and choices made while
+building:
+
+- `ledger/list` is sent with every status (`Statuses = []`) and all filtering is on the client, so every
+  filter, `all` included, works on one listing.
+- The scope filter starts at `all` (what needs a person anywhere); the status filter at open + conflicted.
+- The settle UI shares the decision card's logic (`App.decisionChoices`, `decisionAnswer`, `answerDigest`,
+  extracted from the card code, which behaves as before) rather than a card of its own; a note is written with
+  `N`, a text answer with `t`.
+- Reopen sends no reason; discard asks for `x` a second time.
+- Idempotency keys are `<decision>/<seq seen>/<action>[/<digest>]`, without the run's prefix, like the
+  decision cards' keys.
+- The sidebar and footer counts come from the panel's last listing only (no polling while it is closed), so they
+  show once the panel was opened.
+- While the panel is open it has the keyboard (as the runs panel does): `/runs` and the palette are reached
+  after `Esc`. A workflow started here closes it.
+- The live test (`Lem.Tui.Live.Tests`) lists and settles a decision on an embedded host; promote and resolve
+  are covered by the key-driven tests through `App.update` (resolving needs a conflict, which only a git
+  import makes).
