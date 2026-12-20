@@ -101,6 +101,26 @@ let tests =
                 let extra = rehashed (fun m -> m @ [ "extra", Json.Bool true ]) text
                 Expect.stringContains (GitLayout.parse extra |> refused "extra") "does not read back" "extra member"
 
+                // A member twice (a value built in memory: JSON text with one does not parse): no canonical form.
+                let twice = members text @ [ "at", Json.int64 stored.At ]
+
+                Expect.stringContains (Codecs.readStored (Json.Object twice) |> refused "twice") "twice" "top level"
+
+                let nested =
+                    members text
+                    |> List.map (fun (name, value) ->
+                        match name, value with
+                        | "event", Json.Object eventMembers ->
+                            name, Json.Object(eventMembers @ [ List.head eventMembers ])
+                        | _ -> name, value)
+
+                Expect.stringContains
+                    (Codecs.readStored (Json.Object nested) |> refused "nested")
+                    "twice"
+                    "in the event"
+
+                Expect.isError (GitLayout.parse (Json.serialize (Json.Object twice))) "JSON text with a member twice"
+
                 // Not JSON, not an object, no hash.
                 GitLayout.parse "{" |> refused "not JSON" |> ignore
                 GitLayout.parse "[]" |> refused "an array" |> ignore
