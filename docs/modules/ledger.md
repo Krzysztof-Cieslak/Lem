@@ -10,7 +10,7 @@ not here (the grants log, spec §13). Built in T301a–e, with follow-ups T301g 
 
 | Module | What |
 |---|---|
-| `src/Lem.Ledger` | The pure core (Fable-safe: FSharp.Core, Lem.Contracts, Lem.Identity): the model, `Decision` (decide, evolve, react, recover), `Hash` (its own SHA-256, ids, event hashes), every codec (event schema v1, goldens never regenerated), the `ledger/*` messages and the `ledger.decision` request kind's types. Exposed by `Lem.Sdk`. |
+| `src/Lem.Ledger` | The pure core (Fable-safe: FSharp.Core, Lem.Contracts, Lem.Identity): the model, `Decision` (decide, evolve, react, recover), `Sha256` (its own SHA-256), `Hash` (ids, event hashes), every codec (event schema v1, goldens never regenerated; `Codecs.readStored` verifies and upcasts kept events), `GitLayout` and `Export` (the git store's files and what it gets, T302b), the `ledger/*` messages and the `ledger.decision` request kind's types. Exposed by `Lem.Sdk`. |
 | `src/Lem.Ledger.Host` | `LedgerMachine` (one actor per decision), `WorkingStore` + `LedgerIndex` (streams, index, projection), `LedgerService`, `LedgerProtocol` (`ledger/*`), `Delivery`. |
 | `src/Lem.Sdk/Ledger.fs` | The `LedgerStore` contract and its contribution type (`ledger-store`, privileged). |
 | `src/Lem.CodeAct/LedgerBindings.fs` | The kernel API (`lem.ledger`), `LedgerHands` on the hands. |
@@ -124,6 +124,22 @@ The working store (host-local, on the host's event log) keeps every decision's s
 (scope, path prefix, anchor paths and globs, topics, words) rebuilt at start. `LedgerService.ledgerStore`
 is the `LedgerStore` contract over it: `Read`/`Watch` by `ScopeQuery` and cursor, `Append` of stored
 events byte for byte (through the decisions' actors).
+
+**Git layout and export (T302b, pure).** The git store (T302d) keeps one file per stored event,
+`.lem/ledger/<decision id>/<hex>.json` (`GitLayout.path`; `<hex>` is the event hash's 64 digits without
+`sha256:`); `GitLayout.parsePath` names an event's file back and refuses anything else (READMEs, temporary
+files, upper-case hex, other depths, `\` separators). A file is the stored event's JSON, indented, and a final
+`\n` (`GitLayout.render`); the hash is over the canonical form, so the layout never changes it.
+`GitLayout.parse` reads strict JSON (a BOM and CRLF are fine) through `Codecs.readStored`: the hash must be
+the SHA-256 of the members as written (every member but `hash`, unknown ones too), then the upcasters (none:
+v1 is the only version) bring older versions up; a version later than `Codecs.SchemaVersion` is refused, and a
+current-version event must hash the same once decoded (nothing dropped or rewritten). `GitLayout.parseAt`
+also checks that the file holds the event its path names. `Export.exportable` gives what a git store gets of
+one decision's working chain: the longest prefix ending at a trigger (`Settled`, `Reopened`, `Superseded`,
+`Discarded`, `ConflictResolved`, `Promoted`, a person's `WhySet`), byte for byte (suggestions and drafts
+inside it too); nothing for a decision whose current scope is a session or a repository id that is not
+portable, or whose prefix holds no settlement (never settled); refused when the chain names a path-shaped
+repository.
 
 ## Service
 
