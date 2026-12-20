@@ -398,11 +398,11 @@ module TuiClient =
                 | Error e -> inbox.Post(Msg.AnswerFailed(request, string e))
             | Cmd.Settle(card, settle) ->
                 match! Rpc.call peer Lem.Ledger.Host.LedgerProtocol.settle settle with
-                | Ok _ -> ()
+                | Ok _ -> inbox.Post(Msg.CardDecided card)
                 | Error e -> inbox.Post(Msg.AnswerFailed(card, string e))
             | Cmd.Discard(card, discard) ->
                 match! Rpc.call peer Lem.Ledger.Host.LedgerProtocol.discard discard with
-                | Ok _ -> ()
+                | Ok _ -> inbox.Post(Msg.CardDecided card)
                 | Error e -> inbox.Post(Msg.AnswerFailed(card, string e))
             | Cmd.GetDraft(card, decision) ->
                 match! Rpc.call peer Lem.Ledger.Host.LedgerProtocol.get { Decision = decision } with

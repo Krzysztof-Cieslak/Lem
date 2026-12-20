@@ -45,14 +45,18 @@ building:
 - `ledger/list` is sent with every status (`Statuses = []`) and all filtering is on the client, so every
   filter, `all` included, works on one listing.
 - The scope filter starts at `all` (what needs a person anywhere); the status filter at open + conflicted.
+- The scope filter has no path-prefix filter: `this repo` matches every repository decision, and each row shows
+  its path prefix in the scope column (`repo:<path>`).
 - The settle UI shares the decision card's logic (`App.decisionChoices`, `decisionAnswer`, `answerDigest`,
   extracted from the card code, which behaves as before) rather than a card of its own; a note is written with
   `N`, a text answer with `t`.
 - Reopen sends no reason; discard asks for `x` a second time.
 - Idempotency keys are `<decision>/<seq seen>/<action>[/<digest>]`, without the run's prefix, like the
-  decision cards' keys.
-- The sidebar and footer counts come from the panel's last listing only (no polling while it is closed), so they
-  show once the panel was opened.
+  decision cards' keys; a settle's is `settle/<answer digest>/<note digest>/<draft revision>`.
+- The sidebar and footer counts come from the panel's listings (no polling while it is closed), so they show once
+  the panel was opened; once known, a decision card's settle or discard taken, or a panel command taken after it
+  closed, lists again, so they do not go stale from this TUI's own acts (another client's still wait for the
+  next opening).
 - While the panel is open it has the keyboard (as the runs panel does): `/runs` and the palette are reached
   after `Esc`. A workflow started here closes it.
 - The live test (`Lem.Tui.Live.Tests`) lists and settles a decision on an embedded host; promote and resolve

@@ -54,6 +54,14 @@ let private decides (cmds: Cmd list) : DecisionCommand list =
         | Cmd.Decide command -> Some command
         | _ -> None)
 
+/// A text's digest in idempotency keys.
+let private digest (text: string) = (Sha256.ofText text).Substring(0, 16)
+
+/// The digests of the notes the tests write.
+let private audit = digest "after the audit"
+let private later = digest "later"
+let private noNote = digest ""
+
 /// The state a decision's detail shows.
 let private seqOf (events: StoredEvent list) = (Decision.replay events).Seq
 
@@ -207,7 +215,7 @@ let tests =
                                 Answer = answer
                                 Note = Some "after the audit"
                                 DraftRevision = 1
-                                Key = Some $"{id.Value}/{seqOf events}/settle/{App.answerDigest answer}"
+                                Key = Some $"{id.Value}/{seqOf events}/settle/{App.answerDigest answer}/{audit}/1"
                             }
                     ]
                     "ledger/settle"
@@ -232,7 +240,8 @@ let tests =
                     (decides cmds |> List.map (fun c -> c.Decision, c.Key))
                     [
                         naming,
-                        Some $"{naming.Value}/{seqOf namingEvents}/settle/{App.answerDigest (Answer.Confirm true)}"
+                        Some
+                            $"{naming.Value}/{seqOf namingEvents}/settle/{App.answerDigest (Answer.Confirm true)}/{noNote}/0"
                     ]
                     "yes"
 
@@ -397,6 +406,71 @@ let tests =
 
                 let _, cmds = play model (chars [ "3" ])
                 Expect.isEmpty cmds "no third candidate"
+            }
+
+            test "a settle's key holds the note and the drafted why adopted: a corrected settle is a command of its own" {
+                let model, _ = listed true
+                let model, _ = opening model None Ledger.retry
+
+                let keyOf (cmds: Cmd list) =
+                    match decides cmds with
+                    | [ DecisionCommand.Settle settle ] -> settle.Key.Value
+                    | other -> failtest $"{other}"
+
+                let plain = keyOf (snd (play model (chars [ "1" ])))
+
+                let noted =
+                    keyOf (snd (play model (chars [ "N" ] @ typing "later" @ [ key KeyCode.Enter ] @ chars [ "1" ])))
+
+                let adopted = keyOf (snd (play model (chars [ "a"; "1" ])))
+                Expect.notEqual plain noted "the note counts"
+                Expect.notEqual plain adopted "the adoption counts"
+                Expect.stringEnds noted $"/{later}/0" "the note's digest, no draft"
+                Expect.stringEnds adopted $"/{noNote}/1" "no note, draft 1"
+            }
+
+            test "the counts are listed again when a card's or the panel's command is taken, once they are known" {
+                let model, _ = listed true
+                let id, events = Ledger.retry
+                let opened, _ = opening model None Ledger.retry
+                let _, cmds = play opened (chars [ "1" ])
+                let command = (decides cmds).Head
+                let closed, _ = play opened [ key KeyCode.Escape; key KeyCode.Escape ]
+                Expect.isNone closed.DecisionsPanel "closed"
+                let _, cmds = play closed [ Msg.Decided(command, Ok()) ]
+                Expect.contains cmds Cmd.ListDecisions "a panel command taken after it closed"
+                let _, cmds = play closed [ Msg.Decided(command, Error "no") ]
+                Expect.isEmpty cmds "not when refused"
+                let _, cmds = play closed [ Msg.CardDecided "ledger.decision/x" ]
+                Expect.contains cmds Cmd.ListDecisions "a card's settle or discard"
+                let fresh = App.init setup 100 30 start
+                let _, cmds = play fresh [ Msg.CardDecided "ledger.decision/x" ]
+                Expect.isEmpty cmds "no counts known: nothing to keep fresh"
+                ignore (id, events)
+            }
+
+            test "the subscription's git status wins over a ledger/get answered later" {
+                let model, _ = listed true
+                let id, events = Ledger.naming
+                let model, _ = opening model None Ledger.naming
+
+                let model, _ =
+                    play model [ Msg.DecisionsGit(Map.ofList [ id, GitStatus.Elsewhere ]) ]
+
+                let model, _ =
+                    play
+                        model
+                        [
+                            Msg.DecisionView(
+                                id,
+                                {
+                                    State = Decision.replay events
+                                    Git = Some GitStatus.Present
+                                }
+                            )
+                        ]
+
+                Expect.equal model.DecisionsPanel.Value.Detail.Value.Git (Some GitStatus.Elsewhere) "the newer status"
             }
 
             test "a viewer gets no actions" {
