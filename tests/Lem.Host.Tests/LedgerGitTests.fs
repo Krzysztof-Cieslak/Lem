@@ -142,6 +142,42 @@ let tests =
     testList
         "Ledger git export"
         [
+            test "uncommitted files: renames and copies on either side skip their source path" {
+                let decision (key: string) =
+                    Hash.decisionId (Scope.Session "s1") (Key key)
+
+                let hash = EventHash("sha256:" + String.replicate 64 "a")
+                let file (key: string) = GitLayout.path (decision key) hash
+
+                let status =
+                    String.concat
+                        "\000"
+                        [
+                            "?? " + file "untracked"
+                            // Renamed in the worktree (Y = R, e.g. after intent-to-add): the source follows.
+                            " R " + file "renamed"
+                            file "worktree-source"
+                            // Renamed in the index, the workspace below the repository's top level.
+                            "R  sub/" + file "staged"
+                            "sub/" + file "index-source"
+                            " C " + file "copied"
+                            file "copy-source"
+                            " M README.md"
+                            ""
+                        ]
+
+                Expect.equal
+                    (LedgerGitFiles.decisionsOf status)
+                    (Set.ofList
+                        [
+                            decision "untracked"
+                            decision "renamed"
+                            decision "staged"
+                            decision "copied"
+                        ])
+                    "each entry's own path only"
+            }
+
             testCase
                 "a settlement appears as untracked files with the same hashes and parents; nothing is staged or committed"
             <| fun () ->

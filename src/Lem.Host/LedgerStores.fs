@@ -125,8 +125,10 @@ module LedgerGitFiles =
 
         while i < entries.Length do
             let entry = entries[i]
-            // A rename or copy is followed by its source path, its own entry.
-            if entry.Length > 3 && (entry[0] = 'R' || entry[0] = 'C') then
+            // A rename or copy (in the index or the worktree: X or Y) is followed by its source path, its own entry.
+            let renamed (c: char) = c = 'R' || c = 'C'
+
+            if entry.Length > 3 && (renamed entry[0] || renamed entry[1]) then
                 i <- i + 1
 
             if entry.Length > 3 then

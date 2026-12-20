@@ -208,6 +208,8 @@ that decision then fails with a `Conflict` (its parent is not there). The host w
 stages or commits (D4). A refusal (a chain that names a path-shaped repository, a store's `Refused`) is traced
 as `ledger.git.refused`; any other failure, a store that throws included, as `ledger.git.failed`; neither
 reaches the command that settled, and the watch goes on (the next trigger, or the next start, tries again).
+An export reads the decision's whole chain, so triggers it covered are skipped (`GitExporter.Covered`): a start
+reads each decision once. A watch that ends with a defect is traced as `ledger.git.stopped` (an error).
 `lem ledger list` marks decisions whose files are not committed `[uncommitted]` and `lem ledger show` says so
 (`LedgerGitFiles.uncommitted`: `git status --porcelain -z` of `.lem/ledger` in the workspace the command runs
 in). Limits: providers are opened at start only (a workspace that opts in while its host runs exports from the
