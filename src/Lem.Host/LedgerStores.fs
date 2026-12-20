@@ -165,19 +165,119 @@ module LedgerGitFiles =
             | Ok output when output.ExitCode = 0 -> decisionsOf (Output.stdoutText output)
             | _ -> Set.empty)
 
-    /// The workspace's fingerprint for imports from the git store (T302f, D6): its `git rev-parse HEAD` and a
+    /// Where a workspace's git directory is: the \`.git\` of the workspace or its nearest ancestor that has
+    /// one (a directory, or a worktree's file naming it with \`gitdir: \`), and its common directory (a
+    /// worktree's \`commondir\`, where branches and packed refs are kept); \`None\` outside a repository or
+    /// when it cannot be read.
+    let private gitDirs<'R when 'R :> IFsRead and 'R :> IScope>
+        (workspace: string)
+        : Eff<'R, (string * string) option> =
+        eff {
+            let mutable at = Path.GetFullPath workspace
+            let mutable found: (string * string) option = None
+            let mutable looking = true
+
+            while looking do
+                let dotGit = Path.Combine(at, ".git")
+
+                match! Fs.stat dotGit with
+                | Ok entry when entry.Kind = EntryKind.Directory ->
+                    found <- Some(dotGit, dotGit)
+                    looking <- false
+                | Ok _ ->
+                    looking <- false
+
+                    match! Fs.readText dotGit with
+                    | Ok text when text.StartsWith("gitdir: ", StringComparison.Ordinal) ->
+                        let gitDir = Path.GetFullPath(Path.Combine(at, text.Substring(8).Trim()))
+
+                        match! Fs.readText (Path.Combine(gitDir, "commondir")) with
+                        | Ok common -> found <- Some(gitDir, Path.GetFullPath(Path.Combine(gitDir, common.Trim())))
+                        | Error _ -> found <- Some(gitDir, gitDir)
+                    | _ -> ()
+                | Error _ ->
+                    match Path.GetDirectoryName at with
+                    | null
+                    | "" -> looking <- false
+                    | parent when parent = at -> looking <- false
+                    | parent -> at <- parent
+
+            return found
+        }
+
+    /// Whether a text is a commit id: 40 (SHA-1) or 64 (SHA-256) hex digits.
+    let private isObjectId (text: string) : bool =
+        (text.Length = 40 || text.Length = 64) && text |> Seq.forall Uri.IsHexDigit
+
+    /// The commit the workspace's HEAD names, read from the git directory's files (\`HEAD\`, then its ref,
+    /// loose or packed) without starting git, so the fingerprint stays cheap on the hot path; \`git rev-parse
+    /// HEAD\` when the files say otherwise (a reftable store, a symbolic ref to a symbolic ref), and \`no head\`
+    /// outside a repository or before its first commit.
+    let head<'R when 'R :> IShell and 'R :> IFsRead and 'R :> IScope> (workspace: string) : Eff<'R, string> =
+        let revParse: Eff<'R, string> =
+            Shell.run (Command.exec "git" [ "rev-parse"; "HEAD" ] |> Command.inDir workspace)
+            |> Eff.map (fun result ->
+                match result with
+                | Ok output when output.ExitCode = 0 -> (Output.stdoutText output).Trim()
+                | _ -> "no head")
+
+        eff {
+            match! gitDirs workspace with
+            | None -> return! revParse
+            | Some(gitDir, common) ->
+                match! Fs.readText (Path.Combine(gitDir, "HEAD")) with
+                | Error _ -> return! revParse
+                | Ok text ->
+                    let text = text.Trim()
+
+                    if isObjectId text then
+                        return text
+                    elif text.StartsWith("ref: refs/", StringComparison.Ordinal) then
+                        let name = text.Substring(5).Trim()
+
+                        let file (dir: string) =
+                            Path.Combine(Array.append [| dir |] (name.Split '/'))
+
+                        // HEAD and the worktree's own refs are in its git directory; branches are shared.
+                        let! loose =
+                            eff {
+                                match! Fs.readText (file gitDir) with
+                                | Ok ref -> return Some(ref.Trim())
+                                | Error _ ->
+                                    match! Fs.readText (file common) with
+                                    | Ok ref -> return Some(ref.Trim())
+                                    | Error _ -> return None
+                            }
+
+                        match loose with
+                        | Some id when isObjectId id -> return id
+                        | Some _ -> return! revParse
+                        | None ->
+                            match! Fs.readText (Path.Combine(common, "packed-refs")) with
+                            | Ok packed ->
+                                let packedId =
+                                    packed.Split '\n'
+                                    |> Array.tryPick (fun line ->
+                                        match line.Trim().Split ' ' with
+                                        | [| id; ref |] when ref = name && isObjectId id -> Some id
+                                        | _ -> None)
+
+                                match packedId with
+                                | Some id -> return id
+                                | None -> return! revParse
+                            | Error _ -> return! revParse
+                    else
+                        return! revParse
+        }
+
+    /// The workspace's fingerprint for imports from the git store (T302f, D6): its HEAD commit (`head`) and a
     /// digest of the store's listing (each entry of `.lem/ledger` and of its decisions' directories: name,
     /// size and time written). A commit, a checkout, a pull or a merge changes it, and so do files that come
-    /// or go in the store; an import is needed only then.
+    /// or go in the store; an import is needed only then. It is taken at every turn start and every client
+    /// read of the ledger: one read of HEAD and its ref (no process), and one listing per decision.
     let fingerprint<'R when 'R :> IShell and 'R :> IFsRead and 'R :> IScope> (workspace: string) : Eff<'R, string> =
         eff {
-            let! head =
-                Shell.run (Command.exec "git" [ "rev-parse"; "HEAD" ] |> Command.inDir workspace)
-
-            let head =
-                match head with
-                | Ok output when output.ExitCode = 0 -> (Output.stdoutText output).Trim()
-                | _ -> "no head"
+            let! head = head workspace
 
             let listing = ResizeArray<string>()
 

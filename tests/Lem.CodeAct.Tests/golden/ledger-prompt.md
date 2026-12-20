@@ -19,7 +19,7 @@ declare namespace lem {
      */
     ask(opening: LedgerOpening): Promise<Decision>;
     /**
-     * The settled decisions that already answer this: a decision's key in this session, or the digest of a code span decisions are anchored to. Reuse their answers instead of asking again.
+     * The settled decisions that already answer this: a decision's key in this session, or the digest of a code span decisions are anchored to. Reuse their answers instead of asking again. A conflicted one (status conflicted, its conflict the candidate settlements) has no answer: a person must resolve it first, so do not pick a candidate yourself.
      *
      * @param check A key or a digest.
      */

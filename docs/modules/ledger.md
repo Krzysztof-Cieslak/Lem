@@ -227,12 +227,17 @@ committed and pulled, settles the other clones. The same answer on both branches
 A chain that names a path-shaped repository is refused (D15, `ledger.git.refused`); decisions of another
 repository or a session are left alone; a decision the working store does not take (an unknown parent, or a
 second history: two clones that opened the same scope and key apart) is traced as `ledger.git.failed` and
-tried again when the files change. Imports also trace `ledger.git.imported`, `ledger.git.conflict` and
+tried again when the files change; any other append error (the ledger stopping) is tried again at the next
+sync (`GitImport.Retry`). A chain whose every event is `InGit` already (the host's own exports) is skipped
+without reading the working store. Imports also trace `ledger.git.imported`, `ledger.git.conflict` and
 `ledger.git.skipped` (each file the store skipped). `GitImporter.Sync` runs at host start (before the exporter
 starts), at each turn's start (`GitSync.runner`, around `Anchoring.runner`) and before `ledger/list`, `get` and
 `query` (`LedgerProtocol.handlersWith`); it imports only when the workspace's fingerprint changed
-(`LedgerGitFiles.fingerprint`: `git rev-parse HEAD` and a digest of the `.lem/ledger` listing, D6), one import
-at a time; the fingerprint is kept only once its import ran to its end. Agents: `check` also gives conflicted
+(`LedgerGitFiles.fingerprint`: the HEAD commit, read from git's files without starting git (`git rev-parse
+HEAD` only when they cannot say, e.g. a reftable store), and a digest of the `.lem/ledger` listing, D6), one
+import at a time; the fingerprint is kept only once its import ran to its end without a failure to retry.
+The listing costs one directory read per decision at every turn start and client read: T303's polling panel
+may want a cheaper gate. Agents: `check` also gives conflicted
 decisions, and `relevant` gives them as before, each with its candidates (`conflict`) and no answer: a
 conflicted decision binds nothing. Limits: `lem ledger` without a serving host runs its own ledger, which
 does not import: what a pull brought is imported at the next host start.

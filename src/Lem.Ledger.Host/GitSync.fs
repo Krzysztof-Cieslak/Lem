@@ -79,9 +79,13 @@ type GitImport =
         Imported: Map<DecisionId, EventHash list>
         /// The decisions never imported, with why: their files name a path-shaped repository (D15).
         Refused: Map<DecisionId, string>
-        /// The decisions the working store did not take, with why (an unknown parent; another history of
-        /// the same decision, opened apart in two clones): tried again when the store's files change.
+        /// The decisions the working store did not take, with why: a `Conflict` (an unknown parent; another
+        /// history of the same decision, opened apart in two clones) is tried again when the store's files
+        /// change; any other failure (the ledger stopping, an append it rejected) sets `Retry`.
         Failed: Map<DecisionId, string>
+        /// Whether a decision failed for a reason that may pass (not a `Conflict`): the importer does not keep
+        /// this import's fingerprint, so its next sync imports again.
+        Retry: bool
         /// The files the store skipped, with why (`LedgerPage.Skipped`).
         Skipped: string list
     }
@@ -93,6 +97,7 @@ type GitImport =
             Imported = Map.empty
             Refused = Map.empty
             Failed = Map.empty
+            Retry = false
             Skipped = []
         }
 
@@ -120,7 +125,8 @@ type GitImporter internal (run: CancellationToken -> Task<GitImport>, fingerprin
     member _.Reads: int = Volatile.Read &reads
 
     /// Imports what the git store holds that the working store lacks, unless the fingerprint is the last
-    /// import's. A fingerprint is kept only once its import ran to its end.
+    /// import's. A fingerprint is kept only once its import ran to its end without a failure to retry
+    /// (`GitImport.Retry`): an import that throws, is cancelled or must be retried runs again at the next sync.
     member _.Sync(cancellation: CancellationToken) : Task<GitImport> =
         task {
             do! gate.WaitAsync cancellation
@@ -132,7 +138,10 @@ type GitImporter internal (run: CancellationToken -> Task<GitImport>, fingerprin
                     return GitImport.Unchanged
                 else
                     let! outcome = run cancellation
-                    last <- Some now
+
+                    if not outcome.Retry then
+                        last <- Some now
+
                     Interlocked.Increment &reads |> ignore
                     return outcome
             finally
@@ -331,12 +340,16 @@ module GitSync =
         | Appended of EventHash list
         | Refused of string
         | Failed of string
+        /// A failure that may pass (the ledger stopping, an append the working store rejected).
+        | Retry of string
 
     /// Imports one decision's events from the git store (its chain there, in the store's order): those the
     /// working store lacks are appended through the working store's `LedgerStore.Append` (its actor: a fork
     /// may make the decision `Conflicted`), and every event of the chain the working store then holds is
-    /// recorded `InGit`. A chain that names a path-shaped repository is refused (D15); a decision outside
-    /// the repository's scope (another repository's, a session's) is left alone.
+    /// recorded `InGit`. A chain whose every event is recorded `InGit` already (the host's own exports)
+    /// is skipped without reading the working store. A chain that names a path-shaped repository is refused
+    /// (D15); a decision outside the repository's scope (another repository's, a session's) is left alone.
+    /// A `Conflict` fails until the store's files change; other append errors are retried (`Retry`).
     let private importDecision<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
         (service: LedgerService<'R>)
         (repo: string)
@@ -346,9 +359,12 @@ module GitSync =
         eff {
             let store = service.Store
             let stream = LedgerMachine.stream store.Id decision
+            let once = store.InGit |> Map.tryFind decision |> Option.defaultValue Set.empty
 
             match Export.exportable chain with
             | Error reason -> return Imported.Refused reason
+            // Recorded InGit only once the working store held it: nothing to append or record.
+            | Ok _ when chain |> List.forall (fun e -> once.Contains e.Hash) -> return Imported.Nothing
             | Ok _ ->
                 match (Decision.replay chain).Decision with
                 | Some record when ScopeQuery.selects (query repo) decision record.Scope ->
@@ -362,9 +378,12 @@ module GitSync =
                     let! appended = if fresh.IsEmpty then Eff.ret (Ok []) else append
 
                     // Every event of the chain the working store holds now is in git: recorded once.
-                    let! after = EventLog.readAll store.Log stream 0L
+                    let! after =
+                        match appended with
+                        | Ok(_ :: _) -> EventLog.readAll store.Log stream 0L
+                        | _ -> Eff.ret existing
+
                     let present = after |> List.map _.Event.Hash |> Set.ofList
-                    let once = store.InGit |> Map.tryFind decision |> Option.defaultValue Set.empty
 
                     let inGit =
                         chain
@@ -378,8 +397,8 @@ module GitSync =
                     match appended with
                     | Ok _ when fresh.IsEmpty -> return Imported.Nothing
                     | Ok _ -> return Imported.Appended(fresh |> List.map _.Hash)
-                    | Error(LedgerAppendError.Refused reason) -> return Imported.Refused reason
-                    | Error e -> return Imported.Failed(string e)
+                    | Error(LedgerAppendError.Conflict _ as e) -> return Imported.Failed(string e)
+                    | Error e -> return Imported.Retry(string e)
                 | _ -> return Imported.Nothing
         }
 
@@ -451,6 +470,14 @@ module GitSync =
                     outcome <-
                         { outcome with
                             Failed = outcome.Failed.Add(decision, reason)
+                        }
+
+                    do! report decision (GitExport.Failed reason)
+                | Imported.Retry reason ->
+                    outcome <-
+                        { outcome with
+                            Failed = outcome.Failed.Add(decision, reason)
+                            Retry = true
                         }
 
                     do! report decision (GitExport.Failed reason)

@@ -520,7 +520,8 @@ module LedgerService =
         : DecisionList =
         LedgerIndex.relevant service.Store.Projection q
 
-    /// The settled decisions that answer a check (`LedgerIndex.check`): an exact key or code-span digest.
+    /// The settled decisions that answer a check (`LedgerIndex.check`): an exact key or code-span digest; and
+    /// the conflicted ones (T302f), with their candidates and no answer until a person resolves them.
     let check<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
         (service: LedgerService<'R>)
         (q: CheckQuery)

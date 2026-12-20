@@ -55,6 +55,47 @@ let private openAll (dir: string) (providers: Contributed<LedgerStoreProvider> l
 
     (Eff.run (hostEnv dir) (LedgerStoreProviders.openAll site providers)).GetAwaiter().GetResult()
 
+/// Runs git in a directory and gives what it printed, trimmed.
+let private gitAt (directory: string) (args: string list) : string =
+    let start = Diagnostics.ProcessStartInfo("git", args)
+    start.WorkingDirectory <- directory
+    start.RedirectStandardOutput <- true
+    start.RedirectStandardError <- true
+
+    for name, value in
+        [
+            "GIT_AUTHOR_NAME", "test"
+            "GIT_AUTHOR_EMAIL", "test@localhost"
+            "GIT_COMMITTER_NAME", "test"
+            "GIT_COMMITTER_EMAIL", "test@localhost"
+        ] do
+        start.Environment[name] <- value
+
+    use proc = Diagnostics.Process.Start start |> nonNull
+    let out = proc.StandardOutput.ReadToEnd()
+    let err = proc.StandardError.ReadToEnd()
+    proc.WaitForExit()
+
+    if proc.ExitCode <> 0 then
+        failtest $"""git {String.concat " " args}: {err}"""
+
+    out.Trim()
+
+/// The HEAD the fingerprint reads (\`LedgerGitFiles.head\`); with \`noShell\`, in an environment whose shell
+/// throws, so the value can only come from git's files.
+let private headOf (noShell: bool) (dir: string) : string =
+    let env = hostEnv dir
+
+    let env =
+        if noShell then
+            { env with
+                Shell = Unchecked.defaultof<_>
+            }
+        else
+            env
+
+    (Eff.run env (LedgerGitFiles.head dir)).GetAwaiter().GetResult()
+
 [<Tests>]
 let tests =
     testList
@@ -130,6 +171,58 @@ let tests =
 
                     Expect.isFalse (File.Exists(Path.Combine(dir, "outside.txt"))) "nothing written outside"
                 finally
+                    Directory.Delete(dir, true)
+            }
+
+            test "the fingerprint's HEAD is read from git's files, as git rev-parse HEAD gives it" {
+                let dir = workspace ()
+                let worktree = dir + "-worktree"
+
+                try
+                    gitAt dir [ "init"; "-q"; "-b"; "main" ] |> ignore
+                    Expect.equal (headOf false dir) "no head" "before the first commit"
+
+                    File.WriteAllText(Path.Combine(dir, "a.txt"), "a\n")
+                    gitAt dir [ "add"; "-A" ] |> ignore
+                    gitAt dir [ "commit"; "-q"; "-m"; "a" ] |> ignore
+                    let first = gitAt dir [ "rev-parse"; "HEAD" ]
+                    Expect.equal (headOf true dir) first "a loose branch ref"
+
+                    let sub = Path.Combine(dir, "src", "billing")
+                    Directory.CreateDirectory sub |> ignore
+                    Expect.equal (headOf true sub) first "a workspace below the repository's root"
+
+                    File.WriteAllText(Path.Combine(dir, "b.txt"), "b\n")
+                    gitAt dir [ "add"; "-A" ] |> ignore
+                    gitAt dir [ "commit"; "-q"; "-m"; "b" ] |> ignore
+                    gitAt dir [ "pack-refs"; "--all" ] |> ignore
+                    let second = gitAt dir [ "rev-parse"; "HEAD" ]
+                    Expect.isFalse (File.Exists(Path.Combine(dir, ".git", "refs", "heads", "main"))) "packed"
+                    Expect.equal (headOf true dir) second "a packed branch ref"
+
+                    gitAt dir [ "checkout"; "-q"; "--detach"; first ] |> ignore
+                    Expect.equal (headOf true dir) first "a detached HEAD"
+                    gitAt dir [ "checkout"; "-q"; "main" ] |> ignore
+
+                    gitAt dir [ "worktree"; "add"; "-q"; "-b"; "side"; worktree ] |> ignore
+                    Expect.equal (headOf true worktree) second "a worktree's branch"
+                    File.WriteAllText(Path.Combine(worktree, "c.txt"), "c\n")
+                    gitAt worktree [ "add"; "-A" ] |> ignore
+                    gitAt worktree [ "commit"; "-q"; "-m"; "c" ] |> ignore
+                    let third = gitAt worktree [ "rev-parse"; "HEAD" ]
+                    Expect.equal (headOf true worktree) third "a worktree's new commit"
+                    Expect.equal (headOf true dir) second "the main checkout's HEAD is its own"
+
+                    let outside = workspace ()
+
+                    try
+                        Expect.equal (headOf false outside) "no head" "outside a repository"
+                    finally
+                        Directory.Delete(outside, true)
+                finally
+                    if Directory.Exists worktree then
+                        Directory.Delete(worktree, true)
+
                     Directory.Delete(dir, true)
             }
         ]
