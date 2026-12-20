@@ -83,6 +83,52 @@ type private Switches() =
 
     override _.ToString() = "Switches"
 
+/// The decisions the TUI follows (`ledger/subscribe`, T303a): one subscription per decision, cancelled
+/// when the decisions panel leaves it (`$/cancelRequest` ends it at the host) or the TUI ends.
+[<Sealed>]
+type DecisionFeeds() =
+    let gate = obj ()
+
+    let running =
+        Collections.Generic.Dictionary<Lem.Ledger.DecisionId, CancellationTokenSource>()
+
+    /// A new subscription's cancellation (under the TUI's own), ending one already running for the decision.
+    member _.Start(decision: Lem.Ledger.DecisionId, scope: CancellationToken) : CancellationToken =
+        lock gate (fun () ->
+            match running.TryGetValue decision with
+            | true, earlier ->
+                earlier.Cancel()
+                earlier.Dispose()
+            | _ -> ()
+
+            let source = CancellationTokenSource.CreateLinkedTokenSource scope
+            running[decision] <- source
+            source.Token)
+
+    /// Ends the decision's subscription, if one runs.
+    member _.Stop(decision: Lem.Ledger.DecisionId) =
+        lock gate (fun () ->
+            match running.TryGetValue decision with
+            | true, source ->
+                running.Remove decision |> ignore
+                source.Cancel()
+                source.Dispose()
+            | _ -> ())
+
+    /// How many subscriptions run.
+    member _.Count = lock gate (fun () -> running.Count)
+
+    interface IDisposable with
+        member _.Dispose() =
+            lock gate (fun () ->
+                for source in running.Values do
+                    source.Cancel()
+                    source.Dispose()
+
+                running.Clear())
+
+    override this.ToString() = $"following {this.Count} decisions"
+
 /// The TUI as a client of the client protocol (spec §17): it follows the session (`session/subscribe`
 /// and `session/context`), the grants log (`grants/pending`, `grants/subscribe`) and the session's
 /// environment (`env/get`), and sends what the person does as commands. The same in process
@@ -119,6 +165,11 @@ module TuiClient =
                 Handler.notification GrantsProtocol.event (fun _ notice -> Eff.ret (inbox.Post(Msg.Grant notice)))
                 Handler.notification ClientProtocol.runEventNotice (fun _ notice ->
                     Eff.ret (inbox.Post(Msg.Run(notice.Run, notice.Item))))
+                // The decision the decisions panel shows (T303a): its events and where its history in git is.
+                Handler.notification Lem.Ledger.Host.LedgerProtocol.event (fun _ notice ->
+                    Eff.ret (inbox.Post(Msg.DecisionEvent notice)))
+                Handler.notification Lem.Ledger.Host.LedgerProtocol.gitStatus (fun _ statuses ->
+                    Eff.ret (inbox.Post(Msg.DecisionsGit statuses)))
             ]
 
     let private env (environment: EnvSummary) : EnvInfo =
@@ -246,10 +297,75 @@ module TuiClient =
         | Ok _ -> inbox.Post(Msg.Sent(what, Ok()))
         | Error e -> inbox.Post(Msg.Sent(what, Error(string e)))
 
-    /// Sends one command and posts what came of it.
-    let interpret (peer: Peer) (inbox: Inbox<Msg>) (cmd: Cmd) : Eff<TuiEnv, unit> =
+    /// Why a command of the ledger was refused, in a line: its typed error's message, else the call's error.
+    let private ledgerProblem (error: CallError<Lem.Ledger.LedgerError>) : string =
+        match error with
+        | CallError.Failed e -> e.Message
+        | other -> string other
+
+    /// Sends one command and posts what came of it; `feeds` holds the decisions followed (T303a).
+    let interpret (peer: Peer) (inbox: Inbox<Msg>) (feeds: DecisionFeeds) (cmd: Cmd) : Eff<TuiEnv, unit> =
         eff {
             match cmd with
+            | Cmd.ListDecisions ->
+                // Every status: the panel filters what it shows.
+                match!
+                    Rpc.call
+                        peer
+                        Lem.Ledger.Host.LedgerProtocol.list
+                        {
+                            Scope = None
+                            Statuses = []
+                            Stale = None
+                        }
+                with
+                | Ok listed -> inbox.Post(Msg.Decisions listed.Decisions)
+                | Error e -> inbox.Post(Msg.Sent("ledger/list", Error(ledgerProblem e)))
+            | Cmd.LedgerWorkspace ->
+                match! Rpc.call peer Lem.Ledger.Host.LedgerProtocol.workspace () with
+                | Ok workspace -> inbox.Post(Msg.LedgerWorkspace workspace)
+                // The header shows no branch without it.
+                | Error _ -> ()
+            | Cmd.GetDecision decision ->
+                match! Rpc.call peer Lem.Ledger.Host.LedgerProtocol.get { Decision = decision } with
+                | Ok view -> inbox.Post(Msg.DecisionView(decision, view))
+                | Error e -> inbox.Post(Msg.Sent("ledger/get", Error(ledgerProblem e)))
+            | Cmd.FollowDecision decision ->
+                // Its events arrive as `ledger/event` (replayed from its first, then live) until the panel leaves
+                // it: the subscription runs beside the commands that follow, in a scope of its own.
+                let follow =
+                    Rpc.call
+                        peer
+                        Lem.Ledger.Host.LedgerProtocol.subscribe
+                        {
+                            Decision = Some decision
+                            After = Map.empty
+                        }
+                    |> Eff.ignore
+
+                do!
+                    fun (env: TuiEnv) ->
+                        let token = feeds.Start(decision, env.Scope.Cancellation)
+
+                        let running =
+                            follow ((env :> IScopeWith<TuiEnv>).WithScope { env.Scope with Cancellation = token })
+
+                        running.ContinueWith(fun (t: Threading.Tasks.Task) -> t.Exception |> ignore)
+                        |> ignore
+
+                        Threading.Tasks.Task.FromResult()
+            | Cmd.UnfollowDecision decision -> feeds.Stop decision
+            | Cmd.Decide command ->
+                let! result =
+                    match command with
+                    | DecisionCommand.Settle p -> Rpc.call peer Lem.Ledger.Host.LedgerProtocol.settle p
+                    | DecisionCommand.SetWhy p -> Rpc.call peer Lem.Ledger.Host.LedgerProtocol.setWhy p
+                    | DecisionCommand.Reopen p -> Rpc.call peer Lem.Ledger.Host.LedgerProtocol.reopen p
+                    | DecisionCommand.Discard p -> Rpc.call peer Lem.Ledger.Host.LedgerProtocol.discard p
+                    | DecisionCommand.Promote p -> Rpc.call peer Lem.Ledger.Host.LedgerProtocol.promote p
+                    | DecisionCommand.Resolve p -> Rpc.call peer Lem.Ledger.Host.LedgerProtocol.resolveConflict p
+
+                inbox.Post(Msg.Decided(command, result |> Result.map ignore |> Result.mapError ledgerProblem))
             | Cmd.Prompt(session, key, text, mode) ->
                 let! result =
                     Rpc.call
@@ -629,6 +745,7 @@ module TuiClient =
         eff {
             let final = ref start
             let switches = Switches()
+            use feeds = new DecisionFeeds()
 
             let handle (cmd: Cmd) : Eff<TuiEnv, unit> =
                 match cmd with
@@ -638,7 +755,7 @@ module TuiClient =
                 | Cmd.OpenSession id ->
                     switches.Post(SessionChoice.Resume id)
                     Eff.ret ()
-                | other -> interpret peer inbox other
+                | other -> interpret peer inbox feeds other
 
             let loop: Eff<TuiEnv, unit> =
                 Runtime.run inbox handle start |> Eff.map (fun model -> final.Value <- model)

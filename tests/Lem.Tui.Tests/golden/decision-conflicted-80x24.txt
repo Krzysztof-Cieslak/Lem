@@ -1,0 +1,27 @@
+────────────────────────────────────────────────────────────────────────────────
+ ▸ Which queue carries invoices?                                   ◆ conflicted
+────────────────────────────────────────────────────────────────────────────────
+ scope       repo:r-0123456789abcdef
+ key         queue
+ answer      one of
+ opened by   agent build · 2026-11-25 10:00
+ git         its history is on this branch
+
+ Options
+     sqs  SQS
+     kafka  Kafka
+
+ Conflict: 2 settlements met
+   [1] sqs (SQS) · by user:alice · 2026-11-25 10:05 · sha256:bd108
+   [2] kafka (Kafka) · by user:bob · 2026-11-25 10:07 · sha256:6ccd6
+       note: we run Kafka already
+
+ History
+   2026-11-25 10:00  opened  user:alice
+   2026-11-25 10:00  option sqs  user:alice
+ 1-2 resolve · ↑↓ scroll · r refresh · esc back
+┃ ›
+┃ anthropic/claude-sonnet-5-5 · env: default (local) · sandbox: off
+lem · …/src/billing:main · se… ◆ 3 decisions  Enter send · Ctrl+O detail  ● idle
+────────────────────────────────────────────────────────────────────────────────
+cursor hidden

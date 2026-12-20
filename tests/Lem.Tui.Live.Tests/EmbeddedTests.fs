@@ -224,6 +224,40 @@ let tests =
                 finally
                     stop host
 
+            testCase "the decisions panel: /decisions lists a decision, Enter shows it, a number settles it"
+            <| fun () ->
+                let p = place "tui-decisions"
+                withoutKernel p
+                let host = start (options p (Model()) [ "model.role.main", Json.String modelId ])
+
+                try
+                    let record = Decisions.openOn host "retry"
+                    let t = tui host (SessionChoice.New(Some "decisions"))
+                    t.WaitFor "session "
+                    t.Type "/decisions\r"
+                    t.WaitFor "How should billing retry failed charges?"
+                    t.WaitFor "1 open"
+                    t.Type "\r"
+                    t.WaitFor "[1] Retry with backoff"
+                    // Its history, from the subscription's replay.
+                    t.WaitFor "opened"
+                    t.Type "1"
+                    t.WaitFor "✓ settled"
+
+                    match waitFor 60.0 (Eff.run host.Env (Lem.Ledger.Host.LedgerService.get host.Ledger record.Id)) with
+                    | Ok state ->
+                        let settlement = state.Decision.Value.Settlement.Value
+                        Expect.equal settlement.Answer (Lem.Ledger.Answer.Choose(Lem.Ledger.Key "a")) "option a"
+                        Expect.stringStarts settlement.By.Value "user:" "settled by a person"
+                    | Error e -> failtest $"{e}"
+
+                    // Back to the list (the subscription ends), which shows what needs a person: nothing now.
+                    t.Type "\u001b"
+                    t.WaitFor "none match the filters"
+                    t.Quit() |> ignore
+                finally
+                    stop host
+
             testCase "with the bun-ts kernel: the first install's permission on the card, then cells and a result card"
             <| fun () ->
                 match waitFor 600.0 (Lem.Kernel.Tests.PinnedBun.executable ()) with

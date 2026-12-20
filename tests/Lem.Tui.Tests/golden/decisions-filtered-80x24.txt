@@ -1,0 +1,27 @@
+────────────────────────────────────────────────────────────────────────────────
+ Decisions  2 open · 1 conflicted                       on main · 1 uncommitted
+ status open + conflicted · scope this repo · branch this branch
+
+ ▸ ◆ conflicted repo  Which queue carries invoices?
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ s status · c scope · b branch · r refresh · ↑↓ · enter open · esc close
+┃ ›
+┃ anthropic/claude-sonnet-5-5 · env: default (local) · sandbox: off
+lem · …/src/billing:main · se… ◆ 3 decisions  Enter send · Ctrl+O detail  ● idle
+────────────────────────────────────────────────────────────────────────────────
+cursor hidden

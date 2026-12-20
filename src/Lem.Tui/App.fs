@@ -410,6 +410,239 @@ module RunsPanel =
             Raise = None
         }
 
+/// Which statuses the decisions panel lists (T303a): what needs a person (open and conflicted, the default),
+/// one status, or every decision.
+[<RequireQualifiedAccess>]
+type StatusFilter =
+    | Pending
+    | Open
+    | Settled
+    | Conflicted
+    | All
+
+    override this.ToString() =
+        match this with
+        | Pending -> "open + conflicted"
+        | Open -> "open"
+        | Settled -> "settled"
+        | Conflicted -> "conflicted"
+        | All -> "all"
+
+/// Which scopes the decisions panel lists (T303a): every decision, this session's, or the repository's.
+[<RequireQualifiedAccess>]
+type ScopeFilter =
+    | All
+    | Session
+    | Repo
+
+    override this.ToString() =
+        match this with
+        | All -> "all"
+        | Session -> "this session"
+        | Repo -> "this repo"
+
+/// Which decisions the decisions panel lists by where their history in git is (T303a, P3 a: by
+/// `GitStatus`): all of them, those of this branch (present, or never in git), those only on another
+/// branch (`Elsewhere`), or those whose history is missing (`Missing`).
+[<RequireQualifiedAccess>]
+type BranchFilter =
+    | All
+    | Here
+    | Elsewhere
+    | Missing
+
+    override this.ToString() =
+        match this with
+        | All -> "all"
+        | Here -> "this branch"
+        | Elsewhere -> "other branches"
+        | Missing -> "history missing"
+
+/// What the decisions panel offers on the decision it shows (T303a): the status decides it
+/// (`App.decisionControls`), and only the host's owner gets any.
+[<RequireQualifiedAccess>]
+type DecisionControl =
+    /// Settle an open decision (the decision card's choices, a note, a drafted why adopted).
+    | Settle
+    /// Write why (open or settled).
+    | Why
+    /// Reopen a settled decision.
+    | Reopen
+    /// Discard an open or settled decision.
+    | Discard
+    /// Promote a session decision (open or settled) to the host's repository.
+    | Promote
+    /// Put one candidate of a conflicted decision in force.
+    | Resolve
+
+    override this.ToString() =
+        match this with
+        | Settle -> "settle"
+        | Why -> "why"
+        | Reopen -> "reopen"
+        | Discard -> "discard"
+        | Promote -> "promote"
+        | Resolve -> "resolve"
+
+/// What a line being written in the decisions panel's detail is for.
+[<RequireQualifiedAccess>]
+type DecisionEdit =
+    /// The answer to a decision that takes text.
+    | Answer
+    /// The note sent with the settlement.
+    | Note
+    /// Why it was settled (`ledger/setWhy`).
+    | Why
+    /// The path prefix of a promotion (empty: the whole repository).
+    | Promote
+
+    override this.ToString() =
+        match this with
+        | Answer -> "answer"
+        | Note -> "note"
+        | Why -> "why"
+        | Promote -> "promote"
+
+/// A command of the decisions panel (T303a): what a person does to a decision.
+[<RequireQualifiedAccess>]
+type DecisionCommand =
+    | Settle of Lem.Ledger.SettleParams
+    | SetWhy of Lem.Ledger.SetWhyParams
+    | Reopen of Lem.Ledger.ReopenParams
+    | Discard of Lem.Ledger.DiscardParams
+    | Promote of Lem.Ledger.PromoteParams
+    | Resolve of Lem.Ledger.ResolveConflictParams
+
+    /// The decision it acts on.
+    member this.Decision: Lem.Ledger.DecisionId =
+        match this with
+        | Settle p -> p.Decision
+        | SetWhy p -> p.Decision
+        | Reopen p -> p.Decision
+        | Discard p -> p.Decision
+        | Promote p -> p.Decision
+        | Resolve p -> p.Decision
+
+    /// What it does, in a word (`settled`, …), for the panel's notice.
+    member this.Done: string =
+        match this with
+        | Settle _ -> "settled"
+        | SetWhy _ -> "why written"
+        | Reopen _ -> "reopened"
+        | Discard _ -> "discarded"
+        | Promote _ -> "promoted"
+        | Resolve _ -> "conflict resolved"
+
+    /// Its idempotency key.
+    member this.Key: string option =
+        match this with
+        | Settle p -> p.Key
+        | SetWhy p -> p.Key
+        | Reopen p -> p.Key
+        | Discard p -> p.Key
+        | Promote p -> p.Key
+        | Resolve p -> p.Key
+
+    override this.ToString() =
+        match this with
+        | Settle p -> string p
+        | SetWhy p -> string p
+        | Reopen p -> string p
+        | Discard p -> string p
+        | Promote p -> string p
+        | Resolve p -> string p
+
+/// The decision the decisions panel shows (T303a): its state as `ledger/get` gave it, then as its events
+/// (`ledger/subscribe`, replayed from the first and then live) fold it, and its history.
+type DecisionDetail =
+    {
+        Decision: Lem.Ledger.DecisionId
+        /// `ledger/get`'s answer, once it came.
+        View: Lem.Ledger.DecisionView option
+        /// The fold of the events the subscription sent (`Decision.evolve`).
+        Folded: Lem.Ledger.DecisionState
+        /// Its events, in order: the history.
+        Events: Lem.Ledger.StoredEvent list
+        /// Where its history in git is now: `ledger/get`'s, then `ledger/gitStatus`'s.
+        Git: Lem.Ledger.GitStatus option
+        /// Rows scrolled from the top.
+        Scroll: int
+        /// A line being written, and what for.
+        Edit: (DecisionEdit * Editor) option
+        /// The options marked on a decision that takes many.
+        Marked: Set<string>
+        /// Whether the latest drafted why is adopted when settling.
+        Adopt: bool
+        /// The note sent with the settlement.
+        Note: string option
+        /// The discard waits for `x` a second time.
+        Discarding: bool
+    }
+
+    override this.ToString() = "decision " + this.Decision.Value
+
+[<RequireQualifiedAccess>]
+module DecisionDetail =
+    let create (decision: Lem.Ledger.DecisionId) : DecisionDetail =
+        {
+            Decision = decision
+            View = None
+            Folded = Lem.Ledger.Decision.initial
+            Events = []
+            Git = None
+            Scroll = 0
+            Edit = None
+            Marked = Set.empty
+            Adopt = false
+            Note = None
+            Discarding = false
+        }
+
+    /// The decision's state now: the subscription's fold once it caught up with `ledger/get`'s.
+    let state (detail: DecisionDetail) : Lem.Ledger.DecisionState option =
+        match detail.View with
+        | Some view when view.State.Seq > detail.Folded.Seq -> Some view.State
+        | _ when detail.Folded.Decision.IsSome -> Some detail.Folded
+        | Some view -> Some view.State
+        | None -> None
+
+    /// The decision's record now.
+    let record (detail: DecisionDetail) : Lem.Ledger.DecisionRecord option = state detail |> Option.bind _.Decision
+
+/// The decisions panel (`/decisions`, spec §19.4, T303a): the ledger's decisions as `ledger/list` gave them,
+/// filtered here, or one decision in detail.
+type DecisionsPanel =
+    {
+        Loading: bool
+        Status: StatusFilter
+        Scope: ScopeFilter
+        Branch: BranchFilter
+        /// The row selected among the decisions the filters leave.
+        Selected: int
+        /// The decision shown; `None`: the list.
+        Detail: DecisionDetail option
+        /// A line about the last command: what it did, or why the host refused it (`true`).
+        Line: (string * bool) option
+    }
+
+    override this.ToString() =
+        match this.Detail with
+        | Some detail -> "decisions panel: " + detail.Decision.Value
+        | None -> "decisions panel"
+
+[<RequireQualifiedAccess>]
+module DecisionsPanel =
+    let empty: DecisionsPanel =
+        {
+            Loading = true
+            Status = StatusFilter.Pending
+            Scope = ScopeFilter.All
+            Branch = BranchFilter.All
+            Selected = 0
+            Detail = None
+            Line = None
+        }
+
 /// A file a turn changed, or that undoing it puts back: how it changed (`added`, `modified`,
 /// `deleted`) and its path in the workspace.
 type ChangedFile =
@@ -498,6 +731,18 @@ type Msg =
     /// The latest drafted why of a decision card's decision (`ledger/get`), by the card's draft key
     /// (`App.draftKey`); `None` when it has none.
     | Drafted of card: string * draft: Lem.Ledger.DraftedWhy option
+    /// The ledger's decisions (`ledger/list`), for the decisions panel (T303a).
+    | Decisions of Lem.Ledger.DecisionSummary list
+    /// The workspace as the decisions panel's header shows it (`ledger/workspace`, T303a).
+    | LedgerWorkspace of Lem.Ledger.LedgerWorkspace
+    /// A decision's state (`ledger/get`), for the decisions panel's detail.
+    | DecisionView of Lem.Ledger.DecisionId * Lem.Ledger.DecisionView
+    /// An event of a decision the panel follows (`ledger/event`).
+    | DecisionEvent of Lem.Ledger.LedgerNotice
+    /// Where the followed decisions' histories in git are now (`ledger/gitStatus`).
+    | DecisionsGit of Map<Lem.Ledger.DecisionId, Lem.Ledger.GitStatus>
+    /// A command of the decisions panel was taken (`Ok`), or refused or failed, with why.
+    | Decided of DecisionCommand * Result<unit, string>
 
     override this.ToString() =
         match this with
@@ -530,6 +775,13 @@ type Msg =
         | Undone(turn, files) -> $"turn {turn} undone ({files} files)"
         | UndoFailed(turn, code, reason) -> $"undo of turn {turn} failed: {code}: {reason}"
         | Drafted(card, draft) -> $"drafted why of {card}: {draft}"
+        | Decisions decisions -> $"decisions ({decisions.Length})"
+        | LedgerWorkspace workspace -> string workspace
+        | DecisionView(decision, view) -> $"decision {decision.Value}: {view}"
+        | DecisionEvent notice -> "decision event " + string notice
+        | DecisionsGit statuses -> $"git status of {statuses.Count} decisions"
+        | Decided(command, Ok()) -> string command + " taken"
+        | Decided(command, Error e) -> string command + " refused: " + e
 
 /// What the TUI asks of the host, as data: the shell sends it over the client protocol.
 [<RequireQualifiedAccess>]
@@ -544,6 +796,19 @@ type Cmd =
     | Discard of card: string * Lem.Ledger.DiscardParams
     /// Ask for a decision card's latest drafted why (`ledger/get`): it arrives as `Msg.Drafted`.
     | GetDraft of card: string * decision: Lem.Ledger.DecisionId
+    /// Ask for the ledger's decisions (`ledger/list`, every status): they arrive as `Msg.Decisions` (T303a).
+    | ListDecisions
+    /// Ask for the workspace's branch and uncommitted decisions (`ledger/workspace`): `Msg.LedgerWorkspace`.
+    | LedgerWorkspace
+    /// Ask for a decision's state (`ledger/get`): it arrives as `Msg.DecisionView`.
+    | GetDecision of Lem.Ledger.DecisionId
+    /// Follow a decision's events (`ledger/subscribe`, replayed and then live): they arrive as
+    /// `Msg.DecisionEvent` until `UnfollowDecision`.
+    | FollowDecision of Lem.Ledger.DecisionId
+    /// Stop following a decision's events (the subscription is cancelled).
+    | UnfollowDecision of Lem.Ledger.DecisionId
+    /// A person acts on a decision from the decisions panel: what came of it arrives as `Msg.Decided`.
+    | Decide of DecisionCommand
     /// Variant overrides of the session (`session/overrides`): slots and their values.
     | Override of session: string * key: string * set: (string * Json) list
     /// Leave the session shown for a new one in this workspace.
@@ -606,6 +871,12 @@ type Cmd =
         | Settle(_, settle) -> $"{settle} ({settle.Key})"
         | Discard(_, discard) -> $"{discard} ({discard.Key})"
         | GetDraft(card, _) -> $"get the drafted why of {card}"
+        | ListDecisions -> "list decisions"
+        | LedgerWorkspace -> "ledger workspace"
+        | GetDecision decision -> "get " + decision.Value
+        | FollowDecision decision -> "follow " + decision.Value
+        | UnfollowDecision decision -> "unfollow " + decision.Value
+        | Decide command -> $"{command} ({command.Key})"
         | StartGoal(_, key, _, _) -> $"start a goal ({key})"
         | ListRuns -> "list runs"
         | FollowRun run -> "follow " + run
@@ -800,6 +1071,14 @@ type Model =
         HostRuns: RunListItem list
         /// When they were last asked for.
         RunsListedAt: int64
+        /// The decisions panel (`/decisions`, T303a), while it is open: it has the keyboard.
+        DecisionsPanel: DecisionsPanel option
+        /// The ledger's decisions as `ledger/list` last gave them (`None` until the panel first opened).
+        Decisions: Lem.Ledger.DecisionSummary list option
+        /// The workspace as `ledger/workspace` last gave it (its branch, its uncommitted decisions).
+        LedgerWorkspace: Lem.Ledger.LedgerWorkspace option
+        /// When the decisions were last asked for.
+        DecisionsListedAt: int64
         /// What the agent changed in each turn that ended, as `session/changes` last gave it (T205b).
         Changes: Map<int, ChangesInfo>
         /// The turns whose result cards show their patch (`d`).
@@ -860,6 +1139,10 @@ module App =
             RunsPanel = None
             HostRuns = []
             RunsListedAt = 0L
+            DecisionsPanel = None
+            Decisions = None
+            LedgerWorkspace = None
+            DecisionsListedAt = 0L
             Changes = Map.empty
             Diffs = Set.empty
             Undo = None
@@ -1020,6 +1303,50 @@ module App =
     let adopting (model: Model) (request: PendingRequest) : bool =
         model.Adopting.Contains(draftKey request) && (draftOf model request).IsSome
 
+    /// The choices that settle a decision of the ledger (a card's, the decisions panel's): `y`/`n` for yes or
+    /// no, the options' numbers for one of, and for many of the numbers mark and `s` sends; none for text (the
+    /// editor answers it).
+    let decisionChoices
+        (response: Lem.Ledger.Response)
+        (options: Lem.Ledger.Opt list)
+        (marked: Set<string>)
+        : (string * string * CardAnswer) list =
+        match response with
+        | Lem.Ledger.Response.YesNo -> [ "y", "yes", CardAnswer.Yes; "n", "no", CardAnswer.No ]
+        | Lem.Ledger.Response.OneOf ->
+            options
+            |> List.mapi (fun i o -> string (i + 1), o.Title, CardAnswer.Option o.Key.Value)
+        | Lem.Ledger.Response.ManyOf ->
+            (options
+             |> List.mapi (fun i o ->
+                 let mark = if marked.Contains o.Key.Value then "[x] " else "[ ] "
+                 string (i + 1), mark + o.Title, CardAnswer.Toggle o.Key.Value))
+            @ [ "s", "send", CardAnswer.Send ]
+        | Lem.Ledger.Response.Text -> []
+
+    /// The answer a choice settles a decision with (`Send`: the options marked, in the decision's order);
+    /// `None` for a choice that settles nothing (marking, or sending with none marked).
+    let decisionAnswer
+        (options: Lem.Ledger.Opt list)
+        (marked: Set<string>)
+        (choice: CardAnswer)
+        : Lem.Ledger.Answer option =
+        match choice with
+        | CardAnswer.Yes -> Some(Lem.Ledger.Answer.Confirm true)
+        | CardAnswer.No -> Some(Lem.Ledger.Answer.Confirm false)
+        | CardAnswer.Option option -> Some(Lem.Ledger.Answer.Choose(Lem.Ledger.Key option))
+        | CardAnswer.Text text -> Some(Lem.Ledger.Answer.Text text)
+        | CardAnswer.Send ->
+            match options |> List.map _.Key |> List.filter (fun k -> marked.Contains k.Value) with
+            | [] -> None
+            | keys -> Some(Lem.Ledger.Answer.ChooseMany keys)
+        | _ -> None
+
+    /// An answer's digest in an idempotency key (16 hex digits of its canonical JSON's SHA-256): the same
+    /// answer again is the same command, another answer a command of its own.
+    let answerDigest (answer: Lem.Ledger.Answer) : string =
+        (Lem.Ledger.Sha256.ofText (Json.serializeCanonical (Lem.Ledger.Codecs.answer.Encode answer))).Substring(0, 16)
+
     let choices (model: Model) (card: Card) : (string * string * CardAnswer) list =
         ignore model
 
@@ -1073,25 +1400,7 @@ module App =
                     [ "a", $"{mark}adopt drafted why {draft.Generation}", CardAnswer.Adopt ]
                 | None -> []
 
-            let options =
-                match ask.Response with
-                | Lem.Ledger.Response.YesNo -> [ "y", "yes", CardAnswer.Yes; "n", "no", CardAnswer.No ]
-                | Lem.Ledger.Response.OneOf ->
-                    ask.Options
-                    |> List.mapi (fun i o -> string (i + 1), o.Title, CardAnswer.Option o.Key.Value)
-                | Lem.Ledger.Response.ManyOf ->
-                    (ask.Options
-                     |> List.mapi (fun i o ->
-                         let mark =
-                             if (marks model card.Id).Contains o.Key.Value then
-                                 "[x] "
-                             else
-                                 "[ ] "
-
-                         string (i + 1), mark + o.Title, CardAnswer.Toggle o.Key.Value))
-                    @ [ "s", "send", CardAnswer.Send ]
-                // The editor answers it.
-                | Lem.Ledger.Response.Text -> []
+            let options = decisionChoices ask.Response ask.Options (marks model card.Id)
 
             if options.IsEmpty then
                 []
@@ -1193,9 +1502,7 @@ module App =
                 let key = $"{request.Request.Id}/{request.Seq}"
 
                 let settle (answer: Lem.Ledger.Answer) =
-                    let digest =
-                        (Lem.Ledger.Sha256.ofText (Json.serializeCanonical (Lem.Ledger.Codecs.answer.Encode answer)))
-                            .Substring(0, 16)
+                    let digest = answerDigest answer
 
                     [
                         Cmd.Settle(
@@ -1213,19 +1520,10 @@ module App =
                         )
                     ]
 
-                let marked =
-                    ask.Options
-                    |> List.map _.Key
-                    |> List.filter (fun k -> (marks model card.Id).Contains k.Value)
-
-                match choice with
-                | CardAnswer.Yes -> model, settle (Lem.Ledger.Answer.Confirm true)
-                | CardAnswer.No -> model, settle (Lem.Ledger.Answer.Confirm false)
-                | CardAnswer.Option option -> model, settle (Lem.Ledger.Answer.Choose(Lem.Ledger.Key option))
-                | CardAnswer.Text text -> model, settle (Lem.Ledger.Answer.Text text)
-                | CardAnswer.Send when not marked.IsEmpty ->
-                    { model with Marked = "", Set.empty }, settle (Lem.Ledger.Answer.ChooseMany marked)
-                | CardAnswer.Discard ->
+                match choice, decisionAnswer ask.Options (marks model card.Id) choice with
+                | CardAnswer.Send, Some answer -> { model with Marked = "", Set.empty }, settle answer
+                | _, Some answer -> model, settle answer
+                | CardAnswer.Discard, _ ->
                     { model with Marked = "", Set.empty },
                     [
                         Cmd.Discard(
@@ -1468,6 +1766,495 @@ module App =
             else
                 launch name (Json.Object given) model
 
+    // ---- the decisions panel (T303a) ---------------------------------------------------------------
+
+    /// How often the decisions are asked for again while the decisions panel is open (microseconds; P4 a:
+    /// only while it is open).
+    let private decisionsEvery = 20L * 1_000_000L
+
+    /// What needs a person first: conflicted, open, settled, then the rest.
+    let private statusRank (status: Lem.Ledger.DecisionStatus) : int =
+        match status with
+        | Lem.Ledger.DecisionStatus.Conflicted -> 0
+        | Lem.Ledger.DecisionStatus.Open -> 1
+        | Lem.Ledger.DecisionStatus.Settled -> 2
+        | Lem.Ledger.DecisionStatus.Superseded -> 3
+        | Lem.Ledger.DecisionStatus.Discarded -> 4
+
+    /// Whether a decision passes the decisions panel's filters (status, scope, branch).
+    let decisionShown (model: Model) (panel: DecisionsPanel) (decision: Lem.Ledger.DecisionSummary) : bool =
+        let status =
+            match panel.Status with
+            | StatusFilter.Pending ->
+                decision.Status = Lem.Ledger.DecisionStatus.Open
+                || decision.Status = Lem.Ledger.DecisionStatus.Conflicted
+            | StatusFilter.Open -> decision.Status = Lem.Ledger.DecisionStatus.Open
+            | StatusFilter.Settled -> decision.Status = Lem.Ledger.DecisionStatus.Settled
+            | StatusFilter.Conflicted -> decision.Status = Lem.Ledger.DecisionStatus.Conflicted
+            | StatusFilter.All -> true
+
+        let scope =
+            match panel.Scope, decision.Scope with
+            | ScopeFilter.All, _ -> true
+            | ScopeFilter.Session, Lem.Ledger.Scope.Session session ->
+                model.Session |> Option.exists (fun s -> s.Id = session)
+            | ScopeFilter.Repo, Lem.Ledger.Scope.Repo _ -> true
+            | _ -> false
+
+        let branch =
+            match panel.Branch, decision.Git with
+            | BranchFilter.All, _ -> true
+            | BranchFilter.Here, (None | Some Lem.Ledger.GitStatus.Present) -> true
+            | BranchFilter.Elsewhere, Some Lem.Ledger.GitStatus.Elsewhere -> true
+            | BranchFilter.Missing, Some(Lem.Ledger.GitStatus.Missing _) -> true
+            | _ -> false
+
+        status && scope && branch
+
+    /// The decisions the panel lists: those its filters leave, what needs a person first, each status's in
+    /// the order `ledger/list` gave them (by id).
+    let shownDecisions (model: Model) : Lem.Ledger.DecisionSummary list =
+        match model.DecisionsPanel, model.Decisions with
+        | Some panel, Some decisions ->
+            decisions
+            |> List.filter (decisionShown model panel)
+            |> List.sortBy (fun d -> statusRank d.Status)
+        | _ -> []
+
+    /// The open and the conflicted decisions as they were last listed (`None` before the panel first
+    /// opened): the sidebar's and the footer's.
+    let decisionCounts (model: Model) : (int * int) option =
+        model.Decisions
+        |> Option.map (fun decisions ->
+            let count status =
+                decisions |> List.filter (fun d -> d.Status = status) |> List.length
+
+            count Lem.Ledger.DecisionStatus.Open, count Lem.Ledger.DecisionStatus.Conflicted)
+
+    /// Whether a decision's files in the git store are not committed (`ledger/workspace`).
+    let uncommitted (model: Model) (decision: Lem.Ledger.DecisionId) : bool =
+        model.LedgerWorkspace
+        |> Option.exists (fun workspace -> List.contains decision workspace.Uncommitted)
+
+    /// What a decision's status lets a person do to it (spec §19.4; P6 b: no supersede): settle, write why,
+    /// discard an open one; write why, reopen, discard a settled one; promote a session's open or settled one;
+    /// resolve a conflicted one. Pure, as `RunTimeline.controls` is.
+    let decisionControlsOf (record: Lem.Ledger.DecisionRecord) : DecisionControl list =
+        let promote =
+            match record.Scope with
+            | Lem.Ledger.Scope.Session _ -> [ DecisionControl.Promote ]
+            | Lem.Ledger.Scope.Repo _ -> []
+
+        match record.Status with
+        | Lem.Ledger.DecisionStatus.Open ->
+            [ DecisionControl.Settle; DecisionControl.Why; DecisionControl.Discard ]
+            @ promote
+        | Lem.Ledger.DecisionStatus.Settled ->
+            [ DecisionControl.Why; DecisionControl.Reopen; DecisionControl.Discard ]
+            @ promote
+        | Lem.Ledger.DecisionStatus.Conflicted -> [ DecisionControl.Resolve ]
+        | Lem.Ledger.DecisionStatus.Discarded
+        | Lem.Ledger.DecisionStatus.Superseded -> []
+
+    /// What the decisions panel offers on the decision it shows: its status's controls, for the host's owner
+    /// only (only people who own the host settle, T301g); nothing until its state arrives.
+    let decisionControls (model: Model) : DecisionControl list =
+        match
+            model.DecisionsPanel
+            |> Option.bind _.Detail
+            |> Option.bind DecisionDetail.record
+        with
+        | Some record when model.Setup.Owner -> decisionControlsOf record
+        | _ -> []
+
+    /// The choices that settle the decision shown (the decision card's, `decisionChoices`), when it may be settled.
+    let detailChoices (model: Model) : (string * string * CardAnswer) list =
+        match model.DecisionsPanel |> Option.bind _.Detail with
+        | Some detail when List.contains DecisionControl.Settle (decisionControls model) ->
+            match DecisionDetail.record detail with
+            | Some record -> decisionChoices record.Opening.Response record.Options detail.Marked
+            | None -> []
+        | _ -> []
+
+    let private cycleStatus (filter: StatusFilter) : StatusFilter =
+        match filter with
+        | StatusFilter.Pending -> StatusFilter.Open
+        | StatusFilter.Open -> StatusFilter.Settled
+        | StatusFilter.Settled -> StatusFilter.Conflicted
+        | StatusFilter.Conflicted -> StatusFilter.All
+        | StatusFilter.All -> StatusFilter.Pending
+
+    let private cycleScope (filter: ScopeFilter) : ScopeFilter =
+        match filter with
+        | ScopeFilter.All -> ScopeFilter.Session
+        | ScopeFilter.Session -> ScopeFilter.Repo
+        | ScopeFilter.Repo -> ScopeFilter.All
+
+    let private cycleBranch (filter: BranchFilter) : BranchFilter =
+        match filter with
+        | BranchFilter.All -> BranchFilter.Here
+        | BranchFilter.Here -> BranchFilter.Elsewhere
+        | BranchFilter.Elsewhere -> BranchFilter.Missing
+        | BranchFilter.Missing -> BranchFilter.All
+
+    /// Asks for the decisions and the workspace again.
+    let private listDecisions (model: Model) : Model * Cmd list =
+        { model with
+            DecisionsListedAt = model.Now
+        },
+        [ Cmd.ListDecisions; Cmd.LedgerWorkspace ]
+
+    /// Closes the decisions panel, ending the subscription of the decision it showed.
+    let private closeDecisions (model: Model) : Model * Cmd list =
+        match model.DecisionsPanel with
+        | Some { Detail = Some detail } ->
+            { model with DecisionsPanel = None }, [ Cmd.UnfollowDecision detail.Decision ]
+        | _ -> { model with DecisionsPanel = None }, []
+
+    /// Opens the decisions panel (`/decisions`): the decisions and the workspace are asked for.
+    let private openDecisions (model: Model) : Model * Cmd list =
+        let model, closing = closeDecisions model
+
+        let model, listing =
+            listDecisions
+                { model with
+                    RunsPanel = None
+                    DecisionsPanel =
+                        Some
+                            { DecisionsPanel.empty with
+                                Loading = model.Decisions.IsNone
+                            }
+                }
+
+        model, closing @ listing
+
+    /// A short digest of a text, for idempotency keys.
+    let private digestOf (text: string) : string =
+        (Lem.Ledger.Sha256.ofText text).Substring(0, 16)
+
+    /// The keys of the decisions panel's detail while a line is written in it: `Enter` sends it (a text answer,
+    /// why, a promotion's path prefix) or keeps it (a note), `Esc` cancels.
+    let private decisionEditKey
+        (panel: DecisionsPanel)
+        (detail: DecisionDetail)
+        (edit: DecisionEdit)
+        (editor: Editor)
+        (key: Key)
+        (settle: Lem.Ledger.Answer -> DecisionDetail -> Model * Cmd list)
+        (decide: DecisionCommand -> DecisionDetail -> Model * Cmd list)
+        (keyOf: string -> string)
+        (model: Model)
+        : Model * Cmd list =
+        let set (detail: DecisionDetail) =
+            { model with
+                DecisionsPanel = Some { panel with Detail = Some detail }
+            },
+            []
+
+        let write (editor: Editor) =
+            set
+                { detail with
+                    Edit = Some(edit, editor)
+                }
+
+        let text = editor.Text.Trim()
+
+        match key.Code, key.Ctrl, key.Alt with
+        | KeyCode.Escape, _, _ -> set { detail with Edit = None }
+        | KeyCode.Enter, false, false ->
+            match edit with
+            | DecisionEdit.Note ->
+                set
+                    { detail with
+                        Edit = None
+                        Note = if text = "" then None else Some text
+                    }
+            | DecisionEdit.Answer when text <> "" -> settle (Lem.Ledger.Answer.Text text) { detail with Edit = None }
+            | DecisionEdit.Why when text <> "" ->
+                decide
+                    (DecisionCommand.SetWhy
+                        {
+                            Decision = detail.Decision
+                            Text = text
+                            Key = Some(keyOf ("why/" + digestOf text))
+                        })
+                    { detail with Edit = None }
+            | DecisionEdit.Promote ->
+                let path = text.Trim('/')
+
+                decide
+                    (DecisionCommand.Promote
+                        {
+                            Decision = detail.Decision
+                            Repo = None
+                            Path = if path = "" then None else Some path
+                            Key = Some(keyOf (if path = "" then "promote" else "promote/" + digestOf path))
+                        })
+                    { detail with Edit = None }
+            | DecisionEdit.Answer
+            | DecisionEdit.Why -> model, []
+        | KeyCode.Paste pasted, _, _ ->
+            let pasted =
+                match edit with
+                // A promotion's path is one line; text answers and why keep their lines.
+                | DecisionEdit.Promote -> pasted.Replace('\n', ' ').Replace('\r', ' ')
+                | _ -> pasted
+
+            write (Editor.insert pasted editor)
+        | KeyCode.Backspace, false, false -> write (Editor.backspace editor)
+        | KeyCode.Delete, false, false -> write (Editor.delete editor)
+        | KeyCode.Left, false, false -> write (Editor.left editor)
+        | KeyCode.Right, false, false -> write (Editor.right editor)
+        | KeyCode.Char typed, false, false -> write (Editor.insert typed editor)
+        | _ -> model, []
+
+    /// The decisions panel's keys (T303a). In the list: `↑` `↓` select, `Enter` opens a decision (`ledger/get`
+    /// and `ledger/subscribe`), `s` `c` `b` cycle the status, scope and branch filters, `r` lists again, `Esc`
+    /// closes. In a decision: `↑` `↓` `PgUp` `PgDn` scroll, `r` gets it again, `Esc` goes back to the list (ending
+    /// its subscription); and, for the host's owner, as `decisionControls` offers: the card's keys settle (`y`/`n`,
+    /// the options' numbers, `s` sending those marked, `t` writing a text answer), `N` writes a note, `a` adopts
+    /// the latest drafted why, `w` writes why, `o` reopens, `x` twice discards, `P` promotes (a path prefix
+    /// written first), and a candidate's number resolves a conflict.
+    let private decisionsKey (panel: DecisionsPanel) (key: Key) (model: Model) : Model * Cmd list =
+        let set (panel: DecisionsPanel) =
+            { model with
+                DecisionsPanel = Some panel
+            }
+
+        match panel.Detail with
+        | None ->
+            let shown = shownDecisions model
+
+            match key.Code with
+            | _ when key.Ctrl || key.Alt -> model, []
+            | KeyCode.Escape -> closeDecisions model
+            | KeyCode.Up ->
+                set
+                    { panel with
+                        Selected = max 0 (panel.Selected - 1)
+                    },
+                []
+            | KeyCode.Down ->
+                set
+                    { panel with
+                        Selected = min (max 0 (shown.Length - 1)) (panel.Selected + 1)
+                    },
+                []
+            | KeyCode.Enter ->
+                match List.tryItem panel.Selected shown with
+                | Some decision ->
+                    set
+                        { panel with
+                            Detail = Some(DecisionDetail.create decision.Id)
+                            Line = None
+                        },
+                    [ Cmd.GetDecision decision.Id; Cmd.FollowDecision decision.Id ]
+                | None -> model, []
+            | KeyCode.Char "s" ->
+                set
+                    { panel with
+                        Status = cycleStatus panel.Status
+                        Selected = 0
+                    },
+                []
+            | KeyCode.Char "c" ->
+                set
+                    { panel with
+                        Scope = cycleScope panel.Scope
+                        Selected = 0
+                    },
+                []
+            | KeyCode.Char "b" ->
+                set
+                    { panel with
+                        Branch = cycleBranch panel.Branch
+                        Selected = 0
+                    },
+                []
+            | KeyCode.Char "r" -> listDecisions (set { panel with Line = None })
+            | _ -> model, []
+        | Some detail ->
+            let state = DecisionDetail.state detail
+            let record = state |> Option.bind _.Decision
+            let controls = decisionControls model
+            let allows (control: DecisionControl) = List.contains control controls
+            // Keyed by the decision, the state the person saw (its last event's number) and the action: the same
+            // action on the same state, sent again (also from another run of the TUI), is taken once.
+            let seq = state |> Option.map _.Seq |> Option.defaultValue 0L
+
+            let keyOf (action: string) =
+                $"{detail.Decision.Value}/{seq}/{action}"
+
+            // The discard's prompt goes with the next key; what the host said stays until the next command.
+            let withDetail (detail: DecisionDetail) =
+                set
+                    { panel with
+                        Detail = Some detail
+                        Line =
+                            if panel.Detail |> Option.exists _.Discarding then
+                                None
+                            else
+                                panel.Line
+                    }
+
+            let decide (command: DecisionCommand) (detail: DecisionDetail) =
+                { model with
+                    DecisionsPanel =
+                        Some
+                            { panel with
+                                Detail = Some { detail with Discarding = false }
+                                Line = Some(string command + "…", false)
+                            }
+                },
+                [ Cmd.Decide command ]
+
+            let settle (answer: Lem.Ledger.Answer) (detail: DecisionDetail) =
+                let draft =
+                    match record with
+                    | Some record when detail.Adopt -> Lem.Ledger.Decision.generation record
+                    | _ -> 0
+
+                decide
+                    (DecisionCommand.Settle
+                        {
+                            Decision = detail.Decision
+                            Answer = answer
+                            Note = detail.Note
+                            DraftRevision = draft
+                            Key = Some(keyOf ("settle/" + answerDigest answer))
+                        })
+                    detail
+
+            match detail.Edit with
+            | Some(edit, editor) -> decisionEditKey panel detail edit editor key settle decide keyOf model
+            | None ->
+                // Any key but `x` again takes an armed discard back.
+                let armed = detail.Discarding
+
+                let detail = { detail with Discarding = false }
+
+                let page = max 1 (model.Height / 2)
+
+                let scroll (by: int) =
+                    withDetail
+                        { detail with
+                            Scroll = max 0 (detail.Scroll + by)
+                        },
+                    []
+
+                match key.Code with
+                | _ when key.Ctrl || key.Alt -> model, []
+                | KeyCode.Escape ->
+                    set
+                        { panel with
+                            Detail = None
+                            Line = None
+                        },
+                    [ Cmd.UnfollowDecision detail.Decision ]
+                | KeyCode.Up -> scroll -1
+                | KeyCode.Down -> scroll 1
+                | KeyCode.PageUp -> scroll -page
+                | KeyCode.PageDown -> scroll page
+                | KeyCode.Home -> withDetail { detail with Scroll = 0 }, []
+                | KeyCode.Char "r" ->
+                    let model, cmds = listDecisions (withDetail detail)
+                    model, Cmd.GetDecision detail.Decision :: cmds
+                | KeyCode.Char "x" when allows DecisionControl.Discard ->
+                    if armed then
+                        decide
+                            (DecisionCommand.Discard
+                                {
+                                    Decision = detail.Decision
+                                    Key = Some(keyOf "discard")
+                                })
+                            detail
+                    else
+                        set
+                            { panel with
+                                Detail = Some { detail with Discarding = true }
+                                Line = Some("press x again to discard", false)
+                            },
+                        []
+                | KeyCode.Char "w" when allows DecisionControl.Why ->
+                    withDetail
+                        { detail with
+                            Edit = Some(DecisionEdit.Why, Editor.empty)
+                        },
+                    []
+                | KeyCode.Char "o" when allows DecisionControl.Reopen ->
+                    decide
+                        (DecisionCommand.Reopen
+                            {
+                                Decision = detail.Decision
+                                Reason = None
+                                Key = Some(keyOf "reopen")
+                            })
+                        detail
+                | KeyCode.Char "P" when allows DecisionControl.Promote ->
+                    withDetail
+                        { detail with
+                            Edit = Some(DecisionEdit.Promote, Editor.empty)
+                        },
+                    []
+                | KeyCode.Char "N" when allows DecisionControl.Settle ->
+                    withDetail
+                        { detail with
+                            Edit = Some(DecisionEdit.Note, Editor.ofText (detail.Note |> Option.defaultValue ""))
+                        },
+                    []
+                | KeyCode.Char "a" when
+                    allows DecisionControl.Settle
+                    && record |> Option.exists (fun r -> not r.Drafts.IsEmpty)
+                    ->
+                    withDetail { detail with Adopt = not detail.Adopt }, []
+                | KeyCode.Char "t" when
+                    allows DecisionControl.Settle
+                    && record |> Option.exists (fun r -> r.Opening.Response = Lem.Ledger.Response.Text)
+                    ->
+                    withDetail
+                        { detail with
+                            Edit = Some(DecisionEdit.Answer, Editor.empty)
+                        },
+                    []
+                | KeyCode.Char typed when allows DecisionControl.Resolve ->
+                    let candidates = record |> Option.map _.Conflict |> Option.defaultValue []
+
+                    match Int32.TryParse typed with
+                    | true, n when n >= 1 && n <= candidates.Length ->
+                        let chosen = candidates[n - 1]
+
+                        decide
+                            (DecisionCommand.Resolve
+                                {
+                                    Decision = detail.Decision
+                                    Chosen = chosen.Event
+                                    Rejected =
+                                        candidates |> List.filter (fun c -> c.Event <> chosen.Event) |> List.map _.Event
+                                    Key = Some(keyOf ("resolve/" + chosen.Event.Value))
+                                })
+                            detail
+                    | _ -> withDetail detail, []
+                | KeyCode.Char typed when allows DecisionControl.Settle ->
+                    match detailChoices model |> List.tryFind (fun (k, _, _) -> k = typed) with
+                    | Some(_, _, CardAnswer.Toggle option) ->
+                        withDetail
+                            { detail with
+                                Marked =
+                                    if detail.Marked.Contains option then
+                                        detail.Marked.Remove option
+                                    else
+                                        detail.Marked.Add option
+                            },
+                        []
+                    | Some(_, _, choice) ->
+                        let options = record |> Option.map _.Options |> Option.defaultValue []
+
+                        match decisionAnswer options detail.Marked choice with
+                        | Some answer -> settle answer detail
+                        | None -> withDetail detail, []
+                    | None -> withDetail detail, []
+                | _ -> withDetail detail, []
+
     let private run (command: TuiCommand) (argument: string) (model: Model) : Model * Cmd list =
         let model = { model with Palette = None }
 
@@ -1502,10 +2289,13 @@ module App =
             | None -> error "the session has not started yet" model, []
         | CommandAction.Detail -> cycleDetail model, []
         | CommandAction.Runs ->
+            let model, closing = closeDecisions model
+
             { model with
                 RunsPanel = Some RunsPanel.empty
             },
-            [ Cmd.ListRuns ]
+            closing @ [ Cmd.ListRuns ]
+        | CommandAction.Decisions -> openDecisions model
         | CommandAction.Theme ->
             match themes |> List.tryFind (fun (_, name) -> name = argument.ToLowerInvariant()) with
             | Some(choice, name) ->
@@ -2433,6 +3223,8 @@ module App =
             formKey model.Form.Value key model
         | None, _, _ when model.RunsPanel.IsSome && not (key.Code = KeyCode.Char "c" && key.Ctrl) ->
             runsKey model.RunsPanel.Value key model
+        | None, _, _ when model.DecisionsPanel.IsSome && not (key.Code = KeyCode.Char "c" && key.Ctrl) ->
+            decisionsKey model.DecisionsPanel.Value key model
         | None, KeyCode.Char "p", true -> openPalette { model with ExitArmed = None }, []
         // `Shift+↑` (or `Ctrl+↑`, `Alt+↑`, where the terminal passes them on) selects the newest item.
         | None, KeyCode.Up, _ when key.Shift || key.Ctrl || key.Alt ->
@@ -2615,10 +3407,21 @@ module App =
                 else
                     runsEvery
 
-            if model.Session.IsSome && model.Now - model.RunsListedAt > every then
-                { model with RunsListedAt = model.Now }, [ Cmd.ListRuns ]
+            let model, runs =
+                if model.Session.IsSome && model.Now - model.RunsListedAt > every then
+                    { model with RunsListedAt = model.Now }, [ Cmd.ListRuns ]
+                else
+                    model, []
+
+            // The decisions, while the decisions panel is open (P4 a): pulls and other clients show up.
+            if
+                model.DecisionsPanel.IsSome
+                && model.Now - model.DecisionsListedAt > decisionsEvery
+            then
+                let model, decisions = listDecisions model
+                model, runs @ decisions
             else
-                model, []
+                model, runs
         | Msg.Starting what ->
             { model with
                 Phase = Phase.Starting what
@@ -2638,6 +3441,7 @@ module App =
         | Msg.RunStarted(run, name) ->
             // Its run opens in the runs panel (T305c): its steps show there, not as notices.
             let panel = model.RunsPanel |> Option.defaultValue RunsPanel.empty
+            let model, closing = closeDecisions model
 
             { model with
                 Runs =
@@ -2652,7 +3456,7 @@ module App =
                             Selected = 0
                         }
             },
-            [ Cmd.ListRuns ]
+            closing @ [ Cmd.ListRuns ]
         | Msg.Run(run, item) ->
             match model.Runs.TryFind run with
             | None -> model, []
@@ -2857,6 +3661,123 @@ module App =
                 Drafts = model.Drafts.Add(card, draft)
             },
             []
+        | Msg.Decisions decisions ->
+            let model =
+                { model with
+                    Decisions = Some decisions
+                    DecisionsListedAt = model.Now
+                }
+
+            let shown = shownDecisions model
+
+            { model with
+                DecisionsPanel =
+                    model.DecisionsPanel
+                    |> Option.map (fun panel ->
+                        { panel with
+                            Loading = false
+                            Selected = min panel.Selected (max 0 (shown.Length - 1))
+                        })
+            },
+            []
+        | Msg.LedgerWorkspace workspace ->
+            { model with
+                LedgerWorkspace = Some workspace
+            },
+            []
+        | Msg.DecisionView(decision, view) ->
+            match model.DecisionsPanel with
+            | Some({ Detail = Some detail } as panel) when detail.Decision = decision ->
+                { model with
+                    DecisionsPanel =
+                        Some
+                            { panel with
+                                Detail =
+                                    Some
+                                        { detail with
+                                            View = Some view
+                                            Git = view.Git
+                                        }
+                            }
+                },
+                []
+            | _ -> model, []
+        | Msg.DecisionEvent notice ->
+            // Each event once, in order: a replay sent again (a subscription started anew) changes nothing.
+            match model.DecisionsPanel with
+            | Some({ Detail = Some detail } as panel) when
+                detail.Decision = notice.Event.Decision && notice.Seq = detail.Folded.Seq + 1L
+                ->
+                { model with
+                    DecisionsPanel =
+                        Some
+                            { panel with
+                                Detail =
+                                    Some
+                                        { detail with
+                                            Folded = Lem.Ledger.Decision.evolve detail.Folded notice.Event
+                                            Events = detail.Events @ [ notice.Event ]
+                                        }
+                            }
+                },
+                []
+            | _ -> model, []
+        | Msg.DecisionsGit statuses ->
+            match model.DecisionsPanel with
+            | Some({ Detail = Some detail } as panel) when statuses.ContainsKey detail.Decision ->
+                { model with
+                    DecisionsPanel =
+                        Some
+                            { panel with
+                                Detail =
+                                    Some
+                                        { detail with
+                                            Git = Some statuses[detail.Decision]
+                                        }
+                            }
+                },
+                []
+            | _ -> model, []
+        | Msg.Decided(command, result) ->
+            match model.DecisionsPanel with
+            | None -> model, []
+            | Some panel ->
+                match result with
+                | Error reason ->
+                    { model with
+                        DecisionsPanel = Some { panel with Line = Some(reason, true) }
+                    },
+                    []
+                | Ok() ->
+                    // Taken: the decision and the list are asked for again (its events also arrive live).
+                    let detail, get =
+                        match panel.Detail with
+                        | Some detail when detail.Decision = command.Decision ->
+                            let detail =
+                                match command with
+                                | DecisionCommand.Settle _ ->
+                                    { detail with
+                                        Marked = Set.empty
+                                        Note = None
+                                        Adopt = false
+                                    }
+                                | _ -> detail
+
+                            Some detail, [ Cmd.GetDecision command.Decision ]
+                        | other -> other, []
+
+                    let model, listing =
+                        listDecisions
+                            { model with
+                                DecisionsPanel =
+                                    Some
+                                        { panel with
+                                            Detail = detail
+                                            Line = Some(command.Done, false)
+                                        }
+                            }
+
+                    model, get @ listing
         | Msg.Disconnected reason ->
             error
                 $"disconnected: {reason}"

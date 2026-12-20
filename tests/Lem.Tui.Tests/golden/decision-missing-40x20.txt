@@ -1,0 +1,23 @@
+────────────────────────────────────────
+ ▸ Time out payment calls a…  ✓ settled
+────────────────────────────────────────
+ scope       repo:r-0123456789abcdef
+ key         timeouts
+ answer      text
+ opened by   agent build · 2026-11-25
+             10:00
+ git         history missing: 2 events
+             are in no ref (a reset, a
+             rebase, a force-pull) or
+             deleted on this branch.
+             Restoring the .lem/ledger
+             files from git is a
+             person's act, outside lem.
+
+ Settlement
+ w why · o reopen · x discard · ↑↓ scro…
+┃ ›
+┃ anthropic/claude-sonnet-5-5 · env: de…
+lem · …/src/billi… ◆ 3 decisions  ● idle
+────────────────────────────────────────
+cursor hidden

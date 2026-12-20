@@ -1,0 +1,23 @@
+────────────────────────────────────────
+ Decisions  2 … on main · 1 uncommitted
+ status open + conflicted · scope this …
+
+ ▸ ◆ conflicted repo  Which queue carr…
+
+
+
+
+
+
+
+
+
+
+
+
+ s status · c scope · b branch · r refr…
+┃ ›
+┃ anthropic/claude-sonnet-5-5 · env: de…
+lem · …/src/billi… ◆ 3 decisions  ● idle
+────────────────────────────────────────
+cursor hidden

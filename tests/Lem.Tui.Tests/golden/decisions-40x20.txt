@@ -1,0 +1,23 @@
+────────────────────────────────────────
+ Decisions  2 … on main · 1 uncommitted
+ status all · scope all · branch all
+
+ ▸ ◆ conflicted repo              Whic…
+   ● open       this session      How …
+   ● open       repo   …   other branch
+   ✓ settled    repo…   history missing
+   ✓ settled    re…   stale uncommitted
+   ✗ discarded  session           Log …
+
+
+
+
+
+
+
+ s status · c scope · b branch · r refr…
+┃ ›
+┃ anthropic/claude-sonnet-5-5 · env: de…
+lem · …/src/billi… ◆ 3 decisions  ● idle
+────────────────────────────────────────
+cursor hidden

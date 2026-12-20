@@ -486,3 +486,259 @@ let used (input: int) (output: int) (cost: decimal) : ReplyUsage =
         Context = Some 1_000_000
         Cost = Some cost
     }
+
+/// Decisions of the ledger for the decisions panel (T303a): their events made by the ledger's own machine
+/// (`Decision.handle`), so they are what a host stores, and their summaries as `ledger/list` gives them.
+module Ledger =
+    open Lem.Ledger
+
+    let private second = 1_000_000L
+
+    /// The session `finishedTurn` scripts.
+    let session = "01JD2W7Z9Q0000000000000000"
+
+    /// The host's repository (its portable id).
+    let repo = "r-0123456789abcdef"
+
+    let agent = Actor.Agent "build"
+    let alice = UserId "user:alice"
+    let bob = UserId "user:bob"
+
+    let private option (key: string) (title: string) (body: string option) : Opt =
+        {
+            Key = Key key
+            Title = title
+            Body = body
+            Preview = None
+        }
+
+    /// A decision opened by the agent `build`.
+    let request (key: string) (question: string) (scope: Scope) (response: Response) (options: Opt list) : OpenRequest =
+        {
+            Key = Key key
+            Question = question
+            Context = ""
+            Response = response
+            Scope = scope
+            Anchors = []
+            Origin = Origin.Direct
+            Options = options
+            Criteria = []
+        }
+
+    let private principal (actor: Actor) =
+        match actor with
+        | Actor.Person user -> user.Value
+        | Actor.Agent _ -> alice.Value
+
+    /// Handles commands from a state: the state they leave and their stored events (a refused one fails).
+    let handle
+        (decision: DecisionId)
+        (state: DecisionState)
+        (steps: (Actor * int * LedgerOp) list)
+        : DecisionState * StoredEvent list =
+        steps
+        |> List.fold
+            (fun (state, events) (actor, minute, op) ->
+                let command: LedgerCommand =
+                    {
+                        Decision = decision
+                        Op = op
+                        Actor = actor
+                        By = principal actor
+                        At = start + int64 minute * 60L * second
+                    }
+
+                match Decision.handle state command with
+                | Ok stored -> List.fold Decision.evolve state stored, events @ stored
+                | Error e -> failwith ("refused: " + string e))
+            (state, [])
+
+    /// A decision opened, then what the steps did to it: its id and stored events.
+    let decision (request: OpenRequest) (steps: (Actor * int * LedgerOp) list) : DecisionId * StoredEvent list =
+        let id = Hash.decisionId request.Scope request.Key
+
+        let _, events =
+            handle id Decision.initial ((agent, 0, LedgerOp.Open request) :: steps)
+
+        id, events
+
+    /// A decision as `ledger/list` gives it.
+    let summary (git: GitStatus option) (events: StoredEvent list) : DecisionSummary =
+        let state = Decision.replay events
+        let record = state.Decision.Value
+
+        {
+            Id = record.Id
+            Key = record.Opening.Key
+            Question = record.Opening.Question
+            Scope = record.Scope
+            Status = record.Status
+            Seq = state.Seq
+            Why = Decision.why record
+            Stale = record.Stale
+            Lost = record.Lost
+            Checks = []
+            Conflict = record.Conflict
+            Git = git
+        }
+
+    let private repoAt (path: string option) = Scope.Repo { Repo = repo; Path = path }
+
+    /// This session's open decision: two options, a criterion, a finding, a suggestion and a drafted why.
+    let retry =
+        decision
+            { request
+                  "retry"
+                  "How should billing retry failed charges?"
+                  (Scope.Session session)
+                  Response.OneOf
+                  [
+                      option "a" "Retry with backoff" (Some "Exponential, capped at 30 s.")
+                      option "b" "Fail fast" None
+                  ] with
+                Context = "Charges fail transiently about 1% of the time."
+                Criteria =
+                    [
+                        {
+                            Key = Key "latency"
+                            Title = "Latency"
+                            Body = Some "p99 under 200 ms."
+                        }
+                    ]
+            }
+            [
+                agent,
+                1,
+                LedgerOp.AddFinding
+                    {
+                        Id = FindingId "f1"
+                        Text = "The provider retries idempotent charges itself."
+                        Evidence = []
+                        Option = Some(Key "a")
+                        Criterion = None
+                        By = agent
+                    }
+                agent, 2, LedgerOp.Suggest(Answer.Choose(Key "a"), "transient failures dominate")
+                agent, 3, LedgerOp.DraftWhy(1, "Most failures are transient.")
+            ]
+
+    /// The repository's settled decision under `src/billing`: a confirmed finding, a person's why, and a code
+    /// span lost since (stale).
+    let cache =
+        let span: Span = { Start = 10; End = 24 }
+        let lost = Anchor.CodeSpan("src/billing/Cache.cs", span, "sha256:00")
+
+        decision
+            { request
+                  "cache"
+                  "Cache exchange rates for how long?"
+                  (repoAt (Some "src/billing"))
+                  Response.OneOf
+                  [ option "hour" "One hour" None; option "day" "One day" None ] with
+                Anchors = [ lost; Anchor.Topic "rates" ]
+                Criteria =
+                    [
+                        {
+                            Key = Key "fresh"
+                            Title = "Freshness"
+                            Body = None
+                        }
+                    ]
+            }
+            [
+                agent,
+                1,
+                LedgerOp.AddFinding
+                    {
+                        Id = FindingId "f1"
+                        Text = "Rates move less than 0.1% an hour."
+                        Evidence = []
+                        Option = Some(Key "hour")
+                        Criterion = Some(Key "fresh")
+                        By = agent
+                    }
+                Actor.Person alice, 2, LedgerOp.SettleFinding(FindingId "f1", FindingStatus.Confirmed)
+                Actor.Person alice, 3, LedgerOp.Settle(Answer.Choose(Key "hour"), Some "revisit after the audit", 0)
+                Actor.Person alice, 4, LedgerOp.SetWhy "Rates barely move within an hour."
+                Actor.Agent Decision.Anchorer, 5, LedgerOp.LoseAnchor lost
+            ]
+
+    /// The repository's conflicted decision: alice and bob settled it apart (two clones), and the histories met.
+    let queue =
+        let id, opened =
+            decision
+                (request
+                    "queue"
+                    "Which queue carries invoices?"
+                    (repoAt None)
+                    Response.OneOf
+                    [ option "sqs" "SQS" None; option "kafka" "Kafka" None ])
+                []
+
+        let state = Decision.replay opened
+
+        let _, settledA =
+            handle id state [ Actor.Person alice, 5, LedgerOp.Settle(Answer.Choose(Key "sqs"), None, 0) ]
+
+        let _, settledB =
+            handle
+                id
+                state
+                [
+                    Actor.Person bob, 7, LedgerOp.Settle(Answer.Choose(Key "kafka"), Some "we run Kafka already", 0)
+                ]
+
+        id, opened @ settledA @ settledB
+
+    /// The repository's settled decision whose history went missing (a reset dropped its commit).
+    let timeouts =
+        decision
+            (request "timeouts" "Time out payment calls after?" (repoAt None) Response.Text [])
+            [ Actor.Person alice, 2, LedgerOp.Settle(Answer.Text "5 s", None, 0) ]
+
+    /// The repository's open decision, only on another branch.
+    let naming =
+        decision (request "naming" "Call them invoices or bills?" (repoAt None) Response.YesNo []) []
+
+    /// Another session's discarded decision.
+    let dropped =
+        decision
+            (request "dropped" "Log card numbers?" (Scope.Session "01OTHER") Response.YesNo [])
+            [ Actor.Person alice, 1, LedgerOp.Discard ]
+
+    /// Where each decision's history in git is.
+    let missing = GitStatus.Missing [ EventHash "sha256:aa"; EventHash "sha256:bb" ]
+
+    /// The decisions as `ledger/list` gives them (in id order, as the host does).
+    let summaries () : DecisionSummary list =
+        [
+            summary None (snd retry)
+            summary (Some GitStatus.Present) (snd cache)
+            summary (Some GitStatus.Present) (snd queue)
+            summary (Some missing) (snd timeouts)
+            summary (Some GitStatus.Elsewhere) (snd naming)
+            summary None (snd dropped)
+        ]
+        |> List.sortBy (fun d -> d.Id.Value)
+
+    /// The workspace's git checkout (`ledger/workspace`): on `main`, the settled cache decision not committed.
+    let workspace: LedgerWorkspace =
+        {
+            Git = true
+            Branch = Some "main"
+            Head = Some "4f2a9c1"
+            Uncommitted = [ fst cache ]
+        }
+
+    /// What the TUI receives on opening a decision: `ledger/get`'s answer, then the subscription's events.
+    let opened (git: GitStatus option) (id: DecisionId, events: StoredEvent list) : Msg list =
+        Msg.DecisionView(
+            id,
+            {
+                State = Decision.replay events
+                Git = git
+            }
+        )
+        :: (events
+            |> List.mapi (fun i e -> Msg.DecisionEvent { Seq = int64 (i + 1); Event = e }))

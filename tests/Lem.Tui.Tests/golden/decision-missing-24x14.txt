@@ -1,0 +1,17 @@
+────────────────────────
+ ▸ Time out…  ✓ settled
+────────────────────────
+ scope       repo:r-0123
+             456789abcde
+             f
+ key         timeouts
+ answer      text
+ opened by   agent build
+             ·
+             2026-11-25
+ w why · o reopen · x d…
+┃ ›
+┃ anthropic/claude-sonn…
+l… ◆ 3 decisions  ● idle
+────────────────────────
+cursor hidden

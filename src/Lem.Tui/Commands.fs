@@ -29,6 +29,8 @@ type CommandAction =
     | RunWorkflow of name: string
     /// The runs panel (T215): the host's runs, a run's timeline and its controls.
     | Runs
+    /// The decisions panel (T303a): the ledger's decisions, filtered, one in detail, and what a person does to them.
+    | Decisions
     | Exit
 
     override this.ToString() =
@@ -45,6 +47,7 @@ type CommandAction =
         | Workflow -> "workflow"
         | RunWorkflow name -> "workflow " + name
         | Runs -> "runs"
+        | Decisions -> "decisions"
         | Exit -> "exit"
 
 /// A command of the palette (`Ctrl+P`) and of the prompt (`/name`): values, so later screens add
@@ -102,6 +105,13 @@ module Commands =
                 Keys = None
                 Argument = None
                 Action = CommandAction.Runs
+            }
+            {
+                Name = "decisions"
+                Title = "Settle, resolve and promote the ledger's decisions"
+                Keys = None
+                Argument = None
+                Action = CommandAction.Decisions
             }
             {
                 Name = "sessions"

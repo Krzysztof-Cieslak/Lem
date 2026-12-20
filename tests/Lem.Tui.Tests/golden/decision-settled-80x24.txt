@@ -1,0 +1,27 @@
+────────────────────────────────────────────────────────────────────────────────
+ ▸ Cache exchange rates for how long?                                 ✓ settled
+────────────────────────────────────────────────────────────────────────────────
+ scope       repo:r-0123456789abcdef:src/billing
+ key         cache
+ answer      one of
+ opened by   agent build · 2026-11-25 10:00
+ stale       settled with a code span it is anchored to changed
+ git         its history is on this branch
+ uncommitted its files in .lem/ledger are not committed
+
+ Options
+   ✓ hour  One hour
+     day  One day
+
+ Criteria
+   · fresh  Freshness
+
+ Findings
+   · [confirmed] Rates move less than 0.1% an hour.
+       option hour · criterion fresh · by agent build
+ w why · o reopen · x discard · ↑↓ scroll · r refresh · esc back
+┃ ›
+┃ anthropic/claude-sonnet-5-5 · env: default (local) · sandbox: off
+lem · …/src/billing:main · se… ◆ 3 decisions  Enter send · Ctrl+O detail  ● idle
+────────────────────────────────────────────────────────────────────────────────
+cursor hidden

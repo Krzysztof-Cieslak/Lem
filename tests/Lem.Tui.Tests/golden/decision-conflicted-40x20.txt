@@ -1,0 +1,23 @@
+────────────────────────────────────────
+ ▸ Which queue carries i…  ◆ conflicted
+────────────────────────────────────────
+ scope       repo:r-0123456789abcdef
+ key         queue
+ answer      one of
+ opened by   agent build · 2026-11-25
+             10:00
+ git         its history is on this
+             branch
+
+ Options
+     sqs  SQS
+     kafka  Kafka
+
+ Conflict: 2 settlements met
+   [1] sqs (SQS) · by user:alice ·
+ 1-2 resolve · ↑↓ scroll · r refresh · …
+┃ ›
+┃ anthropic/claude-sonnet-5-5 · env: de…
+lem · …/src/billi… ◆ 3 decisions  ● idle
+────────────────────────────────────────
+cursor hidden

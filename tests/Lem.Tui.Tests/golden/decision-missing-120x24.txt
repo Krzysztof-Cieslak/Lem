@@ -1,0 +1,27 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ▸ Time out payment calls after?                                            ✓ settled │
+──────────────────────────────────────────────────────────────────────────────────────│ billing
+ scope       repo:r-0123456789abcdef                                                  │
+ key         timeouts                                                                 │ Context
+ answer      text                                                                     │ nothing yet
+ opened by   agent build · 2026-11-25 10:00                                           │
+ git         history missing: 2 events are in no ref (a reset, a rebase, a force-pull)│ Decisions           /decisions
+             or deleted on this branch. Restoring the .lem/ledger files from git is a │ ● 2 open · ◆ 1 conflicted
+             person's act, outside lem.                                               │
+                                                                                      │
+ Settlement                                                                           │
+   5 s · by user:alice                                                                │
+                                                                                      │
+ History                                                                              │
+   2026-11-25 10:00  opened  user:alice                                               │
+   2026-11-25 10:02  settled: 5 s  user:alice                                         │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+ w why · o reopen · x discard · ↑↓ scroll · r refresh · esc back                      │
+┃ ›                                                                                   │
+┃ anthropic/claude-sonnet-5-5 · env: default (local) · sandbox: off                   │ …/src/billing:main
+lem · …/src/billing:main · session …00000000      Enter send · Ctrl+P commands  ● idle│
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+cursor hidden

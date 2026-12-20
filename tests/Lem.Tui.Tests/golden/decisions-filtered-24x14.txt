@@ -1,0 +1,17 @@
+────────────────────────
+on main · 1 uncommitted
+ status open + conflict…
+
+ ▸ ◆ conflicted repo  …
+
+
+
+
+
+
+ s status · c scope · b…
+┃ ›
+┃ anthropic/claude-sonn…
+l… ◆ 3 decisions  ● idle
+────────────────────────
+cursor hidden

@@ -1,0 +1,17 @@
+────────────────────────
+ ▸ Cache ex…  ✓ settled
+────────────────────────
+ scope       repo:r-0123
+             456789abcde
+             f:src/billi
+             ng
+ key         cache
+ answer      one of
+ opened by   agent build
+             ·
+ w why · o reopen · x d…
+┃ ›
+┃ anthropic/claude-sonn…
+l… ◆ 3 decisions  ● idle
+────────────────────────
+cursor hidden

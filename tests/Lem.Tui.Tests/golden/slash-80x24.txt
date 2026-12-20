@@ -19,7 +19,7 @@
    /goal        Work toward an objective until its check passes  objective -- c…
    /workflow    Run a workflow  name key=value…
    /runs        Watch and control runs (goals, workflows)
-   /sessions    Switch to another session
+   /decisions   Settle, resolve and promote the ledger's decisions
 ┃ › /
 ┃ anthropic/claude-sonnet-5-5 · env: default (local) · sandbox: off
 lem · …/src/billing:main · session …00000000  Enter send · Ctrl+O detail  ● idle

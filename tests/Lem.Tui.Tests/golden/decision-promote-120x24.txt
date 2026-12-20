@@ -1,0 +1,27 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ▸ How should billing retry failed charges?                                    ● open │
+──────────────────────────────────────────────────────────────────────────────────────│ billing
+ scope       session:01JD2W7Z9Q0000000000000000                                       │
+ key         retry                                                                    │ Context
+ answer      one of                                                                   │ nothing yet
+ opened by   agent build · 2026-11-25 10:00                                           │
+                                                                                      │ Decisions           /decisions
+ Context                                                                              │ ● 2 open · ◆ 1 conflicted
+   Charges fail transiently about 1% of the time.                                     │
+                                                                                      │
+ Options                                                                              │
+     [1] Retry with backoff                                                           │
+       Exponential, capped at 30 s.                                                   │
+     [2] Fail fast                                                                    │
+                                                                                      │
+ Criteria                                                                             │
+   · latency  Latency                                                                 │
+       p99 under 200 ms.                                                              │
+                                                                                      │
+ Findings                                                                             │
+ promote to this repo, path prefix (empty: all of it): src/billing   enter promote · …│
+┃ ›                                                                                   │
+┃ anthropic/claude-sonnet-5-5 · env: default (local) · sandbox: off                   │ …/src/billing:main
+lem · …/src/billing:main · session …00000000      Enter send · Ctrl+P commands  ● idle│
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+cursor hidden
