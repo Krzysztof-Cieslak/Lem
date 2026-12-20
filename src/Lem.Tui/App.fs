@@ -565,6 +565,8 @@ type DecisionDetail =
         Events: Lem.Ledger.StoredEvent list
         /// Where its history in git is now: `ledger/get`'s, then `ledger/gitStatus`'s.
         Git: Lem.Ledger.GitStatus option
+        /// `Git` came from `ledger/gitStatus`: a `ledger/get` answered later does not replace it.
+        GitFed: bool
         /// Rows scrolled from the top.
         Scroll: int
         /// A line being written, and what for.
@@ -590,6 +592,7 @@ module DecisionDetail =
             Folded = Lem.Ledger.Decision.initial
             Events = []
             Git = None
+            GitFed = false
             Scroll = 0
             Edit = None
             Marked = Set.empty
@@ -743,6 +746,8 @@ type Msg =
     | DecisionsGit of Map<Lem.Ledger.DecisionId, Lem.Ledger.GitStatus>
     /// A command of the decisions panel was taken (`Ok`), or refused or failed, with why.
     | Decided of DecisionCommand * Result<unit, string>
+    /// A decision card's settle or discard was taken (`ledger/settle`, `ledger/discard`), by its card.
+    | CardDecided of card: string
 
     override this.ToString() =
         match this with
@@ -782,6 +787,7 @@ type Msg =
         | DecisionsGit statuses -> $"git status of {statuses.Count} decisions"
         | Decided(command, Ok()) -> string command + " taken"
         | Decided(command, Error e) -> string command + " refused: " + e
+        | CardDecided card -> card + " decided"
 
 /// What the TUI asks of the host, as data: the shell sends it over the client protocol.
 [<RequireQualifiedAccess>]
@@ -2121,7 +2127,19 @@ module App =
                             Answer = answer
                             Note = detail.Note
                             DraftRevision = draft
-                            Key = Some(keyOf ("settle/" + answerDigest answer))
+                            // What the person did: the answer, the note and the drafted why adopted (a refused
+                            // settle corrected is a command of its own).
+                            Key =
+                                Some(
+                                    keyOf (
+                                        "settle/"
+                                        + answerDigest answer
+                                        + "/"
+                                        + digestOf (detail.Note |> Option.defaultValue "")
+                                        + "/"
+                                        + string draft
+                                    )
+                                )
                         })
                     detail
 
@@ -3635,6 +3653,9 @@ module App =
         | Msg.UndoFailed(turn, code, reason) ->
             error $"undo of turn {turn}: {code}: {reason}" { model with Undo = None }, []
         | Msg.Sent(_, Ok()) -> model, []
+        // A decision card's settle or discard was taken: counts known from a listing are listed again.
+        | Msg.CardDecided _ when model.Decisions.IsSome -> listDecisions model
+        | Msg.CardDecided _ -> model, []
         | Msg.Sent(what, Error reason) -> error $"{what}: {reason}" model, []
         | Msg.AnswerFailed(card, reason) ->
             error
@@ -3696,7 +3717,8 @@ module App =
                                     Some
                                         { detail with
                                             View = Some view
-                                            Git = view.Git
+                                            // The subscription's status, once one arrived, is newer than an answer.
+                                            Git = if detail.GitFed then detail.Git else view.Git
                                         }
                             }
                 },
@@ -3733,6 +3755,7 @@ module App =
                                     Some
                                         { detail with
                                             Git = Some statuses[detail.Decision]
+                                            GitFed = true
                                         }
                             }
                 },
@@ -3740,6 +3763,8 @@ module App =
             | _ -> model, []
         | Msg.Decided(command, result) ->
             match model.DecisionsPanel with
+            // The panel closed meanwhile: the counts it left are listed again.
+            | None when result.IsOk && model.Decisions.IsSome -> listDecisions model
             | None -> model, []
             | Some panel ->
                 match result with

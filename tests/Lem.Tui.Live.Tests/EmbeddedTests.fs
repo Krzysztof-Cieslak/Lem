@@ -240,7 +240,8 @@ let tests =
                     t.Type "\r"
                     t.WaitFor "[1] Retry with backoff"
                     // Its history, from the subscription's replay.
-                    t.WaitFor "opened"
+                    t.WaitFor " History"
+                    t.WaitFor "  opened  "
                     t.Type "1"
                     t.WaitFor "✓ settled"
 
