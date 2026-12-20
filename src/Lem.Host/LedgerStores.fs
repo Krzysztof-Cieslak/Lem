@@ -329,15 +329,18 @@ module LedgerGitFiles =
             let refs = ResizeArray<string>()
 
             let addRef (entry: Entry) =
-                refs.Add(
-                    entry.Path
-                    + " "
-                    + string entry.Kind
-                    + " "
-                    + string entry.Size
-                    + " "
-                    + string entry.Modified.UnixMicroseconds
-                )
+                if entry.Kind = EntryKind.Directory then
+                    refs.Add(entry.Path + " " + string entry.Kind)
+                else
+                    refs.Add(
+                        entry.Path
+                        + " "
+                        + string entry.Kind
+                        + " "
+                        + string entry.Size
+                        + " "
+                        + string entry.Modified.UnixMicroseconds
+                    )
 
             match! gitDirs workspace with
             | None -> ()
