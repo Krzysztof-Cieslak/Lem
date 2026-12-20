@@ -292,6 +292,41 @@ type LedgerNotice =
     override this.ToString() =
         string this.Seq + ": " + string this.Event
 
+/// `ledger/workspace`'s result (T303a): the workspace as a decisions panel's header shows it, from the host's
+/// workspace and its git checkout. Never an error: a workspace without git or without a git store answers
+/// `Git = false`, its branch and HEAD if it has them, and no uncommitted decisions.
+type LedgerWorkspace =
+    {
+        /// The host has a git store for the workspace (opted in with `.lem/ledger`, `lem ledger init`, and a
+        /// portable repository id): settled decisions are exported there and imported from it.
+        Git: bool
+        /// The checked-out branch; `None` when HEAD is detached or the workspace is not in a git repository.
+        Branch: string option
+        /// The commit HEAD names; `None` outside a repository or before its first commit.
+        Head: string option
+        /// The decisions whose files in the store are not committed (untracked, staged or changed), as
+        /// `lem ledger list` marks them `[uncommitted]`; in id order.
+        Uncommitted: DecisionId list
+    }
+
+    override this.ToString() =
+        (if this.Git then "git store" else "no git store")
+        + (this.Branch |> Option.map (fun b -> ", on " + b) |> Option.defaultValue "")
+        + ", "
+        + string this.Uncommitted.Length
+        + " uncommitted"
+
+/// A workspace without a git store, branch or HEAD.
+[<RequireQualifiedAccess>]
+module LedgerWorkspace =
+    let none: LedgerWorkspace =
+        {
+            Git = false
+            Branch = None
+            Head = None
+            Uncommitted = []
+        }
+
 /// The JSON of the `ledger/*` client protocol (spec §17).
 [<RequireQualifiedAccess>]
 module ProtocolCodecs =
@@ -816,3 +851,25 @@ module ProtocolCodecs =
         }
         |> Codec.describe "A decision's stored event and its sequence number."
         |> Codec.named "LedgerNotice"
+
+    /// `ledger/workspace`'s result (T303a).
+    let workspace: Codec<LedgerWorkspace> =
+        Codec.record {
+            let! git = Codec.field "git" (fun (w: LedgerWorkspace) -> w.Git) Codec.bool
+            and! branch = Codec.optionalField "branch" (fun w -> w.Branch) Codec.string
+            and! head = Codec.optionalField "head" (fun w -> w.Head) Codec.string
+
+            and! uncommitted =
+                Codec.defaultField "uncommitted" (fun w -> w.Uncommitted) [] (Codec.list Codecs.decisionId)
+
+            return
+                {
+                    Git = git
+                    Branch = branch
+                    Head = head
+                    Uncommitted = uncommitted
+                }
+        }
+        |> Codec.describe
+            "The workspace as a decisions panel shows it: whether the host has a git store for it, the checked-out branch, HEAD, and the decisions whose files are not committed."
+        |> Codec.named "LedgerWorkspace"

@@ -281,6 +281,41 @@ module LedgerGitFiles =
                         return! revParse
         }
 
+    /// The branch the workspace has checked out, from its git directory's `HEAD` (`GitHead.branch`; the
+    /// workspace may be below the repository's top level, or a worktree); `None` when HEAD is detached, outside a
+    /// repository or when it cannot be read.
+    let branch<'R when 'R :> IFsRead and 'R :> IScope> (root: string) : Eff<'R, string option> =
+        eff {
+            match! gitDirs root with
+            | None -> return None
+            | Some(gitDir, _) ->
+                match! Fs.readText (Path.Combine(gitDir, "HEAD")) with
+                | Ok text -> return GitHead.branch text
+                | Error _ -> return None
+        }
+
+    /// The workspace as `ledger/workspace` answers it (T303a): whether the host has a git store for it
+    /// (`store`), its branch (`branch`), its HEAD commit (`head`) and, with a store, the decisions whose files
+    /// are not committed (`uncommitted`, as `lem ledger list` marks them). Never an error: what cannot be read is
+    /// left out.
+    let workspace<'R when 'R :> IShell and 'R :> IFsRead and 'R :> IScope>
+        (store: bool)
+        (root: string)
+        : Eff<'R, LedgerWorkspace> =
+        eff {
+            let! branch = branch root
+            let! head = head root
+            let! uncommitted = if store then uncommitted root else Eff.ret Set.empty
+
+            return
+                {
+                    Git = store
+                    Branch = branch
+                    Head = if isObjectId head then Some head else None
+                    Uncommitted = Set.toList uncommitted
+                }
+        }
+
     /// The workspace's fingerprint for imports from the git store (T302f, D6): its HEAD commit (`head`) and a
     /// digest of the store's listing (each entry of `.lem/ledger` and of its decisions' directories: a file's
     /// name, size and time written; a directory's name only) and of the repository's refs (`refs` and

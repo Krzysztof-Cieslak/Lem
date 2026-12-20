@@ -669,6 +669,33 @@ let tests =
                     "decision ids are d- and 16 hex digits"
             }
 
+            test "ledger/workspace's result: its JSON and a round trip" {
+                let decision = DecisionId "d-0123456789abcdef"
+
+                let here: LedgerWorkspace =
+                    {
+                        Git = true
+                        Branch = Some "main"
+                        Head = Some "0123456789012345678901234567890123456789"
+                        Uncommitted = [ decision ]
+                    }
+
+                Expect.equal
+                    (Json.serialize (ProtocolCodecs.workspace.Encode here))
+                    "{\"git\":true,\"branch\":\"main\",\"head\":\"0123456789012345678901234567890123456789\",\"uncommitted\":[\"d-0123456789abcdef\"]}"
+                    "the JSON"
+
+                Expect.isTrue (roundTrips ProtocolCodecs.workspace here) "a round trip"
+                Expect.isTrue (roundTrips ProtocolCodecs.workspace LedgerWorkspace.none) "no git"
+
+                Expect.equal
+                    (Codec.decodeText ProtocolCodecs.workspace "{\"git\":false}")
+                    (Ok LedgerWorkspace.none)
+                    "what is left out"
+
+                Expect.isError (Codec.decodeText ProtocolCodecs.workspace "{}") "git is required"
+            }
+
             test "a later schema version is refused until there is an upcaster" {
                 let line = Json.serializeCanonical (Codecs.storedEvent.Encode(List.head events))
 

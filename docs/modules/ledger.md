@@ -443,7 +443,10 @@ replay declares the same and answers from the journal without a ledger.
   histories copy byte for byte; imported forks fold to `Conflicted` (T302c, above).
 - **T303** (Decisions panel): `ledger/*` and `ledger/subscribe` (replay, then live, resumable by position), with
   `conflict`, `git` and `ledger/gitStatus` to flag conflicts and rewritten history (restoring lost files is a
-  person's act there, D5).
+  person's act there, D5); `ledger/workspace` (T303a, viewer) for the panel's header: whether the host has a git
+  store for the workspace, the checked-out branch, HEAD and the decisions whose files are not committed (the
+  host runs git for it, `LedgerGitFiles.workspace`, handed to `LedgerProtocol.handlersWith`: Lem.Ledger.Host runs
+  none).
 - **T306b** (Choice gates): `Delivery.awaitForStep` / `resumeStep`.
 - **T402** (judgments): `relevant` and `check` are the baseline before judgments.
 - **T404** (triggers): a `LedgerService.watch` on `Settled`.
