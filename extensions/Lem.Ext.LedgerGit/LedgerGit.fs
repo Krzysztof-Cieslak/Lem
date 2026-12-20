@@ -109,23 +109,39 @@ let private ordered (events: StoredEvent list) : bool =
         (true, Set.empty)
     |> fst
 
-/// The order of a decision's events: the order it had (`before`, by hash) with the new events after it in
-/// topological order, so positions readers saw stay; topological alone when events it had are gone or a
-/// new one must come before one of them.
-let order (before: EventHash list) (events: StoredEvent list) : StoredEvent list =
+/// The order of a decision's events, and the events held back. An event is given only once every parent of
+/// it is (a child whose parent's file is not there yet, mid-pull, waits for it), so a reader's position
+/// never has to move back: the order it had (`before`, by hash) stays, and new events come after it in
+/// topological order. Only when events it had are gone (a history rewrite) is the order topological
+/// again, and positions may shift.
+let order (before: EventHash list) (events: StoredEvent list) : StoredEvent list * StoredEvent list =
     let sorted = History.topological events
-    let byHash = sorted |> List.map (fun e -> e.Hash, e) |> Map.ofList
+
+    // Topological order places parents first, so one pass finds the events whose ancestors are all there.
+    let complete =
+        sorted
+        |> List.fold
+            (fun (complete: Set<EventHash>) e ->
+                if e.Parents |> List.forall complete.Contains then
+                    complete.Add e.Hash
+                else
+                    complete)
+            Set.empty
+
+    let given = sorted |> List.filter (fun e -> complete.Contains e.Hash)
+    let held = sorted |> List.filter (fun e -> not (complete.Contains e.Hash))
+    let byHash = given |> List.map (fun e -> e.Hash, e) |> Map.ofList
 
     if before |> List.forall byHash.ContainsKey then
         let kept = Set.ofList before
 
         let stable =
             (before |> List.map (fun h -> byHash[h]))
-            @ (sorted |> List.filter (fun e -> not (kept.Contains e.Hash)))
+            @ (given |> List.filter (fun e -> not (kept.Contains e.Hash)))
 
-        if ordered stable then stable else sorted
+        (if ordered stable then stable else given), held
     else
-        sorted
+        given, held
 
 /// A git store over a workspace's `.lem/ledger` directory (`root`), running in its provider's environment.
 type private GitStore(root: string, env: ILedgerStoreEnv) =
@@ -190,6 +206,7 @@ type private GitStore(root: string, env: ILedgerStoreEnv) =
         task {
             let skipped = ResizeArray<string>()
             let mutable decisions = Map.empty
+            let mutable listedFiles = Set.empty
             let! listed = Fs.list root env
 
             let directories =
@@ -226,6 +243,8 @@ type private GitStore(root: string, env: ILedgerStoreEnv) =
                                 + ", not a file"
                             )
                         else
+                            listedFiles <- listedFiles.Add file.Path
+
                             match! readFile env directory.Name file with
                             | Ok stored -> events.Add stored
                             | Error e -> skipped.Add e
@@ -233,20 +252,23 @@ type private GitStore(root: string, env: ILedgerStoreEnv) =
                 if events.Count > 0 then
                     let decision = DecisionId directory.Name
 
-                    let inOrder =
+                    let inOrder, held =
                         order (orders.TryFind decision |> Option.defaultValue []) (List.ofSeq events)
 
-                    orders <- orders.Add(decision, inOrder |> List.map _.Hash)
-                    decisions <- decisions.Add(decision, inOrder)
+                    for e in held do
+                        skipped.Add(
+                            GitLayout.path e.Decision e.Hash
+                            + ": waiting for the files of its parents ("
+                            + (e.Parents |> List.map _.Value |> String.concat ", ")
+                            + ")"
+                        )
 
-            let listedPaths = directories |> List.map (fun d -> d.Path) |> Set.ofList
+                    if not inOrder.IsEmpty then
+                        orders <- orders.Add(decision, inOrder |> List.map _.Hash)
+                        decisions <- decisions.Add(decision, inOrder)
 
             // Forget files that are gone, so the cache stays the directory's size.
-            seen <-
-                seen
-                |> Map.filter (fun path _ ->
-                    listedPaths
-                    |> Set.exists (fun d -> path.StartsWith(d, StringComparison.Ordinal)))
+            seen <- seen |> Map.filter (fun path _ -> listedFiles.Contains path)
 
             orders <- orders |> Map.filter (fun decision _ -> decisions.ContainsKey decision)
 

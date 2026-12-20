@@ -286,12 +286,67 @@ let tests =
 
                 Expect.equal
                     (LedgerGit.order (events |> List.map _.Hash) all)
-                    all
+                    (all, [])
                     "the order readers saw, the new event after it"
 
                 Expect.equal
                     (LedgerGit.order [ (List.last events).Hash; opened.Hash ] all)
-                    (History.topological all)
+                    (History.topological all, [])
                     "an order that is not causal is dropped"
             }
+
+            test "an event whose parent's file is missing waits for it, and no position moves back" {
+                let decision, events = settled repo "k1"
+                let opened = List.head events
+                let settledEvent = List.item 1 events
+
+                let last =
+                    Hash.chain
+                        (Some settledEvent.Hash)
+                        decision
+                        "user:alice"
+                        (t0 + 5L)
+                        [ DecisionEvent.Discarded(UserId "user:alice") ]
+                    |> List.head
+
+                Expect.equal
+                    (LedgerGit.order [] [ opened; last ])
+                    ([ opened ], [ last ])
+                    "held back while its parent is missing"
+
+                // A pull seen half-way: the opening and the last event, not the one between them.
+                let dir = optedIn ()
+                let store = storeAt dir
+
+                let plant (e: StoredEvent) =
+                    let path = fileOf dir e
+                    Directory.CreateDirectory(Path.GetDirectoryName path |> nonNull) |> ignore
+                    File.WriteAllText(path, GitLayout.render e)
+
+                plant opened
+                plant last
+                let first = read store
+                Expect.equal (first.Events |> List.map _.Event) [ opened ] "only the opening"
+
+                Expect.exists
+                    first.Skipped
+                    (fun s -> s.StartsWith(GitLayout.path last.Decision last.Hash, StringComparison.Ordinal))
+                    "the waiting event is reported"
+
+                plant settledEvent
+                let rest = wait (store.Read ScopeQuery.all first.Cursor 1000 none)
+                Expect.equal (rest.Events |> List.map _.Event) [ settledEvent; last ] "the parent, then its child"
+                Expect.equal (rest.Events |> List.map _.Seq) [ 2L; 3L ] "positions after the cursor"
+                Expect.isEmpty rest.Skipped "nothing waits"
+            }
+
+            test "a file removed from a decision's directory is no longer read" {
+                let dir = optedIn ()
+                let store = storeAt dir
+                let _, events = settled repo "k1"
+                appended store events
+                File.Delete(fileOf dir (List.item 1 events))
+                Expect.equal ((read store).Events |> List.map _.Event) [ List.head events ] "the file that is left"
+            }
+
         ]
