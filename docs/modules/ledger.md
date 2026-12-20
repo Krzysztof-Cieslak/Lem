@@ -184,8 +184,7 @@ gives `None` without a `.lem/ledger` directory. Its store:
 - `Read` lists `.lem/ledger/<decision id>/` (other names are ignored, as are files starting with `.`), parses
   each file with `GitLayout.parseAt` (a BOM and CRLF are fine; a file is read again only when its size or
   time changes), orders each decision's events topologically and selects decisions by the scope their events
-  fold to. A decision keeps the order a reader saw while it holds: new events come after it (else the order is
-  topological again, and positions may shift). Files that are not sound events (corrupt, a later version, an
+  fold to. An event is given only once its parents are (one whose parent's file is not there yet, mid-pull, waits and is listed in `Skipped` as waiting), so the order a reader saw always holds and new events come after it; only when files it gave are gone (a history rewrite, T302g) is the order topological again, and positions may shift. Files that are not sound events (corrupt, a later version, an
   event their path does not name, not a file) are left out and listed in `LedgerPage.Skipped` (empty for the
   working store), for the host to report.
 - `Watch` wakes on its own appends and polls the directory every `LedgerGit.pollInterval` (2 s, on the
