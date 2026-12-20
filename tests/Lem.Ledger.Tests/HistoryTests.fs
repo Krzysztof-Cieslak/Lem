@@ -1,6 +1,7 @@
 /// A decision's causal history (T302c): heads, a deterministic topological order, ancestors and
 /// concurrent settlements; forks whose settlements differ are `Conflicted` until a person resolves them,
-/// the same answer merges, and the fold does not depend on the order the history is folded in.
+/// the same answer merges, and every order the history is folded in gives the same status, answer,
+/// candidates and heads.
 module Lem.Ledger.Tests.HistoryTests
 
 open Expecto
@@ -40,11 +41,18 @@ let private fork () =
     let right = branch start [ settle bob 2 "b" ]
     opening, left, right, Decision.replay (opening @ left @ right)
 
-/// The settlement-related parts of a state: what any order of the same history must agree on.
+/// The settlement-related parts of a state: what any order of the same history must agree on (its
+/// status, answer, candidates and heads). Which of two settlements with the same answer stays in force,
+/// with its `By` and `Note`, and the sequence numbers (`SettledSeq`, a candidate's `Seq`) follow the order.
 let private outcome (state: DecisionState) =
     let d = decision state
 
-    d.Status, d.Settlement |> Option.map _.Answer, d.Conflict |> List.map _.Event |> Set.ofList, Set.ofList state.Heads
+    let candidates =
+        d.Conflict
+        |> List.map (fun c -> c.Event, c.Settlement.Answer, c.Settlement.By)
+        |> Set.ofList
+
+    d.Status, d.Settlement |> Option.map _.Answer, candidates, Set.ofList state.Heads
 
 /// The events in a random topological order: each step takes a ready event chosen by the next seed.
 let private shuffled (seeds: int list) (events: StoredEvent list) : StoredEvent list =
@@ -239,6 +247,36 @@ let tests =
                     Expect.equal (d.Settlement |> Option.map _.Answer) (Some(Answer.Choose(Key "b"))) "bob's"
             }
 
+            test "a reopening that puts a concurrent settlement in force delivers it" {
+                let start, opening = opened ()
+
+                let left =
+                    branch start [ settle alice 1 "a"; command (person alice) id (at 2) (LedgerOp.Reopen None) ]
+
+                let right = branch start [ settle bob 3 "b" ]
+                let settledA, reopened = List.head left, List.last left
+
+                // Bob's settlement arrives while Alice's is in force: conflicted, nothing delivered.
+                let conflicted = Decision.replay (opening @ [ settledA ] @ right)
+                Expect.equal (decision conflicted).Status DecisionStatus.Conflicted "conflicted"
+                Expect.isEmpty (Decision.react stream conflicted (List.head right)) "no intent while conflicted"
+
+                // Alice's reopening follows: Bob's settlement is in force, and was never delivered.
+                let state = Decision.evolve conflicted reopened
+                let d = decision state
+                Expect.equal d.Status DecisionStatus.Settled "settled"
+                Expect.equal (d.Settlement |> Option.map _.By) (Some bob) "bob's in force"
+                Expect.equal d.SettledSeq (Some state.Seq) "delivered at the reopening"
+
+                Expect.equal
+                    (Decision.react stream state reopened)
+                    [ LedgerIntent.Deliver(request.Origin, { Stream = stream; Seq = state.Seq }) ]
+                    "bob's settlement delivered"
+
+                Expect.equal (Decision.recover stream state) (Decision.react stream state reopened) "recovered alike"
+            }
+
+
             test "a conflicted state's JSON has its heads and candidates, and reads back" {
                 let _, _, _, merged = fork ()
 
@@ -260,7 +298,9 @@ let tests =
                     "the view"
             }
 
-            testPropertyWithConfig config "the fold does not depend on the topological order"
+            testPropertyWithConfig
+                config
+                "every topological order folds to the same status, answer, candidates and heads"
             <| Prop.forAll (Arb.fromGen (Gen.zip Forks.fork (Gen.listOf (Gen.choose (0, 1000))))) (fun (f, seeds) ->
                 let forked = Forks.run f
                 let events = forked.Events
