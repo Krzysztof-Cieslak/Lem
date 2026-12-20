@@ -39,7 +39,7 @@ Earliest wave in which each task can start (longest dependency chain). Tasks in 
 - **Wave 16:** T133e TUI: usage and sidebar, T133f TUI: commands, T133h TUI: scrolling, T133i TUI: full width, T133j TUI: expand one item, T149 Bindings: where the model points, T156b Flake: T304k wall-time test, T302f Ledger import from git + conflict resolution, T304g Workspace-copy providers: lane, T304f Workflow nodes' environments, T406 Templates, T407b F# workflows: a pinned .NET SDK, T407c Script nodes
 - **Wave 17:** T133g TUI: start screen, T302g Ledger history rewrites, T408 `lem test`, T407d F# code in workflow nodes
 - **Wave 18:** T302h Anchors over git diffs, T303a Decisions panel, T408b `lem test`: agents and outputs
-- **Wave 19:** T303b Grants view
+- **Wave 19:** T156d Flake: ledger export temp files vs `git add`, T303b Grants view
 
 **Critical path to dogfooding (T132):** T001 → T003 → T004 → T107 → T108 → T110 → T114 → T117 → T127 → T128 → T129a → T129b → T130 → T132
 
@@ -141,6 +141,7 @@ flowchart LR
     T156a["T156a Flake: envd-in-Docker kill test"]
     T156b["T156b Flake: T304k wall-time test"]
     T156c["T156c Flake: RPC crashed-peer conformance"]
+    T156d["T156d Flake: ledger export temp files vs `git add`"]
   end
   subgraph P2["Phase 2 — Agent quality, UX, models, agents, goals, evals"]
     T201a["T201a Values: blobs and output overflow"]
@@ -428,6 +429,7 @@ flowchart LR
   T216c --> T156a
   T304k --> T156b
   T107 --> T156c
+  T302h --> T156d
   T117 --> T201a
   T126 --> T201a
   T201a --> T201b
@@ -629,6 +631,7 @@ flowchart LR
   classDef inprogress fill:#fff3c4,stroke:#f9a825
   classDef blocked fill:#ffcdd2,stroke:#c62828
   class T001,T002,T003,T004,T005,T006,T007,T008,T009,T010,T010b,T101,T101b,T102,T103,T104,T105,T106,T107,T108,T109,T109b,T110,T111,T112,T113,T113b,T114,T115,T115b,T115c,T116,T117,T118,T119,T120,T121,T122,T123,T124,T125,T126,T127,T127b,T128,T129a,T129b,T129c,T130,T131,T132a,T132,T133a,T133d,T133c,T133b,T133e,T133f,T133g,T133h,T133i,T133j,T134,T134b,T135,T137,T138,T139,T140,T141,T142,T143,T144,T145,T146a,T146b,T146c,T148,T147,T149,T150,T151,T152,T153,T154,T155,T156a,T156b,T156c,T201a,T201b,T201c,T202,T203a,T203b,T204a,T204b,T205a,T205b,T205c,T205d,T206,T211a,T211b,T212a,T212b,T212c,T213,T213b,T213c,T214,T214b,T214c,T215,T215b,T215c,T216a,T216b,T216c,T216d,T301a,T301b,T301c,T301d,T301e,T301g,T301h,T301i,T301j,T302a,T302b,T302c,T302d,T302e,T302f,T302g,T302h,T303a,T303b,T304a,T304b,T304c,T304d,T304g,T304h,T304f,T304e,T304i,T304j,T304k,T305a,T305c,T305b,T306a,T403,T403b,T405,T406,T408,T408b,T407,T407b,T407c,T407d done
+  class T156d inprogress
 ```
 
 <!-- /tasks:generated -->
@@ -733,6 +736,7 @@ flowchart LR
 | T156a | Flake: envd-in-Docker kill test | T216c | §9 | done | The ShellConformance 'killing a spawned process kills its children' test run against envd in Docker checks the child's PID on the test host, where an unrelated process can hold the same number: probe it in the container's PID namespace instead. Plan: docs/plans/t301-leftovers.md. |
 | T156b | Flake: T304k wall-time test | T304k | §6.5 | done | The wall-time test tells 'never invoked' from 'not cancelled' (signals instead of counters, a wall time that starts counting once the call is in), and a real leak, if found, is fixed in `Kernels.Call`. |
 | T156c | Flake: RPC crashed-peer conformance | T107 | §17 | done | 'a crashed peer fails pending calls and channels' (in-process, on CI) got the cancelled handler's reply (`request cancelled`, -32001) instead of `Disconnected`: a connection that failed sends no more answers, and the in-process Abort stops sending before reads fail; the loop passes 200 times. |
+| T156d | Flake: ledger export temp files vs `git add` | T302h | §12.5 | in-progress | On Windows CI, 'the workspace's first anchored decision is followed over the next commit made outside lem' (LedgerGitTests) failed: `git add -A` listed the exporter's `.lem/ledger/<d>/.<name>.tmp` and it was renamed away before git read it (`unable to index file`). A person's `git add -A` while lem exports hits the same: the store's temporary files must be invisible to git. |
 
 ### Phase 2 — Agent quality, UX, models, agents, goals, evals
 
