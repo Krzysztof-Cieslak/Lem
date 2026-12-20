@@ -122,6 +122,14 @@ Tests (two clones of a bare repo; the CI gate's merge tests):
 - A planted path-shaped file is refused.
 Done when: decisions travel between clones, and conflicts stay until a person resolves them.
 Check: `dotnet test --project tests/Lem.Host.Tests`; `dotnet test --project tests/Lem.Ledger.Host.Tests`; `dotnet test --project tests/Lem.Ext.LedgerGit.Tests`.
+As built (T302f):
+- `GitSync.importFrom` reads the git store with `ScopeQuery.all` and selects decisions itself: a chain `Export.exportable` refuses (a path-shaped repository) is refused and traced, and decisions outside the repository's portable scope are left alone. It appends the decision's whole git chain through `LedgerService.ledgerStore`'s `Append` (known events change nothing), then records `InGit` for every git event the working store holds (also those it had already: what the exporter would otherwise write back).
+- `GitImporter` (Host's `GitImporter`, `SyncLedger`) serializes imports and keeps the fingerprint only once an import ran to its end. The fingerprint (`LedgerGitFiles.fingerprint`, Lem.Host) is `git rev-parse HEAD` plus a SHA-256 of the store's two-level listing (name, kind, size, time written), handed to Lem.Ledger.Host as a function.
+- Client reads sync through `LedgerProtocol.handlersWith sync` (`handlers` = `handlersWith (Eff.ret ())`); turns through `GitSync.runner` (before the turn's runner, at `Run` only: recovered turns follow a host start, which imported already).
+- Two clones that open the same decision apart (T302c's open question): not imported, traced `ledger.git.failed` (a `Conflict`), tried again when the files change. Repository decisions open only by promotion, which keeps the session-derived id, so this needs a person opening the same key in two clones.
+- `lem ledger` without a serving host does not import (as it does not export, T302e): the next host start imports.
+- `ledger.check` now gives `Conflicted` decisions too (with `conflict`, no answer); the binding's description is unchanged, so the CodeAct goldens are untouched.
+- `lem ledger resolve` takes a candidate's number in `show`, its hash, or a unique start of its hex (4+ digits); `show`'s candidates name the commit that added each file (`git log --diff-filter=A -1`, `LedgerOps.AddedIn`).
 
 ## T302g: history rewrites, branch view, docs, done
 Code:

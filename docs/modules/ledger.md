@@ -11,7 +11,7 @@ not here (the grants log, spec §13). Built in T301a–e, with follow-ups T301g 
 | Module | What |
 |---|---|
 | `src/Lem.Ledger` | The pure core (Fable-safe: FSharp.Core, Lem.Contracts, Lem.Identity): the model, `Decision` (decide, evolve, react, recover), `Sha256` (its own SHA-256), `Hash` (ids, event hashes), every codec (event schema v1, goldens never regenerated; `Codecs.readStored` verifies and upcasts kept events), `GitLayout` and `Export` (the git store's files and what it gets, T302b), the `ledger/*` messages and the `ledger.decision` request kind's types. Exposed by `Lem.Sdk`. |
-| `src/Lem.Ledger.Host` | `LedgerMachine` (one actor per decision), `WorkingStore` + `LedgerIndex` (streams, index, projection), `LedgerService`, `LedgerProtocol` (`ledger/*`), `Delivery`, `GitSync` (the exporter to the git store, T302e). |
+| `src/Lem.Ledger.Host` | `LedgerMachine` (one actor per decision), `WorkingStore` + `LedgerIndex` (streams, index, projection), `LedgerService`, `LedgerProtocol` (`ledger/*`), `Delivery`, `GitSync` (the exporter to the git store, T302e, and the importer from it, T302f). |
 | `src/Lem.Sdk/Ledger.fs` | The `LedgerStore` contract, its providers (`LedgerStoreProvider`, `LedgerStoreSite`, `ILedgerStoreEnv`) and their contribution type (`ledger-store`, privileged). |
 | `extensions/Lem.Ext.LedgerGit` | `lem.ledger.git`, the bundled `git` provider: the git store (below). |
 | `src/Lem.Host/LedgerStores.fs` | `LedgerStoreProviders`: opens contributed providers for the host's workspace, with the host's files (confined to `.lem/ledger`) and shell; `LedgerGitFiles`: the README `lem ledger init` writes, and which decisions have uncommitted files. |
@@ -215,6 +215,27 @@ reads each decision once. A watch that ends with a defect is traced as `ledger.g
 in). Limits: providers are opened at start only (a workspace that opts in while its host runs exports from the
 next start), and `lem ledger settle` without a serving host settles on its own ledger, which exports nothing:
 the next host start exports it.
+
+**Import (T302f).** The host brings the working store up to date with the git store (`GitSync.importFrom`):
+it reads every decision of the store, and for each in the repository's scope appends the events the working
+store lacks, in the store's order (each after its parents), through the working store's `LedgerStore.Append`
+(the decision's actor). Every event of the store the working store then holds is recorded `InGit`, so the
+exporter never writes it back. Branches that settled differently fold to `Conflicted` (T302c): the decision
+has no settlement in force and nothing is delivered until a person resolves it (`lem ledger resolve`,
+`ledger/resolveConflict`); the resolution follows both heads, is exported as a two-parent file and, once
+committed and pulled, settles the other clones. The same answer on both branches merges without a conflict.
+A chain that names a path-shaped repository is refused (D15, `ledger.git.refused`); decisions of another
+repository or a session are left alone; a decision the working store does not take (an unknown parent, or a
+second history: two clones that opened the same scope and key apart) is traced as `ledger.git.failed` and
+tried again when the files change. Imports also trace `ledger.git.imported`, `ledger.git.conflict` and
+`ledger.git.skipped` (each file the store skipped). `GitImporter.Sync` runs at host start (before the exporter
+starts), at each turn's start (`GitSync.runner`, around `Anchoring.runner`) and before `ledger/list`, `get` and
+`query` (`LedgerProtocol.handlersWith`); it imports only when the workspace's fingerprint changed
+(`LedgerGitFiles.fingerprint`: `git rev-parse HEAD` and a digest of the `.lem/ledger` listing, D6), one import
+at a time; the fingerprint is kept only once its import ran to its end. Agents: `check` also gives conflicted
+decisions, and `relevant` gives them as before, each with its candidates (`conflict`) and no answer: a
+conflicted decision binds nothing. Limits: `lem ledger` without a serving host runs its own ledger, which
+does not import: what a pull brought is imported at the next host start.
 
 ## Service
 
