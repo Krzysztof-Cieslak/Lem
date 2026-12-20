@@ -21,6 +21,7 @@ open Lem.Ledger
 type WorkingStore internal (id: string, log: EventLog<StoredEvent>, index: EventLog<IndexEntry>) =
     let gate = obj ()
     let mutable projection = LedgerIndex.empty
+    let mutable inGit: Map<DecisionId, Set<EventHash>> = Map.empty
 
     let mutable changed =
         TaskCompletionSource<unit>(TaskCreationOptions.RunContinuationsAsynchronously)
@@ -38,6 +39,14 @@ type WorkingStore internal (id: string, log: EventLog<StoredEvent>, index: Event
     /// Completes when the projection next changes (a decision opens, changes or moves scope): what a
     /// watcher waits on to find decisions that come into its scope.
     member _.Changed: Task = lock gate (fun () -> changed.Task :> Task)
+
+    /// The events of each decision that were ever in the git store (`IndexChange.InGit` entries, T302e).
+    member _.InGit: Map<DecisionId, Set<EventHash>> = lock gate (fun () -> inGit)
+
+    member internal _.MarkInGit(decision: DecisionId, hash: EventHash) =
+        lock gate (fun () ->
+            let known = inGit |> Map.tryFind decision |> Option.defaultValue Set.empty
+            inGit <- inGit |> Map.add decision (known.Add hash))
 
     member internal _.Update(change: Projection -> Projection) =
         let previous =
@@ -73,10 +82,11 @@ module WorkingStore =
             return List.ofSeq pages
         }
 
-    /// Appends an index entry once: keyed by the event it records, so appending it again changes nothing.
+    /// Appends an index entry once: keyed by the event it records (`key`), so appending it again changes nothing.
     let private addEntry
         (store: WorkingStore)
         (event: EventRef)
+        (key: IdempotencyKey)
         (at: int64)
         (by: string)
         (entry: IndexEntry)
@@ -89,7 +99,7 @@ module WorkingStore =
                 {
                     At = Instant.ofUnixMicroseconds at
                     By = Attribution.create by Via
-                    Key = LedgerIndex.key event
+                    Key = key
                     Cause = Some event
                 }
 
@@ -130,6 +140,7 @@ module WorkingStore =
                             Change = change
                             Scope = record.Scope
                             Status = record.Status
+                            Hash = None
                         }
                     )
                 | _ -> ()
@@ -139,7 +150,15 @@ module WorkingStore =
             | None -> ()
 
             for recorded, entry in entries do
-                do! addEntry store recorded.Ref recorded.Event.At recorded.Event.By entry cancellation
+                do!
+                    addEntry
+                        store
+                        recorded.Ref
+                        (LedgerIndex.key recorded.Ref)
+                        recorded.Event.At
+                        recorded.Event.By
+                        entry
+                        cancellation
 
             return state
         }
@@ -174,9 +193,12 @@ module WorkingStore =
         (by: string)
         : Eff<'R, unit> =
         fun env ->
+            let opening = EventRef.create (LedgerMachine.stream store.Id decision) 1L
+
             addEntry
                 store
-                (EventRef.create (LedgerMachine.stream store.Id decision) 1L)
+                opening
+                (LedgerIndex.key opening)
                 at
                 by
                 {
@@ -185,8 +207,52 @@ module WorkingStore =
                     Change = IndexChange.Opened
                     Scope = scope
                     Status = DecisionStatus.Open
+                    Hash = None
                 }
                 env.Scope.Cancellation
+
+    /// Records that events of a decision's stream are in the git store (T302e): an `InGit` entry for each
+    /// event of `chain` (the decision's stream, read whole, so each entry carries the decision's scope and
+    /// status after its event) whose hash `hashes` holds and the store has not recorded yet, keyed
+    /// `<stream>#<seq>/git` (`LedgerIndex.gitKey`). Recording an event again changes nothing.
+    let recordInGit<'R when 'R :> IScope>
+        (store: WorkingStore)
+        (chain: Recorded<StoredEvent> list)
+        (hashes: Set<EventHash>)
+        : Eff<'R, unit> =
+        fun env ->
+            task {
+                let mutable state = Decision.initial
+
+                for recorded in chain do
+                    state <- Decision.evolve state recorded.Event
+                    let stored = recorded.Event
+
+                    let known =
+                        store.InGit |> Map.tryFind stored.Decision |> Option.defaultValue Set.empty
+
+                    match state.Decision with
+                    | Some record when hashes.Contains stored.Hash && not (known.Contains stored.Hash) ->
+                        do!
+                            addEntry
+                                store
+                                recorded.Ref
+                                (LedgerIndex.gitKey recorded.Ref)
+                                stored.At
+                                stored.By
+                                {
+                                    Decision = stored.Decision
+                                    Seq = recorded.Seq
+                                    Change = IndexChange.InGit
+                                    Scope = record.Scope
+                                    Status = record.Status
+                                    Hash = Some stored.Hash
+                                }
+                                env.Scope.Cancellation
+
+                        store.MarkInGit(stored.Decision, stored.Hash)
+                    | _ -> ()
+            }
 
     /// Makes `old` an alias of the repository id `id` in the projection (`LedgerIndex.alias`, T302a): in
     /// memory only, so the host sets it again after every start. Setting it again changes nothing.
@@ -206,7 +272,17 @@ module WorkingStore =
                 let store =
                     WorkingStore(id, EventLog.typed LedgerMachine.schema log, EventLog.typed LedgerIndex.schema log)
 
-                let! entries = readAll store.Index (LedgerIndex.stream id) cancellation
+                let! all = readAll store.Index (LedgerIndex.stream id) cancellation
+
+                // `InGit` entries say where events are, not where decisions stand: the exporter reads them.
+                let inGit, entries =
+                    all
+                    |> List.partition (fun recorded -> recorded.Event.Change = IndexChange.InGit)
+
+                for recorded in inGit do
+                    match recorded.Event.Hash with
+                    | Some hash -> store.MarkInGit(recorded.Event.Decision, hash)
+                    | None -> ()
 
                 let order, indexed =
                     entries

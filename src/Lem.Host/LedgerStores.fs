@@ -1,5 +1,6 @@
 namespace Lem.Host
 
+open System
 open System.IO
 open Lem.Effects
 open Lem.Ledger
@@ -7,8 +8,8 @@ open Lem.Sdk
 
 /// Ledger store providers (`ledger-store`, T302d): an extension's provider (the bundled `lem.ledger.git`,
 /// or another privileged one) opened for the host's workspace, with the host's files (confined to the
-/// store's directory, `.lem/ledger`) and shell, as `WorkspaceCopy` runs copy providers. The ledger does
-/// not use them yet (T302e exports to them).
+/// store's directory, `.lem/ledger`) and shell, as `WorkspaceCopy` runs copy providers. The host exports
+/// its settled decisions to the first store that opens (`GitSync`, T302e).
 [<RequireQualifiedAccess>]
 module LedgerStoreProviders =
     /// The directory a store of a workspace keeps its files in: `<workspace>/.lem/ledger`.
@@ -69,3 +70,95 @@ module LedgerStoreProviders =
 
             return List.rev opened
         }
+
+/// The git store's files in the workspace as a person sees them (T302e): the opt-in marker `lem ledger init`
+/// writes, and which decisions have files that are not committed yet (the host writes files, never commits).
+[<RequireQualifiedAccess>]
+module LedgerGitFiles =
+    /// `.lem/ledger/README.md`: what the directory is, for the people who read the repository.
+    let readme: string =
+        String.concat
+            "\n"
+            [
+                "# The decision ledger"
+                ""
+                "This directory holds the settled decisions of this repository's decision ledger (lem, spec §12.5):"
+                "one directory per decision, one JSON file per event, named after the event's hash. lem writes the"
+                "files when a person settles, reopens, discards or supersedes a decision, or writes its why; it"
+                "never stages or commits them. Commit them with the code they are about, so that every clone"
+                "knows the decisions."
+                ""
+                "Never edit a file: each holds its own hash, and a changed file is not read. The directory's"
+                "existence is what turns the export on (`lem ledger init`)."
+                ""
+            ]
+
+    /// The README's path in a workspace.
+    let readmePath (workspace: string) : string =
+        Path.Combine(LedgerStoreProviders.directory workspace, "README.md")
+
+    /// Writes `.lem/ledger/README.md` (and the directory: the opt-in) unless it exists. Whether it wrote it.
+    let ensureReadme<'R when 'R :> IFs and 'R :> IScope> (workspace: string) : Eff<'R, Result<bool, string>> =
+        let dir = LedgerStoreProviders.directory workspace
+        let path = readmePath workspace
+
+        eff {
+            match! Fs.createDirectory dir with
+            | Error e -> return Error $"{dir}: {e}"
+            | Ok() ->
+                match! Fs.readText path with
+                | Ok _ -> return Ok false
+                | Error(FsError.NotFound _) ->
+                    match! Fs.writeText path readme with
+                    | Ok() -> return Ok true
+                    | Error e -> return Error $"{path}: {e}"
+                | Error e -> return Error $"{path}: {e}"
+        }
+
+    /// The decisions named by the paths of `git status --porcelain -z` (v1) output: its entries' paths that
+    /// are event files of the layout (`GitLayout.parsePath`), wherever the workspace is in the repository.
+    let decisionsOf (status: string) : Set<DecisionId> =
+        let entries = status.Split('\000', StringSplitOptions.RemoveEmptyEntries)
+        let marker = GitLayout.Directory + "/"
+        let mutable decisions = Set.empty
+        let mutable i = 0
+
+        while i < entries.Length do
+            let entry = entries[i]
+            // A rename or copy is followed by its source path, its own entry.
+            if entry.Length > 3 && (entry[0] = 'R' || entry[0] = 'C') then
+                i <- i + 1
+
+            if entry.Length > 3 then
+                let path = entry.Substring 3
+                let at = path.IndexOf(marker, StringComparison.Ordinal)
+
+                if at >= 0 && (at = 0 || path[at - 1] = '/') then
+                    match GitLayout.parsePath (path.Substring at) with
+                    | Ok(decision, _) -> decisions <- decisions.Add decision
+                    | Error _ -> ()
+
+            i <- i + 1
+
+        decisions
+
+    /// The decisions with event files in the workspace that are not committed: untracked, staged or
+    /// changed. Empty when the workspace is not in a git repository (or git does not run).
+    let uncommitted<'R when 'R :> IShell and 'R :> IScope> (workspace: string) : Eff<'R, Set<DecisionId>> =
+        Shell.run (
+            Command.exec
+                "git"
+                [
+                    "status"
+                    "--porcelain=v1"
+                    "-z"
+                    "--untracked-files=all"
+                    "--"
+                    GitLayout.Directory
+                ]
+            |> Command.inDir workspace
+        )
+        |> Eff.map (fun result ->
+            match result with
+            | Ok output when output.ExitCode = 0 -> decisionsOf (Output.stdoutText output)
+            | _ -> Set.empty)

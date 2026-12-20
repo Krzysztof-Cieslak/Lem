@@ -158,6 +158,7 @@ type Host
         stores: HostStores,
         grants: GrantsService<HostEnv>,
         ledger: Lem.Ledger.Host.LedgerService<HostEnv>,
+        gitExporter: Lem.Ledger.Host.GitExporter option,
         auth: AuthService,
         authenticator: Authenticator,
         environments: EnvsHost<HostEnv>,
@@ -200,6 +201,9 @@ type Host
     member _.Grants = grants
     /// The decision ledger (spec §12): decisions agents open and people settle (docs/plans/t301-ledger-core.md).
     member _.Ledger = ledger
+    /// The exporter of settled decisions to the workspace's git store (T302e): `None` when the workspace
+    /// has no portable repository id (`.lem/repo.json`) or did not opt in (`lem ledger init`).
+    member _.GitExporter = gitExporter
     /// Service credentials: what model requests authenticate with (`lem auth`, auth.md).
     member _.Auth = auth
     member _.Authenticator = authenticator
@@ -605,7 +609,38 @@ module Host =
             // turn and promotion, and the workspace's path that older decisions carry (its alias, known to the
             // ledger's queries from now on when the file exists).
             let ledgerRepo = LedgerRepoFile.source ledger options.Workspace
-            let! _ = Eff.provide env2 ledgerRepo.Known
+            let! repoKnown = Eff.provide env2 ledgerRepo.Known
+
+            // The git store (T302e): settled decisions of the repository are exported to the workspace's
+            // `.lem/ledger` as files, never staged or committed, when the workspace has a portable id and
+            // opted in (`lem ledger init`). Opened at start only, from the providers in the binary (the
+            // first store that opens); stopped before the ledger.
+            let! gitStores =
+                match repoKnown.Id with
+                | None -> Eff.ret []
+                | Some id ->
+                    Eff.provide
+                        env2
+                        (LedgerStoreProviders.openAll
+                            {
+                                Workspace = options.Workspace
+                                Repo = id
+                            }
+                            (ExtensionHost.contributions LedgerStores.contributionType inBinary))
+
+            for by, opened in gitStores do
+                match opened with
+                | Error e -> warnings.Add $"the ledger store {by} did not open ({e}): decisions are not exported there"
+                | Ok _ -> ()
+
+            let gitExporter =
+                match repoKnown.Id, gitStores |> List.tryPick (fun (_, opened) -> Result.toOption opened) with
+                | Some id, Some store -> Some(Lem.Ledger.Host.GitSync.start ledger store id)
+                | _ -> None
+
+            match gitExporter with
+            | Some exporter -> cleanup.Push(fun () -> Lem.Ledger.Host.GitSync.stop exporter)
+            | None -> ()
 
             // Sessions (read before components: yolo approvals of a session approve its environment's
             // first installs).
@@ -1694,6 +1729,7 @@ module Host =
                     stores,
                     grants,
                     ledger,
+                    gitExporter,
                     auth,
                     authenticator,
                     environments,

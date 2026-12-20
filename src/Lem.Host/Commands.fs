@@ -412,7 +412,10 @@ module Commands =
                         Eff.bracket
                             (Lem.Ledger.Host.LedgerService.start (Lem.Ledger.Host.LedgerSettings.create store))
                             Lem.Ledger.Host.LedgerService.stop
-                            (fun service -> LedgerCommand.run (LedgerOps.local service person) command)
+                            (fun service ->
+                                LedgerCommand.run
+                                    (LedgerOps.local service person (LedgerGitFiles.uncommitted options.Workspace))
+                                    command)
                 }))
 
     /// `lem auth …` (auth.md): runs the command against the service credentials the host would start

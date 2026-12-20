@@ -10,6 +10,7 @@
     <Compile Include="ProtocolTests.fs" />
     <Compile Include="DeliveryTests.fs" />
     <Compile Include="SqliteTests.fs" />
+    <Compile Include="GitSyncTests.fs" />
   </ItemGroup>
 
   <ItemGroup>
