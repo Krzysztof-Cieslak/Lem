@@ -322,7 +322,7 @@ let tests =
                 let p = repository "ledger-git-off"
                 let opts = options p (Model()) []
                 let repo = init opts
-                Directory.Delete(LedgerStoreProviders.directory p.Workspace, true)
+                Scratch.deleteTree (LedgerStoreProviders.directory p.Workspace)
                 let host = start opts
 
                 try
