@@ -11,12 +11,12 @@ not here (the grants log, spec §13). Built in T301a–e, with follow-ups T301g 
 | Module | What |
 |---|---|
 | `src/Lem.Ledger` | The pure core (Fable-safe: FSharp.Core, Lem.Contracts, Lem.Identity): the model, `Decision` (decide, evolve, react, recover), `Sha256` (its own SHA-256), `Hash` (ids, event hashes), every codec (event schema v1, goldens never regenerated; `Codecs.readStored` verifies and upcasts kept events), `GitLayout` and `Export` (the git store's files and what it gets, T302b), the `ledger/*` messages and the `ledger.decision` request kind's types. Exposed by `Lem.Sdk`. |
-| `src/Lem.Ledger.Host` | `LedgerMachine` (one actor per decision), `WorkingStore` + `LedgerIndex` (streams, index, projection), `LedgerService`, `LedgerProtocol` (`ledger/*`), `Delivery`. |
+| `src/Lem.Ledger.Host` | `LedgerMachine` (one actor per decision), `WorkingStore` + `LedgerIndex` (streams, index, projection), `LedgerService`, `LedgerProtocol` (`ledger/*`), `Delivery`, `GitSync` (the exporter to the git store, T302e). |
 | `src/Lem.Sdk/Ledger.fs` | The `LedgerStore` contract, its providers (`LedgerStoreProvider`, `LedgerStoreSite`, `ILedgerStoreEnv`) and their contribution type (`ledger-store`, privileged). |
 | `extensions/Lem.Ext.LedgerGit` | `lem.ledger.git`, the bundled `git` provider: the git store (below). |
-| `src/Lem.Host/LedgerStores.fs` | `LedgerStoreProviders`: opens contributed providers for the host's workspace, with the host's files (confined to `.lem/ledger`) and shell. |
+| `src/Lem.Host/LedgerStores.fs` | `LedgerStoreProviders`: opens contributed providers for the host's workspace, with the host's files (confined to `.lem/ledger`) and shell; `LedgerGitFiles`: the README `lem ledger init` writes, and which decisions have uncommitted files. |
 | `src/Lem.CodeAct/LedgerBindings.fs` | The kernel API (`lem.ledger`), `LedgerHands` on the hands. |
-| `src/Lem.Host/LedgerCommand.fs` | `lem ledger list|show|settle|why|reopen|discard`. |
+| `src/Lem.Host/LedgerCommand.fs` | `lem ledger list|show|settle|why|reopen|discard|init`. |
 
 ## Machine
 
@@ -145,7 +145,8 @@ records `conflicted` as a status and `resolved` as a change (both additive).
 ## Stores
 
 The working store (host-local, on the host's event log) keeps every decision's stream, an index stream
-`ledger/<store>/index` (one entry per opening, status change and promotion), and an in-memory projection
+`ledger/<store>/index` (one entry per opening, status change and promotion, and one `in-git` entry per event
+in the git store, T302e), and an in-memory projection
 (scope, path prefix, anchor paths and globs, topics, words) rebuilt at start. `LedgerService.ledgerStore`
 is the `LedgerStore` contract over it: `Read`/`Watch` by `ScopeQuery` and cursor, `Append` of stored
 events byte for byte (through the decisions' actors).
@@ -171,8 +172,8 @@ repository.
 `LedgerStoreSite {Workspace; Repo}` and runs in `ILedgerStoreEnv` (the extension's environment, the host's
 `IFs` and `IShell`; `LedgerStoreEnv`, `LedgerStoreEnv.withScope` for the store's later calls). `None` means the
 workspace has not opted in. The host opens providers with `LedgerStoreProviders.openAt`/`openAll`
-(`src/Lem.Host/LedgerStores.fs`), its files confined to `<workspace>/.lem/ledger`; nothing uses them yet
-(T302e exports to them). The bundled `lem.ledger.git` (`git`) opens only for a portable repository id, and
+(`src/Lem.Host/LedgerStores.fs`), its files confined to `<workspace>/.lem/ledger`; the exporter (below) writes
+to the first that opens. The bundled `lem.ledger.git` (`git`) opens only for a portable repository id, and
 gives `None` without a `.lem/ledger` directory. Its store:
 - `Append` checks the events as the working store does (`History.check`, `History.unknownParent`: the same
   `Invalid` and `Conflict` cases), refuses (`Refused`) a path-shaped repository id in an `Opened` or `Promoted`
@@ -189,6 +190,29 @@ gives `None` without a `.lem/ledger` directory. Its store:
   working store), for the host to report.
 - `Watch` wakes on its own appends and polls the directory every `LedgerGit.pollInterval` (2 s, on the
   extension's clock) for files a checkout or pull brought.
+
+**Export (T302e).** A workspace opts in with `lem ledger init`, which writes `.lem/repo.json` (the portable id)
+and `.lem/ledger/README.md` (the directory is the opt-in, D8). At start, after reading the repository's ids,
+the host opens the `ledger-store` providers of the binary for `{Workspace; Repo}` (nothing without a portable
+id or without `.lem/ledger`; a provider that fails is a host warning) and starts `GitSync` on the first store
+that opens; it stops before the ledger. The exporter is a `LedgerService.watch` of the repository's scope (its
+portable id: decisions under an alias, a path, are never selected) from the start of the working store. At each
+trigger (`Export.isTrigger`) it reads the decision's stream, takes `Export.exportable`, leaves out the events
+the index says were in git once, appends the rest to the git store and records each event the store now holds
+as an `IndexChange.InGit` entry (`{"change": "in-git", "hash": …}`, with the decision's scope and status after
+the event, keyed `<stream>#<seq>/git`; additive: older entries read as before, and `WorkingStore.start` keeps
+them apart from the decision's own entries, in `WorkingStore.InGit`). The append and its record are shielded
+from cancellation, so files written are recorded also when the host stops. So a restart exports nothing again,
+and a file that went away (a reset, a person) is never written back (D5: T302g flags it); a later trigger of
+that decision then fails with a `Conflict` (its parent is not there). The host writes files only: it never
+stages or commits (D4). A refusal (a chain that names a path-shaped repository, a store's `Refused`) is traced
+as `ledger.git.refused`; any other failure, a store that throws included, as `ledger.git.failed`; neither
+reaches the command that settled, and the watch goes on (the next trigger, or the next start, tries again).
+`lem ledger list` marks decisions whose files are not committed `[uncommitted]` and `lem ledger show` says so
+(`LedgerGitFiles.uncommitted`: `git status --porcelain -z` of `.lem/ledger` in the workspace the command runs
+in). Limits: providers are opened at start only (a workspace that opts in while its host runs exports from the
+next start), and `lem ledger settle` without a serving host settles on its own ledger, which exports nothing:
+the next host start exports it.
 
 ## Service
 
