@@ -62,3 +62,23 @@ building:
 - The live test (`Lem.Tui.Live.Tests`) lists and settles a decision on an embedded host; promote and resolve
   are covered by the key-driven tests through `App.update` (resolving needs a conflict, which only a git
   import makes).
+
+# T303b: the grants view
+
+Status: plan; decisions Q1–Q5 below are open.
+
+What exists: pending requests show as permission cards, one at a time with "(1 of N)", answered once/session/repo/host with `Resource = None` (`App.sendAnswer`). The TUI follows `grants/pending` + `grants/subscribe` (Requested/Granted/Denied/Closed fold into `model.Grants`; Revoked/Expired only refresh approvals). Unused so far: `grants/list` (`All` toggle, `GrantEntry` with status), `grants/revoke` (owner), `grants/grant` (`GrantDraft`), and each request's `Suggestions` (broader patterns for a persistent answer). Viewers may see the grants view, only owners revoke (identity.md:78-80).
+
+Proposed: `/grants` opens a panel built like the decisions panel. Its first section lists the pending requests, oldest first, with their summary, requester and age. The second section lists grants: active ones by default, all with `a`. Each row shows effect, action, resource, scope, who made it, and when it expires. `grants/list` runs when the panel opens; after that, the grants log's events (already subscribed) keep the list live, with no polling. Enter on a grant shows its details. `R` revokes it (owner only, confirmed with a second press), with an optional reason.
+
+## Decisions (open)
+
+Q1 Broader patterns. Question: where can a person answer with a request's `Suggestions` (e.g. `npm run *` instead of `npm run build`)? Options: (a) on the permission card and in the panel: a persistent answer (session/repo/host) first picks the exact resource or one of the suggestions (`Tab` cycles them, the card shows which), sent as `GrantAnswer.Resource`; (b) only in the panel; (c) not in T303b. Recommend (a): the card is where people answer, and a broader answer lets `Await` close sibling requests as `Covered` (grants.md:214-216), which is the batching the host already does.
+
+Q2 Batched pending requests. Question: what does "batched" mean in the TUI? Options: (a) the panel lists every pending request and any one can be answered from there (out of order); the cards stay one at a time; (b) also mark several requests and answer them all with one answer (one `grants/answer` each); (c) also group them by turn/call. Recommend (a) plus Q1 (a): seeing every request at once and answering one broadly covers the common case. Answering many with one key could approve things a person never read.
+
+Q3 Making grants directly. Question: should the panel create grants (`grants/grant`, allow/deny an action and pattern at a scope), as `lem grants allow|deny` does? Options: (a) yes, with a small form (action, pattern, effect, scope); (b) not in T303b. Recommend (b): §19.4 lists prompts, active grants with revoke, and batched requests; the CLI covers deciding beforehand.
+
+Q4 Revoke confirmation and reason. Options: (a) `R` twice, no reason; (b) `R` opens a one-line editor for an optional reason, Enter revokes. Recommend (b): the reason is recorded in the grants log, and Enter is the confirmation.
+
+Q5 Approvals grants. Question: `approvals.auto`/`approvals.yolo` grants are ordinary grants in the log. Should they show and be revocable in the panel? Options: (a) yes, like any other grant (revoking switches approvals off, as `/approvals` does); (b) hidden; the footer and `/approvals` manage them. Recommend (a): the view should show everything in force, and revoking already refreshes the approvals footer.
