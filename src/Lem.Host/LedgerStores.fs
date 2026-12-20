@@ -283,13 +283,16 @@ module LedgerGitFiles =
 
     /// The workspace's fingerprint for imports from the git store (T302f, D6): its HEAD commit (`head`) and a
     /// digest of the store's listing (each entry of `.lem/ledger` and of its decisions' directories: a file's
-    /// name, size and time written; a directory's name only). A commit, a checkout, a pull or a merge changes
-    /// it, and so do files that come or go in the store; an import is needed only then. It is taken at every
-    /// turn start and every client read of the ledger: one read of HEAD and its ref (no process), and one
-    /// listing per decision. A directory's own time is left out: its files are listed already, and on Windows
-    /// the time a parent's listing gives for it is NTFS's copy in the parent, brought up to date only once
-    /// the directory itself is opened (by this very listing), so it would differ between two fingerprints
-    /// of an unchanged store.
+    /// name, size and time written; a directory's name only) and of the repository's refs (`refs` and
+    /// `reftable` of its common directory, recursively, and `packed-refs`: a file's name, size and time
+    /// written; a directory's name only). A commit, a checkout, a pull or a merge changes it, and so do files
+    /// that come or go in the store and refs created, moved or deleted (a branch that held `elsewhere` events
+    /// deleted, a lost commit kept by a new branch: T302g); an import and a compare are needed only then. It is
+    /// taken at every turn start and every client read of the ledger: one read of HEAD and its ref (no
+    /// process), one listing per decision and one per directory of refs. A directory's own time is left out:
+    /// its files are listed already, and on Windows the time a parent's listing gives for it is NTFS's copy in
+    /// the parent, brought up to date only once the directory itself is opened (by this very listing), so it
+    /// would differ between two fingerprints of an unchanged store.
     let fingerprint<'R when 'R :> IShell and 'R :> IFsRead and 'R :> IScope> (workspace: string) : Eff<'R, string> =
         eff {
             let! head = head workspace
@@ -323,7 +326,48 @@ module LedgerGitFiles =
                             for file in files |> List.sortBy _.Name do
                                 add file
 
-            return head + " " + Sha256.ofText (String.concat "\n" listing)
+            let refs = ResizeArray<string>()
+
+            let addRef (entry: Entry) =
+                refs.Add(
+                    entry.Path
+                    + " "
+                    + string entry.Kind
+                    + " "
+                    + string entry.Size
+                    + " "
+                    + string entry.Modified.UnixMicroseconds
+                )
+
+            match! gitDirs workspace with
+            | None -> ()
+            | Some(_, common) ->
+                match! Fs.stat (Path.Combine(common, "packed-refs")) with
+                | Ok entry -> addRef entry
+                | Error _ -> ()
+
+                let mutable dirs =
+                    [ Path.Combine(common, "refs"); Path.Combine(common, "reftable") ]
+
+                while not dirs.IsEmpty do
+                    let dir = dirs.Head
+                    dirs <- dirs.Tail
+
+                    match! Fs.list dir with
+                    | Error _ -> ()
+                    | Ok entries ->
+                        for entry in entries |> List.sortBy _.Name do
+                            addRef entry
+
+                            if entry.Kind = EntryKind.Directory then
+                                dirs <- entry.Path :: dirs
+
+            return
+                head
+                + " "
+                + Sha256.ofText (String.concat "\n" listing)
+                + " "
+                + Sha256.ofText (String.concat "\n" refs)
         }
 
     /// The commit that added an event's file (`git log --diff-filter=A`, abbreviated), in the history of the
@@ -375,9 +419,10 @@ module LedgerGitFiles =
 
     /// Where the git store's files are now (T302g, `GitSync.GitLocate`), for event files' paths relative to the
     /// workspace (`GitLayout.path`): `Here` when the file is in the working tree or at HEAD (`git ls-tree`),
-    /// `Elsewhere` when a commit reachable from another ref touched it (`git log --all -- <path>`: another
-    /// branch, a remote's branch, a tag, the stash; not the reflog), `Missing` otherwise. Outside a repository
-    /// a file not in the working tree is `Missing`.
+    /// `Elsewhere` when a commit reachable from another ref but not from HEAD touched it (`git log --all --not
+    /// HEAD -- <path>`: another branch, a remote's branch, a tag, the stash; not the reflog), `Missing`
+    /// otherwise: also a file deleted or reverted in HEAD's own history, which no other ref keeps. Outside a
+    /// repository a file not in the working tree is `Missing`.
     let locate<'R when 'R :> IShell and 'R :> IFsRead and 'R :> IScope>
         (workspace: string)
         (paths: string list)
@@ -396,6 +441,8 @@ module LedgerGitFiles =
                 let! atHead =
                     gitLines workspace [ "ls-tree"; "-r"; "--name-only"; "HEAD"; "--"; GitLayout.Directory ]
 
+                // Before the first commit HEAD names nothing (ls-tree fails): every ref is another one.
+                let notHead = if atHead.IsSome then [ "--not"; "HEAD" ] else []
                 let atHead = atHead |> Option.defaultValue [] |> Set.ofList
                 let inTree, notInTree = List.rev left |> List.partition atHead.Contains
 
@@ -406,15 +453,9 @@ module LedgerGitFiles =
                     let! touched =
                         gitLines
                             workspace
-                            ([
-                                "log"
-                                "--all"
-                                "--no-renames"
-                                "--relative"
-                                "--format="
-                                "--name-only"
-                                "--"
-                             ]
+                            ([ "log"; "--all" ]
+                             @ notHead
+                             @ [ "--no-renames"; "--relative"; "--format="; "--name-only"; "--" ]
                              @ batch)
 
                     let touched = touched |> Option.defaultValue [] |> Set.ofList
