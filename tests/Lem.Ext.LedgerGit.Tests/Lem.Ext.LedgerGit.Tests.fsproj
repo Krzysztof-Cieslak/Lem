@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    lem.ledger.git's own behaviour (T302d): the LedgerStore conformance suite (linked from
+    tests/Lem.Ledger.Host.Tests) on the git store in temporary directories, what it refuses, that files
+    are never rewritten, the files it skips and reads, and that the package stays on the public SDK.
+  -->
+  <ItemGroup>
+    <Compile Include="..\Lem.Ledger.Host.Tests\Conformance\LedgerStoreConformance.fs" Link="Conformance\LedgerStoreConformance.fs" />
+    <Compile Include="Support.fs" />
+    <Compile Include="StoreTests.fs" />
+    <Compile Include="ArchitectureTests.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\extensions\Lem.Ext.LedgerGit\Lem.Ext.LedgerGit.fsproj" />
+    <ProjectReference Include="..\..\src\Lem.Effects.Live\Lem.Effects.Live.fsproj" />
+  </ItemGroup>
+</Project>

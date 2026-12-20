@@ -79,6 +79,7 @@
     <Project Path="extensions/Lem.Ext.StoreEphemeral/Lem.Ext.StoreEphemeral.fsproj" />
     <Project Path="extensions/Lem.Ext.SandboxNone/Lem.Ext.SandboxNone.fsproj" />
     <Project Path="extensions/Lem.Ext.CopyWorktree/Lem.Ext.CopyWorktree.fsproj" />
+    <Project Path="extensions/Lem.Ext.LedgerGit/Lem.Ext.LedgerGit.fsproj" />
     <Project Path="extensions/Lem.Ext.CopyLane/Lem.Ext.CopyLane.fsproj" />
     <Project Path="extensions/Lem.Ext.WorkflowMarkdown/Lem.Ext.WorkflowMarkdown.fsproj" />
     <Project Path="extensions/Lem.Ext.WorkflowFSharp/Lem.Ext.WorkflowFSharp.fsproj" />
@@ -162,6 +163,7 @@
     <Project Path="tests/Lem.Ext.IdentityLocalOsUser.Tests/Lem.Ext.IdentityLocalOsUser.Tests.fsproj" />
     <Project Path="tests/Lem.Ext.SandboxBubblewrap.Tests/Lem.Ext.SandboxBubblewrap.Tests.fsproj" />
     <Project Path="tests/Lem.Ext.SandboxSeatbelt.Tests/Lem.Ext.SandboxSeatbelt.Tests.fsproj" />
+    <Project Path="tests/Lem.Ext.LedgerGit.Tests/Lem.Ext.LedgerGit.Tests.fsproj" />
   </Folder>
   <Folder Name="/tests/aot/">
     <File Path="tests/aot/Directory.Build.props" />

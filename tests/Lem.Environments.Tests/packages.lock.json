@@ -261,6 +261,13 @@
           "Lem.Sdk": "[0.0.0, )"
         }
       },
+      "lem.ext.ledgergit": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Sdk": "[0.0.0, )"
+        }
+      },
       "lem.ext.modelanthropic": {
         "type": "Project",
         "dependencies": {
@@ -417,6 +424,7 @@
           "Lem.Ext.ExthostBun": "[0.0.0, )",
           "Lem.Ext.IdentityLocalOsUser": "[0.0.0, )",
           "Lem.Ext.InterpreterBunTs": "[0.0.0, )",
+          "Lem.Ext.LedgerGit": "[0.0.0, )",
           "Lem.Ext.ModelAnthropic": "[0.0.0, )",
           "Lem.Ext.ModelOpenAI": "[0.0.0, )",
           "Lem.Ext.Outputs": "[0.0.0, )",

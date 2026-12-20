@@ -76,6 +76,8 @@ module Builtins =
                 )
             )
             Package.Native Lem.Ext.CopyLane.CopyLane.extension
+            // The decision ledger's git store (T302d).
+            Package.Native Lem.Ext.LedgerGit.LedgerGit.extension
             // Markdown workflows (T305b).
             Package.Native Lem.Ext.WorkflowMarkdown.WorkflowMarkdown.extension
             // F# workflows (T407).
