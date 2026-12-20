@@ -11,6 +11,7 @@
     <Compile Include="..\Lem.Kernel.Tests\PinnedBun.fs" Link="Bun\PinnedBun.fs" />
     <Compile Include="Support.fs" />
     <Compile Include="UnitTests.fs" />
+    <Compile Include="LedgerStoreTests.fs" />
     <Compile Include="HostTests.fs" />
     <Compile Include="LiveTests.fs" />
     <Compile Include="DotnetSdkTests.fs" />

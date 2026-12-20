@@ -41,7 +41,15 @@ module LedgerStoreProviders =
                     Eff.catch (Eff.delay (fun () -> LedgerStoreEnv.within storeEnv (contributed.Value.Open site))) host
                 with
                 | Ok result -> return result |> Result.mapError (fun e -> contributed.By + ": " + e)
-                | Error e -> return Error(contributed.By + " failed to open a store: " + e.GetType().Name)
+                | Error e ->
+                    return
+                        Error(
+                            contributed.By
+                            + " failed to open a store: "
+                            + e.GetType().Name
+                            + ": "
+                            + e.Message
+                        )
             }
 
     /// Opens every contributed provider at a site, in contribution order: the stores the workspace opted
