@@ -50,8 +50,9 @@ type GitStatus =
     /// Some of its events are only in commits of another ref (a branch switch): what it settled is not
     /// binding here.
     | Elsewhere
-    /// These events are in no ref any more (a reset, a force-pull that dropped a commit; the reflog does not count):
-    /// history was rewritten. The host never writes them back; a person decides.
+    /// These events are no longer on this branch or any other: history was rewritten (a reset, a force-pull that
+    /// dropped a commit; the reflog does not count), or their files were deleted or reverted on this branch (they
+    /// are only in HEAD's earlier commits). The host never writes them back; a person decides.
     | Missing of hashes: EventHash list
 
     override this.ToString() =
@@ -371,7 +372,7 @@ module ProtocolCodecs =
                     (Field.required
                         "missing"
                         (Codec.list Codecs.eventHash
-                         |> Codec.describe "The events that are in no ref any more."))
+                         |> Codec.describe "The events no longer on this branch or any other."))
 
             return
                 fun value ->
@@ -381,7 +382,7 @@ module ProtocolCodecs =
                     | GitStatus.Missing hashes -> missing hashes
         }
         |> Codec.describe
-            "Where a decision's history in the repository's git store is now: present (in the working tree or at HEAD); elsewhere (only on another branch: its settlement does not bind here, do not reuse it); missing (history was rewritten and these events are in no ref any more)."
+            "Where a decision's history in the repository's git store is now: present (in the working tree or at HEAD); elsewhere (only on another branch: its settlement does not bind here, do not reuse it); missing (these events are no longer on this branch or any other: history was rewritten, or their files were deleted or reverted here)."
         |> Codec.named "LedgerGitStatus"
 
     let summary: Codec<DecisionSummary> =

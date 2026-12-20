@@ -698,14 +698,14 @@ export interface LedgerGetParams {
   decision: string;
 }
 
-/** Where a decision's history in the repository's git store is now: present (in the working tree or at HEAD); elsewhere (only on another branch: its settlement does not bind here, do not reuse it); missing (history was rewritten and these events are in no ref any more). */
+/** Where a decision's history in the repository's git store is now: present (in the working tree or at HEAD); elsewhere (only on another branch: its settlement does not bind here, do not reuse it); missing (these events are no longer on this branch or any other: history was rewritten, or their files were deleted or reverted here). */
 export type LedgerGitStatus =
   | { status: "present" }
   | { status: "elsewhere" }
   | {
       status: "missing";
       /**
-       * The events that are in no ref any more.
+       * The events no longer on this branch or any other.
        * Items: A stored event's hash: `sha256:` and the SHA-256 of its canonical JSON. Matches /^sha256:[0-9a-f]{64}$/.
        */
       missing: string[];
