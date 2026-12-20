@@ -9402,6 +9402,7 @@ export function graph(w: any) {
                         LedgerProtocol.discard.Name
                         LedgerProtocol.supersede.Name
                         LedgerProtocol.promote.Name
+                        LedgerProtocol.resolveConflict.Name
                     ] do
                     Expect.equal (ClientProtocol.leastRole name) Role.Owner name
 
