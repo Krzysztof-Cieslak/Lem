@@ -37,6 +37,9 @@ type LedgerCommand =
     | Why of decision: string * text: string
     | Reopen of decision: string * reason: string option
     | Discard of decision: string
+    /// Resolves a conflicted decision (T302f): puts one candidate in force, by its number in `show` (1 for
+    /// the first) or its event's hash (`sha256:<hex>`, or the start of the hex), and rejects the others.
+    | Resolve of decision: string * candidate: string
     /// Writes the repository's portable id (`.lem/repo.json`, T302a) if it has none, for the person to
     /// commit: what the first promotion does otherwise. Needs no ledger.
     | Init
@@ -49,6 +52,7 @@ type LedgerCommand =
         | Why(decision, _) -> "why " + decision
         | Reopen(decision, _) -> "reopen " + decision
         | Discard decision -> "discard " + decision
+        | Resolve(decision, candidate) -> "resolve " + decision + " " + candidate
         | Init -> "init"
 
 /// What `lem ledger` works through: a ledger in this process (`LedgerOps.local`), or a serving host's
@@ -62,6 +66,10 @@ type LedgerOps<'R> =
         SetWhy: SetWhyParams -> Eff<'R, Result<Appended, LedgerError>>
         Reopen: ReopenParams -> Eff<'R, Result<Appended, LedgerError>>
         Discard: DiscardParams -> Eff<'R, Result<Appended, LedgerError>>
+        Resolve: ResolveConflictParams -> Eff<'R, Result<Appended, LedgerError>>
+        /// The commit that added an event's git store file, in the workspace the command runs in
+        /// (`LedgerGitFiles.addedIn`, T302f); `None` when none did.
+        AddedIn: DecisionId -> EventHash -> Eff<'R, string option>
         /// The decisions whose git store files (T302e) are not committed in the workspace the command runs
         /// in (`LedgerGitFiles.uncommitted`).
         Uncommitted: unit -> Eff<'R, Set<DecisionId>>
@@ -71,14 +79,18 @@ type LedgerOps<'R> =
 
 [<RequireQualifiedAccess>]
 module LedgerOps =
-    /// A ledger in this process, as a person; `uncommitted` marks decisions with uncommitted files.
+    /// A ledger in this process, as a person; `uncommitted` marks decisions with uncommitted files, and
+    /// `addedIn` finds the commit that added an event's file.
     let local<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
         (service: LedgerService<'R>)
         (person: Person)
         (uncommitted: Eff<'R, Set<DecisionId>>)
+        (addedIn: DecisionId -> EventHash -> Eff<'R, string option>)
         : LedgerOps<'R> =
         {
             Uncommitted = fun () -> uncommitted
+            AddedIn = addedIn
+            Resolve = fun p -> LedgerService.resolveConflict service person p.Decision p.Chosen p.Rejected
             List =
                 fun p ->
                     Eff.ret (
@@ -106,10 +118,16 @@ module LedgerOps =
         | Error other -> Error(LedgerError.Unavailable(string other))
 
     /// A serving host's ledger, over a client connection (`ledger/*`); `uncommitted` marks decisions with
-    /// uncommitted files.
-    let remote<'R when 'R :> IScope> (peer: Lem.Rpc.Peer) (uncommitted: Eff<'R, Set<DecisionId>>) : LedgerOps<'R> =
+    /// uncommitted files, and `addedIn` finds the commit that added an event's file.
+    let remote<'R when 'R :> IScope>
+        (peer: Lem.Rpc.Peer)
+        (uncommitted: Eff<'R, Set<DecisionId>>)
+        (addedIn: DecisionId -> EventHash -> Eff<'R, string option>)
+        : LedgerOps<'R> =
         {
             Uncommitted = fun () -> uncommitted
+            AddedIn = addedIn
+            Resolve = fun p -> Lem.Rpc.Rpc.call peer LedgerProtocol.resolveConflict p |> Eff.map outcome
             List = fun p -> Lem.Rpc.Rpc.call peer LedgerProtocol.list p |> Eff.map outcome
             Get =
                 fun decision ->
@@ -132,6 +150,7 @@ module LedgerCommand =
             "ledger why <decision> <text>"
             "ledger reopen <decision> [--reason <text>]"
             "ledger discard <decision>"
+            "ledger resolve <decision> <candidate number | hash>"
             "ledger init"
         ]
 
@@ -171,10 +190,12 @@ module LedgerCommand =
             flag "--reason" rest
             |> Result.map (fun reason -> LedgerCommand.Reopen(decision, reason))
         | [ "discard"; decision ] when plain decision -> Ok(LedgerCommand.Discard decision)
+        | [ "resolve"; decision; candidate ] when plain decision && plain candidate && candidate.Trim() <> "" ->
+            Ok(LedgerCommand.Resolve(decision, candidate.Trim()))
         | [ "init" ] -> Ok LedgerCommand.Init
         | _ ->
             let given = String.concat " " args
-            Error $"ledger takes list, show, settle, why, reopen, discard or init; got: {given}"
+            Error $"ledger takes list, show, settle, why, reopen, discard, resolve or init; got: {given}"
 
     /// An answer as a person types it, read against the decision's response: an option's key (one
     /// of), keys separated by commas (many of), text, or yes or no.
@@ -228,8 +249,43 @@ module LedgerCommand =
                 + (if s.Stale then " [stale]" else "")
                 + (if uncommitted.Contains s.Id then " [uncommitted]" else ""))
 
-    /// What `lem ledger show` prints; `uncommitted`: the decision has git store files that are not committed.
-    let show (uncommitted: bool) (record: DecisionRecord) : string list =
+    /// A conflict's candidate as a person names it (`lem ledger resolve`): its number in `show` (1 for the
+    /// first), its event's hash, or the start of the hash's hex digits when only one candidate has it.
+    let candidate (record: DecisionRecord) (given: string) : Result<Candidate, string> =
+        let candidates = record.Conflict
+
+        match Int32.TryParse given with
+        | _ when record.Status <> DecisionStatus.Conflicted ->
+            Error $"{record.Id.Value} is {record.Status}, not conflicted: there is nothing to resolve"
+        | true, n when n >= 1 && n <= candidates.Length -> Ok candidates[n - 1]
+        | true, n when string n = given ->
+            Error $"{record.Id.Value} has {candidates.Length} candidates (1 to {candidates.Length}), not {n}"
+        | _ ->
+            let hex (c: Candidate) =
+                let value = c.Event.Value
+                value.Substring(value.IndexOf ':' + 1)
+
+            let wanted = given.ToLowerInvariant()
+
+            match
+                candidates
+                |> List.filter (fun c ->
+                    c.Event.Value = wanted
+                    || (wanted.Length >= 4 && (hex c).StartsWith(wanted, StringComparison.Ordinal)))
+            with
+            | [ one ] -> Ok one
+            | [] -> Error $"{record.Id.Value} has no candidate {given} (see ledger show {record.Id.Value})"
+            | _ -> Error $"{given} names several candidates of {record.Id.Value}: give more of the hash"
+
+    /// A time in microseconds since the Unix epoch, as UTC text.
+    let private atText (at: int64) : string =
+        DateTimeOffset
+            .FromUnixTimeMilliseconds(at / 1000L)
+            .UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", Globalization.CultureInfo.InvariantCulture)
+
+    /// What `lem ledger show` prints; `uncommitted`: the decision has git store files that are not committed;
+    /// `addedIn`: the commits that added the files of its conflict's candidates (T302f).
+    let show (uncommitted: bool) (addedIn: Map<EventHash, string>) (record: DecisionRecord) : string list =
         let opening = record.Opening
 
         [
@@ -253,6 +309,19 @@ module LedgerCommand =
                 | Some note -> "  note: " + note
                 | None -> ()
             | None -> ()
+            if record.Status = DecisionStatus.Conflicted then
+                "  conflict: settled differently on branches that met; nothing binds until a person resolves it"
+
+                for n, candidate in List.indexed record.Conflict do
+                    let commit =
+                        addedIn
+                        |> Map.tryFind candidate.Event
+                        |> Option.map (fun c -> "commit " + c)
+                        |> Option.defaultValue "not committed"
+
+                    $"  candidate {n + 1}: {candidate.Settlement.Answer} by {candidate.Settlement.By.Value} at {atText candidate.At} ({candidate.Event.Value}, {commit})"
+
+                $"  resolve with: ledger resolve {record.Id.Value} <candidate number>"
             for d in record.Drafts do
                 $"  drafted why {d.Generation} by {d.By}: {d.Text}"
             match Decision.why record with
@@ -305,7 +374,29 @@ module LedgerCommand =
             | LedgerCommand.Show decision ->
                 let! record = recordOf ops decision
                 let! uncommitted = ops.Uncommitted() |> Eff.map Ok
-                return show (uncommitted.Contains record.Id) record
+                let mutable addedIn = Map.empty
+
+                for candidate in record.Conflict do
+                    match! ops.AddedIn record.Id candidate.Event |> Eff.map Ok with
+                    | Some commit -> addedIn <- addedIn.Add(candidate.Event, commit)
+                    | None -> ()
+
+                return show (uncommitted.Contains record.Id) addedIn record
+            | LedgerCommand.Resolve(decision, given) ->
+                let! record = recordOf ops decision
+                let! chosen = candidate record given |> Result.mapError List.singleton
+
+                let! _ =
+                    ops.Resolve
+                        {
+                            Decision = record.Id
+                            Chosen = chosen.Event
+                            Rejected = record.Conflict |> List.map _.Event |> List.filter (fun e -> e <> chosen.Event)
+                            Key = None
+                        }
+                    |> EffResult.mapError message
+
+                return [ $"resolved {record.Id.Value}: {chosen.Settlement.Answer}" ]
             | LedgerCommand.Settle(decision, typed, note, adopt) ->
                 let! record = recordOf ops decision
                 let! chosen = answer record typed |> Result.mapError List.singleton

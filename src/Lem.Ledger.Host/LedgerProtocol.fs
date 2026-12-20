@@ -168,9 +168,11 @@ module LedgerProtocol =
         | None -> Error(LedgerError.UnknownDecision decision)
 
     /// The handlers of every method, over a ledger service, for a host whose repository is `repo` (its
-    /// portable id, written on the first promotion, T302a). Effects run in the service's environment with
-    /// the request's cancellation.
-    let handlers<'R, 'S when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R> and 'S :> IScope>
+    /// portable id, written on the first promotion, T302a); `sync` runs before `ledger/list`, `ledger/get`
+    /// and `ledger/query` (T302f: the host's import from its git store). Effects run in the service's
+    /// environment with the request's cancellation.
+    let handlersWith<'R, 'S when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R> and 'S :> IScope>
+        (sync: Eff<'S, unit>)
         (service: LedgerService<'R>)
         (repo: LedgerRepoSource<'S>)
         (caller: Caller)
@@ -179,7 +181,11 @@ module LedgerProtocol =
         let reading (context: RequestContext) (read: unit -> Eff<'R, Result<'T, LedgerError>>) =
             match caller context with
             | Error e -> Eff.ret (Error e)
-            | Ok _ -> LedgerService.within service (read ())
+            | Ok _ ->
+                eff {
+                    do! sync
+                    return! LedgerService.within service (read ())
+                }
 
         let person
             (context: RequestContext)
@@ -288,3 +294,12 @@ module LedgerProtocol =
                                 )
                         })
         ]
+
+    /// The handlers of every method (`handlersWith`), with nothing to bring up to date before reads.
+    let handlers<'R, 'S when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R> and 'S :> IScope>
+        (service: LedgerService<'R>)
+        (repo: LedgerRepoSource<'S>)
+        (caller: Caller)
+        (clientKey: ClientKey)
+        : Handler<'S> list =
+        handlersWith (Eff.ret ()) service repo caller clientKey

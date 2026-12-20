@@ -164,3 +164,74 @@ module LedgerGitFiles =
             match result with
             | Ok output when output.ExitCode = 0 -> decisionsOf (Output.stdoutText output)
             | _ -> Set.empty)
+
+    /// The workspace's fingerprint for imports from the git store (T302f, D6): its `git rev-parse HEAD` and a
+    /// digest of the store's listing (each entry of `.lem/ledger` and of its decisions' directories: name,
+    /// size and time written). A commit, a checkout, a pull or a merge changes it, and so do files that come
+    /// or go in the store; an import is needed only then.
+    let fingerprint<'R when 'R :> IShell and 'R :> IFsRead and 'R :> IScope> (workspace: string) : Eff<'R, string> =
+        eff {
+            let! head =
+                Shell.run (Command.exec "git" [ "rev-parse"; "HEAD" ] |> Command.inDir workspace)
+
+            let head =
+                match head with
+                | Ok output when output.ExitCode = 0 -> (Output.stdoutText output).Trim()
+                | _ -> "no head"
+
+            let listing = ResizeArray<string>()
+
+            let add (entry: Entry) =
+                listing.Add(
+                    entry.Name
+                    + " "
+                    + string entry.Kind
+                    + " "
+                    + string entry.Size
+                    + " "
+                    + string entry.Modified.UnixMicroseconds
+                )
+
+            match! Fs.list (LedgerStoreProviders.directory workspace) with
+            | Error e -> listing.Add(string e)
+            | Ok entries ->
+                for entry in entries |> List.sortBy _.Name do
+                    add entry
+
+                    if entry.Kind = EntryKind.Directory then
+                        match! Fs.list entry.Path with
+                        | Error e -> listing.Add(string e)
+                        | Ok files ->
+                            for file in files |> List.sortBy _.Name do
+                                add file
+
+            return head + " " + Sha256.ofText (String.concat "\n" listing)
+        }
+
+    /// The commit that added an event's file (`git log --diff-filter=A`, abbreviated), in the history of the
+    /// workspace's HEAD; `None` when no commit there added it (not committed yet, or git does not run).
+    let addedIn<'R when 'R :> IShell and 'R :> IScope>
+        (workspace: string)
+        (decision: DecisionId)
+        (hash: EventHash)
+        : Eff<'R, string option> =
+        Shell.run (
+            Command.exec
+                "git"
+                [
+                    "log"
+                    "--diff-filter=A"
+                    "--format=%h"
+                    "-1"
+                    "--"
+                    GitLayout.path decision hash
+                ]
+            |> Command.inDir workspace
+        )
+        |> Eff.map (fun result ->
+            match result with
+            | Ok output when output.ExitCode = 0 ->
+                match (Output.stdoutText output).Trim() with
+                | "" -> None
+                | commit -> Some commit
+            | _ -> None)

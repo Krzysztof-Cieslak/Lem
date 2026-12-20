@@ -69,6 +69,78 @@ type GitExporter internal (stopping: CancellationTokenSource) =
 
     override _.ToString() = "GitExporter"
 
+/// What importing the git store into the working store did (`GitSync.importFrom`, T302f).
+type GitImport =
+    {
+        /// Whether the store was read: false when the workspace's fingerprint (its HEAD and the store's
+        /// listing) was the one of the last import, so nothing could have changed.
+        Read: bool
+        /// The events each decision gained in the working store, in the order they were appended.
+        Imported: Map<DecisionId, EventHash list>
+        /// The decisions never imported, with why: their files name a path-shaped repository (D15).
+        Refused: Map<DecisionId, string>
+        /// The decisions the working store did not take, with why (an unknown parent; another history of
+        /// the same decision, opened apart in two clones): tried again when the store's files change.
+        Failed: Map<DecisionId, string>
+        /// The files the store skipped, with why (`LedgerPage.Skipped`).
+        Skipped: string list
+    }
+
+    /// An import that read nothing.
+    static member Unchanged: GitImport =
+        {
+            Read = false
+            Imported = Map.empty
+            Refused = Map.empty
+            Failed = Map.empty
+            Skipped = []
+        }
+
+    override this.ToString() =
+        if this.Read then
+            "imported "
+            + string this.Imported.Count
+            + " decisions ("
+            + string this.Refused.Count
+            + " refused, "
+            + string this.Failed.Count
+            + " failed)"
+        else
+            "unchanged"
+
+/// The host's importer from the workspace's git store (T302f), as `GitSync.importer` makes it: one import
+/// at a time, each only when the workspace's fingerprint changed since the last one (D6).
+[<Sealed>]
+type GitImporter internal (run: CancellationToken -> Task<GitImport>, fingerprint: CancellationToken -> Task<string>) =
+    let gate = new SemaphoreSlim(1, 1)
+    let mutable last: string option = None
+    let mutable reads = 0
+
+    /// How many times an import read the store (its fingerprint had changed).
+    member _.Reads: int = Volatile.Read &reads
+
+    /// Imports what the git store holds that the working store lacks, unless the fingerprint is the last
+    /// import's. A fingerprint is kept only once its import ran to its end.
+    member _.Sync(cancellation: CancellationToken) : Task<GitImport> =
+        task {
+            do! gate.WaitAsync cancellation
+
+            try
+                let! now = fingerprint cancellation
+
+                if last = Some now then
+                    return GitImport.Unchanged
+                else
+                    let! outcome = run cancellation
+                    last <- Some now
+                    Interlocked.Increment &reads |> ignore
+                    return outcome
+            finally
+                gate.Release() |> ignore
+        }
+
+    override _.ToString() = "GitImporter"
+
 /// Exports the ledger's settled history to the workspace's git store (spec §12.5, T302e; D1, D2, D4, D5):
 /// a watch of the working store's decisions in the repository's scope (its portable id) appends each
 /// decision's exportable prefix (`Export.exportable`) to the git store once a trigger is in the working
@@ -210,4 +282,240 @@ module GitSync =
             // Its end, cancelled or not: what it did is in the index already.
             let! _ = Task.WhenAny exporter.Running
             exporter.Stopping.Dispose()
+        }
+
+    // ---- Import (T302f) -------------------------------------------------------------------------
+
+    /// How many events one read of the git store gives at most.
+    let private PageSize = 500
+
+    /// Every event of the git store, by decision (each decision's in the store's order: topological, each
+    /// after its parents), and the files it skipped.
+    let private readStore<'R when 'R :> IScope>
+        (git: LedgerStore)
+        : Eff<'R, Map<DecisionId, StoredEvent list> * string list> =
+        eff {
+            let mutable cursor = LedgerCursor.start
+            let mutable events: Map<DecisionId, StoredEvent list> = Map.empty
+            let mutable skipped: string list = []
+            let mutable reading = true
+
+            while reading do
+                let read: Eff<'R, LedgerPage> =
+                    fun env -> git.Read ScopeQuery.all cursor PageSize env.Scope.Cancellation
+
+                let! page = read
+                skipped <- skipped @ (page.Skipped |> List.filter (fun s -> not (List.contains s skipped)))
+
+                if page.Events.IsEmpty then
+                    reading <- false
+                else
+                    for notice in page.Events do
+                        let decision = notice.Event.Decision
+
+                        events <-
+                            events.Add(
+                                decision,
+                                notice.Event :: (events |> Map.tryFind decision |> Option.defaultValue [])
+                            )
+
+                    cursor <- page.Cursor
+
+            return events |> Map.map (fun _ reversed -> List.rev reversed), skipped
+        }
+
+    /// What importing one decision's git chain did.
+    [<RequireQualifiedAccess>]
+    type private Imported =
+        | Nothing
+        | Appended of EventHash list
+        | Refused of string
+        | Failed of string
+
+    /// Imports one decision's events from the git store (its chain there, in the store's order): those the
+    /// working store lacks are appended through the working store's `LedgerStore.Append` (its actor: a fork
+    /// may make the decision `Conflicted`), and every event of the chain the working store then holds is
+    /// recorded `InGit`. A chain that names a path-shaped repository is refused (D15); a decision outside
+    /// the repository's scope (another repository's, a session's) is left alone.
+    let private importDecision<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
+        (service: LedgerService<'R>)
+        (repo: string)
+        (decision: DecisionId)
+        (chain: StoredEvent list)
+        : Eff<'R, Imported> =
+        eff {
+            let store = service.Store
+            let stream = LedgerMachine.stream store.Id decision
+
+            match Export.exportable chain with
+            | Error reason -> return Imported.Refused reason
+            | Ok _ ->
+                match (Decision.replay chain).Decision with
+                | Some record when ScopeQuery.selects (query repo) decision record.Scope ->
+                    let! existing = EventLog.readAll store.Log stream 0L
+                    let known = existing |> List.map _.Event.Hash |> Set.ofList
+                    let fresh = chain |> List.filter (fun e -> not (known.Contains e.Hash))
+
+                    let append: Eff<'R, Result<EventHash list, LedgerAppendError>> =
+                        fun env -> (LedgerService.ledgerStore service).Append chain env.Scope.Cancellation
+
+                    let! appended = if fresh.IsEmpty then Eff.ret (Ok []) else append
+
+                    // Every event of the chain the working store holds now is in git: recorded once.
+                    let! after = EventLog.readAll store.Log stream 0L
+                    let present = after |> List.map _.Event.Hash |> Set.ofList
+                    let once = store.InGit |> Map.tryFind decision |> Option.defaultValue Set.empty
+
+                    let inGit =
+                        chain
+                        |> List.map _.Hash
+                        |> List.filter (fun h -> present.Contains h && not (once.Contains h))
+                        |> Set.ofList
+
+                    if not inGit.IsEmpty then
+                        do! WorkingStore.recordInGit store after inGit
+
+                    match appended with
+                    | Ok _ when fresh.IsEmpty -> return Imported.Nothing
+                    | Ok _ -> return Imported.Appended(fresh |> List.map _.Hash)
+                    | Error(LedgerAppendError.Refused reason) -> return Imported.Refused reason
+                    | Error e -> return Imported.Failed(string e)
+                | _ -> return Imported.Nothing
+        }
+
+    /// Imports the git store into the working store (T302f): every decision of the repository's scope, its
+    /// events the working store lacks appended in the store's (topological) order, so commits that a pull,
+    /// a merge or a checkout brought become the ledger's: forks of a decision with different answers make it
+    /// `Conflicted` until a person resolves it (`LedgerService.resolveConflict`). Every event of the git store
+    /// the working store holds is recorded `InGit`, so the exporter never writes it again. Traces
+    /// `ledger.git.imported`, `ledger.git.conflict` (a decision conflicted by the import),
+    /// `ledger.git.refused`, `ledger.git.failed` and `ledger.git.skipped` (each file the store skipped).
+    let importFrom<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
+        (service: LedgerService<'R>)
+        (git: LedgerStore)
+        (repo: string)
+        : Eff<'R, GitImport> =
+        eff {
+            let! events, skipped = readStore git
+
+            let mutable outcome =
+                { GitImport.Unchanged with
+                    Read = true
+                    Skipped = skipped
+                }
+
+            for file in skipped do
+                do! Trace.warning "ledger.git.skipped" [ Attr.text "file" file ]
+
+            for KeyValue(decision, chain) in events do
+                match! importDecision service repo decision chain with
+                | Imported.Nothing -> ()
+                | Imported.Appended hashes ->
+                    outcome <-
+                        { outcome with
+                            Imported = outcome.Imported.Add(decision, hashes)
+                        }
+
+                    let status =
+                        service.Store.Projection.Decisions
+                        |> Map.tryFind decision
+                        |> Option.map _.Record
+
+                    do!
+                        Trace.info
+                            "ledger.git.imported"
+                            [
+                                Attr.text "decision" decision.Value
+                                Attr.int "events" (int64 hashes.Length)
+                                Attr.text "status" (status |> Option.map (_.Status >> string) |> Option.defaultValue "")
+                            ]
+
+                    match status with
+                    | Some record when record.Status = DecisionStatus.Conflicted ->
+                        do!
+                            Trace.warning
+                                "ledger.git.conflict"
+                                [
+                                    Attr.text "decision" decision.Value
+                                    Attr.int "candidates" (int64 record.Conflict.Length)
+                                ]
+                    | _ -> ()
+                | Imported.Refused reason ->
+                    outcome <-
+                        { outcome with
+                            Refused = outcome.Refused.Add(decision, reason)
+                        }
+
+                    do! report decision (GitExport.Refused reason)
+                | Imported.Failed reason ->
+                    outcome <-
+                        { outcome with
+                            Failed = outcome.Failed.Add(decision, reason)
+                        }
+
+                    do! report decision (GitExport.Failed reason)
+
+            return outcome
+        }
+
+    /// The host's importer (`GitImporter`): imports (`importFrom`) on the ledger's environment, with the
+    /// caller's cancellation, when `fingerprint` (the workspace's HEAD and the store's listing, D6) changed
+    /// since the last import. A defect while importing (a store that throws) is traced as
+    /// `ledger.git.failed` and the import is tried again at the next sync.
+    let importer<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
+        (service: LedgerService<'R>)
+        (git: LedgerStore)
+        (repo: string)
+        (fingerprint: CancellationToken -> Task<string>)
+        : GitImporter =
+        let run (cancellation: CancellationToken) : Task<GitImport> =
+            let env = service.Env
+
+            (eff {
+                match! Eff.catch (importFrom service git repo) with
+                | Ok outcome -> return outcome
+                | Error e when cancellation.IsCancellationRequested -> return raise e
+                | Error e ->
+                    do!
+                        Trace.warning
+                            "ledger.git.failed"
+                            [ Attr.text "reason" ("import: " + e.GetType().Name + ": " + e.Message) ]
+
+                    return raise e
+            }) (
+                env.WithScope
+                    { env.Scope with
+                        Cancellation = cancellation
+                    }
+            )
+
+        GitImporter(run, fingerprint)
+
+    /// Brings the working store up to date with the git store now (`GitImporter.Sync`), in any environment:
+    /// at a turn's start, before a client's reads. A failed import is traced (`importer`) and never fails
+    /// the caller; a cancelled one ends with the caller's cancellation.
+    let sync<'S when 'S :> IScope> (importer: GitImporter) : Eff<'S, unit> =
+        fun env ->
+            task {
+                try
+                    let! _ = importer.Sync env.Scope.Cancellation
+                    ()
+                with
+                | e when env.Scope.Cancellation.IsCancellationRequested -> raise e
+                | _ -> ()
+            }
+
+    /// A turn runner that imports from the git store (`sync`) when each turn starts, so the turn's agent
+    /// sees decisions a pull, merge or checkout brought (T302f, D6).
+    let runner<'R when 'R :> IScope>
+        (importer: GitImporter)
+        (inner: Lem.Sessions.Host.TurnRunner<'R>)
+        : Lem.Sessions.Host.TurnRunner<'R> =
+        { inner with
+            Run =
+                fun context ->
+                    eff {
+                        do! sync importer
+                        return! inner.Run context
+                    }
         }

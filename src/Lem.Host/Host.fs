@@ -159,6 +159,7 @@ type Host
         grants: GrantsService<HostEnv>,
         ledger: Lem.Ledger.Host.LedgerService<HostEnv>,
         gitExporter: Lem.Ledger.Host.GitExporter option,
+        gitImporter: Lem.Ledger.Host.GitImporter option,
         auth: AuthService,
         authenticator: Authenticator,
         environments: EnvsHost<HostEnv>,
@@ -204,6 +205,15 @@ type Host
     /// The exporter of settled decisions to the workspace's git store (T302e): `None` when the workspace
     /// has no portable repository id (`.lem/repo.json`) or did not opt in (`lem ledger init`).
     member _.GitExporter = gitExporter
+    /// The importer from the workspace's git store (T302f), on the same conditions as `GitExporter`.
+    member _.GitImporter = gitImporter
+
+    /// Brings the ledger up to date with the workspace's git store (T302f: `GitSync.sync`); nothing without one.
+    member _.SyncLedger: Eff<HostEnv, unit> =
+        match gitImporter with
+        | Some importer -> Lem.Ledger.Host.GitSync.sync importer
+        | None -> Eff.ret ()
+
     /// Service credentials: what model requests authenticate with (`lem auth`, auth.md).
     member _.Auth = auth
     member _.Authenticator = authenticator
@@ -633,8 +643,34 @@ module Host =
                 | Error e -> warnings.Add $"the ledger store {by} did not open ({e}): decisions are not exported there"
                 | Ok _ -> ()
 
+            let gitStore = gitStores |> List.tryPick (fun (_, opened) -> Result.toOption opened)
+
+            // The import from the git store (T302f, D6): what a pull, a merge or a checkout brought into
+            // `.lem/ledger` joins the working store now (before the exporter starts), at each turn's start and
+            // before clients' reads, whenever the workspace's fingerprint (its HEAD and the store's listing)
+            // changed. Forks with different answers make a decision conflicted until a person resolves it.
+            let gitImporter =
+                match repoKnown.Id, gitStore with
+                | Some id, Some store ->
+                    let fingerprint (cancellation: Threading.CancellationToken) =
+                        Eff.run
+                            { env2 with
+                                Scope =
+                                    { env2.Scope with
+                                        Cancellation = cancellation
+                                    }
+                            }
+                            (LedgerGitFiles.fingerprint options.Workspace)
+
+                    Some(Lem.Ledger.Host.GitSync.importer ledger store id fingerprint)
+                | _ -> None
+
+            match gitImporter with
+            | Some importer -> do! Eff.provide env2 (Lem.Ledger.Host.GitSync.sync importer) |> Eff.map Ok
+            | None -> ()
+
             let gitExporter =
-                match repoKnown.Id, gitStores |> List.tryPick (fun (_, opened) -> Result.toOption opened) with
+                match repoKnown.Id, gitStore with
                 | Some id, Some store -> Some(Lem.Ledger.Host.GitSync.start ledger store id)
                 | _ -> None
 
@@ -1253,15 +1289,22 @@ module Host =
             // Clients see replies as they are written; the log records them when complete.
             let streams = Streams()
 
+            // Anchors are followed after each turn (T301i); the git store is imported before it (T302f).
+            let turns =
+                let anchoring =
+                    Lem.Ledger.Host.Anchoring.runner followMode followAnchors codeact.Runner
+
+                match gitImporter with
+                | Some importer -> Lem.Ledger.Host.GitSync.runner importer anchoring
+                | None -> anchoring
+
             let! sessions =
                 Eff.provide
                     env
                     (SessionHost.create
                         (SessionLog.typed stores.Log)
                         stores.Snapshots
-                        (Streams.runner
-                            streams
-                            (Lem.Ledger.Host.Anchoring.runner followMode followAnchors codeact.Runner))
+                        (Streams.runner streams turns)
                         settings)
 
             cleanup.Push(fun () -> Eff.run env (SessionHost.stop sessions) :> Task)
@@ -1730,6 +1773,7 @@ module Host =
                     grants,
                     ledger,
                     gitExporter,
+                    gitImporter,
                     auth,
                     authenticator,
                     environments,

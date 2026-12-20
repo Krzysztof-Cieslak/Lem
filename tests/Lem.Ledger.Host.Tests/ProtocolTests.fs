@@ -674,4 +674,61 @@ let tests =
 
                 until "the watch ended" (fun () -> h.Log.Waiting = idle)
             }
+
+            test "reads (list, get, query) bring the ledger up to date first; people's commands do not" {
+                let h = harness ()
+                let decision = (h.Open request).Id
+                let mutable synced = 0
+
+                let sync: Eff<Env, unit> =
+                    fun _ ->
+                        Interlocked.Increment &synced |> ignore
+                        System.Threading.Tasks.Task.FromResult()
+
+                let limits = ConnectionLimits.frames ConnectionLimits.defaults
+                let clientSide, serverSide = InProcess.pair 65536 limits limits
+
+                let server =
+                    Service.create
+                        { Name = "host"; Version = "0" }
+                        (LedgerProtocol.handlersWith sync h.Service (LedgerRepoSource.ofId "r1") aliceCalls clientKey)
+
+                let client = Service.create { Name = "tui"; Version = "0" } []
+                let accepting = Eff.run h.Env (Rpc.accept server serverSide)
+
+                let peer =
+                    match wait (Eff.run h.Env (Rpc.connect client [] clientSide)) with
+                    | Ok peer -> peer
+                    | Error e -> failtest (string e)
+
+                wait accepting |> ignore
+
+                call
+                    h
+                    peer
+                    LedgerProtocol.list
+                    {
+                        Scope = None
+                        Statuses = []
+                        Stale = None
+                    }
+                |> Result.isOk
+                |> fun ok -> Expect.isTrue ok "list"
+
+                call h peer LedgerProtocol.get { Decision = decision }
+                |> Result.isOk
+                |> fun ok -> Expect.isTrue ok "get"
+
+                call h peer LedgerProtocol.query LedgerQuery.all
+                |> Result.isOk
+                |> fun ok -> Expect.isTrue ok "query"
+
+                Expect.equal synced 3 "each read synced"
+
+                call h peer LedgerProtocol.settle (settleA decision None)
+                |> Result.isOk
+                |> fun ok -> Expect.isTrue ok "settle"
+
+                Expect.equal synced 3 "a command did not"
+            }
         ]

@@ -336,7 +336,10 @@ module LedgerClient =
                                     Eff.run
                                         env
                                         (LedgerCommand.run
-                                            (LedgerOps.remote peer (LedgerGitFiles.uncommitted options.Workspace))
+                                            (LedgerOps.remote
+                                                peer
+                                                (LedgerGitFiles.uncommitted options.Workspace)
+                                                (LedgerGitFiles.addedIn options.Workspace))
                                             command)
 
                                 let! _ = peer.CloseAsync()
