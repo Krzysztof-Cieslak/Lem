@@ -1,0 +1,27 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Decisions  2 open · 1 conflicted                             on main · 1 uncommitted │
+ status open + conflicted · scope this repo · branch this branch                      │ billing
+                                                                                      │
+ ▸ ◆ conflicted repo  Which queue carries invoices?                                   │ Context
+                                                                                      │ nothing yet
+                                                                                      │
+                                                                                      │ Decisions           /decisions
+                                                                                      │ ● 2 open · ◆ 1 conflicted
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+ s status · c scope · b branch · r refresh · ↑↓ · enter open · esc close              │
+┃ ›                                                                                   │
+┃ anthropic/claude-sonnet-5-5 · env: default (local) · sandbox: off                   │ …/src/billing:main
+lem · …/src/billing:main · session …00000000      Enter send · Ctrl+P commands  ● idle│
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+cursor hidden

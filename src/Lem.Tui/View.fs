@@ -297,9 +297,19 @@ module View =
                         s style ("● " + count + (if waiting > 0 then $" · {waiting} waiting" else "") + "  ")
                     ]
 
+        // Without the sidebar, the decisions that need a person, once the decisions panel listed them (T303a).
+        let decisions =
+            match App.decisionCounts model with
+            | Some(opened, conflicted) when not sidebar && opened + conflicted > 0 ->
+                let count = opened + conflicted
+                let noun = if count = 1 then "decision" else "decisions"
+                [ s (if conflicted > 0 then t.Error else t.Warning) $"◆ {count} {noun}  " ]
+            | _ -> []
+
         let right =
             scrolled
             @ runs
+            @ decisions
             @ (if shown.IsEmpty then
                    []
                else
@@ -1807,6 +1817,609 @@ module View =
 
                 header :: rule :: window panel.Selected (room - 3) body @ [ hint ]
 
+    // ---- the decisions panel (T303a) -----------------------------------------------------------
+
+    /// A time for people, in UTC: `2026-12-03 14:05`.
+    let private stamp (micros: int64) : string =
+        DateTimeOffset
+            .FromUnixTimeMilliseconds(micros / 1000L)
+            .ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
+
+    /// A decision's status as a mark and a word, with its style.
+    let private decisionMark (t: Theme) (status: Lem.Ledger.DecisionStatus) : string * Style =
+        match status with
+        | Lem.Ledger.DecisionStatus.Open -> "●", t.Warning
+        | Lem.Ledger.DecisionStatus.Conflicted -> "◆", t.Error
+        | Lem.Ledger.DecisionStatus.Settled -> "✓", t.Success
+        | Lem.Ledger.DecisionStatus.Discarded -> "✗", t.Muted
+        | Lem.Ledger.DecisionStatus.Superseded -> "→", t.Muted
+
+    /// A decision's scope in a few words: this session, another session, the repository (and its path prefix).
+    let private scopeText (model: Model) (scope: Lem.Ledger.Scope) : string =
+        match scope with
+        | Lem.Ledger.Scope.Session session when model.Session |> Option.exists (fun s -> s.Id = session) ->
+            "this session"
+        | Lem.Ledger.Scope.Session _ -> "session"
+        | Lem.Ledger.Scope.Repo { Path = Some path } -> "repo:" + path
+        | Lem.Ledger.Scope.Repo _ -> "repo"
+
+    /// The marks of a decision in the list: stale, history missing, on another branch, uncommitted.
+    let private decisionMarks (model: Model) (decision: Lem.Ledger.DecisionSummary) : (string * Style) list =
+        let t = theme model
+
+        [
+            if decision.Stale then
+                "stale", t.Warning
+            match decision.Git with
+            | Some(Lem.Ledger.GitStatus.Missing _) -> "history missing", t.Error
+            | Some Lem.Ledger.GitStatus.Elsewhere -> "other branch", t.Warning
+            | _ -> ()
+            if App.uncommitted model decision.Id then
+                "uncommitted", t.Accent
+        ]
+
+    /// The decisions panel's header: what it is, the counts, and the workspace's branch and uncommitted
+    /// decisions (`ledger/workspace`).
+    let private decisionsHeader (model: Model) (title: Row) : Row =
+        let t = theme model
+        let width = model.Width
+
+        let counts =
+            match App.decisionCounts model with
+            | Some(opened, conflicted) ->
+                [
+                    s t.Muted $"  {opened} open"
+                    if conflicted > 0 then
+                        s t.Error $" · {conflicted} conflicted"
+                ]
+            | None -> []
+
+        let workspace =
+            match model.LedgerWorkspace with
+            | Some workspace ->
+                let branch =
+                    match workspace.Branch, workspace.Head with
+                    | Some branch, _ -> [ s t.Muted ("on " + branch) ]
+                    | None, Some _ -> [ s t.Muted "detached" ]
+                    | None, None -> []
+
+                let uncommitted =
+                    if workspace.Git then
+                        let count = workspace.Uncommitted.Length
+
+                        [
+                            if not branch.IsEmpty then
+                                s t.Muted " · "
+                            s (if count > 0 then t.Warning else t.Muted) $"{count} uncommitted"
+                        ]
+                    else
+                        []
+
+                branch @ uncommitted @ [ s t.Muted " " ]
+            | None -> []
+
+        Row.spread width (title @ counts) workspace
+
+    /// The rows of the decision the panel shows, in `width` columns: what it asks and how it stands, its
+    /// context, options, criteria, findings, suggestions, settlement, why, anchors, where its history in git is,
+    /// the candidates of a conflict and its history.
+    let private decisionRows (model: Model) (detail: DecisionDetail) (width: int) : Row list =
+        let t = theme model
+
+        match DecisionDetail.record detail with
+        | None -> [ [ s t.Muted " loading…" ] ]
+        | Some record ->
+            let section (title: string) =
+                [ Row.empty; [ s (Style.withBold t.Text) (" " + title) ] ]
+
+            let text (style: Style) (lead: string) (body: string) =
+                Paragraph.wrap width [ p ("   " + lead) ] style body
+
+            let field (name: string) (value: string) =
+                Paragraph.wrap width [ s t.Muted (" " + Text.pad 11 name + " ") ] t.Text value
+
+            let optionTitle (key: Lem.Ledger.Key) =
+                record.Options
+                |> List.tryFind (fun o -> o.Key = key)
+                |> Option.map (fun o -> key.Value + " (" + o.Title + ")")
+                |> Option.defaultValue key.Value
+
+            let answerText (answer: Lem.Ledger.Answer) =
+                match answer with
+                | Lem.Ledger.Answer.Choose key -> optionTitle key
+                | Lem.Ledger.Answer.ChooseMany keys -> keys |> List.map optionTitle |> String.concat ", "
+                | other -> string other
+
+            let chosen =
+                match record.Settlement |> Option.map _.Answer with
+                | Some(Lem.Ledger.Answer.Choose key) -> [ key ]
+                | Some(Lem.Ledger.Answer.ChooseMany keys) -> keys
+                | _ -> []
+
+            let opened = detail.Events |> List.tryHead |> Option.map _.At
+
+            let meta =
+                [
+                    yield! field "scope" (string record.Scope)
+                    yield! field "key" record.Opening.Key.Value
+                    yield! field "answer" (string record.Opening.Response)
+                    yield!
+                        field
+                            "opened by"
+                            (string record.Opening.By
+                             + (opened |> Option.map (fun at -> " · " + stamp at) |> Option.defaultValue ""))
+                    match record.SupersededBy with
+                    | Some by -> yield! field "superseded" ("by " + by.Value)
+                    | None -> ()
+                    if record.Stale then
+                        yield!
+                            Paragraph.wrap
+                                width
+                                [ s t.Warning (" " + Text.pad 11 "stale" + " ") ]
+                                t.Warning
+                                "settled with a code span it is anchored to changed"
+                    match detail.Git with
+                    | Some Lem.Ledger.GitStatus.Present -> yield! field "git" "its history is on this branch"
+                    | Some Lem.Ledger.GitStatus.Elsewhere ->
+                        yield!
+                            Paragraph.wrap
+                                width
+                                [ s t.Warning (" " + Text.pad 11 "git" + " ") ]
+                                t.Warning
+                                "only on another branch: what it settled does not bind here"
+                    | Some(Lem.Ledger.GitStatus.Missing hashes) ->
+                        let count = hashes.Length
+                        let noun = if count = 1 then "event is" else "events are"
+
+                        yield!
+                            Paragraph.wrap
+                                width
+                                [ s t.Error (" " + Text.pad 11 "git" + " ") ]
+                                t.Error
+                                $"history missing: {count} {noun} in no ref (a reset, a rebase, a force-pull) or deleted on this branch. Restoring the .lem/ledger files from git is a person's act, outside {model.Setup.Product}."
+                    | None -> ()
+                    if App.uncommitted model record.Id then
+                        yield!
+                            Paragraph.wrap
+                                width
+                                [ s t.Accent (" " + Text.pad 11 "uncommitted" + " ") ]
+                                t.Text
+                                "its files in .lem/ledger are not committed"
+                ]
+
+            let context =
+                if record.Opening.Context.Trim() = "" then
+                    []
+                else
+                    section "Context"
+                    @ (record.Opening.Context.TrimEnd().Split('\n')
+                       |> List.ofArray
+                       |> List.collect (fun line -> text t.Text "" (line.TrimEnd '\r')))
+
+            // The options with the keys that settle (the decision card's), when the person may settle it.
+            let choices = App.detailChoices model
+
+            let options =
+                if record.Options.IsEmpty then
+                    []
+                else
+                    section "Options"
+                    @ (record.Options
+                       |> List.collect (fun option ->
+                           let label =
+                               match
+                                   choices
+                                   |> List.tryFind (fun (_, _, answer) ->
+                                       match answer with
+                                       | CardAnswer.Option key
+                                       | CardAnswer.Toggle key -> key = option.Key.Value
+                                       | _ -> false)
+                               with
+                               | Some(key, label, _) -> "[" + key + "] " + label
+                               | None -> option.Key.Value + "  " + option.Title
+
+                           let mark, style =
+                               if List.contains option.Key chosen then
+                                   "✓ ", t.Success
+                               else
+                                   "  ", t.Text
+
+                           Paragraph.wrap width [ p "   "; s t.Success mark ] style label
+                           @ (option.Body
+                              |> Option.map (fun body -> text t.Muted "    " (Text.firstLine body))
+                              |> Option.defaultValue [])))
+
+            let criteria =
+                if record.Criteria.IsEmpty then
+                    []
+                else
+                    section "Criteria"
+                    @ (record.Criteria
+                       |> List.collect (fun criterion ->
+                           text t.Text "· " (criterion.Key.Value + "  " + criterion.Title)
+                           @ (criterion.Body
+                              |> Option.map (fun body -> text t.Muted "    " (Text.firstLine body))
+                              |> Option.defaultValue [])))
+
+            let findings =
+                if record.Findings.IsEmpty then
+                    []
+                else
+                    section "Findings"
+                    @ (record.Findings
+                       |> List.collect (fun entry ->
+                           let finding = entry.Finding
+
+                           let status, style =
+                               match entry.Status with
+                               | Lem.Ledger.FindingStatus.Open -> "open", t.Warning
+                               | Lem.Ledger.FindingStatus.Confirmed -> "confirmed", t.Success
+                               | Lem.Ledger.FindingStatus.Refuted -> "refuted", t.Error
+                               | Lem.Ledger.FindingStatus.Withdrawn -> "withdrawn", t.Muted
+
+                           let about =
+                               [
+                                   match finding.Option with
+                                   | Some key -> "option " + key.Value
+                                   | None -> ()
+                                   match finding.Criterion with
+                                   | Some key -> "criterion " + key.Value
+                                   | None -> ()
+                                   "by " + string finding.By
+                               ]
+                               |> String.concat " · "
+
+                           Paragraph.wrap width [ p "   · "; s style ("[" + status + "] ") ] t.Text finding.Text
+                           @ text t.Muted "    " about))
+
+            let suggestions =
+                if record.Suggestions.IsEmpty then
+                    []
+                else
+                    section "Suggestions"
+                    @ (record.Suggestions
+                       |> List.collect (fun suggestion ->
+                           text t.Text "· " (answerText suggestion.Answer + " (" + string suggestion.By + ")")
+                           @ text t.Muted "    " suggestion.Rationale))
+
+            let settlement =
+                match record.Settlement with
+                | Some settlement ->
+                    section "Settlement"
+                    @ text t.Text "" (answerText settlement.Answer + " · by " + settlement.By.Value)
+                    @ (settlement.Note
+                       |> Option.map (fun note -> text t.Muted "note: " note)
+                       |> Option.defaultValue [])
+                | None -> []
+
+            // What settling will send beside the answer: a note, a drafted why adopted.
+            let settling =
+                [
+                    match detail.Note with
+                    | Some note -> yield! text t.Accent "note to send: " note
+                    | None -> ()
+                    if detail.Adopt then
+                        yield!
+                            text
+                                t.Accent
+                                ""
+                                $"adopting drafted why {Lem.Ledger.Decision.generation record} when settling"
+                ]
+
+            let why =
+                let effective =
+                    match Lem.Ledger.Decision.why record with
+                    | Some why ->
+                        let source =
+                            match why.Source with
+                            | Lem.Ledger.WhySource.Person -> "a person's"
+                            | Lem.Ledger.WhySource.Adopted -> $"drafted ({why.Generation}), adopted"
+                            | Lem.Ledger.WhySource.Draft -> $"drafted ({why.Generation}), not reviewed"
+
+                        [ [ s t.Muted ("   " + source) ] ]
+                        @ (why.Text.TrimEnd().Split('\n')
+                           |> List.ofArray
+                           |> List.collect (fun line -> text t.Text "" (line.TrimEnd '\r')))
+                    | None -> []
+
+                let drafts =
+                    record.Drafts
+                    |> List.collect (fun draft ->
+                        text t.Muted "· " $"draft {draft.Generation} by {draft.By}: {Text.firstLine draft.Text}")
+
+                if effective.IsEmpty && drafts.IsEmpty then
+                    []
+                else
+                    section "Why" @ effective @ drafts
+
+            let anchors =
+                if record.Anchors.IsEmpty && record.Lost.IsEmpty then
+                    []
+                else
+                    let lost =
+                        record.Lost |> List.filter (fun a -> not (List.contains a record.Anchors))
+
+                    section "Anchors"
+                    @ ((record.Anchors @ lost)
+                       |> List.collect (fun anchor ->
+                           if List.contains anchor record.Lost then
+                               Paragraph.wrap width [ p "   · " ] t.Error (string anchor + "  (lost)")
+                           else
+                               text t.Text "· " (string anchor)))
+
+            let conflict =
+                if record.Conflict.IsEmpty then
+                    []
+                else
+                    let resolving = List.contains DecisionControl.Resolve (App.decisionControls model)
+
+                    section $"Conflict: {record.Conflict.Length} settlements met"
+                    @ (record.Conflict
+                       |> List.mapi (fun i candidate ->
+                           let lead = if resolving then $"[{i + 1}] " else $"{i + 1}. "
+                           let hash = Text.take 12 candidate.Event.Value
+
+                           text
+                               t.Text
+                               lead
+                               $"{answerText candidate.Settlement.Answer} · by {candidate.Settlement.By.Value} · {stamp candidate.At} · {hash}"
+                           @ (candidate.Settlement.Note
+                              |> Option.map (fun note -> text t.Muted "    note: " note)
+                              |> Option.defaultValue []))
+                       |> List.concat)
+
+            let history =
+                if detail.Events.IsEmpty then
+                    []
+                else
+                    section "History"
+                    @ (detail.Events
+                       |> List.map (fun stored ->
+                           let what =
+                               match stored.Event with
+                               | Lem.Ledger.DecisionEvent.Opened _ -> "opened"
+                               | Lem.Ledger.DecisionEvent.OptionAppended option -> "option " + option.Key.Value
+                               | Lem.Ledger.DecisionEvent.CriterionAppended criterion ->
+                                   "criterion " + criterion.Key.Value
+                               | Lem.Ledger.DecisionEvent.Suggested _ -> "suggested"
+                               | Lem.Ledger.DecisionEvent.FindingAdded finding -> "finding " + finding.Id.Value
+                               | Lem.Ledger.DecisionEvent.FindingSettled(finding, status) ->
+                                   $"finding {finding.Value} {status}"
+                               | Lem.Ledger.DecisionEvent.Settled(settlement, _) ->
+                                   "settled: " + string settlement.Answer
+                               | Lem.Ledger.DecisionEvent.WhyDrafted(generation, _) -> $"why drafted ({generation})"
+                               | Lem.Ledger.DecisionEvent.WhySet _ -> "why written"
+                               | Lem.Ledger.DecisionEvent.Promoted scope -> "promoted to " + string scope
+                               | Lem.Ledger.DecisionEvent.Reanchored _ -> "reanchored"
+                               | Lem.Ledger.DecisionEvent.AnchorLost anchor -> "anchor lost: " + string anchor
+                               | Lem.Ledger.DecisionEvent.Reopened _ -> "reopened"
+                               | Lem.Ledger.DecisionEvent.Superseded by -> "superseded by " + by.Value
+                               | Lem.Ledger.DecisionEvent.Discarded _ -> "discarded"
+                               | Lem.Ledger.DecisionEvent.ConflictResolved _ -> "conflict resolved"
+
+                           Row.fit
+                               width
+                               [
+                                   s t.Muted ("   " + stamp stored.At + "  ")
+                                   s t.Text (what + "  ")
+                                   s t.Muted stored.By
+                               ]))
+
+            meta
+            @ context
+            @ options
+            @ settling
+            @ criteria
+            @ findings
+            @ suggestions
+            @ settlement
+            @ why
+            @ anchors
+            @ conflict
+            @ history
+            |> List.map (Row.fit width)
+
+    /// The rows of the decision's detail under its header and rule, over its last lines (the panel's line, the
+    /// keys or the line being written).
+    let private detailRoom (panel: DecisionsPanel) (room: int) : int =
+        room - 3 - (if panel.Line.IsSome then 1 else 0)
+
+    /// How far the decision shown can be scrolled: until its last row is at the bottom.
+    let private detailMaxScroll (model: Model) (panel: DecisionsPanel) (detail: DecisionDetail) (room: int) : int =
+        max 0 ((decisionRows model detail model.Width).Length - max 1 (detailRoom panel room))
+
+    /// The model with the decision shown scrolled no further than its rows go (`model` at its column's width):
+    /// keys scroll from what the screen shows.
+    let private settleDecisions (width: int) (room: int) (model: Model) : Model =
+        match model.DecisionsPanel with
+        | Some({ Detail = Some detail } as panel) ->
+            let most = detailMaxScroll { model with Width = width } panel detail room
+
+            if detail.Scroll <= most then
+                model
+            else
+                { model with
+                    DecisionsPanel =
+                        Some
+                            { panel with
+                                Detail = Some { detail with Scroll = most }
+                            }
+                }
+        | _ -> model
+
+    /// The decisions panel (`/decisions`, spec §19.4, T303a), in `room` rows: the ledger's decisions the filters
+    /// leave, or one decision in detail with what the person may do to it. The selected row stays in view.
+    let decisionsPanel (model: Model) (room: int) : Row list =
+        let t = theme model
+        let width = model.Width
+
+        let window (selected: int) (size: int) (rows: Row list) =
+            let size = max 1 size
+            let first = max 0 (selected - size + 1)
+            rows |> List.skip (min first rows.Length) |> List.truncate size
+
+        let keys (parts: string list) =
+            [ s t.Muted (" " + String.concat " · " parts) ]
+
+        match model.DecisionsPanel with
+        | None -> []
+        | Some panel ->
+            let line =
+                match panel.Line with
+                | Some(text, true) -> [ Row.fit width [ s t.Error (" ! " + text) ] ]
+                | Some(text, false) -> [ Row.fit width [ s t.Accent (" " + text) ] ]
+                | None -> []
+
+            match panel.Detail with
+            | None ->
+                let header = decisionsHeader model [ s (Style.withBold t.Text) " Decisions" ]
+
+                let filters =
+                    Row.fit
+                        width
+                        [
+                            s t.Muted " status "
+                            s t.Text (string panel.Status)
+                            s t.Muted " · scope "
+                            s t.Text (string panel.Scope)
+                            s t.Muted " · branch "
+                            s t.Text (string panel.Branch)
+                        ]
+
+                let shown = App.shownDecisions model
+
+                let body =
+                    if panel.Loading && model.Decisions.IsNone then
+                        [ [ s t.Muted " loading…" ] ]
+                    elif model.Decisions |> Option.forall List.isEmpty then
+                        [ [ s t.Muted " no decisions yet" ] ]
+                    elif shown.IsEmpty then
+                        [ [ s t.Muted " none match the filters: s, c and b change them" ] ]
+                    else
+                        let scopeWidth =
+                            shown
+                            |> List.map (fun d -> Text.width (scopeText model d.Scope))
+                            |> List.fold max 4
+                            |> min 20
+
+                        shown
+                        |> List.mapi (fun i decision ->
+                            let chosen = i = panel.Selected
+                            let style = if chosen then t.Selected else t.Text
+                            let mark, markStyle = decisionMark t decision.Status
+
+                            let marks =
+                                decisionMarks model decision
+                                |> List.collect (fun (text, style) -> [ s style text; s t.Muted " " ])
+
+                            Row.spread
+                                width
+                                [
+                                    s style (if chosen then " ▸ " else "   ")
+                                    s markStyle (mark + " " + Text.pad 11 (string decision.Status))
+                                    s t.Muted (Text.pad scopeWidth (scopeText model decision.Scope) + "  ")
+                                    s style decision.Question
+                                ]
+                                (if marks.IsEmpty then [] else s t.Muted "  " :: marks))
+
+                let hint =
+                    keys
+                        [
+                            "s status"
+                            "c scope"
+                            "b branch"
+                            "r refresh"
+                            "↑↓"
+                            "enter open"
+                            "esc close"
+                        ]
+
+                let size = max 1 (room - 4 - line.Length)
+                let visible = window panel.Selected size body
+
+                header :: filters :: Row.empty :: visible
+                @ List.replicate (max 0 (size - visible.Length)) Row.empty
+                @ line
+                @ [ hint ]
+            | Some detail ->
+                let record = DecisionDetail.record detail
+
+                let title =
+                    match record with
+                    | Some record ->
+                        let mark, style = decisionMark t record.Status
+
+                        Row.spread
+                            width
+                            [ s (Style.withBold t.Text) (" ▸ " + record.Opening.Question) ]
+                            [ s style (" " + mark + " " + string record.Status + " ") ]
+                    | None -> [ s (Style.withBold t.Text) (" ▸ " + detail.Decision.Value) ]
+
+                let rule = [ s t.Muted (String('─', max 0 width)) ]
+                let rows = decisionRows model detail width
+                let size = max 1 (detailRoom panel room)
+                let scroll = min detail.Scroll (max 0 (rows.Length - size))
+                let visible = rows |> List.skip (min scroll rows.Length) |> List.truncate size
+
+                let hint =
+                    match detail.Edit with
+                    | Some(edit, editor) ->
+                        let label, keys =
+                            match edit with
+                            | DecisionEdit.Answer -> " answer: ", "enter settle · esc cancel"
+                            | DecisionEdit.Note -> " note: ", "enter keep · esc cancel"
+                            | DecisionEdit.Why -> " why: ", "enter send · esc cancel"
+                            | DecisionEdit.Promote ->
+                                " promote to this repo, path prefix (empty: all of it): ", "enter promote · esc cancel"
+
+                        [ s t.Text label; s t.Selected (editor.Text + " "); s t.Muted ("  " + keys) ]
+                    | None ->
+                        let controls = App.decisionControls model
+                        let has (control: DecisionControl) = List.contains control controls
+                        let candidates = record |> Option.map _.Conflict.Length |> Option.defaultValue 0
+
+                        let settle =
+                            match record with
+                            | Some record when has DecisionControl.Settle ->
+                                let count = record.Options.Length
+
+                                [
+                                    match record.Opening.Response with
+                                    | Lem.Ledger.Response.YesNo -> "y/n settle"
+                                    | Lem.Ledger.Response.OneOf when count > 0 -> $"1-{count} settle"
+                                    | Lem.Ledger.Response.ManyOf when count > 0 -> $"1-{count} mark · s settle"
+                                    | Lem.Ledger.Response.Text -> "t answer"
+                                    | _ -> ()
+                                    "N note"
+                                    if not record.Drafts.IsEmpty then
+                                        (if detail.Adopt then "a keep draft" else "a adopt draft")
+                                ]
+                            | _ -> []
+
+                        keys (
+                            [
+                                if has DecisionControl.Resolve && candidates > 0 then
+                                    $"1-{candidates} resolve"
+                                yield! settle
+                                if has DecisionControl.Why then
+                                    "w why"
+                                if has DecisionControl.Reopen then
+                                    "o reopen"
+                                if has DecisionControl.Discard then
+                                    "x discard"
+                                if has DecisionControl.Promote then
+                                    "P promote"
+                                "↑↓ scroll"
+                                "r refresh"
+                                "esc back"
+                            ]
+                        )
+
+                title :: rule :: visible
+                @ List.replicate (max 0 (size - visible.Length)) Row.empty
+                @ line
+                @ [ Row.fit width hint ]
+
     let private layout (model: Model) : Column =
         let width = model.Width
         let height = model.Height
@@ -1838,8 +2451,12 @@ module View =
         let room = room - asked.Length
         let pending = List.truncate (max 0 (room / 3)) pending
         let room = room - pending.Length
-        // The runs panel, while it is open, takes the transcript's place (T215).
-        let pieces = if model.RunsPanel.IsSome then [] else pieces model
+        // The runs panel or the decisions panel, while it is open, takes the transcript's place (T215, T303a).
+        let pieces =
+            if model.RunsPanel.IsSome || model.DecisionsPanel.IsSome then
+                []
+            else
+                pieces model
 
         // A row of margin under the warnings.
         let all, items =
@@ -1862,9 +2479,10 @@ module View =
                 Row.empty :: rows, placed
 
         let all, items =
-            match model.RunsPanel with
-            | Some _ -> runsPanel model room, []
-            | None -> all, items
+            match model.RunsPanel, model.DecisionsPanel with
+            | Some _, _ -> runsPanel model room, []
+            | None, Some _ -> decisionsPanel model room, []
+            | None, None -> all, items
 
         {
             BannerRows = banner
@@ -1920,6 +2538,7 @@ module View =
                 || model.Form.IsSome
                 || model.Selection.IsSome
                 || model.RunsPanel.IsSome
+                || model.DecisionsPanel.IsSome
                 ->
                 None
             | card :: _ when
@@ -1998,6 +2617,26 @@ module View =
 
             Row.empty :: header :: body
 
+    /// The sidebar's decisions (T303a): how many are open and conflicted, once the decisions panel listed them
+    /// (the panel asks only while it is open, P4 a).
+    let private sidebarDecisionRows (model: Model) (inner: int) (room: int) : Row list =
+        let t = theme model
+
+        match App.decisionCounts model with
+        | Some(opened, conflicted) when opened + conflicted > 0 && room >= 3 ->
+            [
+                Row.empty
+                Row.spread inner [ s (Style.withBold t.Text) "Decisions" ] [ s t.Muted "/decisions" ]
+                Row.fit
+                    inner
+                    [
+                        s t.Warning $"● {opened} open"
+                        if conflicted > 0 then
+                            s t.Error $" · ◆ {conflicted} conflicted"
+                    ]
+            ]
+        | _ -> []
+
     let sidebar (model: Model) (width: int) (height: int) : Row list =
         let t = theme model
         let usage = Timeline.usage model.Timeline
@@ -2044,6 +2683,10 @@ module View =
 
         let bottom = [ line t.Muted workspace; Row.empty ]
         let top = top @ sidebarRunRows model inner (height - top.Length - bottom.Length)
+
+        let top =
+            top @ sidebarDecisionRows model inner (height - top.Length - bottom.Length)
+
         let top = List.truncate (max 0 (height - bottom.Length)) top
         let filler = List.replicate (max 0 (height - top.Length - bottom.Length)) Row.empty
 
@@ -2062,6 +2705,7 @@ module View =
          | Phase.Stopped _ -> false
          | _ -> true)
         && model.RunsPanel.IsNone
+        && model.DecisionsPanel.IsNone
         && st.Running.IsNone
         && st.Queue.IsEmpty
         && st.Inbox.IsEmpty
@@ -2280,7 +2924,8 @@ module View =
                 }
         else
             let width = columnWidth model
-            settleOn width (layout { model with Width = width }) model
+            let column = layout { model with Width = width }
+            settleOn width column model |> settleDecisions width column.Room
 
     /// The model settled (`settle`) and the whole screen it shows: the main column, with the sidebar
     /// at its right on a wide terminal. The runtime draws with it and keeps the settled model.
@@ -2294,7 +2939,8 @@ module View =
             else
                 let mainWidth = columnWidth model
                 let column = layout { model with Width = mainWidth }
-                let model = settleOn mainWidth column model
+                let model = settleOn mainWidth column model |> settleDecisions mainWidth column.Room
+
                 let wide = hasSidebar model
                 let left = main { model with Width = mainWidth } wide column
 

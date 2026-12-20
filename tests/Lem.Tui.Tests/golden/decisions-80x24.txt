@@ -1,0 +1,27 @@
+────────────────────────────────────────────────────────────────────────────────
+ Decisions  2 open · 1 conflicted                       on main · 1 uncommitted
+ status all · scope all · branch all
+
+ ▸ ◆ conflicted repo              Which queue carries invoices?
+   ● open       this session      How should billing retry failed charges?
+   ● open       repo              Call them invoices or bills?     other branch
+   ✓ settled    repo              Time out payment calls aft…   history missing
+   ✓ settled    repo:src/billing  Cache exchange rates for…   stale uncommitted
+   ✗ discarded  session           Log card numbers?
+
+
+
+
+
+
+
+
+
+
+
+ s status · c scope · b branch · r refresh · ↑↓ · enter open · esc close
+┃ ›
+┃ anthropic/claude-sonnet-5-5 · env: default (local) · sandbox: off
+lem · …/src/billing:main · se… ◆ 3 decisions  Enter send · Ctrl+O detail  ● idle
+────────────────────────────────────────────────────────────────────────────────
+cursor hidden

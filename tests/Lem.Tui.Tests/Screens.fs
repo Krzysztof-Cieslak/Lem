@@ -934,6 +934,83 @@ let freshPalette (width: int) (height: int) : Model =
     let s = Session "01JD2W7Z9Q0000000000000009"
     ready s width height (s.Start None @ [ ctrl 'p' ])
 
+/// The decisions panel (T303a): `/decisions`, `ledger/list` and `ledger/workspace` answering, then each step's
+/// messages, made from the model the steps before left.
+let private decisionsAfter (width: int) (height: int) (steps: (Model -> Msg list) list) : Model =
+    let s, msgs = finishedTurn ()
+
+    let model =
+        ready
+            s
+            width
+            height
+            (msgs
+             @ typing "/decisions"
+             @ [
+                 key KeyCode.Enter
+                 Msg.Decisions(Ledger.summaries ())
+                 Msg.LedgerWorkspace Ledger.workspace
+             ])
+
+    steps |> List.fold (fun model step -> fst (play model (step model))) model
+
+/// Keys a step presses.
+let private press (keys: string list) (_: Model) : Msg list =
+    keys |> List.map (fun k -> key (KeyCode.Char k))
+
+/// Selects a decision of the list and opens it; the host answers with its state and events.
+let private openDecision (git: Lem.Ledger.GitStatus option) (id: Lem.Ledger.DecisionId, events) (model: Model) =
+    let index = App.shownDecisions model |> List.findIndex (fun d -> d.Id = id)
+
+    List.replicate index (key KeyCode.Down)
+    @ [ key KeyCode.Enter ]
+    @ Ledger.opened git (id, events)
+
+/// Every decision, whatever its status (`s` four times): open, conflicted, settled, discarded, with their
+/// marks (stale, history missing, other branch, uncommitted), the branch and the uncommitted count above.
+let decisions (width: int) (height: int) : Model =
+    decisionsAfter width height [ press [ "s"; "s"; "s"; "s" ] ]
+
+/// Filtered: what needs a person, in this repository, on this branch.
+let decisionsFiltered (width: int) (height: int) : Model =
+    decisionsAfter width height [ press [ "c"; "c"; "b" ] ]
+
+/// A settled decision of the repository in detail: its criteria, a confirmed finding, the settlement and its
+/// note, a person's why, a lost anchor (stale), uncommitted, and its history.
+let decisionSettled (width: int) (height: int) : Model =
+    decisionsAfter
+        width
+        height
+        [
+            press [ "s"; "s"; "s"; "s" ]
+            openDecision (Some Lem.Ledger.GitStatus.Present) Ledger.cache
+        ]
+
+/// A conflicted decision: its two candidates, picked by number.
+let decisionConflicted (width: int) (height: int) : Model =
+    decisionsAfter width height [ openDecision (Some Lem.Ledger.GitStatus.Present) Ledger.queue ]
+
+/// A decision whose history is missing from git: restoring it is a person's act outside lem.
+let decisionMissing (width: int) (height: int) : Model =
+    decisionsAfter
+        width
+        height
+        [
+            press [ "s"; "s"; "s"; "s" ]
+            openDecision (Some Ledger.missing) Ledger.timeouts
+        ]
+
+/// Promoting this session's open decision (`P`): the path prefix written on the panel's last line.
+let decisionPromote (width: int) (height: int) : Model =
+    decisionsAfter
+        width
+        height
+        [
+            openDecision None Ledger.retry
+            press [ "P" ]
+            (fun _ -> typing "src/billing")
+        ]
+
 /// Every screen, by name.
 let all: (string * (int -> int -> Model)) list =
     [
@@ -969,6 +1046,12 @@ let all: (string * (int -> int -> Model)) list =
         "runs", runs
         "run", run
         "run-raise", runRaise
+        "decisions", decisions
+        "decisions-filtered", decisionsFiltered
+        "decision-settled", decisionSettled
+        "decision-conflicted", decisionConflicted
+        "decision-missing", decisionMissing
+        "decision-promote", decisionPromote
     ]
 
 /// A frame as text, with the cursor's place.

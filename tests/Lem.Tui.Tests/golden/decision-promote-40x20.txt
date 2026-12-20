@@ -1,0 +1,23 @@
+────────────────────────────────────────
+ ▸ How should billing retry fa…  ● open
+────────────────────────────────────────
+ scope       session:01JD2W7Z9Q000000000
+             0000000
+ key         retry
+ answer      one of
+ opened by   agent build · 2026-11-25
+             10:00
+
+ Context
+   Charges fail transiently about 1% of
+   the time.
+
+ Options
+     [1] Retry with backoff
+       Exponential, capped at 30 s.
+ promote to this repo, path prefix (emp…
+┃ ›
+┃ anthropic/claude-sonnet-5-5 · env: de…
+lem · …/src/billi… ◆ 3 decisions  ● idle
+────────────────────────────────────────
+cursor hidden

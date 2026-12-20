@@ -1,0 +1,63 @@
+────────────────────────────────────────────────────────────────────────────────
+ ▸ Cache exchange rates for how long?                                 ✓ settled
+────────────────────────────────────────────────────────────────────────────────
+ scope       repo:r-0123456789abcdef:src/billing
+ key         cache
+ answer      one of
+ opened by   agent build · 2026-11-25 10:00
+ stale       settled with a code span it is anchored to changed
+ git         its history is on this branch
+ uncommitted its files in .lem/ledger are not committed
+
+ Options
+   ✓ hour  One hour
+     day  One day
+
+ Criteria
+   · fresh  Freshness
+
+ Findings
+   · [confirmed] Rates move less than 0.1% an hour.
+       option hour · criterion fresh · by agent build
+
+ Settlement
+   hour (One hour) · by user:alice
+   note: revisit after the audit
+
+ Why
+   a person's
+   Rates barely move within an hour.
+
+ Anchors
+   · src/billing/Cache.cs:10-24  (lost)
+   · #rates
+
+ History
+   2026-11-25 10:00  opened  user:alice
+   2026-11-25 10:00  option hour  user:alice
+   2026-11-25 10:00  option day  user:alice
+   2026-11-25 10:00  criterion fresh  user:alice
+   2026-11-25 10:01  finding f1  user:alice
+   2026-11-25 10:02  finding f1 confirmed  user:alice
+   2026-11-25 10:03  settled: hour  user:alice
+   2026-11-25 10:04  why written  user:alice
+   2026-11-25 10:05  anchor lost: src/billing/Cache.cs:10-24  user:alice
+
+
+
+
+
+
+
+
+
+
+
+
+
+ w why · o reopen · x discard · ↑↓ scroll · r refresh · esc back
+┃ ›
+┃ anthropic/claude-sonnet-5-5 · env: default (local) · sandbox: off
+lem · …/src/billing:main · se… ◆ 3 decisions  Enter send · Ctrl+O detail  ● idle
+────────────────────────────────────────────────────────────────────────────────
+cursor hidden

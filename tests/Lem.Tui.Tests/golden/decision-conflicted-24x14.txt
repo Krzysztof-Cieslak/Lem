@@ -1,0 +1,17 @@
+────────────────────────
+ ▸ Which…  ◆ conflicted
+────────────────────────
+ scope       repo:r-0123
+             456789abcde
+             f
+ key         queue
+ answer      one of
+ opened by   agent build
+             ·
+             2026-11-25
+ 1-2 resolve · ↑↓ scrol…
+┃ ›
+┃ anthropic/claude-sonn…
+l… ◆ 3 decisions  ● idle
+────────────────────────
+cursor hidden

@@ -1,0 +1,27 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Decisions  2 open · 1 conflicted                             on main · 1 uncommitted │
+ status all · scope all · branch all                                                  │ billing
+                                                                                      │
+ ▸ ◆ conflicted repo              Which queue carries invoices?                       │ Context
+   ● open       this session      How should billing retry failed charges?            │ nothing yet
+   ● open       repo              Call them invoices or bills?           other branch │
+   ✓ settled    repo              Time out payment calls after?       history missing │ Decisions           /decisions
+   ✓ settled    repo:src/billing  Cache exchange rates for how l…   stale uncommitted │ ● 2 open · ◆ 1 conflicted
+   ✗ discarded  session           Log card numbers?                                   │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+                                                                                      │
+ s status · c scope · b branch · r refresh · ↑↓ · enter open · esc close              │
+┃ ›                                                                                   │
+┃ anthropic/claude-sonnet-5-5 · env: default (local) · sandbox: off                   │ …/src/billing:main
+lem · …/src/billing:main · session …00000000      Enter send · Ctrl+P commands  ● idle│
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+cursor hidden

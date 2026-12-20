@@ -1,0 +1,23 @@
+────────────────────────────────────────
+ ▸ Cache exchange rates for…  ✓ settled
+────────────────────────────────────────
+ scope       repo:r-0123456789abcdef:src
+             /billing
+ key         cache
+ answer      one of
+ opened by   agent build · 2026-11-25
+             10:00
+ stale       settled with a code span it
+             is anchored to changed
+ git         its history is on this
+             branch
+ uncommitted its files in .lem/ledger
+             are not committed
+
+ Options
+ w why · o reopen · x discard · ↑↓ scro…
+┃ ›
+┃ anthropic/claude-sonnet-5-5 · env: de…
+lem · …/src/billi… ◆ 3 decisions  ● idle
+────────────────────────────────────────
+cursor hidden

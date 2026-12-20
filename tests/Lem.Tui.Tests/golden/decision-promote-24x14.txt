@@ -1,0 +1,17 @@
+────────────────────────
+ ▸ How should …  ● open
+────────────────────────
+ scope       session:01J
+             D2W7Z9Q0000
+             00000000000
+             0
+ key         retry
+ answer      one of
+ opened by   agent build
+             ·
+ promote to this repo, …
+┃ ›
+┃ anthropic/claude-sonn…
+l… ◆ 3 decisions  ● idle
+────────────────────────
+cursor hidden
