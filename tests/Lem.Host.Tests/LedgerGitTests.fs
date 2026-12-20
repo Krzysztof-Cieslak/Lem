@@ -42,10 +42,10 @@ let private gitAt (directory: string) (args: string list) : string =
     out
 
 /// Runs git in a place's workspace.
-let private gitIn (p: Place) (args: string list) : string = gitAt p.Workspace args
+let internal gitIn (p: Place) (args: string list) : string = gitAt p.Workspace args
 
 /// A place whose workspace is a git repository with one commit.
-let private repository (name: string) : Place =
+let internal repository (name: string) : Place =
     let p = place name
     gitIn p [ "init"; "-q" ] |> ignore
     p.Write("base.txt", "base\n")
@@ -54,7 +54,7 @@ let private repository (name: string) : Place =
     p
 
 /// `lem ledger init`: the repository's id and the git store's README.
-let private init (opts: HostOptions) : string =
+let internal init (opts: HostOptions) : string =
     match waitFor 60.0 (LedgerClient.run opts LedgerCommand.Init) with
     | Ok _ ->
         let file = HostPaths.projectRepo opts.Workspace
@@ -79,7 +79,7 @@ let private ok (result: Result<'T, LedgerError>) : 'T =
     | Error e -> failtest (string e)
 
 /// An agent opens a decision of the repository on a running host.
-let private openRepo (host: Host) (repo: string) (key: string) : DecisionId =
+let internal openRepo (host: Host) (repo: string) (key: string) : DecisionId =
     let caller: LedgerCaller =
         {
             Actor = Actor.Agent "build"
@@ -94,11 +94,11 @@ let private openRepo (host: Host) (repo: string) (key: string) : DecisionId =
 
     (ok (run host (LedgerService.openDecision host.Ledger caller request))).Id
 
-let private settle (host: Host) (decision: DecisionId) (key: string) =
+let internal settle (host: Host) (decision: DecisionId) (key: string) =
     ok (run host (LedgerService.settle host.Ledger alice decision (Answer.Choose(Key key)) None 0))
     |> ignore
 
-let private chainOf (host: Host) (decision: DecisionId) : StoredEvent list =
+let internal chainOf (host: Host) (decision: DecisionId) : StoredEvent list =
     run host (EventLog.readAll host.Ledger.Store.Log (LedgerMachine.stream host.Ledger.Store.Id decision) 0L)
     |> List.map _.Event
 
@@ -122,7 +122,7 @@ let private handled (host: Host) (decision: DecisionId) =
     until $"{decision} handled" (fun () -> LedgerCursor.position decision (exporter host).Seen >= length)
 
 /// The event files of the git store, relative to the workspace (`/`-separated), sorted.
-let private files (p: Place) : string list =
+let internal files (p: Place) : string list =
     let dir = LedgerStoreProviders.directory p.Workspace
 
     if Directory.Exists dir then
@@ -134,7 +134,7 @@ let private files (p: Place) : string list =
         []
 
 /// The files a chain's events are in.
-let private pathsOf (chain: StoredEvent list) : string list =
+let internal pathsOf (chain: StoredEvent list) : string list =
     chain |> List.map (fun e -> GitLayout.path e.Decision e.Hash) |> List.sort
 
 let private lines (text: string) : string list =

@@ -887,6 +887,19 @@ export interface LedgerSupersedeParams {
   key?: string;
 }
 
+/** The workspace as a decisions panel shows it: whether the host has a git store for it, the checked-out branch, HEAD, and the decisions whose files are not committed. */
+export interface LedgerWorkspace {
+  git: boolean;
+  branch?: string;
+  head?: string;
+  /**
+   * Items: A decision's id: `d-` and 16 hex digits of the SHA-256 of its scope and key. Matches /^d-[0-9a-f]{16}$/.
+   *
+   * @default []
+   */
+  uncommitted?: string[];
+}
+
 /** Lines of a file, 1-based and inclusive. */
 export interface LineSpan {
   /** Integer, at least 1. */

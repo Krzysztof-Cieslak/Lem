@@ -22,6 +22,13 @@ module GitHead =
         else
             None
 
+    /// The branch `HEAD`'s text names (`ref: refs/heads/<branch>`); `None` when it is detached (a commit id).
+    let branch (head: string) : string option =
+        if head.Trim().StartsWith("ref: ", StringComparison.Ordinal) then
+            parse head
+        else
+            None
+
     /// Where a worktree's `.git` file says its git directory is (`gitdir: <path>`).
     let gitDir (dotGit: string) : string option =
         let text = dotGit.Trim()

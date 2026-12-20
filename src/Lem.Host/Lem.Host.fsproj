@@ -25,6 +25,7 @@
     <Compile Include="HostAgents.fs" />
     <Compile Include="HostGoals.fs" />
     <Compile Include="WorkspaceCopy.fs" />
+    <Compile Include="GitHead.fs" />
     <Compile Include="LedgerStores.fs" />
     <Compile Include="SafeOutput.fs" />
     <Compile Include="HostWorkflows.fs" />
@@ -42,7 +43,6 @@
     <Compile Include="Commands.fs" />
     <Compile Include="ScriptedModel.fs" />
     <Compile Include="WorkflowTesting.fs" />
-    <Compile Include="GitHead.fs" />
     <Compile Include="ClientProtocol.fs" />
     <Compile Include="HostChanges.fs" />
     <Compile Include="ClientServer.fs" />

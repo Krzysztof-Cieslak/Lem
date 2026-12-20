@@ -57,6 +57,12 @@ module LedgerProtocol =
         Method.define "ledger/query" ProtocolCodecs.query ProtocolCodecs.decisionList
         |> Method.withErrors Codecs.error
 
+    /// The workspace as a decisions panel's header shows it (T303a): whether the host has a git store for it,
+    /// the checked-out branch, HEAD and the decisions whose files are not committed. Never an error.
+    let workspace: Method<unit, LedgerWorkspace, LedgerError> =
+        Method.define "ledger/workspace" Codec.unit ProtocolCodecs.workspace
+        |> Method.withErrors Codecs.error
+
     /// A person settles an open decision; a second settle is refused (`WrongStatus`) until it reopens.
     let settle: Method<SettleParams, Appended, LedgerError> =
         Method.define "ledger/settle" ProtocolCodecs.settleParams ProtocolCodecs.appended
@@ -111,7 +117,8 @@ module LedgerProtocol =
     let gitStatus = Notification.define "ledger/gitStatus" ProtocolCodecs.gitStatuses
 
     /// The methods that read (a viewer's), for the host's registry of least roles.
-    let reads: string list = [ list.Name; get.Name; query.Name; subscribe.Name ]
+    let reads: string list =
+        [ list.Name; get.Name; query.Name; workspace.Name; subscribe.Name ]
 
     /// The methods only a person (the host's owner) may call.
     let people: string list =
@@ -175,10 +182,12 @@ module LedgerProtocol =
 
     /// The handlers of every method, over a ledger service, for a host whose repository is `repo` (its
     /// portable id, written on the first promotion, T302a); `sync` runs before `ledger/list`, `ledger/get`
-    /// and `ledger/query` (T302f: the host's import from its git store). Effects run in the service's
-    /// environment with the request's cancellation.
+    /// and `ledger/query` (T302f: the host's import from its git store), and before `ledger/workspace`, which
+    /// `workspace` answers (the host reads the workspace's git checkout: this project runs no git). Effects run in
+    /// the service's environment with the request's cancellation.
     let handlersWith<'R, 'S when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R> and 'S :> IScope>
         (sync: Eff<'S, unit>)
+        (workspace': Eff<'S, LedgerWorkspace>)
         (service: LedgerService<'R>)
         (repo: LedgerRepoSource<'S>)
         (caller: Caller)
@@ -227,6 +236,15 @@ module LedgerProtocol =
             Handler.request get (fun context p -> reading context (fun () -> LedgerService.view service p.Decision))
             Handler.request query (fun context q ->
                 reading context (fun () -> Eff.ret (Ok(LedgerService.relevant service q))))
+            Handler.request workspace (fun context () ->
+                match caller context with
+                | Error e -> Eff.ret (Error e)
+                | Ok _ ->
+                    eff {
+                        do! sync
+                        let! now = workspace'
+                        return Ok now
+                    })
             Handler.request settle (fun context p ->
                 person context p.Key (fun who ->
                     LedgerService.settle service who p.Decision p.Answer p.Note p.DraftRevision))
@@ -334,11 +352,12 @@ module LedgerProtocol =
                         })
         ]
 
-    /// The handlers of every method (`handlersWith`), with nothing to bring up to date before reads.
+    /// The handlers of every method (`handlersWith`), with nothing to bring up to date before reads and a
+    /// workspace without git.
     let handlers<'R, 'S when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R> and 'S :> IScope>
         (service: LedgerService<'R>)
         (repo: LedgerRepoSource<'S>)
         (caller: Caller)
         (clientKey: ClientKey)
         : Handler<'S> list =
-        handlersWith (Eff.ret ()) service repo caller clientKey
+        handlersWith (Eff.ret ()) (Eff.ret LedgerWorkspace.none) service repo caller clientKey

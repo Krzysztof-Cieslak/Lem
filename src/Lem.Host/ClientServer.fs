@@ -1004,6 +1004,7 @@ module ClientServer =
         @ GrantsProtocol.handlers host.Grants person
         @ Lem.Ledger.Host.LedgerProtocol.handlersWith
             host.SyncLedger
+            (LedgerGitFiles.workspace host.GitImporter.IsSome host.Options.Workspace)
             host.Ledger
             (LedgerRepoFile.source host.Ledger host.Options.Workspace)
             (ledgerCaller host client)

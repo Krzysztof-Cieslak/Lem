@@ -33,6 +33,7 @@ let private file: DeclarationFile =
                 ProtocolCodecs.subscribeParams.Schema
                 ProtocolCodecs.notice.Schema
                 ProtocolCodecs.gitStatuses.Schema
+                ProtocolCodecs.workspace.Schema
             ]
         Members = []
     }

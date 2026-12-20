@@ -1472,6 +1472,80 @@ let tests =
                     owner.Close()
                 finally
                     stop h
+
+            testCase
+                "ledger/workspace (T303a): a viewer reads the branch, HEAD and the decisions whose files are not committed; a workspace without git answers so"
+            <| fun () ->
+                let p = LedgerGitTests.repository "ledger-workspace"
+                withoutKernel p
+
+                let opts =
+                    { options p (Model()) [ "model.role.main", Json.String modelId ] with
+                        Extensions = [ Candidate.create Source.Builtin (Package.Native viewerProvider) ]
+                    }
+
+                let repo = LedgerGitTests.init opts
+                LedgerGitTests.gitIn p [ "checkout"; "-q"; "-b"; "feature" ] |> ignore
+                let h = start opts
+
+                try
+                    let viewer = viewerOf h
+
+                    let headOf () =
+                        (LedgerGitTests.gitIn p [ "rev-parse"; "HEAD" ]).Trim()
+
+                    let decision = LedgerGitTests.openRepo h repo "retry"
+                    LedgerGitTests.settle h decision "a"
+                    let chain = LedgerGitTests.chainOf h decision
+                    until "the files" (fun () -> LedgerGitTests.files p = LedgerGitTests.pathsOf chain)
+
+                    Expect.equal
+                        (viewer.Call(LedgerProtocol.workspace, ()))
+                        {
+                            Git = true
+                            Branch = Some "feature"
+                            Head = Some(headOf ())
+                            Uncommitted = [ decision ]
+                        }
+                        "the settled decision's files are not committed"
+
+                    LedgerGitTests.gitIn p [ "add"; "-A" ] |> ignore
+                    LedgerGitTests.gitIn p [ "commit"; "-q"; "-m"; "decisions" ] |> ignore
+
+                    Expect.equal
+                        (viewer.Call(LedgerProtocol.workspace, ()))
+                        {
+                            Git = true
+                            Branch = Some "feature"
+                            Head = Some(headOf ())
+                            Uncommitted = []
+                        }
+                        "committed"
+
+                    LedgerGitTests.gitIn p [ "checkout"; "-q"; "--detach" ] |> ignore
+
+                    Expect.equal
+                        (viewer.Call(LedgerProtocol.workspace, ())).Branch
+                        None
+                        "a detached HEAD is on no branch"
+
+                    viewer.Close()
+                finally
+                    stop h
+
+                let _, h = host "ledger-workspace-none" []
+
+                try
+                    let owner = embedded h
+
+                    Expect.equal
+                        (owner.Call(LedgerProtocol.workspace, ()))
+                        Lem.Ledger.LedgerWorkspace.none
+                        "no git: no store, branch, HEAD or uncommitted decisions"
+
+                    owner.Close()
+                finally
+                    stop h
             testCase
                 "the agent's question as a decision (T301g): lem run stops with it listed; the owner settles over the protocol; the next turn reads the answer's text, once, also after a restart"
             <| fun () ->

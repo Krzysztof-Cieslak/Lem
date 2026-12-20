@@ -1554,6 +1554,7 @@ module ClientProtocol =
         | "ledger/list"
         | "ledger/get"
         | "ledger/query"
+        | "ledger/workspace"
         | "ledger/subscribe" -> Role.Viewer
         | "identity/sessions"
         | "identity/revoke"
