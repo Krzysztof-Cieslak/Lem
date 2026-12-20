@@ -92,6 +92,32 @@ let private personOnly (event: DecisionEvent) =
     | DecisionEvent.ConflictResolved _ -> true
     | _ -> false
 
+let private isConflicted (state: DecisionState) =
+    (decision state).Status = DecisionStatus.Conflicted
+
+let private resolutions (forked: Forked) =
+    forked.Events
+    |> List.filter (fun e ->
+        match e.Event with
+        | DecisionEvent.ConflictResolved _ -> true
+        | _ -> false)
+    |> List.length
+
+/// A fork that conflicts is resolved once, and settled, if a person is among its resolvers, and stays
+/// conflicted otherwise; a fork that does not conflict is never resolved.
+let private resolvesWhenItCan (fork: Fork) (forked: Forked) =
+    if isConflicted forked.Merged then
+        if fork.Resolvers |> List.exists (fst >> Decision.isPerson) then
+            let d = decision forked.State
+
+            resolutions forked = 1
+            && d.Status = DecisionStatus.Settled
+            && d.Conflict.IsEmpty
+        else
+            resolutions forked = 0 && isConflicted forked.State
+    else
+        resolutions forked = 0
+
 [<Tests>]
 let tests =
     testList
@@ -318,13 +344,77 @@ let tests =
                     | Ok events when not (Decision.isPerson command.Actor) -> not (List.exists personOnly events)
                     | _ -> true))
 
-            testPropertyWithConfig config "people do resolve forks (the forks reach conflicts)"
-            <| Prop.forAll (Arb.fromGen (Gen.listOfLength 20 Forks.fork)) (fun forks ->
-                forks
-                |> List.exists (fun f ->
-                    (Forks.run f).Events
-                    |> List.exists (fun e ->
-                        match e.Event with
-                        | DecisionEvent.ConflictResolved _ -> true
-                        | _ -> false)))
+            // A fork reaches a conflict only when both branches end with different settlements in force, and
+            // is resolved only when a person is among its resolvers: about a third of the forks are. "One of
+            // 20 forks is resolved" was not a property (it failed about once in 2,800 cases); this one holds
+            // for every fork, and the coverage is checked on a fixed sample below.
+            testPropertyWithConfig
+                config
+                "people do resolve forks: a conflicted fork ends resolved when a person is among its resolvers"
+            <| Prop.forAll (Arb.fromGen Forks.fork) (fun f -> resolvesWhenItCan f (Forks.run f))
+
+            test "the forks reach conflicts, and people resolve them" {
+                let forks = Gen.sampleWithSeed (Rnd 302UL) 50 1000 Forks.fork |> Array.map Forks.run
+
+                let conflicted =
+                    forks |> Array.filter (fun f -> isConflicted f.Merged) |> Array.length
+
+                let resolved = forks |> Array.filter (fun f -> resolutions f > 0) |> Array.length
+                Expect.isGreaterThan conflicted 250 "at least a quarter of the forks conflict"
+                Expect.isGreaterThan resolved 200 "at least a fifth of the forks are resolved"
+            }
+
+            // CI's counterexample (osx-arm64, Release), its first fork: the left branch's reopening leaves the
+            // right's settlement in force, so there is no conflict and nothing for the people to resolve.
+            test "a fork whose left branch reopens is settled by the right's settlement, with nothing to resolve" {
+                let system = person (UserId "system")
+                let c actor (time: int) op = command actor id (at time) op
+                let src = LedgerOp.Promote { Repo = "r1"; Path = Some "src" }
+
+                let f: Fork =
+                    {
+                        Prefix =
+                            [
+                                c agent 0 (LedgerOp.Open request)
+                                c agent 1 (LedgerOp.Suggest(Answer.Text "later", "seems best"))
+                                c (person alice) 2 src
+                            ]
+                        Left =
+                            [
+                                c (person bob) 100 (LedgerOp.Settle(Answer.Choose(Key "a"), None, 0))
+                                c agent 101 (LedgerOp.Settle(Answer.Confirm true, None, 0))
+                                c
+                                    system
+                                    102
+                                    (LedgerOp.AppendOption
+                                        {
+                                            Key = Key "c"
+                                            Title = "Option c"
+                                            Body = None
+                                            Preview = None
+                                        })
+                                c (person bob) 103 src
+                                c system 104 (LedgerOp.Settle(Answer.Choose(Key "a"), None, 0))
+                                c agent 105 (LedgerOp.Reopen(Some "new data"))
+                                c (person alice) 106 (LedgerOp.Reopen(Some "new data"))
+                                c (person bob) 107 (LedgerOp.Settle(Answer.Choose(Key "a"), None, 3))
+                            ]
+                        Right = [ settle alice 1000 "b" ]
+                        Resolvers = [ person alice, 0; person bob, 1 ]
+                    }
+
+                let forked = Forks.run f
+                let merged = decision forked.Merged
+                Expect.equal merged.Status DecisionStatus.Settled "settled"
+                Expect.equal (merged.Settlement |> Option.map _.Answer) (Some(Answer.Choose(Key "b"))) "the right's"
+                Expect.equal (resolutions forked) 0 "nothing resolved"
+
+                Expect.isTrue
+                    (forked.Outcomes
+                     |> List.skip (f.Left.Length + f.Right.Length)
+                     |> List.forall (snd >> Result.isError))
+                    "the people's resolutions are refused"
+
+                Expect.isTrue (resolvesWhenItCan f forked) "the property holds"
+            }
         ]

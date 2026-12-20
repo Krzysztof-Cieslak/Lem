@@ -233,10 +233,12 @@ type Fork =
         Resolvers: (Actor * int) list
     }
 
-/// What a fork came to: the state, every stored event (the prefix's, the left's, the right's, the
-/// resolutions'), and the commands after the prefix with their outcomes.
+/// What a fork came to: the state after the merge (before anyone tries to resolve), the final state,
+/// every stored event (the prefix's, the left's, the right's, the resolutions'), and the commands after
+/// the prefix with their outcomes.
 type Forked =
     {
+        Merged: DecisionState
         State: DecisionState
         Events: StoredEvent list
         Outcomes: (LedgerCommand * Result<DecisionEvent list, LedgerError>) list
@@ -309,6 +311,7 @@ module Forks =
                 (merged, [], [])
 
         {
+            Merged = merged
             State = state
             Events = prefix @ leftEvents @ rightEvents @ resolved
             Outcomes = List.zip fork.Left leftOutcomes @ List.zip fork.Right rightOutcomes @ outcomes
