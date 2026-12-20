@@ -298,7 +298,8 @@ workspace's key, `sha256:` and the SHA-256 of its absolute path; and the slot's 
   settled in another clone lines up with this clone's code; none when no commit of HEAD's history added it.
 - `followHead`: the workspace's first time, HEAD is recorded as its baseline and nothing is followed; while no
   visible decision has a live code span, the baseline only moves to HEAD (so the first commit after the
-  workspace's first anchored decision is followed); when HEAD is another commit than the baseline, the anchored
+  workspace's first anchored decision is followed; each such move appends one short entry to the stream below,
+  one per HEAD change a sync sees, not per commit); when HEAD is another commit than the baseline, the anchored
   files that changed between them are followed (moves only unless HEAD descends from the baseline, G1) with the
   cause `git/<from>..<to>`, and then HEAD becomes the baseline. A transition the workspace made before (a switch
   away and back) gets `/<n>` (`git/<from>..<to>/<n>`), so its commands are not taken for the earlier ones. A
@@ -313,6 +314,10 @@ workspace's key, `sha256:` and the SHA-256 of its absolute path; and the slot's 
 - Traces: `ledger.anchors.git` (from, to, files, decisions), `ledger.anchors.followed` per decision and file;
   a defect is `ledger.anchors.failed`: it never fails the import, and the baseline does not move (the
   fingerprint is kept as before, so the next change of it follows again).
+- Known limit (crash between the two follows): which decisions `followImported` followed is known only in the
+  run. A crash or defect after it and before `followHead` records the baseline leaves the baseline where it was,
+  and the next sync imports nothing, so `followHead` follows those decisions from the baseline too; only a span
+  whose digest also matches at its lines in the baseline's text moves twice (else the lazy branch leaves it).
 - Known limits: worktrees and clones of one repository on one machine share the user's working store and the
   portable id, so Repo anchors describe whichever workspace followed them last (turn edits share this); an agent
   running `git checkout` inside a turn is followed by the turn's end as an edit.
