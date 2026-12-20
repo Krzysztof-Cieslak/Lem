@@ -1,0 +1,138 @@
+# T302: the ledger git store
+
+Spec §12.5. Built as lanes T302b–g stacked linearly (T302h, anchors over git diffs, follows later). The decisions at the end (D1–D16) were approved as recommended.
+
+## T302b: git layout, export selection, upcasting read (pure, Lem.Ledger)
+First commit: split T302 in tasks.md into T302b–g (linear deps, T302b←T302a; T303 gets a dependency on T302g), then run `bun scripts/tasks.ts`.
+Code:
+- `src/Lem.Ledger/GitLayout.fs`: `path decision hash` = `.lem/ledger/<d-id>/<hex>.json`; `parsePath`; `render` (indented JSON + `\n`); `parse` (decode → `Hash.verify` on the raw members → upcast).
+- `src/Lem.Ledger/Export.fs`: `exportable` = the longest chain prefix ending at a trigger (Settled, Reopened, Superseded, Discarded, ConflictResolved, a person's WhySet). Only for a current Repo scope with a portable id. Refused if any Repo scope in the chain is path-shaped. Never an open decision.
+- `Codecs.readStored`: verify, then apply the vN→vN+1 upcasters (empty for v1).
+Tests (tests/Lem.Ledger.Tests):
+- `GitLayoutTests`: render/parse is the identity on golden/events-v1.jsonl; bad hashes, foreign names and v2 are refused.
+- `ExportTests`: open → nothing; Opened..Settled exports the exact prefix with unchanged hashes; a path-shaped alias is refused; Session → nothing.
+- `UpcasterConformance`: the v1 goldens read and verify.
+Done when: tested, goldens unchanged, tasks split.
+Check: `dotnet test --project tests/Lem.Ledger.Tests`; `git diff --exit-code tests/Lem.Ledger.Tests/golden`; `bun scripts/tasks.ts check`.
+
+## T302c: causal DAG, Conflicted, ConflictResolved (core + working store)
+Code:
+- Model: `DecisionStatus.Conflicted`; `DecisionState.Heads`; `DecisionRecord.Conflict` (the candidate Settled events). New state fields are written only when set.
+- `src/Lem.Ledger/History.fs`: `heads`, a deterministic `topological` order, `ancestors`, `concurrentSettlements`.
+- `Decision.evolve`: a concurrent Settled with a different answer → Conflicted. `ConflictResolved` puts the chosen settlement in force and the status back to Settled.
+- `Decision.decide`:
+  - `ResolveConflict` is a person's only, on a Conflicted decision, and must name every candidate.
+  - Local commands' parents are all heads.
+  - Other people's ops are refused while Conflicted.
+- `react`: no intent on Conflicted; Deliver on a resolution only if the origin never got that settlement.
+- `LedgerMachine.check`/`import` and `LedgerService.importInto` accept events whose parents are all known; an unknown parent is a Conflict (update the SDK doc).
+- `LedgerIndex`: a `conflicted` status (additive).
+- `ledger/resolveConflict` (owner-only) and `LedgerService.resolveConflict`; summaries carry `conflict`.
+Tests:
+- History property (the fold is independent of topological order); conflict and same-answer cases; the role property covers ConflictResolved.
+- ServiceTests: fork import → Conflicted → resolve (one event with two parents) → restart, same state.
+- Conformance: amend the head-conflict case to "unknown parent"; add "a fork with known parents is accepted".
+- Replay and Protocol tests.
+Done when: imported forks show as Conflicted and a person resolves them; v1 and index goldens unchanged.
+Check: `dotnet test --project tests/Lem.Ledger.Tests`; `dotnet test --project tests/Lem.Ledger.Host.Tests`; `git diff --exit-code tests/*/golden`.
+
+## T302d: SDK provider + `lem.ledger.git` extension
+Code:
+- Lem.Sdk/Ledger.fs:
+  - `ILedgerStoreEnv` (IExtensionEnv + IFs + IShell) and a `LedgerStoreEnv` record, mirroring `CopyEnv`.
+  - `LedgerStoreSite {Workspace; Repo}`.
+  - `LedgerStoreProvider {Id; Description; Open: site -> Eff<ILedgerStoreEnv, Result<LedgerStore option,string>>}`; `None` = not opted in.
+  - The contribution type becomes the provider; `Versions.Sdk` 0.2; update sdk.md and extensions.md.
+- `extensions/Lem.Ext.LedgerGit` (`Product.extensionId "ledger.git"`, Lem.Sdk only):
+  - `Open` gives None without `.lem/ledger/`.
+  - `Append`: `Export` rules; write a temporary file, then move; never overwrite; refuse path-shaped ids.
+  - `Read`: parse files (`readStored`), topological pages, bad files reported.
+  - `Watch`: own appends plus clock-polled listing changes.
+  - README.
+- Register it in `Builtins.candidates` and in tests/Lem.Extensions.Tests.
+- `src/Lem.Host/LedgerStores.fs` opens providers with the host's IFs/IShell (as WorkspaceCopy.fs does). No ledger wiring yet.
+Tests (new tests/Lem.Ext.LedgerGit.Tests):
+- LedgerStoreConformance linked in, run in a temporary directory.
+- Not opted in; refusals; files are never rewritten; a corrupt or v2 file is skipped; CRLF files read.
+- ArchitectureTests.
+Done when: conformance and architecture tests pass, with the SDK bumped and documented.
+Check: `dotnet test --project tests/Lem.Ext.LedgerGit.Tests`; `dotnet test --project tests/Lem.Extensions.Tests`.
+
+## T302e: opt-in and export from the host (never commit)
+Code:
+- `lem ledger init` also creates `.lem/ledger/README.md`.
+- `src/Lem.Ledger.Host/GitSync.fs`, wired in Host.fs after `ledgerRepo`:
+  - Opens the provider for `options.Workspace` and its portable id (nothing without them).
+  - The exporter is a `LedgerService.watch` on the Repo scope: on each event it appends `Export.exportable` to the git store.
+  - After each write, an index entry `InGit {decision; hash}` keyed `<stream>#<seq>/git` (additive).
+  - At start it never re-exports events that were once in git.
+- Traces `ledger.git.refused` and `ledger.git.failed`; failures never fail a settle.
+- `lem ledger list`/`show` mark files that are uncommitted.
+Tests (Lem.Host.Tests, real git):
+- settle → a file with identical hash and parents appears untracked, and nothing is committed or staged;
+- not opted in, Session and open decisions → no file;
+- a restart is idempotent;
+- WhySet exports the next prefix;
+- an alias is never exported.
+Done when: settled Repo decisions appear as working-tree files of an opted-in workspace.
+Check: `dotnet test --project tests/Lem.Host.Tests` (ledger-git tests); `dotnet test --project tests/Lem.Ledger.Host.Tests`.
+
+## T302f: import from git (branches, pulls, merges) and resolving conflicts
+Code:
+- GitSync import runs at host start, at turn start (beside `Anchoring.runner`) and before client `ledger/list|get|query`.
+- It is gated by a fingerprint: `git rev-parse HEAD` plus a digest of the `.lem/ledger` listing.
+- It imports the missing events through `ledgerStore.Append` in topological order (DAG; forks become Conflicted) and records `InGit` for them.
+- `lem ledger resolve <decision> <n|hash>`. `show` lists the candidates (answer, by, at, the commit that added each).
+- Agents: Conflicted is not binding; `relevant`/`check` show `conflict`.
+Tests (two clones of a bare repo; the CI gate's merge tests):
+- A settles and commits, B pulls → B has the same hashes.
+- Divergent settles on two branches, then merge → Conflicted with both candidates; the owner resolves; a two-parent file is exported, committed and pulled → the other clone is Settled.
+- The same answer → no conflict.
+- Import is idempotent over restarts.
+- A planted path-shaped file is refused.
+Done when: decisions travel between clones, and conflicts stay until a person resolves them.
+Check: `dotnet test --project tests/Lem.Host.Tests`; `dotnet test --project tests/Lem.Ledger.Host.Tests`; `dotnet test --project tests/Lem.Ext.LedgerGit.Tests`.
+
+## T302g: history rewrites, branch view, docs, done
+Code:
+- `GitSync.compare`: for each `InGit` settled-history event:
+  - present: the file is in the working tree or HEAD;
+  - elsewhere: reachable from another ref (`git log --all -1 -- <path>`);
+  - missing: otherwise.
+- An in-memory projection field `git: present|elsewhere|missing` (+ missing hashes), recomputed at each sync, plus the warning trace `ledger.git.history-missing`. Never restored.
+- Protocol: summaries and `ledger/get` carry `git`; a `ledger/gitStatus` notification on subscribe (for T303); CLI marks `[history missing]` and `[other branch]`.
+- Agents: settlements found only on another branch (elsewhere) do not bind.
+- Docs:
+  - spec §12.5/12.7 (export = prefix, Conflicted = fold, same-answer merge, T302 decisions);
+  - ledger.md "Git store";
+  - sdk.md and extensions.md;
+  - docs/plans/t302-ledger-git.md with as-built notes;
+  - the AGENTS repo map;
+  - tasks.md: T302b–g and T302 done.
+Tests (the CI gate's history-rewrite tests):
+- reset plus reflog gc → missing, not restored;
+- a squash that keeps the file → fine;
+- a force-pull that drops the commit → missing;
+- a branch switch → elsewhere (not bound), back → present;
+- flags survive a restart.
+Done when: rewrites are flagged in the protocol and the CLI, switches are not losses, and the docs match.
+Check: `dotnet test`; `lane check`; `bun scripts/tasks.ts check`.
+
+## Decisions (approved as recommended)
+Check: each line is approved or changed before T302b starts, and recorded in docs/plans/t302-ledger-git.md.
+- D1 What is exported: (a) the working chain prefix up to each trigger, byte for byte (includes the suggestions and drafts inside it); (b) a separate filtered chain with its own hashes and parents; (c) everything, open decisions too. Recommend (a), and reword §12.5's "only settled history".
+- D2 When to export: (a) as soon as a trigger is in the working store (a watch); (b) `lem ledger export` only; (c) a git hook at commit. Recommend (a).
+- D3 Hashes and parents: (a) shared; the working store becomes a DAG that imports forks, and local parents = all heads; (b) separate, with a mapping. Recommend (a).
+- D4 Who writes files: (a) the host, with its IFs, in the host's workspace: temporary file + move, never overwrite, no add, no commit; (b) envd in the session's environment; (c) the host also stages them. Recommend (a).
+- D5 Missing events: (a) a flag only; restoring is an explicit person's act later (CLI/T303); (b) re-export at start. Recommend (a), with `InGit` entries preventing silent restore.
+- D6 Noticing switches and pulls: (a) host start, turn start and client reads, gated by a HEAD + listing fingerprint; (b) a file watcher; (c) on query only. Recommend (a).
+- D7 File format: (a) indented JSON + newline (the hash is over the canonical form); (b) canonical single-line JSON. Recommend (a).
+- D8 Opt-in marker: (a) `lem ledger init` writes `.lem/ledger/README.md` (plus repo.json); (b) a `.gitkeep`; (c) a config slot. Recommend (a).
+- D9 Conflicted: (a) a status folded from the DAG: concurrent Settled events with different answers (the same answer merges); (b) any concurrent Settled; (c) a new event. Recommend (a), with a spec note; v1 meaning is kept.
+- D10 Where T303 reads it: (a) `ledger/*`: summary fields `conflict` and `git`, `ledger/get`, a `ledger/gitStatus` notification, `ledger/resolveConflict`; (b) a new event stream. Recommend (a).
+- D11 Delivery: (a) none on Conflicted; on a resolution only if the origin lacked that settlement; (b) re-deliver on every resolution. Recommend (a).
+- D12 What a person sees: (a) the candidates (answer, by, at, commit) in show/get, `lem ledger resolve`, and agents not bound; (b) agents use the newest settlement. Recommend (a).
+- D13 Git store `Watch`: (a) its own appends plus clock-polled listing changes; (b) appends only. Recommend (a).
+- D14 Extension vs core: (a) `lem.ledger.git` on Lem.Sdk only, through a privileged provider factory with IFs + IShell (SDK minor bump), and the pure DAG/layout code in Lem.Ledger; (b) core in Lem.Ledger.Host. Recommend (a).
+- D15 Path-shaped ids: (a) refused on export and on file import, traced; (b) on export only. Recommend (a).
+- D16 Anchors over git diffs (ledger.md mentions it; the T302 row does not): (a) a new task after T302g; (b) in T302f. Recommend (a).
