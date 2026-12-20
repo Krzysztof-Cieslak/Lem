@@ -721,6 +721,51 @@ let tests =
                     "privileged"
             }
 
+            test "lem.ledger.git loads natively; a project cannot contribute ledger stores" {
+                let git = Lem.Ext.LedgerGit.LedgerGit.extension
+
+                // The host's catalog has the ledger's types (`Builtins.catalog`).
+                let settings =
+                    { defaultSettings with
+                        Catalog =
+                            Catalog.create (
+                                ContributionType.info words :: Sample.Points.all
+                                @ LedgerStores.contributionTypes
+                            )
+                    }
+
+                let host = bootstrapWith settings [ builtin git ]
+                Expect.equal (report host) [ $"{git.Manifest.Id} [in-binary] activated" ] "activated"
+
+                match ExtensionHost.contributions LedgerStores.contributionType host with
+                | [ contributed ] ->
+                    Expect.equal contributed.By $"{git.Manifest.Id}/git" "the provider, by id"
+                    Expect.equal contributed.Value.Id "git" "its id"
+                | other -> failtest $"{other}"
+
+                let fromProject =
+                    bootstrapWith
+                        { settings with
+                            Trust =
+                                { settings.Trust with
+                                    ProjectTrusted = true
+                                }
+                        }
+                        [
+                            Candidate.create
+                                Source.Project
+                                (Package.Native
+                                    { git with
+                                        Manifest = { git.Manifest with Id = "acme.ledger" }
+                                    })
+                        ]
+
+                Expect.stringStarts
+                    (List.head (report fromProject))
+                    "acme.ledger [in-binary] rejected: trust.privileged"
+                    "privileged"
+            }
+
             test "the sandbox drivers load natively; a project cannot contribute sandbox drivers" {
                 let builtIns =
                     [

@@ -178,6 +178,13 @@
           "Lem.Sdk": "[0.0.0, )"
         }
       },
+      "lem.ext.ledgergit": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[11.0.101, )",
+          "Lem.Sdk": "[0.0.0, )"
+        }
+      },
       "lem.ext.modelanthropic": {
         "type": "Project",
         "dependencies": {

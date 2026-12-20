@@ -25,6 +25,7 @@
     <Compile Include="HostAgents.fs" />
     <Compile Include="HostGoals.fs" />
     <Compile Include="WorkspaceCopy.fs" />
+    <Compile Include="LedgerStores.fs" />
     <Compile Include="SafeOutput.fs" />
     <Compile Include="HostWorkflows.fs" />
     <Compile Include="WorkflowWorker.fs" />
@@ -77,6 +78,7 @@
     <ProjectReference Include="..\..\extensions\Lem.Ext.SandboxNone\Lem.Ext.SandboxNone.fsproj" />
     <ProjectReference Include="..\..\extensions\Lem.Ext.CopyWorktree\Lem.Ext.CopyWorktree.fsproj" />
     <ProjectReference Include="..\..\extensions\Lem.Ext.CopyLane\Lem.Ext.CopyLane.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.LedgerGit\Lem.Ext.LedgerGit.fsproj" />
     <ProjectReference Include="..\..\extensions\Lem.Ext.WorkflowMarkdown\Lem.Ext.WorkflowMarkdown.fsproj" />
     <ProjectReference Include="..\..\extensions\Lem.Ext.WorkflowFSharp\Lem.Ext.WorkflowFSharp.fsproj" />
     <ProjectReference Include="..\..\extensions\Lem.Ext.Outputs\Lem.Ext.Outputs.fsproj" />

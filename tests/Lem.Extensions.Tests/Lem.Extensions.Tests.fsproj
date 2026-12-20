@@ -42,6 +42,7 @@
     <ProjectReference Include="..\..\extensions\Lem.Ext.StoreFile\Lem.Ext.StoreFile.fsproj" />
     <ProjectReference Include="..\..\extensions\Lem.Ext.StoreEphemeral\Lem.Ext.StoreEphemeral.fsproj" />
     <ProjectReference Include="..\..\extensions\Lem.Ext.SandboxNone\Lem.Ext.SandboxNone.fsproj" />
+    <ProjectReference Include="..\..\extensions\Lem.Ext.LedgerGit\Lem.Ext.LedgerGit.fsproj" />
     <ProjectReference Include="..\..\extensions\Lem.Ext.SandboxBubblewrap\Lem.Ext.SandboxBubblewrap.fsproj" />
     <ProjectReference Include="..\..\extensions\Lem.Ext.SandboxSeatbelt\Lem.Ext.SandboxSeatbelt.fsproj" />
     <ProjectReference Include="..\..\extensions\Lem.Ext.Outputs\Lem.Ext.Outputs.fsproj" />

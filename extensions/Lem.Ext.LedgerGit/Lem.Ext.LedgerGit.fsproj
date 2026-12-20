@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The bundled lem.ledger.git package (spec §12.5, T302d): the `git` ledger store provider, the decision
+    ledger's settled history as files under .lem/ledger in the workspace (one per stored event), for git
+    to carry between clones. A native extension: like every package under extensions/, it references the
+    public SDK (src/Lem.Sdk) and nothing else. See README.md and docs/modules/ledger.md (Git store).
+  -->
+  <ItemGroup>
+    <Compile Include="LedgerGit.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="README.md" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Lem.Sdk\Lem.Sdk.fsproj" />
+  </ItemGroup>
+</Project>

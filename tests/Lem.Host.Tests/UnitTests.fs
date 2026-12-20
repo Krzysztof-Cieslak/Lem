@@ -304,6 +304,7 @@ let tests =
                                 "sandbox.none"
                                 "copy.worktree"
                                 "copy.lane"
+                                "ledger.git"
                                 "workflow.markdown"
                                 "workflow.fsharp"
                                 "outputs"
