@@ -40,6 +40,26 @@ type AnchorCheck =
     override this.ToString() =
         string this.Anchor + ": " + string this.Freshness
 
+/// Where a decision's history in the workspace's git store is now (T302g, spec §12.5): the host compares
+/// the events it once had in git (its `InGit` entries) with the working tree, HEAD and the other refs at each
+/// sync. Kept in memory only (recomputed after a restart), never written to an event.
+[<RequireQualifiedAccess>]
+type GitStatus =
+    /// Every event it had in git is in the working tree or at HEAD.
+    | Present
+    /// Some of its events are only in commits of another ref (a branch switch): what it settled is not
+    /// binding here.
+    | Elsewhere
+    /// These events are in no ref any more (a reset, a force-pull that dropped a commit; the reflog does not count):
+    /// history was rewritten. The host never writes them back; a person decides.
+    | Missing of hashes: EventHash list
+
+    override this.ToString() =
+        match this with
+        | Present -> "present"
+        | Elsewhere -> "elsewhere"
+        | Missing hashes -> "missing " + string hashes.Length + " events"
+
 /// A decision in a list.
 type DecisionSummary =
     {
@@ -61,6 +81,8 @@ type DecisionSummary =
         Checks: AnchorCheck list
         /// While conflicted: the concurrent settlements a person chooses from (T302c).
         Conflict: Candidate list
+        /// Where its history in the workspace's git store is now (T302g); `None` when none of it was ever there.
+        Git: GitStatus option
     }
 
     override this.ToString() =
@@ -82,6 +104,17 @@ type GetParams =
     }
 
     override this.ToString() = this.Decision.Value
+
+/// `ledger/get`'s result: a decision's state, and where its history in git is now (T302g).
+type DecisionView =
+    {
+        State: DecisionState
+        /// `None` when none of its history was ever in the git store.
+        Git: GitStatus option
+    }
+
+    override this.ToString() =
+        string this.State.Seq + " events" + (this.Git |> Option.map (fun git -> ", git " + string git) |> Option.defaultValue "")
 
 /// `ledger/query` params (`relevant` before judgments, spec §12.6): decisions whose anchors, path
 /// prefix, topics or words match, in a scope, with a status.
@@ -322,6 +355,31 @@ module ProtocolCodecs =
         |> Codec.describe "A code span and what a check of the workspace now found for it."
         |> Codec.named "AnchorCheck"
 
+    let gitStatus: Codec<GitStatus> =
+        Codec.union "status" {
+            let! present = Codec.case0 "present" GitStatus.Present
+            and! elsewhere = Codec.case0 "elsewhere" GitStatus.Elsewhere
+
+            and! missing =
+                Codec.case1
+                    "missing"
+                    GitStatus.Missing
+                    (Field.required
+                        "missing"
+                        (Codec.list Codecs.eventHash
+                         |> Codec.describe "The events that are in no ref any more."))
+
+            return
+                fun value ->
+                    match value with
+                    | GitStatus.Present -> present
+                    | GitStatus.Elsewhere -> elsewhere
+                    | GitStatus.Missing hashes -> missing hashes
+        }
+        |> Codec.describe
+            "Where a decision's history in the repository's git store is now: present (in the working tree or at HEAD); elsewhere (only on another branch: its settlement does not bind here, do not reuse it); missing (history was rewritten and these events are in no ref any more)."
+        |> Codec.named "LedgerGitStatus"
+
     let summary: Codec<DecisionSummary> =
         Codec.record {
             let! id = Codec.field "id" (fun (s: DecisionSummary) -> s.Id) Codecs.decisionId
@@ -359,6 +417,8 @@ module ProtocolCodecs =
                     (Codec.list Codecs.candidate
                      |> Codec.describe "While conflicted: the concurrent settlements a person chooses from.")
 
+            and! git = Codec.optionalField "git" (fun s -> s.Git) gitStatus
+
             return
                 {
                     Id = id
@@ -372,6 +432,7 @@ module ProtocolCodecs =
                     Lost = Option.defaultValue [] lost
                     Checks = Option.defaultValue [] checks
                     Conflict = Option.defaultValue [] conflict
+                    Git = git
                 }
         }
         |> Codec.describe "A decision in a list."
@@ -442,6 +503,61 @@ module ProtocolCodecs =
         }
         |> Codec.describe "A decision's state, and its effective why with its source."
         |> Codec.named "DecisionView"
+
+    /// `ledger/get`'s result (T302g): the decision's state as `view` writes it, and where its history in git
+    /// is now (`git`, when any of it was ever there).
+    let decisionView: Codec<DecisionView> =
+        Codec.record {
+            let! decision =
+                Codec.optionalField "decision" (fun (v: DecisionView) -> v.State.Decision) Codecs.record
+
+            and! sq = Codec.field "seq" (fun v -> v.State.Seq) seq
+            and! head = Codec.optionalField "head" (fun v -> v.State.Head) Codecs.eventHash
+
+            and! heads =
+                Codec.optionalField
+                    "heads"
+                    (fun v ->
+                        if v.State.Heads = Option.toList v.State.Head then
+                            None
+                        else
+                            Some v.State.Heads)
+                    (Codec.list Codecs.eventHash
+                     |> Codec.describe "The events no other names as a parent, when not the head alone.")
+
+            and! _ =
+                Codec.optionalField
+                    "why"
+                    (fun v -> v.State.Decision |> Option.bind Decision.why)
+                    Codecs.effectiveWhy
+
+            and! _ =
+                Codec.optionalField
+                    "stale"
+                    (fun v ->
+                        match v.State.Decision with
+                        | Some decision when decision.Stale -> Some true
+                        | _ -> None)
+                    (Codec.bool
+                     |> Codec.describe "Settled with a code span lost: what it was anchored to changed.")
+
+            and! git = Codec.optionalField "git" (fun v -> v.Git) gitStatus
+
+            return
+                {
+                    State =
+                        {
+                            Decision = decision
+                            Seq = sq
+                            Head = head
+                            Heads = heads |> Option.defaultWith (fun () -> Option.toList head)
+                            History = DecisionHistory.Empty
+                        }
+                    Git = git
+                }
+        }
+        |> Codec.describe "A decision's state, its effective why with its source, and where its history in git is now."
+        |> Codec.named "LedgerDecisionView"
 
     let query: Codec<LedgerQuery> =
         Codec.record {
@@ -672,6 +788,21 @@ module ProtocolCodecs =
         }
         |> Codec.describe "One decision's events, or every decision's, after a position: replayed, then live."
         |> Codec.named "LedgerSubscribeParams"
+
+    /// `ledger/gitStatus` (T302g): where the history in git of each decision a subscription selects is now,
+    /// by decision id (decisions none of whose history was ever in git are left out).
+    let gitStatuses: Codec<Map<DecisionId, GitStatus>> =
+        Codec.stringMap gitStatus
+        |> Codec.map
+            (fun statuses -> statuses |> Map.toSeq |> Seq.map (fun (id, s) -> DecisionId id, s) |> Map.ofSeq)
+            (fun statuses ->
+                statuses
+                |> Map.toSeq
+                |> Seq.map (fun (id: DecisionId, s) -> id.Value, s)
+                |> Map.ofSeq)
+        |> Codec.describe
+            "Where each decision's history in the repository's git store is now, by decision id: sent when a subscription starts and whenever it changes."
+        |> Codec.named "LedgerGitStatuses"
 
     let notice: Codec<LedgerNotice> =
         Codec.record {

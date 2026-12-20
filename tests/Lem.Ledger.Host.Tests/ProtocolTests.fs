@@ -43,6 +43,31 @@ let private connectWith (h: Harness) (caller: LedgerProtocol.Caller) (notices: C
     | Ok peer -> peer
     | Error e -> failtest (string e)
 
+/// A host serving the ledger protocol to one client that keeps the `ledger/gitStatus` notices it gets (T302g).
+let private connectGit (h: Harness) (statuses: ConcurrentQueue<Map<DecisionId, GitStatus>>) : Peer =
+    let limits = ConnectionLimits.frames ConnectionLimits.defaults
+    let clientSide, serverSide = InProcess.pair 65536 limits limits
+
+    let server =
+        Service.create
+            { Name = "host"; Version = "0" }
+            (LedgerProtocol.handlers h.Service (LedgerRepoSource.ofId "r1") (fun _ -> Ok(Attribution.create alice.User.Value "tui")) clientKey)
+
+    let client =
+        Service.create
+            { Name = "tui"; Version = "0" }
+            [
+                Handler.notification LedgerProtocol.gitStatus (fun _ status -> Eff.ret (statuses.Enqueue status))
+            ]
+
+    let accepting = Eff.run h.Env (Rpc.accept server serverSide)
+    let peer = wait (Eff.run h.Env (Rpc.connect client [] clientSide))
+    wait accepting |> ignore
+
+    match peer with
+    | Ok peer -> peer
+    | Error e -> failtest (string e)
+
 let private connect (h: Harness) (caller: LedgerProtocol.Caller) : Peer =
     connectWith h caller (ConcurrentQueue<LedgerNotice>())
 
@@ -420,7 +445,7 @@ let tests =
                 | other -> failtest (string other)
 
                 match call h peer LedgerProtocol.get { Decision = decision } with
-                | Ok state ->
+                | Ok { State = state } ->
                     Expect.equal state.Decision.Value.Status DecisionStatus.Conflicted "conflicted"
                     Expect.equal state.Heads.Length 2 "two heads"
                 | other -> failtest (string other)
@@ -468,7 +493,7 @@ let tests =
 
                 let whyOf () =
                     match call h peer LedgerProtocol.get { Decision = decision } with
-                    | Ok state -> state.Decision |> Option.bind Decision.why
+                    | Ok { State = state } -> state.Decision |> Option.bind Decision.why
                     | other -> failtest (string other)
 
                 Expect.equal (whyOf () |> Option.map _.Source) (Some WhySource.Draft) "a draft"
@@ -524,6 +549,68 @@ let tests =
                     "a person's why wins"
 
                 Expect.contains LedgerProtocol.people LedgerProtocol.setWhy.Name "owner only"
+            }
+
+            test "summaries, get and subscriptions carry where a decision's history in git is (T302g)" {
+                let h = harness ()
+                let decision = (h.Open request).Id
+                let other = (h.Open { request with Key = Key "other" }).Id
+                let statuses = ConcurrentQueue<Map<DecisionId, GitStatus>>()
+                let peer = connectGit h statuses
+                use cancel = new CancellationTokenSource()
+
+                let following =
+                    Eff.run
+                        { h.Env with
+                            Scope = Scope.ofCancellation cancel.Token
+                        }
+                        (Rpc.call peer LedgerProtocol.subscribe { Decision = Some decision; After = Map.empty })
+
+                until "the first status" (fun () -> statuses.Count = 1)
+                Expect.equal (Seq.head statuses) Map.empty "nothing in git yet"
+
+                WorkingStore.setGit h.Store (Map.ofList [ decision, GitStatus.Elsewhere; other, GitStatus.Present ])
+                until "the change" (fun () -> statuses.Count = 2)
+
+                Expect.equal
+                    (Seq.last statuses)
+                    (Map.ofList [ decision, GitStatus.Elsewhere ])
+                    "the subscription's decision only"
+
+                // Another decision's change sends nothing.
+                WorkingStore.setGit h.Store (Map.ofList [ decision, GitStatus.Elsewhere; other, GitStatus.Missing [] ])
+                Thread.Sleep 200
+                Expect.equal statuses.Count 2 "nothing new for this subscription"
+
+                match call h peer LedgerProtocol.get { Decision = decision } with
+                | Ok view ->
+                    Expect.equal view.Git (Some GitStatus.Elsewhere) "get carries it"
+
+                    Expect.equal
+                        (Lem.Contracts.Json.tryField "git" (LedgerProtocol.get.Result.Encode view)
+                         |> Option.bind (Lem.Contracts.Json.tryField "status"))
+                        (Some(Lem.Contracts.Json.String "elsewhere"))
+                        "on the wire"
+                | other -> failtest (string other)
+
+                match call h peer LedgerProtocol.list { Scope = None; Statuses = []; Stale = None } with
+                | Ok listed ->
+                    Expect.equal
+                        (listed.Decisions |> List.map (fun s -> s.Id, s.Git))
+                        ([ decision, Some GitStatus.Elsewhere; other, Some(GitStatus.Missing []) ] |> List.sortBy fst)
+                        "summaries carry it"
+                | other -> failtest (string other)
+
+                cancel.Cancel()
+
+                match
+                    (try
+                        Some(waitOn "the cancelled subscription" following)
+                     with :? OperationCanceledException ->
+                         None)
+                with
+                | Some(Ok position) -> failtest $"ended with {position}"
+                | _ -> ()
             }
 
             test

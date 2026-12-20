@@ -114,6 +114,27 @@ type GitImport =
         else
             "unchanged"
 
+/// Where one event's file of the git store is now (T302g), as the host's git finds it
+/// (`LedgerGitFiles.locate`, Lem.Host).
+[<RequireQualifiedAccess>]
+type GitFile =
+    /// In the working tree, or at HEAD.
+    | Here
+    /// Only in commits of another ref (another branch, a remote's branch, a tag).
+    | Elsewhere
+    /// In no ref.
+    | Missing
+
+    override this.ToString() =
+        match this with
+        | Here -> "here"
+        | Elsewhere -> "elsewhere"
+        | Missing -> "missing"
+
+/// Finds where the git store's files are now (T302g): each event file's path (`GitLayout.path`, relative to
+/// the workspace) and where it is; a path it leaves out is `Missing`. The host's is `LedgerGitFiles.locate`.
+type GitLocate = string list -> CancellationToken -> Task<Map<string, GitFile>>
+
 /// The host's importer from the workspace's git store (T302f), as `GitSync.importer` makes it: one import
 /// at a time, each only when the workspace's fingerprint changed since the last one (D6).
 [<Sealed>]
@@ -487,21 +508,93 @@ module GitSync =
             return outcome
         }
 
+    // ---- History rewrites (T302g) ---------------------------------------------------------------
+
+    /// Where each decision's history once in git is now (T302g, D5): every event recorded `InGit` is looked
+    /// up (`locate`) and the decision is `Present` when each is in the working tree or at HEAD, `Elsewhere`
+    /// when some are only in commits of another ref (a branch switch: not a loss), and `Missing` with the
+    /// events in no ref (a reset whose commit expired from the reflog, a force-pull that dropped it). The
+    /// result is put in the projection (`Projection.Git`, in memory only, so a restart compares again) and
+    /// every missing decision is traced (`ledger.git.history-missing`). Nothing is ever written back to git:
+    /// restoring lost history is a person's act.
+    let compare<'R when 'R :> ITrace and 'R :> IScope>
+        (store: WorkingStore)
+        (locate: GitLocate)
+        : Eff<'R, Map<DecisionId, GitStatus>> =
+        eff {
+            let inGit = store.InGit
+
+            let paths =
+                [
+                    for KeyValue(decision, hashes) in inGit do
+                        for hash in hashes -> GitLayout.path decision hash
+                ]
+
+            let find: Eff<'R, Map<string, GitFile>> =
+                fun env ->
+                    if paths.IsEmpty then
+                        Task.FromResult Map.empty
+                    else
+                        locate paths env.Scope.Cancellation
+
+            let! found = find
+
+            let statuses =
+                inGit
+                |> Map.map (fun decision hashes ->
+                    let at (hash: EventHash) =
+                        found
+                        |> Map.tryFind (GitLayout.path decision hash)
+                        |> Option.defaultValue GitFile.Missing
+
+                    match hashes |> Seq.filter (fun hash -> at hash = GitFile.Missing) |> List.ofSeq with
+                    | _ :: _ as missing -> GitStatus.Missing missing
+                    | [] when hashes |> Seq.exists (fun hash -> at hash = GitFile.Elsewhere) -> GitStatus.Elsewhere
+                    | [] -> GitStatus.Present)
+
+            WorkingStore.setGit store statuses
+
+            for KeyValue(decision, status) in statuses do
+                match status with
+                | GitStatus.Missing hashes ->
+                    do!
+                        Trace.warning
+                            "ledger.git.history-missing"
+                            [
+                                Attr.text "decision" decision.Value
+                                Attr.int "events" (int64 hashes.Length)
+                                Attr.text "hashes" (hashes |> List.map _.Value |> String.concat " ")
+                            ]
+                | GitStatus.Present
+                | GitStatus.Elsewhere -> ()
+
+            return statuses
+        }
+
     /// The host's importer (`GitImporter`): imports (`importFrom`) on the ledger's environment, with the
     /// caller's cancellation, when `fingerprint` (the workspace's HEAD and the store's listing, D6) changed
-    /// since the last import. A defect while importing (a store that throws) is traced as
-    /// `ledger.git.failed` and the import is tried again at the next sync.
+    /// since the last import, then compares the history once in git with where its files are now
+    /// (`compare` with `locate`, T302g). A defect while importing or comparing (a store that throws) is
+    /// traced as `ledger.git.failed` and the import is tried again at the next sync.
     let importer<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
         (service: LedgerService<'R>)
         (git: LedgerStore)
         (repo: string)
+        (locate: GitLocate)
         (fingerprint: CancellationToken -> Task<string>)
         : GitImporter =
         let run (cancellation: CancellationToken) : Task<GitImport> =
             let env = service.Env
 
+            let importAndCompare =
+                eff {
+                    let! outcome = importFrom service git repo
+                    let! _ = compare service.Store locate
+                    return outcome
+                }
+
             (eff {
-                match! Eff.catch (importFrom service git repo) with
+                match! Eff.catch importAndCompare with
                 | Ok outcome -> return outcome
                 | Error e when cancellation.IsCancellationRequested -> return raise e
                 | Error e ->

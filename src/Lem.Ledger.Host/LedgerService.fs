@@ -505,6 +505,19 @@ module LedgerService =
             | None -> return Error(LedgerError.UnknownDecision decision)
         }
 
+    /// A decision's state as of its stream's head (`get`), and where its history in the git store is now
+    /// (`Projection.Git`, T302g): `ledger/get`'s result.
+    let view<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
+        (service: LedgerService<'R>)
+        (decision: DecisionId)
+        : Eff<'R, Result<DecisionView, LedgerError>> =
+        get service decision
+        |> EffResult.map (fun state ->
+            {
+                State = state
+                Git = service.Store.Projection.Git.TryFind decision
+            })
+
     /// The decisions a query selects (`LedgerIndex.query`), from the projection.
     let query<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
         (service: LedgerService<'R>)

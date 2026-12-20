@@ -254,6 +254,12 @@ module WorkingStore =
                     | _ -> ()
             }
 
+    /// Sets where each decision's history in the git store is now (`Projection.Git`, T302g: `GitSync.compare`):
+    /// in memory only. Setting the same again changes nothing (and wakes no watcher).
+    let setGit (store: WorkingStore) (git: Map<DecisionId, GitStatus>) : unit =
+        if store.Projection.Git <> git then
+            store.Update(fun projection -> { projection with Git = git })
+
     /// Makes `old` an alias of the repository id `id` in the projection (`LedgerIndex.alias`, T302a): in
     /// memory only, so the host sets it again after every start. Setting it again changes nothing.
     let alias (store: WorkingStore) (old: string) (id: string) : unit =

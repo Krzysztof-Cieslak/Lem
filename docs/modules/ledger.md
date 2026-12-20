@@ -242,6 +242,23 @@ decisions, and `relevant` gives them as before, each with its candidates (`confl
 conflicted decision binds nothing. Limits: `lem ledger` without a serving host runs its own ledger, which
 does not import: what a pull brought is imported at the next host start.
 
+**History rewrites (T302g).** Each import is followed by `GitSync.compare`: every event recorded `InGit` is
+looked up in git (`LedgerGitFiles.locate`: the working tree, then `git ls-tree -r HEAD -- .lem/ledger`, then
+`git log --all --relative --name-only -- <paths>` in batches of 100) and each decision with events once in git
+gets a `GitStatus` in the projection (`Projection.Git`, in memory only: a restart compares again at its first
+sync, so the flags survive it): `present` (every file in the working tree or at HEAD), `elsewhere` (some only in
+another ref's commits: a branch switch is not a loss) or `missing` with the events in no ref (a reset, a rebase
+or a force-pull that dropped the commit; the reflog does not count, so a reset is missing before the reflog
+expires too). A missing decision is traced `ledger.git.history-missing` (a warning) at each compare; its files
+are never written back (D5: `InGit` keeps the exporter from it; its next trigger fails with a `Conflict` until a
+person restores the files). Agents: `check` leaves out a decision whose history is `elsewhere` (its settlement
+is another branch's, so it binds nothing here) and `relevant` gives it with `git`; a `missing` one still answers
+(the loss is flagged, the decision stands). `lem ledger list` marks `[history missing]` and `[other branch]`,
+`show` explains them (and lists the missing events); `lem ledger` without a serving host compares before it
+runs. Limits: the compare runs only when the fingerprint changed, so a ref deleted or moved without HEAD or
+the store's files changing (deleting the branch that held `elsewhere` events) is seen at the next change or
+start.
+
 ## Service
 
 `LedgerService`: `openDecision`, `appendOption`, `appendCriterion`, `suggest`, `addFinding`,
@@ -251,7 +268,7 @@ does not import: what a pull brought is imported at the next host start.
 
 ## Client protocol
 
-`ledger/list`, `get`, `query`, `subscribe` (+ the `ledger/event` notification) for viewers;
+`ledger/list`, `get`, `query`, `subscribe` (+ the `ledger/event` and `ledger/gitStatus` notifications) for viewers;
 `ledger/settle`, `setWhy`, `reopen`, `discard`, `supersede`, `promote` for the owner only, the caller made a person by
 `IdentityServer.caller`. `ledger/get` returns the state with its effective why beside it
 (`ProtocolCodecs.view`: a top-level `why {text, source, generation}`); summaries in `list` and `query`
@@ -259,7 +276,10 @@ carry the same `why`. `ledger/promote` puts a decision in the host's repository 
 none or name it (by its portable id or an alias), and refuses another (`NotPromotable`): a host's agents see
 only its repository's decisions. The event always carries the portable id (`LedgerRepoSource.Ensure`: the
 first promotion writes `.lem/repo.json`), never a path. The CLI does the same through a serving host, or its
-own ledger when none serves.
+own ledger when none serves. Where a decision's history in git is now (T302g, below `Stores`) is the summaries'
+and `ledger/get`'s `git` (`ProtocolCodecs.decisionView`: the view's members and `git`), and `ledger/subscribe`
+sends `ledger/gitStatus` (decision id → status, for the decisions it selects) when it starts and whenever that
+changes.
 
 ## Repository id (T302a)
 
@@ -358,7 +378,9 @@ replay declares the same and answers from the journal without a ledger.
 - **T302** (`lem.ledger.git`): a `LedgerStoreProvider` contribution whose store passes `LedgerStoreConformance`
   (`tests/Lem.Ledger.Host.Tests/Conformance`, linked into `tests/Lem.Ext.LedgerGit.Tests`); stored events carry canonical hashes and causal parents, so
   histories copy byte for byte; imported forks fold to `Conflicted` (T302c, above).
-- **T303** (Decisions panel): `ledger/*` and `ledger/subscribe` (replay, then live, resumable by position).
+- **T303** (Decisions panel): `ledger/*` and `ledger/subscribe` (replay, then live, resumable by position), with
+  `conflict`, `git` and `ledger/gitStatus` to flag conflicts and rewritten history (restoring lost files is a
+  person's act there, D5).
 - **T306b** (Choice gates): `Delivery.awaitForStep` / `resumeStep`.
 - **T402** (judgments): `relevant` and `check` are the baseline before judgments.
 - **T404** (triggers): a `LedgerService.watch` on `Settled`.

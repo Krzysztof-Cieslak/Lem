@@ -100,6 +100,9 @@ type Projection =
         /// decisions promoted before `.lem/repo.json` carry): repository scopes compare through them. Set by
         /// the host (`LedgerService.alias`), never written to an event.
         Aliases: Map<string, string>
+        /// Where each decision's history in the workspace's git store is now (T302g: `GitSync.compare`, at each
+        /// sync), for the decisions with events once in git. Never persisted: a start compares again.
+        Git: Map<DecisionId, GitStatus>
     }
 
     override this.ToString() =
@@ -200,6 +203,7 @@ module LedgerIndex =
             ByWord = Map.empty
             Globbed = Set.empty
             Aliases = Map.empty
+            Git = Map.empty
         }
 
     /// The projection with `old` an alias of the repository id `id` (T302a): scopes in either match a
@@ -402,8 +406,8 @@ module LedgerIndex =
                         Set.add id cleared.Globbed
             }
 
-    /// A decision's summary for lists.
-    let summary (entry: DecisionEntry) : DecisionSummary =
+    /// A decision's summary for lists, with where its history in git is now (`Projection.Git`).
+    let summary (projection: Projection) (entry: DecisionEntry) : DecisionSummary =
         let record = entry.Record
 
         {
@@ -418,6 +422,7 @@ module LedgerIndex =
             Lost = record.Lost
             Checks = []
             Conflict = record.Conflict
+            Git = projection.Git.TryFind record.Id
         }
 
     let private lookup (index: Map<'K, Set<DecisionId>>) (key: 'K) : Set<DecisionId> =
@@ -476,13 +481,17 @@ module LedgerIndex =
         | Some wanted -> entry.Record.Stale = wanted
         | None -> true
 
-    let private limited (limit: int option) (entries: DecisionEntry list) : DecisionSummary list =
+    let private limited
+        (projection: Projection)
+        (limit: int option)
+        (entries: DecisionEntry list)
+        : DecisionSummary list =
         let entries =
             match limit with
             | Some limit -> List.truncate limit entries
             | None -> entries
 
-        entries |> List.map summary
+        entries |> List.map (summary projection)
 
     /// The decisions a query selects, in id order: in its scope and with its statuses, anchored to or
     /// covering one of its paths (if any), with one of its topics (if any), and with all its words.
@@ -518,7 +527,7 @@ module LedgerIndex =
                 |> Seq.map (fun id -> projection.Decisions[id])
                 |> Seq.filter (fun entry -> withStatus q.Statuses entry && withStale q.Stale entry)
                 |> List.ofSeq
-                |> limited q.Limit
+                |> limited projection q.Limit
         }
 
     /// How many results `relevant` gives when the query sets no limit.
@@ -558,20 +567,22 @@ module LedgerIndex =
                 |> List.map fst
 
         {
-            Decisions = ranked |> limited (Some(Option.defaultValue DefaultRelevant q.Limit))
+            Decisions = ranked |> limited projection (Some(Option.defaultValue DefaultRelevant q.Limit))
         }
 
     /// The settled decisions that answer a check (spec §12.6, before judgments), in id order: those
     /// opened with the key whose scope is the check's now, or with a current code span (not lost) with the
     /// digest. Stale ones are flagged (`DecisionSummary.Stale`), not left out. A conflicted decision (T302f)
     /// is one too, with its candidates (`DecisionSummary.Conflict`) and no answer: nothing binds until a person
-    /// resolves it.
+    /// resolves it. A decision whose history is only on another branch (`GitStatus.Elsewhere`, T302g) answers
+    /// nothing here: it is left out.
     let check (projection: Projection) (q: CheckQuery) : DecisionList =
         let matches (entry: DecisionEntry) =
             let record = entry.Record
 
             (record.Status = DecisionStatus.Settled
              || record.Status = DecisionStatus.Conflicted)
+            && projection.Git.TryFind record.Id <> Some GitStatus.Elsewhere
             && (match q with
                 | CheckQuery.Key(scope, key) -> record.Opening.Key = key && sameScope projection record.Scope scope
                 | CheckQuery.Digest digest ->
@@ -586,7 +597,7 @@ module LedgerIndex =
                 projection.Decisions
                 |> Map.values
                 |> Seq.filter matches
-                |> Seq.map summary
+                |> Seq.map (summary projection)
                 |> List.ofSeq
         }
 

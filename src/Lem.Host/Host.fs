@@ -662,7 +662,18 @@ module Host =
                             }
                             (LedgerGitFiles.fingerprint options.Workspace)
 
-                    Some(Lem.Ledger.Host.GitSync.importer ledger store id fingerprint)
+                    // Where the history once in git is now (T302g): flagged at each import, never restored.
+                    let locate (paths: string list) (cancellation: Threading.CancellationToken) =
+                        Eff.run
+                            { env2 with
+                                Scope =
+                                    { env2.Scope with
+                                        Cancellation = cancellation
+                                    }
+                            }
+                            (LedgerGitFiles.locate options.Workspace paths)
+
+                    Some(Lem.Ledger.Host.GitSync.importer ledger store id locate fingerprint)
                 | _ -> None
 
             match gitImporter with
