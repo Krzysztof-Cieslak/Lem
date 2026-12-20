@@ -258,4 +258,34 @@ let tests =
                 finally
                     Scratch.deleteTree dir
             }
+
+            test "the fingerprint follows the repository's refs, not their directories' times" {
+                let dir = workspace ()
+
+                try
+                    gitAt dir [ "init"; "-q"; "-b"; "main" ] |> ignore
+                    File.WriteAllText(Path.Combine(dir, "a.txt"), "a\n")
+                    gitAt dir [ "add"; "-A" ] |> ignore
+                    gitAt dir [ "commit"; "-q"; "-m"; "a" ] |> ignore
+                    gitAt dir [ "branch"; "feature/one" ] |> ignore
+                    gitAt dir [ "tag"; "v1" ] |> ignore
+                    let refs = Path.Combine(dir, ".git", "refs")
+                    let first = fingerprintOf dir
+                    Expect.equal (fingerprintOf dir) first "listed again, unchanged"
+
+                    // As for the store's directories: a refs directory's time alone changes nothing.
+                    for sub in [ refs; Path.Combine(refs, "heads"); Path.Combine(refs, "heads", "feature") ] do
+                        Directory.SetLastWriteTimeUtc(sub, DateTime.UtcNow.AddHours -1.0)
+
+                    Expect.equal (fingerprintOf dir) first "a refs directory's time"
+
+                    gitAt dir [ "branch"; "feature/two" ] |> ignore
+                    let branched = fingerprintOf dir
+                    Expect.notEqual branched first "a new branch"
+
+                    gitAt dir [ "branch"; "-D"; "feature/one" ] |> ignore
+                    Expect.notEqual (fingerprintOf dir) branched "a deleted branch"
+                finally
+                    Scratch.deleteTree dir
+            }
         ]
