@@ -495,7 +495,7 @@ let importTests =
                 let mutable fingerprint = "one"
 
                 let importer =
-                    GitSync.importer h.Service (LedgerService.ledgerStore git.Service) repo here (fun _ ->
+                    GitSync.importer h.Service (LedgerService.ledgerStore git.Service) repo here None (fun _ ->
                         Task.FromResult fingerprint)
 
                 let sync () = wait (importer.Sync none)
@@ -549,7 +549,7 @@ let importTests =
                 Expect.equal apart.Id decision "the same decision, opened apart"
 
                 let importer =
-                    GitSync.importer h.Service (LedgerService.ledgerStore git.Service) repo here (fun _ ->
+                    GitSync.importer h.Service (LedgerService.ledgerStore git.Service) repo here None (fun _ ->
                         Task.FromResult "one")
 
                 let first = wait (importer.Sync none)
@@ -592,7 +592,7 @@ let importTests =
                     }
 
                 let importer =
-                    GitSync.importer h.Service twice repo here (fun _ -> Task.FromResult fingerprint)
+                    GitSync.importer h.Service twice repo here None (fun _ -> Task.FromResult fingerprint)
 
                 let first = wait (importer.Sync none)
 
@@ -623,7 +623,7 @@ let importTests =
                 git.Settle(decision, choose "a") |> ignore
 
                 let importer =
-                    GitSync.importer h.Service (LedgerService.ledgerStore git.Service) repo here (fun _ ->
+                    GitSync.importer h.Service (LedgerService.ledgerStore git.Service) repo here None (fun _ ->
                         Task.FromResult "one")
 
                 h.Run(LedgerService.stop h.Service)
@@ -658,7 +658,7 @@ let importTests =
                     }
 
                 let importer =
-                    GitSync.importer h.Service throwing repo here (fun _ -> Task.FromResult "one")
+                    GitSync.importer h.Service throwing repo here None (fun _ -> Task.FromResult "one")
 
                 Expect.throws (fun () -> wait (importer.Sync none) |> ignore) "the import throws"
                 Expect.isNonEmpty (traced h "ledger.git.failed") "traced"
@@ -684,7 +684,7 @@ let importTests =
                 let mutable fingerprint = "one"
 
                 let importer =
-                    GitSync.importer h.Service (LedgerService.ledgerStore git.Service) repo here (fun _ ->
+                    GitSync.importer h.Service (LedgerService.ledgerStore git.Service) repo here None (fun _ ->
                         Task.FromResult fingerprint)
 
                 let mutable seen: bool list = []

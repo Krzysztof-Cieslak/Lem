@@ -575,13 +575,15 @@ module GitSync =
     /// The host's importer (`GitImporter`): imports (`importFrom`) on the ledger's environment, with the
     /// caller's cancellation, when `fingerprint` (the workspace's HEAD and the store's listing, D6) changed
     /// since the last import, then compares the history once in git with where its files are now
-    /// (`compare` with `locate`, T302g). A defect while importing or comparing (a store that throws) is
+    /// (`compare` with `locate`, T302g), and follows the repository's code spans over the commits that HEAD
+    /// moved through (`GitAnchors.afterImport` with `anchoring`, T302h). A defect while importing or comparing (a store that throws) is
     /// traced as `ledger.git.failed` and the import is tried again at the next sync.
     let importer<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
         (service: LedgerService<'R>)
         (git: LedgerStore)
         (repo: string)
         (locate: GitLocate)
+        (anchoring: GitAnchoring option)
         (fingerprint: CancellationToken -> Task<string>)
         : GitImporter =
         let run (cancellation: CancellationToken) : Task<GitImport> =
@@ -591,6 +593,11 @@ module GitSync =
                 eff {
                     let! outcome = importFrom service git repo
                     let! _ = compare service.Store locate
+
+                    match anchoring with
+                    | Some anchoring -> do! GitAnchors.afterImport service repo anchoring outcome.Imported
+                    | None -> ()
+
                     return outcome
                 }
 

@@ -11,6 +11,7 @@
     <Compile Include="DeliveryTests.fs" />
     <Compile Include="SqliteTests.fs" />
     <Compile Include="GitSyncTests.fs" />
+    <Compile Include="GitAnchorsTests.fs" />
   </ItemGroup>
 
   <ItemGroup>
