@@ -153,11 +153,14 @@ module Anchoring =
     let key (cause: string) (decision: DecisionId) (path: string) : string =
         cause + "/reanchor/" + decision.Value + "/" + path
 
-    /// Follows the anchors of the decisions visible here in files a change (`cause`: a turn's event) made:
-    /// a `Reanchor` of the spans of a decision in a file that moved, and a `LoseAnchor` of each one lost.
-    let follow<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
+    /// `follow` for the decisions `select` takes among those visible here; with `movesOnly`, spans that
+    /// would be lost are left as they are (T302h, G1: a move to a commit that does not descend from the last
+    /// one, such as a branch switch, is not a loss; the lazy checks flag the mismatch while it lasts).
+    let followWith<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
         (service: LedgerService<'R>)
         (visible: Scope -> bool)
+        (select: DecisionRecord -> bool)
+        (movesOnly: bool)
         (cause: string)
         (files: ChangedFile list)
         : Eff<'R, AnchorsFollowed list> =
@@ -165,8 +168,9 @@ module Anchoring =
             let results = ResizeArray<AnchorsFollowed>()
 
             for file in files do
-                for record in decisionsAt service visible file.Path do
+                for record in decisionsAt service visible file.Path |> List.filter select do
                     let moved, lost = followIn record file
+                    let lost = if movesOnly then [] else lost
                     let keyed = key cause record.Id file.Path
                     let mutable refused = None
 
@@ -207,6 +211,17 @@ module Anchoring =
 
             return List.ofSeq results
         }
+
+    /// Follows the anchors of the decisions visible here in files a change (`cause`: a turn's event, a git
+    /// commit transition) made: a `Reanchor` of the spans of a decision in a file that moved, and a
+    /// `LoseAnchor` of each one lost.
+    let follow<'R when 'R :> IClock and 'R :> ITrace and 'R :> IScopeWith<'R>>
+        (service: LedgerService<'R>)
+        (visible: Scope -> bool)
+        (cause: string)
+        (files: ChangedFile list)
+        : Eff<'R, AnchorsFollowed list> =
+        followWith service visible (fun _ -> true) false cause files
 
     /// A turn runner that runs `after` once each turn's runner returns (run, or recovered after a
     /// restart: what a crash left undone is done then, and what was done is keyed), unless `mode` (the

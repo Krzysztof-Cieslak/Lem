@@ -2,12 +2,77 @@ namespace Lem.Ledger.Host
 
 open System.Threading
 open System.Threading.Tasks
+open Lem.Contracts
 open Lem.Effects
 open Lem.Machines
 open Lem.Machines.Host
 open Lem.Store
 open Lem.Sdk
 open Lem.Ledger
+
+/// One entry of a store's git-anchors stream (`ledger/<store>/git-anchors`, T302h): a workspace's code spans
+/// were followed from the commit `From` to `To` (its HEAD then), the baseline its next following starts
+/// from; without `From`, HEAD was recorded and nothing followed (the workspace's first baseline). Keyed
+/// `git/<workspace>/<from>..<to>` (`GitAnchored.key`). Kept forever: add fields as optional, never change an
+/// old entry's JSON without a new schema version (golden: tests/Lem.Ledger.Host.Tests/golden/git-anchors-v1.jsonl).
+type GitAnchored =
+    {
+        /// The workspace: sha256 of its absolute path (`sha256:<hex>`).
+        Workspace: string
+        /// The commit followed from, if any.
+        From: string option
+        /// The commit followed to: the workspace's HEAD then.
+        To: string
+    }
+
+    override this.ToString() =
+        match this.From with
+        | Some from -> this.Workspace + " " + from + ".." + this.To
+        | None -> this.Workspace + " " + this.To
+
+/// The git-anchors stream's entries (T302h).
+[<RequireQualifiedAccess>]
+module GitAnchored =
+    /// The git-anchors stream of a store: `ledger/<store>/git-anchors`.
+    let stream (store: string) : StreamId =
+        StreamId("ledger/" + store + "/git-anchors")
+
+    /// The cause of following a transition: `git/<from>..<to>`, and `/<n>` when the workspace made the same
+    /// transition `n` times before (a branch switched away from and back to), so its commands are new.
+    let cause (from: string) (head: string) (times: int) : string =
+        let transition = "git/" + from + ".." + head
+
+        if times = 0 then
+            transition
+        else
+            transition + "/" + string times
+
+    /// An entry's key: `git/<workspace>/<to>` for a first baseline, else `git/<workspace>/<cause>`'s transition
+    /// (`<from>..<to>`, with `/<n>` as `cause` has it).
+    let key (entry: GitAnchored) (times: int) : IdempotencyKey =
+        match entry.From with
+        | None -> IdempotencyKey("git/" + entry.Workspace + "/" + entry.To)
+        | Some from -> IdempotencyKey("git/" + entry.Workspace + "/" + (cause from entry.To times).Substring 4)
+
+    /// `{"workspace", "to"}`, and `"from"` when set.
+    let entry: Codec<GitAnchored> =
+        Codec.record {
+            let! workspace =
+                Codec.field "workspace" (fun (e: GitAnchored) -> e.Workspace) Codec.string
+
+            and! from = Codec.optionalField "from" (fun e -> e.From) Codec.string
+            and! head = Codec.field "to" (fun e -> e.To) Codec.string
+
+            return
+                {
+                    Workspace = workspace
+                    From = from
+                    To = head
+                }
+        }
+
+    /// Version 1 of the git-anchors stream's schema.
+    let schema: EventSchema<GitAnchored> = EventSchema.create entry
 
 /// The host's working store of the decision ledger (spec §12.5): one stream per decision on the host's
 /// event store (`ledger/<store>/<decision-id>`, stored events in a linear chain), the index stream
@@ -18,10 +83,13 @@ open Lem.Ledger
 /// entry is written before the opening (`indexOpening`), and `start` re-adds the entries a host lost
 /// between an append and its refresh. Use the functions of `WorkingStore`.
 [<Sealed>]
-type WorkingStore internal (id: string, log: EventLog<StoredEvent>, index: EventLog<IndexEntry>) =
+type WorkingStore
+    internal (id: string, log: EventLog<StoredEvent>, index: EventLog<IndexEntry>, anchors: EventLog<GitAnchored>) =
     let gate = obj ()
     let mutable projection = LedgerIndex.empty
     let mutable inGit: Map<DecisionId, Set<EventHash>> = Map.empty
+    let mutable baselines: Map<string, string> = Map.empty
+    let mutable transitions: Map<string * string * string, int> = Map.empty
 
     let mutable changed =
         TaskCompletionSource<unit>(TaskCreationOptions.RunContinuationsAsynchronously)
@@ -32,6 +100,8 @@ type WorkingStore internal (id: string, log: EventLog<StoredEvent>, index: Event
     member _.Log = log
     /// The index stream's log.
     member _.Index = index
+    /// The git-anchors stream's log (T302h).
+    member _.GitAnchors = anchors
 
     /// The projection now.
     member _.Projection: Projection = lock gate (fun () -> projection)
@@ -42,6 +112,27 @@ type WorkingStore internal (id: string, log: EventLog<StoredEvent>, index: Event
 
     /// The events of each decision that were ever in the git store (`IndexChange.InGit` entries, T302e).
     member _.InGit: Map<DecisionId, Set<EventHash>> = lock gate (fun () -> inGit)
+
+    /// The commit a workspace's code spans were last followed to (`GitAnchored`, T302h), if any.
+    member _.Baseline(workspace: string) : string option =
+        lock gate (fun () -> baselines |> Map.tryFind workspace)
+
+    /// How many times a workspace followed its code spans from one commit to another.
+    member _.Transitions(workspace: string, from: string, head: string) : int =
+        lock gate (fun () -> transitions |> Map.tryFind (workspace, from, head) |> Option.defaultValue 0)
+
+    member internal _.MarkAnchored(entry: GitAnchored) =
+        lock gate (fun () ->
+            baselines <- baselines |> Map.add entry.Workspace entry.To
+
+            match entry.From with
+            | Some from ->
+                let at = entry.Workspace, from, entry.To
+
+                transitions <-
+                    transitions
+                    |> Map.add at (1 + (transitions |> Map.tryFind at |> Option.defaultValue 0))
+            | None -> ())
 
     member internal _.MarkInGit(decision: DecisionId, hash: EventHash) =
         lock gate (fun () ->
@@ -260,6 +351,61 @@ module WorkingStore =
         if store.Projection.Git <> git then
             store.Update(fun projection -> { projection with Git = git })
 
+    /// The commit a workspace's code spans were last followed to (T302h: `GitAnchors.followHead`'s baseline),
+    /// by the workspace's key (sha256 of its absolute path); `None` before its first.
+    let anchoredAt (store: WorkingStore) (workspace: string) : string option = store.Baseline workspace
+
+    /// Records that a workspace's code spans were followed from `from` (`None`: nothing followed, HEAD is
+    /// the first baseline) to `head` (T302h): an entry of the git-anchors stream, keyed by the transition and
+    /// how many times the workspace made it before (`GitAnchored.key`), so recording it again changes nothing.
+    let recordAnchoredAt<'R when 'R :> IClock and 'R :> IScope>
+        (store: WorkingStore)
+        (workspace: string)
+        (from: string option)
+        (head: string)
+        : Eff<'R, unit> =
+        eff {
+            let! now = Clock.now
+
+            let entry =
+                {
+                    Workspace = workspace
+                    From = from
+                    To = head
+                }
+
+            let times =
+                match from with
+                | Some from -> store.Transitions(workspace, from, head)
+                | None -> 0
+
+            let meta =
+                {
+                    At = now
+                    By = Attribution.system Via
+                    Key = GitAnchored.key entry times
+                    Cause = None
+                }
+
+            let append: Eff<'R, unit> =
+                fun env ->
+                    task {
+                        let stream = GitAnchored.stream store.Id
+                        let mutable added = false
+
+                        while not added do
+                            let! at = store.GitAnchors.Head stream env.Scope.Cancellation
+
+                            match! store.GitAnchors.Append stream at meta [ entry ] env.Scope.Cancellation with
+                            | Ok _
+                            | Error(Duplicate _) -> added <- true
+                            | Error(Conflict _) -> ()
+                    }
+
+            do! append
+            store.MarkAnchored entry
+        }
+
     /// Makes `old` an alias of the repository id `id` in the projection (`LedgerIndex.alias`, T302a): in
     /// memory only, so the host sets it again after every start. Setting it again changes nothing.
     let alias (store: WorkingStore) (old: string) (id: string) : unit =
@@ -276,7 +422,18 @@ module WorkingStore =
                 let cancellation = env.Scope.Cancellation
 
                 let store =
-                    WorkingStore(id, EventLog.typed LedgerMachine.schema log, EventLog.typed LedgerIndex.schema log)
+                    WorkingStore(
+                        id,
+                        EventLog.typed LedgerMachine.schema log,
+                        EventLog.typed LedgerIndex.schema log,
+                        EventLog.typed GitAnchored.schema log
+                    )
+
+                // Where each workspace's code spans were followed to (T302h).
+                let! anchored = readAll store.GitAnchors (GitAnchored.stream id) cancellation
+
+                for recorded in anchored do
+                    store.MarkAnchored recorded.Event
 
                 let! all = readAll store.Index (LedgerIndex.stream id) cancellation
 

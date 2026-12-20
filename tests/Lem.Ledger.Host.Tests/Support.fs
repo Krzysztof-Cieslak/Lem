@@ -180,14 +180,18 @@ let startOn (fakes: Fakes) (log: InMemoryEventLog<Payload>) : Harness =
 let harness () : Harness =
     startOn (fakes ()) (InMemoryEventLog<Payload>())
 
-/// A new log with the same commits as another: what a host finds when it starts again (no waiters or
-/// subscriptions of the old one).
-let copyOf (log: InMemoryEventLog<Payload>) : InMemoryEventLog<Payload> =
+/// A new log with the commits of another that `keep` keeps (a prefix of each stream): what a host finds when it
+/// starts again after a crash lost the rest.
+let copyWhere
+    (keep: StreamId -> Recorded<Payload> -> bool)
+    (log: InMemoryEventLog<Payload>)
+    : InMemoryEventLog<Payload> =
     let copy = InMemoryEventLog<Payload>()
 
     for stream in log.Streams do
         let commits =
             log.Events stream
+            |> List.filter (keep stream)
             |> List.fold
                 (fun (commits: Recorded<Payload> list list) recorded ->
                     match commits with
@@ -215,6 +219,10 @@ let copyOf (log: InMemoryEventLog<Payload>) : InMemoryEventLog<Payload> =
             | Error e -> failtest (string e)
 
     copy
+
+/// A new log with the same commits as another: what a host finds when it starts again (no waiters or
+/// subscriptions of the old one).
+let copyOf (log: InMemoryEventLog<Payload>) : InMemoryEventLog<Payload> = copyWhere (fun _ _ -> true) log
 
 /// Stops a harness's service and starts another on the same log: a host restart.
 let restart (h: Harness) : Harness =
