@@ -2,6 +2,8 @@ namespace Lem.Sdk
 
 open System.Threading
 open System.Threading.Tasks
+// Before Lem.Ledger: its `Scope` (a decision's) is the one this file means; the effects' is `Lem.Effects.Scope`.
+open Lem.Effects
 open Lem.Ledger
 
 /// Which decisions of a ledger store to read or watch (spec §12.5 `ScopeQuery`): those within a scope
@@ -39,6 +41,10 @@ type LedgerPage =
         /// Each stored event with its position in its decision's chain (1 for the first).
         Events: LedgerNotice list
         Cursor: LedgerCursor
+        /// What the store found but could not read, each with why (a git store's files that are not
+        /// sound events: corrupt, a later schema version, a hash their path does not name), for the host
+        /// to report. The events are read without them. Empty for the working store.
+        Skipped: string list
     }
 
     override this.ToString() = string this.Events.Length + " events"
@@ -54,7 +60,8 @@ type LedgerAppendError =
     /// first. `head` is the decision's last event in the store. A fork whose parents the store has is no
     /// conflict (T302c): the store keeps it, and the decision may become `Conflicted`.
     | Conflict of decision: DecisionId * head: EventHash option
-    /// The store does not keep these events (a git store keeps only repositories' settled history).
+    /// The store does not keep these events, or could not write them (a git store refuses path-shaped
+    /// repository ids and never overwrites a file).
     | Refused of reason: string
 
     override this.ToString() =
@@ -149,16 +156,114 @@ module LedgerCursor =
         else
             cursor
 
+/// Where a ledger store provider is asked to open a store: the host's workspace and its repository.
+type LedgerStoreSite =
+    {
+        /// The workspace's directory (absolute, on the host's machine): a git store keeps its files under
+        /// it (`GitLayout.Directory`).
+        Workspace: string
+        /// The repository's portable id (`LedgerRepo.isPortable`), from `.lem/repo.json`.
+        Repo: string
+    }
+
+    override this.ToString() = this.Repo + " at " + this.Workspace
+
+/// The environment a ledger store provider runs in: its extension's environment, and the host's files
+/// and shell (spec §16.5: providers are privileged contributions), so a store can keep its events in the
+/// workspace and run git there. The host confines the files to the store's directory.
+type ILedgerStoreEnv =
+    inherit IExtensionEnv
+    inherit IFs
+    inherit IShell
+
+/// The environment a provider runs in, built by the host (`LedgerStoreEnv.within`).
+type LedgerStoreEnv =
+    {
+        Extension: IExtensionEnv
+        FsRead: FsRead
+        Fs: Fs
+        Shell: Shell
+    }
+
+    interface ILedgerStoreEnv
+
+    interface IExtensionEnv with
+        member env.Extension = env.Extension.Extension
+        member env.Capabilities = env.Extension.Capabilities
+
+    interface IClock with
+        member env.Clock = env.Extension.Clock
+
+    interface Lem.Variants.IVariants with
+        member env.Variants = env.Extension.Variants
+
+    interface IPackages with
+        member env.Packages = env.Extension.Packages
+
+    interface IGrants with
+        member env.Grants = env.Extension.Grants
+
+    interface IScopeWith<IExtensionEnv> with
+        member env.Scope = env.Extension.Scope
+
+        member env.WithScope scope =
+            { env with
+                Extension = env.Extension.WithScope scope
+            }
+            :> IExtensionEnv
+
+    interface IFs with
+        member env.FsRead = env.FsRead
+        member env.Fs = env.Fs
+
+    interface IShell with
+        member env.Shell = env.Shell
+
+    override env.ToString() =
+        "LedgerStoreEnv(" + env.Extension.Extension + ")"
+
+[<RequireQualifiedAccess>]
+module LedgerStoreEnv =
+    /// A provider's environment with another scope: what a store's functions, which take a cancellation
+    /// token, run their effects in (`IScopeWith` gives back only the extension's environment).
+    let withScope (scope: Lem.Effects.Scope) (env: ILedgerStoreEnv) : ILedgerStoreEnv =
+        {
+            Extension = env.WithScope scope
+            FsRead = env.FsRead
+            Fs = env.Fs
+            Shell = env.Shell
+        }
+
+    /// Runs provider code in its environment with the caller's scope.
+    let within (storeEnv: LedgerStoreEnv) (effect: Eff<ILedgerStoreEnv, 'T>) : Eff<#IScope, 'T> =
+        fun caller -> effect (withScope caller.Scope storeEnv)
+
+/// A provider of ledger stores (`ledger-store`, spec §12.5, §16.2; T302 D14): where the decision ledger's
+/// events are kept besides the host's working store, such as the git store `lem.ledger.git`. The host
+/// opens it for its workspace; the store it gives must pass `LedgerStoreConformance`.
+type LedgerStoreProvider =
+    {
+        /// Names the store it opens, e.g. `git`.
+        Id: string
+        /// For people: what the store is.
+        Description: string
+        /// Opens the store at a site: `None` when the workspace has not opted in (for the git store, no
+        /// `.lem/ledger` directory); an `Error` says why it cannot open.
+        Open: LedgerStoreSite -> Eff<ILedgerStoreEnv, Result<LedgerStore option, string>>
+    }
+
+    override this.ToString() = "ledger store provider " + this.Id
+
 /// The contribution types of the ledger (spec §12.5, §16.2), for the host's catalog.
 [<RequireQualifiedAccess>]
 module LedgerStores =
-    /// Where the ledger's events are kept besides the host's working store (the git store, T302).
-    /// Privileged (spec §16.5: only extensions from host config or policy). Code, so in process only
-    /// (native extensions).
-    let contributionType: ContributionType<LedgerStore> =
+    /// Where the ledger's events are kept besides the host's working store (the git store, T302): a
+    /// provider the host opens for its workspace. Privileged (spec §16.5: only extensions from host config,
+    /// policy or the binary). Code, so in process only (native extensions).
+    let contributionType: ContributionType<LedgerStoreProvider> =
         ContributionType.inProcess
             "ledger-store"
-            "Keeps the decision ledger's stored events (spec §12.5 LedgerStore)."
+            "Opens stores of the decision ledger's stored events (spec §12.5 LedgerStore)."
             ContributionKind.Code
         |> ContributionType.privileged
 

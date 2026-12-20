@@ -271,6 +271,7 @@ module WorkingStore =
                 {
                     Events = List.ofSeq notices
                     Cursor = position
+                    Skipped = []
                 }
         }
 

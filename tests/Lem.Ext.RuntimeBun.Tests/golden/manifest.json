@@ -2,7 +2,7 @@
   "id": "lem.runtime.bun",
   "version": "1.0.0",
   "description": "The pinned Bun runtime: its component (one archive per target, digests pinned) and its hardened launch.",
-  "sdk": "0.1",
+  "sdk": "0.2",
   "protocol": "1",
   "placement": "host",
   "runtime": "declarative",
@@ -379,5 +379,5 @@
     "methods": []
   },
   "replaces": [],
-  "hash": "sha256:c22034a69f039668fb3bd39aa115399e8568316bed0184cc5669a14b71bbceca"
+  "hash": "sha256:583975daab53dce2259f750cb26c669b8573a9d57cc020b6807c47225a6d6bf3"
 }
