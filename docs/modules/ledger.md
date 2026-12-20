@@ -264,8 +264,8 @@ starts), at each turn's start (`GitSync.runner`, around `Anchoring.runner`) and 
 HEAD` only when they cannot say, e.g. a reftable store), a digest of the `.lem/ledger` listing (D6) and a
 digest of the refs' files (`refs` and `reftable` of the common git directory, and `packed-refs`, T302g)), one
 import at a time; the fingerprint is kept only once its import ran to its end without a failure to retry.
-The listing costs one directory read per decision at every turn start and client read: T303's polling panel
-may want a cheaper gate. Agents: `check` also gives conflicted
+The listing costs one directory read per decision at every turn start and client read: T303a's panel
+lists every 20 s only while it is open; a cheaper gate may still be wanted. Agents: `check` also gives conflicted
 decisions, and `relevant` gives them as before, each with its candidates (`conflict`) and no answer: a
 conflicted decision binds nothing. Limits: `lem ledger` without a serving host runs its own ledger, which
 does not import: what a pull brought is imported at the next host start.
@@ -447,6 +447,12 @@ replay declares the same and answers from the journal without a ledger.
   store for the workspace, the checked-out branch, HEAD and the decisions whose files are not committed (the
   host runs git for it, `LedgerGitFiles.workspace`, handed to `LedgerProtocol.handlersWith`: Lem.Ledger.Host runs
   none).
+  As built (T303a): the TUI's decisions panel lists with `ledger/list` (every status, filtered on the client) and
+  `ledger/workspace` only while it is open (on opening, `r`, every 20 s), shows one decision from `ledger/get` and
+  a `ledger/subscribe {decision}` replay folded with `Decision.evolve` (its history; the subscription is cancelled
+  when the panel leaves it), and sends `settle`, `setWhy`, `reopen`, `discard`, `promote` (repo `None`: the host's)
+  and `resolveConflict` (rejected: every other candidate) with idempotency keys
+  `<decision>/<seq seen>/<action>[/<digest>]`. `supersede` is not offered (P6 b).
 - **T306b** (Choice gates): `Delivery.awaitForStep` / `resumeStep`.
 - **T402** (judgments): `relevant` and `check` are the baseline before judgments.
 - **T404** (triggers): a `LedgerService.watch` on `Settled`.
