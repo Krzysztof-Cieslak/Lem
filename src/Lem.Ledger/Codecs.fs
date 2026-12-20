@@ -571,6 +571,94 @@ module Codecs =
         |> Codec.describe "A decision's event as stores keep it, with its hash and causal parents."
         |> Codec.named "StoredDecisionEvent"
 
+    /// The upcasters of stored events' JSON, oldest first: the one at index `i` turns version `i + 1`'s
+    /// JSON (every member, the hash too) into version `i + 2`'s. None yet: version 1 is the only one.
+    /// An upcast event keeps its hash, which `readStored` checked on the members it was written with.
+    let private upcasters: (Json -> Result<Json, string>) list = []
+
+    /// `sha256:` and the SHA-256 of a value's canonical JSON.
+    let private sha256Of (json: Json) : string =
+        "sha256:" + Sha256.ofText (Json.serializeCanonical json)
+
+    /// Whether an object anywhere in a value has a member twice (`Json.serializeCanonical` refuses it).
+    let rec private duplicated (json: Json) : bool =
+        match json with
+        | Json.Object members ->
+            let names = members |> List.map fst
+
+            List.length (List.distinct names) <> List.length names
+            || members |> List.exists (snd >> duplicated)
+        | Json.Array items -> items |> List.exists duplicated
+        | _ -> false
+
+    /// Reads a stored event from JSON a store kept (the working store's, a git store's file, spec §12.5):
+    /// its hash must be the hash of the members it was written with (every member but `hash`, as they
+    /// are, unknown ones too), then the upcasters bring it to this version, and it decodes. An event of
+    /// this version must also hash the same as decoded (no member dropped or rewritten). A later version
+    /// than this one (`SchemaVersion`) is refused: this host cannot read it.
+    let readStored (json: Json) : Result<StoredEvent, string> =
+        let decodeWith (codec: Codec<'T>) (what: string) (value: Json) : Result<'T, string> =
+            Codec.decode codec value
+            |> Result.mapError (fun issues -> what + ": " + Issue.render issues)
+
+        let memberOf (members: (string * Json) list) (name: string) : Result<Json, string> =
+            match members |> List.filter (fst >> (=) name) with
+            | [ _, value ] -> Ok value
+            | [] -> Error("no member " + name)
+            | _ -> Error("member " + name + " twice")
+
+        match json with
+        | Json.Object members ->
+            memberOf members "schemaVersion"
+            |> Result.bind (decodeWith Codec.int "schemaVersion")
+            |> Result.bind (fun version ->
+                if version < 1 then
+                    Error("schema version " + string version + " does not exist")
+                elif version > SchemaVersion then
+                    Error(
+                        "schema version "
+                        + string version
+                        + " is newer than this host reads ("
+                        + string SchemaVersion
+                        + ")"
+                    )
+                else
+                    memberOf members "hash"
+                    |> Result.bind (decodeWith eventHash "hash")
+                    |> Result.bind (fun hash ->
+                        let written = Json.Object(members |> List.filter (fst >> (<>) "hash"))
+
+                        if duplicated written then
+                            Error "a member is there twice: the event has no canonical form"
+                        else
+                            let computed = sha256Of written
+
+                            if computed <> hash.Value then
+                                Error("the hash " + hash.Value + " is not its members' (" + computed + ")")
+                            else
+                                upcasters
+                                |> List.skip (version - 1)
+                                |> List.fold (fun current upcaster -> Result.bind upcaster current) (Ok json)
+                                |> Result.bind (decodeWith storedEvent "the event")
+                                |> Result.bind (fun stored ->
+                                    let decoded =
+                                        sha256Of (
+                                            hashed
+                                                stored.SchemaVersion
+                                                stored.Parents
+                                                stored.Decision
+                                                stored.Event
+                                                stored.By
+                                                stored.At
+                                        )
+
+                                    if version = SchemaVersion && decoded <> hash.Value then
+                                        Error
+                                            "the event does not read back as it was written (unknown or rewritten members)"
+                                    else
+                                        Ok stored)))
+        | other -> Error("a stored event is an object, not " + Json.describe other)
+
     let status: Codec<DecisionStatus> =
         Codec.enum
             [
