@@ -742,3 +742,177 @@ module Ledger =
         )
         :: (events
             |> List.mapi (fun i e -> Msg.DecisionEvent { Seq = int64 (i + 1); Event = e }))
+
+/// The grants view's fixtures (T303b): a request with suggestions, grants as `grants/list` gives them, and the
+/// grants log's events.
+module Grants =
+    let private hour = 3_600_000_000L
+
+    /// The session the screens show.
+    let session = "01JD2W7Z9Q0000000000000000"
+
+    /// `grantRequest`'s request, changed.
+    let private requested (msg: Msg) (change: GrantRequest -> GrantRequest) : Msg =
+        match msg with
+        | Msg.Grant({ Event = GrantEvent.Requested request } as notice) ->
+            Msg.Grant
+                { notice with
+                    Event = GrantEvent.Requested(change request)
+                }
+        | other -> other
+
+    /// A request of the session that suggests broader patterns for a persistent answer, and offers every scope.
+    let suggesting (seq: int64) (id: string) : Msg =
+        requested (grantRequest seq id (Some session) "Run npm run build") (fun request ->
+            { request with
+                Resource = "npm run build"
+                Evidence =
+                    [
+                        {
+                            Label = "command"
+                            Text = "npm run build"
+                        }
+                    ]
+                Suggestions = [ "npm run *"; "npm *" ]
+                Offer = [ ScopeKind.Once; ScopeKind.Session; ScopeKind.Repo; ScopeKind.Host ]
+                Requester =
+                    { request.Requester with
+                        Principal = "user:local-os-user:alice"
+                        Agent = Some "build"
+                    }
+            })
+
+    let private grant
+        (id: string)
+        (action: string)
+        (resource: string)
+        (effect: GrantEffect)
+        (scope: GrantScope)
+        (at: int64)
+        (reason: string option)
+        : Grant =
+        {
+            Id = GrantId id
+            Action = ActionName.create action
+            Resource = resource
+            Effect = effect
+            Scope = scope
+            By = "user:local-os-user:alice"
+            At = at
+            Expires = None
+            Reason = reason
+            Origin = GrantOrigin.Direct "cli"
+        }
+
+    /// Allow `npm run *` in the session, answered to a request.
+    let npm =
+        { grant "gr-1" "shell.exec" "npm run *" GrantEffect.Allow (GrantScope.Session session) (start - 2L * hour) None with
+            Origin = GrantOrigin.Answer(RequestId "g-0")
+        }
+
+    /// Never write under /etc, host-wide, with a reason, until a time.
+    let etc =
+        { grant
+              "gr-2"
+              "fs.write"
+              "/etc/**"
+              GrantEffect.Deny
+              GrantScope.Host
+              (start - hour)
+              (Some "system files stay untouched") with
+            Expires = Some(start + 24L * hour)
+        }
+
+    /// Auto approvals for the session (Q5 a: shown and revoked like any other).
+    let auto =
+        grant
+            "gr-3"
+            "approvals.auto"
+            "workspace"
+            GrantEffect.Allow
+            (GrantScope.Session session)
+            (start - 30L * 60_000_000L)
+            None
+
+    /// A fetch allowed in the repository, revoked since.
+    let fetch =
+        grant
+            "gr-4"
+            "net.fetch"
+            "https://registry.npmjs.org/*"
+            GrantEffect.Allow
+            (GrantScope.Repo { Repo = "billing"; Path = None })
+            (start - 3L * hour)
+            None
+
+    /// A once answer, spent on its request.
+    let once =
+        { grant
+              "gr-5"
+              "shell.exec"
+              "make test"
+              GrantEffect.Allow
+              (GrantScope.Once(RequestId "g-00"))
+              (start - 4L * hour)
+              None with
+            Origin = GrantOrigin.Answer(RequestId "g-00")
+        }
+
+    let private revocation: Revocation =
+        {
+            Grant = fetch.Id
+            By = "user:local-os-user:alice"
+            At = start - hour
+            Reason = Some "done with the upgrade"
+        }
+
+    let private active (grant: Grant) : GrantEntry =
+        {
+            Grant = grant
+            Status = GrantStatus.Active
+        }
+
+    /// What `grants/list` gives, at sequence number 20: the grants in force, or all of them.
+    let listed (all: bool) : GrantList =
+        {
+            Seq = 20L
+            Grants =
+                [
+                    active npm
+                    active etc
+                    active auto
+                    if all then
+                        {
+                            Grant = fetch
+                            Status = GrantStatus.Revoked revocation
+                        }
+
+                        {
+                            Grant = once
+                            Status = GrantStatus.Spent
+                        }
+                ]
+        }
+
+    /// An event of the grants log, numbered.
+    let event (seq: int64) (event: GrantEvent) : Msg = Msg.Grant { Seq = seq; Event = event }
+
+    /// A grant made by the person (`grants/grant` or the CLI).
+    let made (seq: int64) (id: string) (resource: string) : Msg =
+        event seq (GrantEvent.Granted(grant id "shell.exec" resource GrantEffect.Allow GrantScope.Host start None))
+
+    /// A grant revoked.
+    let revoked (seq: int64) (grant: Grant) : Msg =
+        event
+            seq
+            (GrantEvent.Revoked
+                {
+                    Grant = grant.Id
+                    By = "user:local-os-user:bob"
+                    At = start
+                    Reason = None
+                })
+
+    /// A grant expired.
+    let expired (seq: int64) (grant: Grant) : Msg =
+        event seq (GrantEvent.Expired { Grant = grant.Id; At = start })

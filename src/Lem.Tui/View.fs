@@ -1034,6 +1034,39 @@ module View =
     /// The most lines of an option's body a card shows.
     let private maxBodyLines = 4
 
+    /// The row that says what a persistent answer to a permission grants, after `lead`: the keys of its persistent
+    /// scopes, the pattern (the resource asked for, or the suggestion `Tab` picked) and where `Tab` is.
+    let private broaderRow (model: Model) (lead: Span list) (request: GrantRequest) : Row =
+        let t = theme model
+        let index = App.broaderOf model request
+
+        let keys =
+            App.choices model (Card.Grant request)
+            |> List.choose (fun (key, _, choice) ->
+                match choice with
+                | CardAnswer.Allow ScopeChoice.Once -> None
+                | CardAnswer.Allow _ -> Some key
+                | _ -> None)
+            |> String.concat "/"
+
+        let pattern =
+            App.grantPattern model request
+            |> Option.defaultValue (Text.firstLine request.Resource)
+
+        Row.fit
+            model.Width
+            (lead
+             @ [
+                 s t.Muted (keys + " grant ")
+                 s (if index > 0 then t.Accent else t.Text) pattern
+                 s
+                     t.Muted
+                     (if index > 0 then
+                          $"  · tab {index}/{request.Suggestions.Length}"
+                      else
+                          "  · tab broader")
+             ])
+
     let private cardRows (model: Model) (card: Card) (total: int) : Row list =
         let t = theme model
         let width = model.Width
@@ -1090,6 +1123,9 @@ module View =
                         s t.Muted (request.Action.Value + "  ")
                         p (Text.firstLine request.Resource)
                     ]
+                // What a persistent answer grants, when the request suggests broader patterns (`Tab`).
+                if App.broadens request then
+                    broaderRow model [ bar c ] request
                 // As much evidence as `lem run` shows at the terminal (`GrantPrompts`).
                 for evidence in List.truncate maxEvidence request.Evidence do
                     Row.fit width [ bar c; s t.Muted (evidence.Label + ": "); p (Text.firstLine evidence.Text) ]
@@ -2420,6 +2456,325 @@ module View =
                 @ line
                 @ [ Row.fit width hint ]
 
+    // ---- the grants view (T303b) -------------------------------------------------------------------
+
+    /// A principal in a word: the part after its last `:` (`user:local-os-user:alice` is `alice`).
+    let private shortPrincipal (principal: string) : string =
+        match principal.LastIndexOf ':' with
+        | at when at >= 0 && at < principal.Length - 1 -> principal.Substring(at + 1)
+        | _ -> principal
+
+    /// Who asks: the agent or extension, else the principal.
+    let private requesterText (requester: Lem.Grants.Requester) : string =
+        match requester.Agent, requester.Extension with
+        | Some agent, _ -> agent
+        | None, Some extension -> extension
+        | None, None -> shortPrincipal requester.Principal
+
+    /// The scopes a request offers: `once/session/host`.
+    let private offerText (offer: ScopeKind list) : string =
+        offer
+        |> List.map (fun kind ->
+            match kind with
+            | ScopeKind.Once -> "once"
+            | ScopeKind.Session -> "session"
+            | ScopeKind.Repo -> "repo"
+            | ScopeKind.Host -> "host")
+        |> String.concat "/"
+
+    /// Where a grant applies, in a few words.
+    let private grantScopeText (model: Model) (scope: GrantScope) : string =
+        match scope with
+        | GrantScope.Once _ -> "once"
+        | GrantScope.Session session when model.Session |> Option.exists (fun s -> s.Id = session) -> "this session"
+        | GrantScope.Session _ -> "session"
+        | GrantScope.Repo repo -> "repo " + string repo
+        | GrantScope.Host -> "host"
+
+    let private statusWord (status: GrantStatus) : string =
+        match status with
+        | GrantStatus.Active -> "active"
+        | GrantStatus.Spent -> "spent"
+        | GrantStatus.Revoked _ -> "revoked"
+        | GrantStatus.Expired _ -> "expired"
+
+    let private effectOf (t: Theme) (effect: GrantEffect) : string * Style =
+        match effect with
+        | GrantEffect.Allow -> "allow", t.Success
+        | GrantEffect.Deny -> "deny", t.Error
+
+    /// Spans in rows of `width` columns, each row after `lead`, as many on a row as fit.
+    let private flow (width: int) (lead: Span list) (chunks: Span list) : Row list =
+        let rows = ResizeArray<Row>()
+        let mutable current: Row = lead
+
+        for chunk in chunks do
+            let used = Row.width current
+            let gap = if current.Length > lead.Length then 2 else 0
+
+            if current.Length > lead.Length && used + gap + Text.width chunk.Text > width then
+                rows.Add current
+                current <- lead @ [ chunk ]
+            else
+                current <- current @ (if gap > 0 then [ p "  " ] else []) @ [ chunk ]
+
+        rows.Add current
+        rows |> Seq.map (Row.fit width) |> List.ofSeq
+
+    /// The grants view (`/grants`, spec §19.4, T303b), in `room` rows: the pending requests and the grants (in
+    /// force, or all), a request answered with its card's keys, or a grant in detail with its revoke. The selected
+    /// row stays in view.
+    let grantsPanel (model: Model) (room: int) : Row list =
+        let t = theme model
+        let width = model.Width
+
+        let keys (parts: string list) =
+            Row.fit width [ s t.Muted (" " + String.concat " · " parts) ]
+
+        let field (label: string) (value: string) =
+            Row.fit width [ s t.Muted ("   " + Text.pad 11 label); p (Text.firstLine value) ]
+
+        let rule = [ s t.Muted (String('─', max 0 width)) ]
+
+        /// Rows in `size` rows, with the selected one (`at`) in view, and the rows left filled.
+        let fill (size: int) (at: int) (rows: Row list) =
+            let size = max 1 size
+            let first = max 0 (at - size + 1)
+            let visible = rows |> List.skip (min first rows.Length) |> List.truncate size
+            visible @ List.replicate (max 0 (size - visible.Length)) Row.empty
+
+        match model.GrantsPanel with
+        | None -> []
+        | Some panel ->
+            let line =
+                match panel.Line with
+                | Some(text, true) -> [ Row.fit width [ s t.Error (" ! " + text) ] ]
+                | Some(text, false) -> [ Row.fit width [ s t.Accent (" " + text) ] ]
+                | None -> []
+
+            match App.panelRequest model, App.panelGrant model with
+            | Some request, _ ->
+                let card = Card.Grant request
+                let c = t.Permission
+
+                let rows =
+                    [
+                        field "action" request.Action.Value
+                        field "resource" request.Resource
+                        field "asked by" (string request.Requester)
+                        field "asked" $"{stamp request.At} ({duration (model.Now - request.At)} ago)"
+                        field "offers" (offerText request.Offer)
+                        match request.Expires with
+                        | Some expires -> field "times out" (stamp expires)
+                        | None -> ()
+                        for evidence in request.Evidence do
+                            field evidence.Label evidence.Text
+                        Row.empty
+                        if model.Setup.Owner then
+                            if App.broadens request then
+                                broaderRow model [ s t.Muted "   " ] request
+
+                            yield!
+                                flow
+                                    width
+                                    [ s t.Muted "   " ]
+                                    ((App.choices model card
+                                      |> List.map (fun (key, label, _) -> s t.Text $"[{key}] {label}"))
+                                     @ (if model.Answering.Contains card.Id then
+                                            [ s t.Muted "sending…" ]
+                                        else
+                                            []))
+                        else
+                            Row.fit width [ s t.Muted "   only the host's owner answers" ]
+                    ]
+
+                let hint =
+                    keys
+                        [
+                            if model.Setup.Owner then
+                                "keys in [ ] answer"
+
+                                if App.broadens request then
+                                    "tab broader"
+                            "esc back"
+                        ]
+
+                let size = room - 3 - line.Length
+
+                Row.fit width [ s c " ▸ "; s (Style.withBold c) "Permission  "; s (bold t) request.Summary ]
+                :: rule
+                :: fill size 0 rows
+                @ line
+                @ [ hint ]
+            | None, Some entry ->
+                let grant = entry.Grant
+                let effect, effectStyle = effectOf t grant.Effect
+
+                let title =
+                    Row.spread
+                        width
+                        [
+                            s (Style.withBold t.Text) " ▸ "
+                            s (Style.withBold effectStyle) (effect + " ")
+                            s (Style.withBold t.Text) (grant.Action.Value + " " + Text.firstLine grant.Resource)
+                        ]
+                        [ s t.Muted (" " + statusWord entry.Status + " ") ]
+
+                let rows =
+                    [
+                        field "grant" grant.Id.Value
+                        field "effect" effect
+                        field "action" grant.Action.Value
+                        field "resource" grant.Resource
+                        field "scope" (string grant.Scope)
+                        field "made by" grant.By
+                        field "made" (stamp grant.At)
+                        field "expires" (grant.Expires |> Option.map stamp |> Option.defaultValue "never")
+                        field "reason" (grant.Reason |> Option.defaultValue "—")
+                        field "origin" (string grant.Origin)
+                        field "status" (statusWord entry.Status)
+                        match entry.Status with
+                        | GrantStatus.Revoked revocation ->
+                            field "revoked by" revocation.By
+                            field "revoked" (stamp revocation.At)
+                            field "why" (revocation.Reason |> Option.defaultValue "—")
+                        | GrantStatus.Expired at -> field "expired" (stamp at)
+                        | _ -> ()
+                    ]
+
+                let hint =
+                    match panel.Revoking with
+                    | Some editor ->
+                        Row.fit
+                            width
+                            [
+                                s t.Text " reason: "
+                                s t.Selected (editor.Text + " ")
+                                s t.Muted "  optional · enter revoke · esc cancel"
+                            ]
+                    | None ->
+                        keys
+                            [
+                                if App.revocable model entry then
+                                    "R revoke"
+                                "esc back"
+                            ]
+
+                let size = room - 3 - line.Length
+                title :: rule :: fill size 0 rows @ line @ [ hint ]
+            | None, None ->
+                let pending = App.pendingGrants model
+                let grants = App.shownGrants model
+                let count = pending.Length + grants.Length
+                let selected = min panel.Selected (max 0 (count - 1))
+
+                let header =
+                    Row.spread
+                        width
+                        [
+                            s (Style.withBold t.Text) " Grants"
+                            s t.Muted $"  {pending.Length} pending · {grants.Length} grants"
+                        ]
+                        [ s t.Muted (if panel.All then "all grants " else "in force ") ]
+
+                let marker (i: int) =
+                    if i = selected then s t.Selected " ▸ " else p "   "
+
+                let requestRows =
+                    pending
+                    |> List.mapi (fun i request ->
+                        let style = if i = selected then t.Selected else t.Text
+
+                        let sending =
+                            if model.Answering.Contains (Card.Grant request).Id then
+                                " · sending…"
+                            else
+                                ""
+
+                        Row.spread
+                            width
+                            [ marker i; s t.Permission "? "; s style request.Summary ]
+                            [
+                                s
+                                    t.Muted
+                                    $"  {requesterText request.Requester} · {offerText request.Offer} · {duration (model.Now - request.At)} ago{sending} "
+                            ])
+
+                let actionWidth =
+                    grants
+                    |> List.map (fun e -> Text.width e.Grant.Action.Value)
+                    |> List.fold max 6
+                    |> min 18
+
+                let grantRows =
+                    grants
+                    |> List.mapi (fun i entry ->
+                        let at = pending.Length + i
+                        let style = if at = selected then t.Selected else t.Text
+                        let grant = entry.Grant
+                        let effect, effectStyle = effectOf t grant.Effect
+
+                        let expires =
+                            match grant.Expires with
+                            | Some expires -> " · until " + stamp expires
+                            | None -> ""
+
+                        let status = if panel.All then " · " + statusWord entry.Status else ""
+
+                        Row.spread
+                            width
+                            [
+                                marker at
+                                s effectStyle (Text.pad 6 effect)
+                                s t.Muted (Text.pad actionWidth grant.Action.Value + " ")
+                                s style (Text.firstLine grant.Resource)
+                            ]
+                            [
+                                s
+                                    t.Muted
+                                    $"  {grantScopeText model grant.Scope} · {shortPrincipal grant.By}{expires}{status} "
+                            ])
+
+                let section (title: string) =
+                    [ s (Style.withBold t.Muted) (" " + title) ]
+
+                let body =
+                    [
+                        section "Pending requests"
+                        if requestRows.IsEmpty then
+                            [ s t.Muted "   none" ]
+                        yield! requestRows
+                        Row.empty
+                        section (if panel.All then "Grants" else "Grants in force")
+                        if panel.Loading then
+                            [ s t.Muted "   loading…" ]
+                        elif grantRows.IsEmpty then
+                            [ s t.Muted "   none" ]
+                        yield! grantRows
+                    ]
+
+                // The selected row's place in the body: after the section's title (and the gap before the grants).
+                let at =
+                    if selected < pending.Length then
+                        1 + selected
+                    else
+                        1 + max 1 pending.Length + 2 + (selected - pending.Length)
+
+                let hint =
+                    keys
+                        [
+                            "↑↓"
+                            if model.Setup.Owner then
+                                "enter answer/open"
+                            else
+                                "enter open"
+                            if panel.All then "a in force" else "a all"
+                            "esc close"
+                        ]
+
+                let size = room - 3 - line.Length
+                header :: Row.empty :: fill size at body @ line @ [ hint ]
+
     let private layout (model: Model) : Column =
         let width = model.Width
         let height = model.Height
@@ -2453,7 +2808,11 @@ module View =
         let room = room - pending.Length
         // The runs panel or the decisions panel, while it is open, takes the transcript's place (T215, T303a).
         let pieces =
-            if model.RunsPanel.IsSome || model.DecisionsPanel.IsSome then
+            if
+                model.RunsPanel.IsSome
+                || model.DecisionsPanel.IsSome
+                || model.GrantsPanel.IsSome
+            then
                 []
             else
                 pieces model
@@ -2479,10 +2838,11 @@ module View =
                 Row.empty :: rows, placed
 
         let all, items =
-            match model.RunsPanel, model.DecisionsPanel with
-            | Some _, _ -> runsPanel model room, []
-            | None, Some _ -> decisionsPanel model room, []
-            | None, None -> all, items
+            match model.RunsPanel, model.DecisionsPanel, model.GrantsPanel with
+            | Some _, _, _ -> runsPanel model room, []
+            | None, Some _, _ -> decisionsPanel model room, []
+            | None, None, Some _ -> grantsPanel model room, []
+            | None, None, None -> all, items
 
         {
             BannerRows = banner
@@ -2539,6 +2899,7 @@ module View =
                 || model.Selection.IsSome
                 || model.RunsPanel.IsSome
                 || model.DecisionsPanel.IsSome
+                || model.GrantsPanel.IsSome
                 ->
                 None
             | card :: _ when
@@ -2706,6 +3067,7 @@ module View =
          | _ -> true)
         && model.RunsPanel.IsNone
         && model.DecisionsPanel.IsNone
+        && model.GrantsPanel.IsNone
         && st.Running.IsNone
         && st.Queue.IsEmpty
         && st.Inbox.IsEmpty

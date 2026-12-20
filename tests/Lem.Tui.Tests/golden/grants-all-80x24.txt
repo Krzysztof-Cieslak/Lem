@@ -1,0 +1,27 @@
+────────────────────────────────────────────────────────────────────────────────
+ Grants  2 pending · 5 grants                                        all grants
+
+ Pending requests
+ ▸ ? Run npm run build               build · once/session/repo/host · 1m39s ago
+   ? Install Bun 1.4.5                           system · once/host · 1m39s ago
+
+ Grants
+   allow shell.exec     make test                          once · alice · spent
+   allow net.fetch      https://registry.npmj…   repo billing · alice · revoked
+   allow shell.exec     npm run *                 this session · alice · active
+   deny  fs.write       /etc/…   host · alice · until 2026-11-26 10:00 · active
+   allow approvals.auto workspace                 this session · alice · active
+
+
+ ↑↓ · enter answer/open · a in force · esc close
+┃ Permission  (1 of 2)
+┃ Run npm run build
+┃ shell.exec  npm run build
+┃ s/r/a grant npm run build  · tab broader
+┃ command: npm run build
+┃ [y] once  [s] this session  [r] this repo  [a] always on this host  [n] deny
+┃ ›
+┃ anthropic/claude-sonnet-5-5 · env: default (local) · sandbox: off
+lem · …/src/billing:main · session …00000000          keys in [ ] answer  ● idle
+────────────────────────────────────────────────────────────────────────────────
+cursor hidden

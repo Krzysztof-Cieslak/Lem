@@ -15,11 +15,11 @@
 ┃  /sessions   Switch to another session                                              │
 ┃  /decisions  Settle, resolve and promote the ledger's decisions                     │
 ┃  /model      Use another model from the next turn on                                │
+┃  /grants     Answer pending permissions, see and revoke grants                      │
 ┃  /exit       Leave (the session stays)                                              │
 ┃  /new        Start a new session                                                    │
 ┃  /detail     Show more or less of each turn                                         │
 ┃  /approvals  Ask for commands, or auto-approve workspace ones                       │
-┃  /context    How full the context is, and the pins                                  │
 ┃ ›                                                                                   │
 ┃ anthropic/claude-sonnet-5-5 · env: default (local) · sandbox: off                   │ …/src/billing:main
 lem · …/src/billing:main · session …00000000             ↑↓ select · Enter run  ● idle│

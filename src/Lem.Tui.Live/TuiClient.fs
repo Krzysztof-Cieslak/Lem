@@ -414,6 +414,21 @@ module TuiClient =
                 match! Rpc.call peer GrantsProtocol.answer { Request = request; Answer = answer } with
                 | Ok _ -> ()
                 | Error e -> inbox.Post(Msg.AnswerFailed("grant/" + request.Value, string e))
+            | Cmd.ListGrants all ->
+                match! Rpc.call peer GrantsProtocol.list { All = all } with
+                | Ok listed -> inbox.Post(Msg.GrantList(all, listed))
+                | Error e -> inbox.Post(Msg.Sent("grants/list", Error(string e)))
+            | Cmd.RevokeGrant revoke ->
+                let! result = Rpc.call peer GrantsProtocol.revoke revoke
+
+                let result =
+                    result
+                    |> Result.mapError (fun error ->
+                        match error with
+                        | CallError.Failed e -> e.Message
+                        | other -> string other)
+
+                inbox.Post(Msg.GrantRevoked(revoke.Grant, result))
             | Cmd.Override(session, key, set) ->
                 let! result =
                     Rpc.call

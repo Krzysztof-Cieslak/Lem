@@ -31,6 +31,8 @@ type CommandAction =
     | Runs
     /// The decisions panel (T303a): the ledger's decisions, filtered, one in detail, and what a person does to them.
     | Decisions
+    /// The grants view (T303b): the pending requests and the grants, answered and revoked there.
+    | Grants
     | Exit
 
     override this.ToString() =
@@ -48,6 +50,7 @@ type CommandAction =
         | RunWorkflow name -> "workflow " + name
         | Runs -> "runs"
         | Decisions -> "decisions"
+        | Grants -> "grants"
         | Exit -> "exit"
 
 /// A command of the palette (`Ctrl+P`) and of the prompt (`/name`): values, so later screens add
@@ -112,6 +115,13 @@ module Commands =
                 Keys = None
                 Argument = None
                 Action = CommandAction.Decisions
+            }
+            {
+                Name = "grants"
+                Title = "Answer pending permissions, see and revoke grants"
+                Keys = None
+                Argument = None
+                Action = CommandAction.Grants
             }
             {
                 Name = "sessions"

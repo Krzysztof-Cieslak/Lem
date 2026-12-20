@@ -646,6 +646,84 @@ module DecisionsPanel =
             Line = None
         }
 
+/// The grants view (`/grants`, spec §19.4, T303b): the pending requests (the model's), the grants `grants/list`
+/// gave and the grants log's events keep live, a request answered from it, or a grant in detail.
+type GrantsPanel =
+    {
+        /// Waiting for `grants/list`.
+        Loading: bool
+        /// Every grant ever made (`a`), or only those in force.
+        All: bool
+        /// The grants log's sequence number the grants are as of: later events fold into them.
+        Seq: int64
+        /// The grants listed, then those made since; a status changes in place (only active ones show unless
+        /// `All`).
+        Entries: GrantEntry list
+        /// The row selected: the pending requests first, then the grants.
+        Selected: int
+        /// The pending request being answered with its card's keys.
+        Request: RequestId option
+        /// The grant shown in detail.
+        Detail: GrantId option
+        /// The reason of a revoke being written (owners only): `Enter` revokes, `Esc` cancels.
+        Revoking: Editor option
+        /// A line about the last revoke: done, or why the host refused it (`true`).
+        Line: (string * bool) option
+    }
+
+    override this.ToString() =
+        match this.Request, this.Detail with
+        | Some request, _ -> "grants view: " + request.Value
+        | None, Some grant -> "grants view: " + grant.Value
+        | None, None -> "grants view"
+
+[<RequireQualifiedAccess>]
+module GrantsPanel =
+    let create (all: bool) : GrantsPanel =
+        {
+            Loading = true
+            All = all
+            Seq = 0L
+            Entries = []
+            Selected = 0
+            Request = None
+            Detail = None
+            Revoking = None
+            Line = None
+        }
+
+    /// Folds an event of the grants log into the grants (`seq` its number): a grant made is added, a revoked or
+    /// expired one changes its status; events the list already had change nothing.
+    let fold (seq: int64) (event: GrantEvent) (panel: GrantsPanel) : GrantsPanel =
+        if panel.Loading || seq <= panel.Seq then
+            panel
+        else
+            let set (id: GrantId) (status: GrantStatus) =
+                panel.Entries
+                |> List.map (fun entry ->
+                    if entry.Grant.Id = id then
+                        { entry with Status = status }
+                    else
+                        entry)
+
+            let entries =
+                match event with
+                | GrantEvent.Granted grant when not (panel.Entries |> List.exists (fun e -> e.Grant.Id = grant.Id)) ->
+                    let status =
+                        match grant.Scope with
+                        | GrantScope.Once _ -> GrantStatus.Spent
+                        | _ -> GrantStatus.Active
+
+                    panel.Entries @ [ { Grant = grant; Status = status } ]
+                | GrantEvent.Revoked revocation -> set revocation.Grant (GrantStatus.Revoked revocation)
+                | GrantEvent.Expired expiry -> set expiry.Grant (GrantStatus.Expired expiry.At)
+                | _ -> panel.Entries
+
+            { panel with
+                Seq = seq
+                Entries = entries
+            }
+
 /// A file a turn changed, or that undoing it puts back: how it changed (`added`, `modified`,
 /// `deleted`) and its path in the workspace.
 type ChangedFile =
@@ -748,6 +826,10 @@ type Msg =
     | Decided of DecisionCommand * Result<unit, string>
     /// A decision card's settle or discard was taken (`ledger/settle`, `ledger/discard`), by its card.
     | CardDecided of card: string
+    /// The grants (`grants/list`), every one or those in force (`all`), for the grants view (T303b).
+    | GrantList of all: bool * GrantList
+    /// A revoke from the grants view was taken (`Ok`), or refused or failed, with why.
+    | GrantRevoked of GrantId * Result<unit, string>
 
     override this.ToString() =
         match this with
@@ -788,6 +870,9 @@ type Msg =
         | Decided(command, Ok()) -> string command + " taken"
         | Decided(command, Error e) -> string command + " refused: " + e
         | CardDecided card -> card + " decided"
+        | GrantList(_, list) -> string list
+        | GrantRevoked(grant, Ok()) -> grant.Value + " revoked"
+        | GrantRevoked(grant, Error e) -> grant.Value + " not revoked: " + e
 
 /// What the TUI asks of the host, as data: the shell sends it over the client protocol.
 [<RequireQualifiedAccess>]
@@ -796,6 +881,11 @@ type Cmd =
     | Interrupt of session: string * key: string
     | Answer of session: string * key: string * request: string * answer: Json
     | AnswerGrant of RequestId * GrantAnswer
+    /// Ask for the grants (`grants/list`), every one or those in force: they arrive as `Msg.GrantList` (T303b).
+    | ListGrants of all: bool
+    /// A person revokes a grant from the grants view (`grants/revoke`): what came of it arrives as
+    /// `Msg.GrantRevoked`.
+    | RevokeGrant of RevokeParams
     /// Settle a decision (`ledger/settle`): the card it answers, and the params.
     | Settle of card: string * Lem.Ledger.SettleParams
     /// Discard a decision (`ledger/discard`): the card, and the params.
@@ -874,6 +964,8 @@ type Cmd =
         | Interrupt(_, key) -> $"interrupt ({key})"
         | Answer(_, key, request, _) -> $"answer {request} ({key})"
         | AnswerGrant(request, answer) -> $"grant {request.Value}: {answer}"
+        | ListGrants all -> if all then "list all grants" else "list grants"
+        | RevokeGrant revoke -> string revoke
         | Settle(_, settle) -> $"{settle} ({settle.Key})"
         | Discard(_, discard) -> $"{discard} ({discard.Key})"
         | GetDraft(card, _) -> $"get the drafted why of {card}"
@@ -1085,6 +1177,11 @@ type Model =
         LedgerWorkspace: Lem.Ledger.LedgerWorkspace option
         /// When the decisions were last asked for.
         DecisionsListedAt: int64
+        /// The grants view (`/grants`, T303b), while it is open: it has the keyboard.
+        GrantsPanel: GrantsPanel option
+        /// The pattern a persistent answer to a permission grants, by its card: 0 the requested resource, `n` the
+        /// request's `n`th suggestion (`Tab`, T303b). A card that went away never lends its choice to another.
+        Broader: string * int
         /// What the agent changed in each turn that ended, as `session/changes` last gave it (T205b).
         Changes: Map<int, ChangesInfo>
         /// The turns whose result cards show their patch (`d`).
@@ -1149,6 +1246,8 @@ module App =
             Decisions = None
             LedgerWorkspace = None
             DecisionsListedAt = 0L
+            GrantsPanel = None
+            Broader = "", 0
             Changes = Map.empty
             Diffs = Set.empty
             Undo = None
@@ -1429,6 +1528,40 @@ module App =
         | Card.Ledger(_, { Response = Lem.Ledger.Response.Text }) -> true
         | _ -> false
 
+    /// Whether a permission's persistent answer may grant one of its suggestions (broader patterns) instead of the
+    /// resource asked for: it has suggestions, and offers a scope beyond once.
+    let broadens (request: GrantRequest) : bool =
+        not request.Suggestions.IsEmpty
+        && request.Offer |> List.exists (fun kind -> kind <> ScopeKind.Once)
+
+    /// Which pattern a persistent answer to a permission grants: 0 the resource asked for, `n` its `n`th suggestion.
+    let broaderOf (model: Model) (request: GrantRequest) : int =
+        match model.Broader with
+        | card, index when card = (Card.Grant request).Id && broadens request -> min index request.Suggestions.Length
+        | _ -> 0
+
+    /// The pattern a persistent answer to a permission grants (`GrantAnswer.Resource`): `None` for exactly the
+    /// resource asked for.
+    let grantPattern (model: Model) (request: GrantRequest) : string option =
+        match broaderOf model request with
+        | 0 -> None
+        | index -> Some request.Suggestions[index - 1]
+
+    /// `Tab` on a permission (`back`: `Shift+Tab`): the resource asked for, then each suggestion, then back.
+    let private cycleBroader (back: bool) (request: GrantRequest) (model: Model) : Model =
+        let count = request.Suggestions.Length + 1
+        let index = broaderOf model request
+
+        let next =
+            if back then
+                (index + count - 1) % count
+            else
+                (index + 1) % count
+
+        { model with
+            Broader = (Card.Grant request).Id, next
+        }
+
     // ---- sending --------------------------------------------------------------------------------
 
     let private nextKey (what: string) (model: Model) : string * Model =
@@ -1453,7 +1586,11 @@ module App =
                         {
                             Effect = GrantEffect.Allow
                             Scope = scope
-                            Resource = None
+                            // A persistent answer may grant a suggestion (`Tab`); once is always the resource asked for.
+                            Resource =
+                                match scope with
+                                | ScopeChoice.Once -> None
+                                | _ -> grantPattern model request
                             Expires = None
                             Reason = None
                         }
@@ -1925,6 +2062,7 @@ module App =
             listDecisions
                 { model with
                     RunsPanel = None
+                    GrantsPanel = None
                     DecisionsPanel =
                         Some
                             { DecisionsPanel.empty with
@@ -2273,6 +2411,183 @@ module App =
                     | None -> withDetail detail, []
                 | _ -> withDetail detail, []
 
+    // ---- the grants view (T303b) -------------------------------------------------------------------
+
+    /// The pending requests the grants view lists: every one this TUI shows as a card, oldest first.
+    let pendingGrants (model: Model) : GrantRequest list =
+        model.Grants |> List.filter (relevant model)
+
+    /// The grants the grants view lists: those in force, or every one with `All`; oldest first.
+    let shownGrants (model: Model) : GrantEntry list =
+        match model.GrantsPanel with
+        | Some panel ->
+            panel.Entries
+            |> List.filter (fun entry -> panel.All || entry.Status = GrantStatus.Active)
+            |> List.sortBy (fun entry -> entry.Grant.At, entry.Grant.Id.Value)
+        | None -> []
+
+    /// The request the grants view answers, while it is still pending.
+    let panelRequest (model: Model) : GrantRequest option =
+        model.GrantsPanel
+        |> Option.bind _.Request
+        |> Option.bind (fun id -> pendingGrants model |> List.tryFind (fun request -> request.Id = id))
+
+    /// The grant the grants view shows in detail.
+    let panelGrant (model: Model) : GrantEntry option =
+        model.GrantsPanel
+        |> Option.bind (fun panel ->
+            panel.Detail
+            |> Option.bind (fun id -> panel.Entries |> List.tryFind (fun entry -> entry.Grant.Id = id)))
+
+    /// Whether a grant may be revoked from the grants view: by the host's owner (identity.md: viewers see the
+    /// view, owners revoke), while it is in force.
+    let revocable (model: Model) (entry: GrantEntry) : bool =
+        model.Setup.Owner && entry.Status = GrantStatus.Active
+
+    let private listGrants (panel: GrantsPanel) (model: Model) : Model * Cmd list =
+        { model with
+            GrantsPanel = Some { panel with Loading = true }
+        },
+        [ Cmd.ListGrants panel.All ]
+
+    /// Opens the grants view (`/grants`): the grants in force are asked for; the grants log's events keep them
+    /// live from then on (no polling).
+    let private openGrants (model: Model) : Model * Cmd list =
+        let model, closing = closeDecisions model
+
+        let model, listing =
+            listGrants (GrantsPanel.create false) { model with RunsPanel = None }
+
+        model, closing @ listing
+
+    /// The grants view's keys (T303b). In the list: `↑` `↓` select across the pending requests and the grants,
+    /// `Enter` opens one, `a` lists every grant or only those in force, `Esc` closes. On a request: its card's keys
+    /// answer it (only the scopes it offers), `Tab` picks a suggestion for a persistent answer, `Esc` goes back. On a
+    /// grant: `R` writes the revoke's optional reason (a grant in force), `Enter` revokes, `Esc` cancels or goes back.
+    /// Viewers neither answer nor revoke.
+    let private grantsKey (panel: GrantsPanel) (key: Key) (model: Model) : Model * Cmd list =
+        let set (panel: GrantsPanel) = { model with GrantsPanel = Some panel }
+
+        let back () =
+            set
+                { panel with
+                    Request = None
+                    Detail = None
+                    Revoking = None
+                },
+            []
+
+        match panel.Revoking, panelRequest model, panelGrant model with
+        | Some editor, _, Some entry ->
+            let write (editor: Editor) =
+                set { panel with Revoking = Some editor }, []
+
+            match key.Code, key.Ctrl, key.Alt with
+            | KeyCode.Escape, _, _ -> set { panel with Revoking = None }, []
+            | KeyCode.Enter, false, false when revocable model entry ->
+                let reason = editor.Text.Trim()
+
+                set
+                    { panel with
+                        Revoking = None
+                        Line = Some($"revoking {entry.Grant.Id.Value}…", false)
+                    },
+                [
+                    Cmd.RevokeGrant
+                        {
+                            Grant = entry.Grant.Id
+                            Reason = if reason = "" then None else Some reason
+                        }
+                ]
+            | KeyCode.Paste pasted, _, _ -> write (Editor.insert (pasted.Replace('\n', ' ').Replace('\r', ' ')) editor)
+            | KeyCode.Backspace, false, false -> write (Editor.backspace editor)
+            | KeyCode.Delete, false, false -> write (Editor.delete editor)
+            | KeyCode.Left, false, false -> write (Editor.left editor)
+            | KeyCode.Right, false, false -> write (Editor.right editor)
+            | KeyCode.Char typed, false, false -> write (Editor.insert typed editor)
+            | _ -> model, []
+        | _, Some request, _ ->
+            let card = Card.Grant request
+
+            match key.Code, key.Ctrl, key.Alt with
+            | KeyCode.Escape, _, _ -> back ()
+            | _ when not model.Setup.Owner -> model, []
+            | KeyCode.Tab, false, false when broadens request -> cycleBroader key.Shift request model, []
+            | KeyCode.Char c, false, false ->
+                match choices model card |> List.tryFind (fun (k, _, _) -> k = c.ToLowerInvariant()) with
+                | Some(_, _, choice) ->
+                    // Answered: back to the list, where the request stays until the grants log settles it.
+                    let model, cmds = answer card choice (set { panel with Request = None })
+                    model, cmds
+                | None -> model, []
+            | _ -> model, []
+        | _, _, Some entry ->
+            match key.Code, key.Ctrl, key.Alt with
+            | KeyCode.Escape, _, _ -> back ()
+            | KeyCode.Char "R", false, false when revocable model entry ->
+                set
+                    { panel with
+                        Revoking = Some Editor.empty
+                        Line = None
+                    },
+                []
+            | _ -> model, []
+        | _ ->
+            // The list (also once the request or grant shown went away).
+            let pending = pendingGrants model
+            let grants = shownGrants model
+            let count = pending.Length + grants.Length
+            let selected = min panel.Selected (max 0 (count - 1))
+
+            let panel =
+                { panel with
+                    Request = None
+                    Detail = None
+                    Revoking = None
+                }
+
+            match key.Code with
+            | _ when key.Ctrl || key.Alt -> model, []
+            | KeyCode.Escape -> { model with GrantsPanel = None }, []
+            | KeyCode.Up ->
+                set
+                    { panel with
+                        Selected = max 0 (selected - 1)
+                    },
+                []
+            | KeyCode.Down ->
+                set
+                    { panel with
+                        Selected = min (max 0 (count - 1)) (selected + 1)
+                    },
+                []
+            | KeyCode.Enter when selected < pending.Length ->
+                set
+                    { panel with
+                        Selected = selected
+                        Request = Some pending[selected].Id
+                        Line = None
+                    },
+                []
+            | KeyCode.Enter when selected < count ->
+                set
+                    { panel with
+                        Selected = selected
+                        Detail = Some grants[selected - pending.Length].Grant.Id
+                        Line = None
+                    },
+                []
+            | KeyCode.Char "a" ->
+                listGrants
+                    { panel with
+                        All = not panel.All
+                        Entries = []
+                        Selected = 0
+                        Line = None
+                    }
+                    model
+            | _ -> model, []
+
     let private run (command: TuiCommand) (argument: string) (model: Model) : Model * Cmd list =
         let model = { model with Palette = None }
 
@@ -2311,9 +2626,11 @@ module App =
 
             { model with
                 RunsPanel = Some RunsPanel.empty
+                GrantsPanel = None
             },
             closing @ [ Cmd.ListRuns ]
         | CommandAction.Decisions -> openDecisions model
+        | CommandAction.Grants -> openGrants model
         | CommandAction.Theme ->
             match themes |> List.tryFind (fun (_, name) -> name = argument.ToLowerInvariant()) with
             | Some(choice, name) ->
@@ -3243,6 +3560,8 @@ module App =
             runsKey model.RunsPanel.Value key model
         | None, _, _ when model.DecisionsPanel.IsSome && not (key.Code = KeyCode.Char "c" && key.Ctrl) ->
             decisionsKey model.DecisionsPanel.Value key model
+        | None, _, _ when model.GrantsPanel.IsSome && not (key.Code = KeyCode.Char "c" && key.Ctrl) ->
+            grantsKey model.GrantsPanel.Value key model
         | None, KeyCode.Char "p", true -> openPalette { model with ExitArmed = None }, []
         // `Shift+↑` (or `Ctrl+↑`, `Alt+↑`, where the terminal passes them on) selects the newest item.
         | None, KeyCode.Up, _ when key.Shift || key.Ctrl || key.Alt ->
@@ -3301,6 +3620,15 @@ module App =
                         []
 
                     match key.Code, key.Ctrl, key.Alt with
+                    // On a permission with suggestions, `Tab` picks the pattern a persistent answer grants.
+                    | KeyCode.Tab, false, false when
+                        (match card with
+                         | Card.Grant request -> broadens request
+                         | _ -> false)
+                        ->
+                        match card with
+                        | Card.Grant request -> cycleBroader key.Shift request model, []
+                        | _ -> model, []
                     | KeyCode.Tab, false, false when key.Shift -> previous ()
                     | KeyCode.Left, false, false
                     | KeyCode.Up, false, false -> previous ()
@@ -3467,6 +3795,7 @@ module App =
                         model.Runs
                     else
                         model.Runs.Add(run, FollowedRun.create name)
+                GrantsPanel = None
                 RunsPanel =
                     Some
                         { panel with
@@ -3614,7 +3943,47 @@ module App =
                     [ Cmd.Approvals session.Id ]
                 | _ -> []
 
-            grant n model, refresh
+            let model = grant n model
+
+            { model with
+                GrantsPanel = model.GrantsPanel |> Option.map (GrantsPanel.fold n.Seq n.Event)
+            },
+            refresh
+        | Msg.GrantList(all, listed) ->
+            match model.GrantsPanel with
+            // Events folded here since the list was made are not in it: it is asked for again.
+            | Some panel when panel.All = all && listed.Seq < model.GrantsSeq -> model, [ Cmd.ListGrants all ]
+            | Some panel when panel.All = all ->
+                { model with
+                    GrantsPanel =
+                        Some
+                            { panel with
+                                Loading = false
+                                Seq = listed.Seq
+                                Entries = listed.Grants
+                            }
+                },
+                []
+            // An answer to a list the panel no longer shows (`a` pressed meanwhile, or closed).
+            | _ -> model, []
+        | Msg.GrantRevoked(grant, result) ->
+            match model.GrantsPanel, result with
+            | Some panel, Ok() ->
+                { model with
+                    GrantsPanel =
+                        Some
+                            { panel with
+                                Line = Some($"revoked {grant.Value}", false)
+                            }
+                },
+                []
+            | Some panel, Error reason ->
+                { model with
+                    GrantsPanel = Some { panel with Line = Some(reason, true) }
+                },
+                []
+            | None, Ok() -> model, []
+            | None, Error reason -> error $"{grant.Value} not revoked: {reason}" model, []
         | Msg.Approvals(info, switched) ->
             let model = { model with Approvals = Some info }
 

@@ -11,8 +11,8 @@
                       ┃  /workflow   Run a workflow
                       ┃  /runs       Watch and control runs (goals, workflows)
                       ┃  /decisions  Settle, resolve and promote the ledger's decisions
+                      ┃  /grants     Answer pending permissions, see and revoke grants
                       ┃  /sessions   Switch to another session
-                      ┃  /model      Use another model from the next turn on
                       ┃ ›
                       ┃ anthropic/claude-sonnet-5-5 · env: default (local) · sandbox: off
 
