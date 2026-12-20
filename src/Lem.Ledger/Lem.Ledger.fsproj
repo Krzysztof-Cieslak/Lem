@@ -17,10 +17,13 @@
 
   <ItemGroup>
     <Compile Include="Model.fs" />
+    <Compile Include="Sha256.fs" />
     <Compile Include="Codecs.fs" />
     <Compile Include="Hash.fs" />
+    <Compile Include="GitLayout.fs" />
     <Compile Include="Anchors.fs" />
     <Compile Include="Decision.fs" />
+    <Compile Include="Export.fs" />
     <Compile Include="RequestKind.fs" />
     <Compile Include="Protocol.fs" />
   </ItemGroup>

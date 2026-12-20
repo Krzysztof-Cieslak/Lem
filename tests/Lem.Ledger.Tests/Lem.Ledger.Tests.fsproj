@@ -7,6 +7,9 @@
     <Compile Include="PropertyTests.fs" />
     <Compile Include="HashTests.fs" />
     <Compile Include="CodecTests.fs" />
+    <Compile Include="UpcasterConformance.fs" />
+    <Compile Include="GitLayoutTests.fs" />
+    <Compile Include="ExportTests.fs" />
     <Compile Include="DeclarationTests.fs" />
     <Compile Include="ArchitectureTests.fs" />
   </ItemGroup>
