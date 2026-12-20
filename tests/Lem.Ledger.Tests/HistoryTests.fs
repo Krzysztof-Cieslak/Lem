@@ -118,6 +118,127 @@ let private resolvesWhenItCan (fork: Fork) (forked: Forked) =
     else
         resolutions forked = 0
 
+/// Forks of a decision's code spans (T302h, G2): two clones follow the same code apart.
+module private AnchorForks =
+    let private digest (c: string) = "sha256:" + String.replicate 64 c
+    let spanA = Anchor.CodeSpan("src/a.fs", { Start = 10; End = 12 }, digest "a")
+    let spanB = Anchor.CodeSpan("src/b.fs", { Start = 1; End = 2 }, digest "b")
+
+    let anchored =
+        { request with
+            Key = Key "anchored"
+            Anchors = [ spanA; Anchor.Topic "billing"; spanB ]
+        }
+
+    let decision = idOf anchored
+
+    /// A command as the host's anchoring reactor sends it.
+    let reactor (time: int) (op: LedgerOp) =
+        { command (Actor.Agent Decision.Anchorer) decision (at time) op with
+            By = "system"
+        }
+
+    let byPerson (user: UserId) (time: int) (op: LedgerOp) =
+        command (person user) decision (at time) op
+
+    /// A span moved by `offset` lines.
+    let shifted (offset: int) (anchor: Anchor) =
+        match anchor with
+        | Anchor.CodeSpan(path, span, d) ->
+            Anchor.CodeSpan(
+                path,
+                {
+                    Start = span.Start + offset
+                    End = span.End + offset
+                },
+                d
+            )
+        | other -> other
+
+    /// What a step does, to the span of `slot` (0: a.fs, 1: b.fs) as the branch's state has it now.
+    let commandOf (state: DecisionState) (time: int) (kind: int, slot: int, offset: int) : LedgerCommand option =
+        match state.Decision with
+        | None -> None
+        | Some d ->
+            let path = if slot = 0 then "src/a.fs" else "src/b.fs"
+
+            let current =
+                d.Anchors
+                |> List.tryFind (fun a ->
+                    match a with
+                    | Anchor.CodeSpan(p, _, _) -> p = path
+                    | _ -> false)
+
+            let offset = if offset = 0 then 1 else offset
+
+            match kind, current with
+            | 0, Some a -> Some(reactor time (LedgerOp.Reanchor [ shifted offset a ]))
+            | 1, Some a -> Some(reactor time (LedgerOp.LoseAnchor a))
+            | 2, Some a -> Some(byPerson alice time (LedgerOp.Reanchor [ shifted offset a ]))
+            | 3, _ -> Some(byPerson bob time (LedgerOp.Settle(Answer.Choose(Key "a"), None, 0)))
+            | 4, _ -> Some(byPerson alice time (LedgerOp.Reopen None))
+            | _ -> None
+
+    /// Runs steps from a state, a second apart from `from`: refused ones change nothing.
+    let steps (state: DecisionState) (from: int) (intents: (int * int * int) list) =
+        intents
+        |> List.indexed
+        |> List.fold
+            (fun (state, events) (i, intent) ->
+                match commandOf state (from + i) intent with
+                | None -> state, events
+                | Some c ->
+                    match Decision.handle state c with
+                    | Ok stored -> List.fold Decision.evolve state stored, events @ stored
+                    | Error _ -> state, events)
+            (state, [])
+
+    let private intent =
+        Gen.zip3
+            (Gen.frequency
+                [
+                    4, Gen.constant 0
+                    3, Gen.constant 1
+                    2, Gen.constant 2
+                    1, Gen.constant 3
+                    1, Gen.constant 4
+                ])
+            (Gen.choose (0, 1))
+            (Gen.choose (-3, 5))
+
+    /// A prefix, two branches and steps after their merge.
+    let fork =
+        gen {
+            let! prefix = Gen.listOfLength 3 intent |> Gen.map (List.truncate 3)
+            let! left = Gen.choose (0, 6) |> Gen.bind (fun n -> Gen.listOfLength n intent)
+            let! right = Gen.choose (0, 6) |> Gen.bind (fun n -> Gen.listOfLength n intent)
+            let! after = Gen.choose (0, 3) |> Gen.bind (fun n -> Gen.listOfLength n intent)
+            return prefix, left, right, after
+        }
+
+    /// The opening and a person's settlement, then the prefix; the branches apart from there, the right's
+    /// folded after the left's; then the steps after the merge. Every stored event, and the merged state.
+    let run (prefix, left, right, after) : StoredEvent list * DecisionState =
+        let opened, openedEvents, _ =
+            Lem.Ledger.Tests.Support.run
+                Decision.initial
+                [
+                    command agent decision (at 0) (LedgerOp.Open anchored)
+                    byPerson alice 1 (LedgerOp.Settle(Answer.Choose(Key "a"), None, 0))
+                ]
+
+        let start, prefixEvents = steps opened 10 prefix
+        let leftState, leftEvents = steps start 100 left
+        let _, rightEvents = steps start 1000 right
+        let merged = List.fold Decision.evolve leftState rightEvents
+        let final, afterEvents = steps merged 2000 after
+        openedEvents @ prefixEvents @ leftEvents @ rightEvents @ afterEvents, final
+
+/// What any order of a history must agree on about code spans: the anchors, the lost ones, staleness.
+let private anchorsOf (state: DecisionState) =
+    let d = decision state
+    d.Anchors, d.Lost, d.Stale
+
 [<Tests>]
 let tests =
     testList
@@ -335,6 +456,96 @@ let tests =
                 Decision.replay events = forked.State
                 && Decision.replay (History.topological (List.rev events)) = replayed
                 && outcome (Decision.replay (shuffled seeds events)) = outcome forked.State)
+
+            testPropertyWithConfig
+                config
+                "every topological order folds to the same anchors, lost spans and staleness (T302h, G2)"
+            <| Prop.forAll
+                (Arb.fromGen (Gen.zip AnchorForks.fork (Gen.listOf (Gen.choose (0, 1000)))))
+                (fun (f, seeds) ->
+                    let events, final = AnchorForks.run f
+                    let expected = anchorsOf final
+
+                    anchorsOf (Decision.replay events) = expected
+                    && anchorsOf (Decision.replay (shuffled seeds events)) = expected
+                    && anchorsOf (Decision.replay (History.topological (List.rev events))) = expected)
+
+            test "the anchor forks reach concurrent anchor changes and losses" {
+                let samples =
+                    Gen.sampleWithSeed (Rnd 3028UL) 20 500 AnchorForks.fork
+                    |> Array.map (fun f -> f, AnchorForks.run f)
+
+                let anchorEvent (e: StoredEvent) =
+                    match e.Event with
+                    | DecisionEvent.Reanchored _
+                    | DecisionEvent.AnchorLost _ -> true
+                    | _ -> false
+
+                let concurrent =
+                    samples
+                    |> Array.filter (fun ((_, left, right, _), (events, _)) ->
+                        let after = events |> List.filter (fun e -> e.At >= at 100 && e.At < at 2000)
+                        not left.IsEmpty
+                        && not right.IsEmpty
+                        && (after |> List.filter (fun e -> e.At < at 1000) |> List.exists anchorEvent)
+                        && (after |> List.filter (fun e -> e.At >= at 1000) |> List.exists anchorEvent))
+                    |> Array.length
+
+                let stale =
+                    samples |> Array.filter (fun (_, (_, final)) -> (decision final).Stale) |> Array.length
+
+                Expect.isGreaterThan concurrent 100 "both branches change anchors in a fifth of the forks"
+                Expect.isGreaterThan stale 100 "a fifth end stale"
+            }
+
+            test "a span lost on one branch and moved on another stays lost, in either order" {
+                let opening, start = AnchorForks.run ([], [], [], [])
+                let _, lost = AnchorForks.steps start 100 [ 1, 0, 0 ]
+                let _, moved = AnchorForks.steps start 1000 [ 0, 0, 5 ]
+
+                for order in [ opening @ lost @ moved; opening @ moved @ lost ] do
+                    let d = decision (Decision.replay order)
+                    Expect.equal d.Lost [ AnchorForks.spanA ] "lost where it was lost"
+                    Expect.isTrue d.Stale "stale"
+            }
+
+            test "a person's reanchoring after a loss restores the span across a merge" {
+                let opening, start = AnchorForks.run ([ 1, 0, 0 ], [], [], [])
+                Expect.isTrue (decision start).Stale "lost in the prefix"
+                let _, restored = AnchorForks.steps start 100 [ 2, 0, 10 ]
+                let _, movedB = AnchorForks.steps start 1000 [ 0, 1, 3 ]
+
+                for order in [ opening @ restored @ movedB; opening @ movedB @ restored ] do
+                    let d = decision (Decision.replay order)
+                    Expect.isEmpty d.Lost "restored"
+                    Expect.isFalse d.Stale "not stale"
+
+                    Expect.equal
+                        (d.Anchors |> List.filter (fun a -> a <> Anchor.Topic "billing"))
+                        [
+                            AnchorForks.shifted 10 AnchorForks.spanA
+                            AnchorForks.shifted 3 AnchorForks.spanB
+                        ]
+                        "both moves"
+            }
+
+            test "concurrent moves of a span: the one of the lower event hash" {
+                let opening, start = AnchorForks.run ([], [], [], [])
+                let _, left = AnchorForks.steps start 100 [ 0, 0, 5 ]
+                let _, right = AnchorForks.steps start 1000 [ 0, 0, 8 ]
+                let l, r = List.exactlyOne left, List.exactlyOne right
+
+                let expected =
+                    if l.Hash.Value < r.Hash.Value then
+                        AnchorForks.shifted 5 AnchorForks.spanA
+                    else
+                        AnchorForks.shifted 8 AnchorForks.spanA
+
+                for order in [ opening @ left @ right; opening @ right @ left ] do
+                    let d = decision (Decision.replay order)
+                    Expect.equal (List.head d.Anchors) expected "the lower hash's"
+                    Expect.isEmpty d.Lost "not lost"
+            }
 
             testPropertyWithConfig config "the role property covers ConflictResolved: only people resolve"
             <| Prop.forAll (Arb.fromGen Forks.fork) (fun f ->
