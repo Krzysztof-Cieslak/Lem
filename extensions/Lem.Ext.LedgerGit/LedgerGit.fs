@@ -3,7 +3,8 @@
 /// `.lem/ledger/<decision id>/<hex>.json` (`GitLayout`), for git to carry: it never stages or commits.
 /// - `Append` checks the events as every store does, refuses path-shaped repository ids and ids that
 ///   are not a file name (D15), and writes each new event to a temporary file it then moves into place:
-///   a file is never overwritten.
+///   a file is never overwritten. Before it writes, it adds the directory's `.gitignore` when it is missing
+///   (`GitLayout.IgnoreFile`), so `git add` never lists a temporary file.
 /// - `Read` parses the files (`GitLayout.parseAt`, so `Codecs.readStored`), orders each decision's events
 ///   topologically, and reports the files it skips (`LedgerPage.Skipped`).
 /// - `Watch` wakes on its own appends and polls the directory on the clock for files others brought
@@ -336,6 +337,20 @@ type private GitStore(root: string, env: ILedgerStoreEnv) =
                                 )
         }
 
+    /// Writes the store's `.gitignore` (`GitLayout.IgnoreFile`) when it is missing, before the temporary files
+    /// of an append: a workspace opted in before the file existed gets it at its next export, and a file a
+    /// person changed stays as it is. Best effort: the events are written also when it cannot be.
+    let ensureIgnore (env: ILedgerStoreEnv) : Task<unit> =
+        task {
+            let path = IO.Path.Combine(root, GitLayout.IgnoreFile)
+
+            match! Fs.stat path env with
+            | Error(NotFound _) ->
+                let! _ = Fs.writeText path GitLayout.ignoreText env
+                ()
+            | _ -> ()
+        }
+
     let append (events: StoredEvent list) (cancellation: CancellationToken) =
         gated cancellation (fun () ->
             task {
@@ -364,6 +379,7 @@ type private GitStore(root: string, env: ILedgerStoreEnv) =
                             return Error(LedgerAppendError.Conflict(decision, head))
                         | _ ->
                             let mutable failure = None
+                            do! ensureIgnore env
 
                             for stored in fresh do
                                 if failure.IsNone then

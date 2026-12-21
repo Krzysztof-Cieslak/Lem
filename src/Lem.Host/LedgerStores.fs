@@ -97,10 +97,17 @@ module LedgerGitFiles =
     let readmePath (workspace: string) : string =
         Path.Combine(LedgerStoreProviders.directory workspace, "README.md")
 
-    /// Writes `.lem/ledger/README.md` (and the directory: the opt-in) unless it exists. Whether it wrote it.
-    let ensureReadme<'R when 'R :> IFs and 'R :> IScope> (workspace: string) : Eff<'R, Result<bool, string>> =
+    /// The store's `.gitignore`'s path in a workspace (`GitLayout.IgnoreFile`).
+    let ignorePath (workspace: string) : string =
+        Path.Combine(LedgerStoreProviders.directory workspace, GitLayout.IgnoreFile)
+
+    /// Writes a file of `.lem/ledger` (and the directory) unless it exists. Whether it wrote it.
+    let private ensureFile<'R when 'R :> IFs and 'R :> IScope>
+        (workspace: string)
+        (path: string)
+        (text: string)
+        : Eff<'R, Result<bool, string>> =
         let dir = LedgerStoreProviders.directory workspace
-        let path = readmePath workspace
 
         eff {
             match! Fs.createDirectory dir with
@@ -109,11 +116,20 @@ module LedgerGitFiles =
                 match! Fs.readText path with
                 | Ok _ -> return Ok false
                 | Error(FsError.NotFound _) ->
-                    match! Fs.writeText path readme with
+                    match! Fs.writeText path text with
                     | Ok() -> return Ok true
                     | Error e -> return Error $"{path}: {e}"
                 | Error e -> return Error $"{path}: {e}"
         }
+
+    /// Writes `.lem/ledger/README.md` (and the directory: the opt-in) unless it exists. Whether it wrote it.
+    let ensureReadme<'R when 'R :> IFs and 'R :> IScope> (workspace: string) : Eff<'R, Result<bool, string>> =
+        ensureFile workspace (readmePath workspace) readme
+
+    /// Writes `.lem/ledger/.gitignore` (`GitLayout.ignoreText`: the store's temporary files are never staged)
+    /// unless it exists. Whether it wrote it. The git store writes it too, before an append, when it is missing.
+    let ensureIgnore<'R when 'R :> IFs and 'R :> IScope> (workspace: string) : Eff<'R, Result<bool, string>> =
+        ensureFile workspace (ignorePath workspace) GitLayout.ignoreText
 
     /// The decisions named by the paths of `git status --porcelain -z` (v1) output: its entries' paths that
     /// are event files of the layout (`GitLayout.parsePath`), wherever the workspace is in the repository.

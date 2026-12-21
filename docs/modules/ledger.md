@@ -14,7 +14,7 @@ not here (the grants log, spec §13). Built in T301a–e, with follow-ups T301g 
 | `src/Lem.Ledger.Host` | `LedgerMachine` (one actor per decision), `WorkingStore` + `LedgerIndex` (streams, index, projection), `LedgerService`, `LedgerProtocol` (`ledger/*`), `Delivery`, `GitSync` (the exporter to the git store, T302e, and the importer from it, T302f), `GitAnchors` (code spans followed over git commit transitions, T302h). |
 | `src/Lem.Sdk/Ledger.fs` | The `LedgerStore` contract, its providers (`LedgerStoreProvider`, `LedgerStoreSite`, `ILedgerStoreEnv`) and their contribution type (`ledger-store`, privileged). |
 | `extensions/Lem.Ext.LedgerGit` | `lem.ledger.git`, the bundled `git` provider: the git store (below). |
-| `src/Lem.Host/LedgerStores.fs` | `LedgerStoreProviders`: opens contributed providers for the host's workspace, with the host's files (confined to `.lem/ledger`) and shell; `LedgerGitFiles`: the README `lem ledger init` writes, and which decisions have uncommitted files. |
+| `src/Lem.Host/LedgerStores.fs` | `LedgerStoreProviders`: opens contributed providers for the host's workspace, with the host's files (confined to `.lem/ledger`) and shell; `LedgerGitFiles`: the README and `.gitignore` `lem ledger init` writes, and which decisions have uncommitted files. |
 | `src/Lem.CodeAct/LedgerBindings.fs` | The kernel API (`lem.ledger`), `LedgerHands` on the hands. |
 | `src/Lem.Host/LedgerCommand.fs` | `lem ledger list|show|settle|why|reopen|discard|init`. |
 
@@ -205,7 +205,14 @@ gives `None` without a `.lem/ledger` directory. Its store:
 - `Append` checks the events as the working store does (`History.check`, `History.unknownParent`: the same
   `Invalid` and `Conflict` cases), refuses (`Refused`) a path-shaped repository id in an `Opened` or `Promoted`
   event and a decision id or hash that `GitLayout.parsePath` would not read back (a path in the id), and writes
-  each new event to a temporary file (`.<name>.tmp`, beside it) that it then moves into place. It never
+  each new event to a temporary file (`.<name>.tmp`, beside it) that it then moves into place. Before it writes,
+  it adds `.lem/ledger/.gitignore` when it is missing (`GitLayout.IgnoreFile`, `GitLayout.ignoreText`: `*.tmp`,
+  which also matches the `.<name>.<random>.tmp` the host's file writes make on the way): the exporter writes in
+  the background, so a `git add -A` meanwhile (a person's, a script's) would otherwise list a temporary file
+  and fail with `unable to index file` once it was moved away (T156d). Ignored files are never listed. A
+  workspace opted in before the file existed gets it at its next export; a file a person changed is kept. The
+  `.gitignore`, like the README, is not an event's file: `Read` and the host's fingerprint, `uncommitted` and
+  `locate` see only `<decision id>/<hex>.json`, and it changes the fingerprint only when it is created. It never
   overwrites: a file already at the name must hold the event, else the append is refused and the file stays.
   It keeps what it is given: choosing the prefix (`Export.exportable`) is the exporter's job (T302e), so the
   conformance suite's session and open decisions are kept too.
@@ -219,7 +226,10 @@ gives `None` without a `.lem/ledger` directory. Its store:
   extension's clock) for files a checkout or pull brought.
 
 **Export (T302e).** A workspace opts in with `lem ledger init`, which writes `.lem/repo.json` (the portable id)
-and `.lem/ledger/README.md` (the directory is the opt-in, D8). At start, after reading the repository's ids,
+`.lem/ledger/README.md` (the directory is the opt-in, D8) and `.lem/ledger/.gitignore` (the store's temporary
+files are never staged). `.lem/repo.json` is also written under a temporary name, in `.lem`, but only by
+`lem ledger init` and a person's first promotion when there is no file, never in the background, so it is not
+ignored. At start, after reading the repository's ids,
 the host opens the `ledger-store` providers of the binary for `{Workspace; Repo}` (nothing without a portable
 id or without `.lem/ledger`; a provider that fails is a host warning) and starts `GitSync` on the first store
 that opens; it stops before the ledger. The exporter is a `LedgerService.watch` of the repository's scope (its

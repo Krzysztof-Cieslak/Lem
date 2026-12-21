@@ -181,6 +181,44 @@ let tests =
                     "each entry's own path only"
             }
 
+            testCase "init ignores the store's temporary files: git add -A never stages them"
+            <| fun () ->
+                let p = repository "ledger-git-ignore"
+                init (options p (Model()) []) |> ignore
+                Expect.equal (File.ReadAllText(LedgerGitFiles.ignorePath p.Workspace)) GitLayout.ignoreText "written"
+                // What an export leaves while it writes: an event's temporary file, and the host's own on the way.
+                let decision =
+                    Path.Combine(LedgerStoreProviders.directory p.Workspace, "d-1f4ba441bd1513d3")
+
+                Directory.CreateDirectory decision |> ignore
+                File.WriteAllText(Path.Combine(decision, "." + String.replicate 64 "a" + ".json.tmp"), "{}")
+                File.WriteAllText(Path.Combine(decision, ".." + String.replicate 64 "b" + ".json.0123abcd.tmp"), "{}")
+                gitIn p [ "add"; "-A" ] |> ignore
+
+                Expect.equal
+                    (lines (gitIn p [ "diff"; "--cached"; "--name-only" ]) |> List.sort)
+                    [ ".lem/ledger/.gitignore"; ".lem/ledger/README.md"; ".lem/repo.json" ]
+                    "the store's files, no temporary file"
+
+            testCase "a workspace opted in before the .gitignore gets it at its next export"
+            <| fun () ->
+                let p = repository "ledger-git-ignore-later"
+                let opts = options p (Model()) []
+                let repo = init opts
+                let ignore = LedgerGitFiles.ignorePath p.Workspace
+                File.Delete ignore
+                let host = start opts
+
+                try
+                    let decision = openRepo host repo "retry"
+                    Expect.isFalse (File.Exists ignore) "not before an export"
+                    settle host decision "a"
+                    handled host decision
+                    Expect.equal (File.ReadAllText ignore) GitLayout.ignoreText "written by the export"
+                    Expect.equal (files p) (pathsOf (chainOf host decision)) "and the event files"
+                finally
+                    stop host
+
             testCase
                 "a settlement appears as untracked files with the same hashes and parents; nothing is staged or committed"
             <| fun () ->

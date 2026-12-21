@@ -111,15 +111,34 @@ let tests =
 
                 Expect.equal
                     (files (LedgerGit.directoryIn dir))
-                    (events
-                     |> List.map (fun e -> (GitLayout.path e.Decision e.Hash).Substring(GitLayout.Directory.Length + 1))
+                    (GitLayout.IgnoreFile
+                     :: (events
+                         |> List.map (fun e ->
+                             (GitLayout.path e.Decision e.Hash).Substring(GitLayout.Directory.Length + 1)))
                      |> List.sort)
-                    "one file per event, no temporary file"
+                    "one file per event and the .gitignore, no temporary file"
 
                 for e in events do
                     Expect.equal (File.ReadAllText(fileOf dir e)) (GitLayout.render e) "the rendered event"
 
                 Expect.equal ((read (storeAt dir)).Events |> List.map _.Event) events "another store reads them"
+            }
+
+            test "an append writes the .gitignore when it is missing and keeps one a person changed" {
+                let dir = optedIn ()
+                let ignore = Path.Combine(LedgerGit.directoryIn dir, GitLayout.IgnoreFile)
+                let store = storeAt dir
+                Expect.isFalse (File.Exists ignore) "opening writes nothing"
+                let _, events = settled repo "k1"
+                appended store events
+                Expect.equal (File.ReadAllText ignore) GitLayout.ignoreText "written before the first append"
+
+                File.WriteAllText(ignore, "*.tmp\n# mine\n")
+                let _, more = settled repo "k2"
+                appended store more
+                Expect.equal (File.ReadAllText ignore) "*.tmp\n# mine\n" "never overwritten"
+
+                Expect.equal ((read (storeAt dir)).Skipped) [] "not a file the store reads"
             }
 
             test "path-shaped repository ids and ids that are not file names are refused" {

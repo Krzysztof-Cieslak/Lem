@@ -12,6 +12,17 @@ module GitLayout =
     [<Literal>]
     let Directory = ".lem/ledger"
 
+    /// The store's `.gitignore`, in `Directory`: it keeps the store's temporary files (an event's
+    /// `.<name>.tmp` before its move into place, and the `.<name>.<random>.tmp` the host's file writes make
+    /// on the way) out of `git add`, which could otherwise list one and fail when it is gone before git reads
+    /// it. Not an event's file (`parsePath` refuses it), as the README is not.
+    [<Literal>]
+    let IgnoreFile = ".gitignore"
+
+    /// What `IgnoreFile` holds: `*.tmp` (gitignore's `*` also matches a leading `.`), at every depth.
+    let ignoreText: string =
+        "# lem writes each file of the ledger under a temporary name first: never stage those.\n*.tmp\n"
+
     [<Literal>]
     let private HashPrefix = "sha256:"
 
