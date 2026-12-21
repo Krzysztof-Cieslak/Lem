@@ -278,8 +278,9 @@ module HostClient =
 [<RequireQualifiedAccess>]
 module LedgerClient =
     /// `lem ledger init` (T302a, T302e): writes the repository's portable id to `.lem/repo.json` if it has none
-    /// (`LedgerRepoFile.ensure`) and `.lem/ledger/README.md` (`LedgerGitFiles.ensureReadme`: the directory opts
-    /// the workspace into the git store), on the host's machine, with no host or ledger. A host that runs
+    /// (`LedgerRepoFile.ensure`), `.lem/ledger/README.md` (`LedgerGitFiles.ensureReadme`: the directory opts
+    /// the workspace into the git store) and `.lem/ledger/.gitignore` (`LedgerGitFiles.ensureIgnore`: the
+    /// store's temporary files are never staged), on the host's machine, with no host or ledger. A host that runs
     /// exports from its next start.
     let init (options: HostOptions) : Task<Result<string list, string list>> =
         task {
@@ -293,18 +294,23 @@ module LedgerClient =
                 match! Eff.run env (LedgerGitFiles.ensureReadme options.Workspace) with
                 | Error e -> return Error [ e ]
                 | Ok wroteReadme ->
-                    return
-                        Ok
-                            [
-                                if wrote then
-                                    $"wrote {path}: the repository's id is {id}"
-                                else
-                                    $"{path}: the repository's id is {id}"
-                                if wroteReadme then
-                                    $"wrote {readme}: settled decisions are exported to its directory"
-                                if wrote || wroteReadme then
-                                    "commit them, so that every clone's decisions name the same repository and are shared"
-                            ]
+                    match! Eff.run env (LedgerGitFiles.ensureIgnore options.Workspace) with
+                    | Error e -> return Error [ e ]
+                    | Ok wroteIgnore ->
+                        return
+                            Ok
+                                [
+                                    if wrote then
+                                        $"wrote {path}: the repository's id is {id}"
+                                    else
+                                        $"{path}: the repository's id is {id}"
+                                    if wroteReadme then
+                                        $"wrote {readme}: settled decisions are exported to its directory"
+                                    if wroteIgnore then
+                                        $"wrote {LedgerGitFiles.ignorePath options.Workspace}: git never stages lem's temporary files there"
+                                    if wrote || wroteReadme || wroteIgnore then
+                                        "commit them, so that every clone's decisions name the same repository and are shared"
+                                ]
         }
 
     let run (options: HostOptions) (command: LedgerCommand) : Task<Result<string list, string list>> =
