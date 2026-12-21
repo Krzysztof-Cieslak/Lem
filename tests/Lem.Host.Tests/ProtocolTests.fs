@@ -2986,8 +2986,12 @@ let tests =
                                 ))))
                     |> ignore
 
+                    // The run exists once its first event is in the log, a moment before its actor's state
+                    // has it: wait for the state that says whose child it is.
                     until "the child run is created" (fun () ->
-                        c.Try(ClientProtocol.runGet, { Run = "derived-child" }) |> Result.isOk)
+                        match c.Try(ClientProtocol.runGet, { Run = "derived-child" }) with
+                        | Ok snapshot -> snapshot.State.Parent.IsSome
+                        | Error _ -> false)
 
                     match
                         c.Try(
