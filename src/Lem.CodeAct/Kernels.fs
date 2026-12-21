@@ -1016,15 +1016,19 @@ type SessionKernel<'K
             // Cancelled once the cell's answer is in (the wall clock's end).
             use answerIn = new CancellationTokenSource()
 
-            // Completes once the wall clock read its start and started its first delay (T304k): the cell
-            // is sent only then, so its wall time counts from before the kernel sees it. Otherwise a call
-            // of the cell could enter the guard before the wall clock's first round, and the time it spent
-            // there before that round read the clock would not count (T156f). Completed inline: nothing
-            // more is journaled.
+            // Completes once the wall clock read its start and asked for its first delay (T304k): the
+            // cell is sent only then, so its wall time counts from before the kernel sees it. Otherwise a
+            // call of the cell could enter the guard before the wall clock's first round, and the time it
+            // spent there before that round read the clock would not count (T156f). When the session is
+            // recorded, the delay may be armed only after the send (`Record.clock` can flush the journal
+            // first): the time still counts from `started`, and a call that enters the guard meanwhile
+            // cancels the delay through `waking`. Completed inline: nothing more is journaled.
             let wallStarted = TaskCompletionSource<unit>()
 
             // Completes once the cell was sent (`Kernel.run` noted it as running), or its answer is in:
             // an interrupt decided before (a turn cancelled as the cell starts) stops it once it runs.
+            // Its continuations run inline: `interrupt` (its `cell/cancel` too) goes on inside `answer`'s
+            // flow, where no lock is held.
             let sent = TaskCompletionSource<unit>()
 
             let answer: Eff<'K, Result<CellResult, KernelFailure>> =
@@ -1133,13 +1137,12 @@ type SessionKernel<'K
                                         (Clock.sleep (max left TimeSpan.Zero))
                                 )
 
-                            // The cell is sent once the first delay started (`wallStarted`).
+                            // The cell is sent once the wall clock asked for its first delay (`wallStarted`).
                             let! slept =
                                 fun (env: 'K) ->
                                     let sleeping = sleep env
                                     wallStarted.TrySetResult() |> ignore
                                     sleeping
-
 
                             // A call took this delay (or it was cancelled for one at once): none can
                             // once the answer is in (`TakeWaking`).
