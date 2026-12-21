@@ -35,9 +35,9 @@ Earliest wave in which each task can start (longest dependency chain). Tasks in 
 - **Wave 12:** T129c Client protocol: session/context under load, T130 Minimal TUI, T132a Headless approvals, T146b Retyped-text hint, T153 Cells: slips caught before they run, T204b Edit guard, T205d Partial output of commands in doubt, T212c `run/*` protocol, T214 Goals, T217 Evals on Harbor, T302b Ledger git layout + export selection, T507 Multi-client + inbox, T606 ACP adapter
 - **Wave 13:** T132 Milestone: lem builds lem, T133a TUI: ask once, T133d TUI: colours and themes, T134 Approval modes, T146a Kernel-first prompting, T147 A cell's working directory, T152 Edit guard: text the model typed, T154 Retyped-text hint: not for an edit's old text, T214b Goals: progress plan and commits, T214c Goals: protected paths in the sandbox, T215 Runs panel (timeline), T218 Terminal-Bench 4 + 4.1, T219 Capability tests, T220 Public dashboard, T302c Ledger causal DAG + Conflicted, T304a Workflow IR + executor, T508 Web client
 - **Wave 14:** T133c TUI: Markdown, T134b Yolo approvals, T146c Prompting: values by name, T215b Runs panel: more controls, T215c Runs in the sidebar, T302d `lem.ledger.git` extension, T304b Workflow control flow, T304c Workflow extension points, T304h Workflow host tests on Windows, T304e Workflow types, T304j Workflow progress to the session, T305a Workflow catalog and runs from the TUI, T306a Wait gates: approval and timer, T307 Runs panel (graph), T403 TS workflow worker, T404 Triggers, T405 Safe outputs, T609 Desktop
-- **Wave 15:** T133b TUI: transcript layout, T148 Command output whole in the kernel, T213c Agents: child sessions ask for their caller, T301k Host why-drafter, T302e Ledger export to git, T304d Workflow isolation: worktrees and merge, T304i Workflow agents survive an interrupt, T304k Cells: a wall time over host calls, T305c Workflow inputs in the TUI, T305b Markdown workflows, T306b Wait gates: choice, T403b TypeScript workflow builder, T407 F# workflows (`.fsx`, typed, CE)
+- **Wave 15:** T133b TUI: transcript layout, T148 Command output whole in the kernel, T156e Flake: run/relaunch and run/fork protocol test, T213c Agents: child sessions ask for their caller, T301k Host why-drafter, T302e Ledger export to git, T304d Workflow isolation: worktrees and merge, T304i Workflow agents survive an interrupt, T304k Cells: a wall time over host calls, T305c Workflow inputs in the TUI, T305b Markdown workflows, T306b Wait gates: choice, T403b TypeScript workflow builder, T407 F# workflows (`.fsx`, typed, CE)
 - **Wave 16:** T133e TUI: usage and sidebar, T133f TUI: commands, T133h TUI: scrolling, T133i TUI: full width, T133j TUI: expand one item, T149 Bindings: where the model points, T156b Flake: T304k wall-time test, T302f Ledger import from git + conflict resolution, T304g Workspace-copy providers: lane, T304f Workflow nodes' environments, T406 Templates, T407b F# workflows: a pinned .NET SDK, T407c Script nodes
-- **Wave 17:** T133g TUI: start screen, T302g Ledger history rewrites, T408 `lem test`, T407d F# code in workflow nodes
+- **Wave 17:** T133g TUI: start screen, T156f Flake: replay guard-wait wall-time test, T302g Ledger history rewrites, T408 `lem test`, T407d F# code in workflow nodes
 - **Wave 18:** T302h Anchors over git diffs, T303a Decisions panel, T408b `lem test`: agents and outputs
 - **Wave 19:** T156d Flake: ledger export temp files vs `git add`, T303b Grants view
 
@@ -142,6 +142,8 @@ flowchart LR
     T156b["T156b Flake: T304k wall-time test"]
     T156c["T156c Flake: RPC crashed-peer conformance"]
     T156d["T156d Flake: ledger export temp files vs `git add`"]
+    T156e["T156e Flake: run/relaunch and run/fork protocol test"]
+    T156f["T156f Flake: replay guard-wait wall-time test"]
   end
   subgraph P2["Phase 2 — Agent quality, UX, models, agents, goals, evals"]
     T201a["T201a Values: blobs and output overflow"]
@@ -430,6 +432,9 @@ flowchart LR
   T304k --> T156b
   T107 --> T156c
   T302h --> T156d
+  T215b --> T156e
+  T304k --> T156f
+  T156b --> T156f
   T117 --> T201a
   T126 --> T201a
   T201a --> T201b
@@ -631,6 +636,7 @@ flowchart LR
   classDef inprogress fill:#fff3c4,stroke:#f9a825
   classDef blocked fill:#ffcdd2,stroke:#c62828
   class T001,T002,T003,T004,T005,T006,T007,T008,T009,T010,T010b,T101,T101b,T102,T103,T104,T105,T106,T107,T108,T109,T109b,T110,T111,T112,T113,T113b,T114,T115,T115b,T115c,T116,T117,T118,T119,T120,T121,T122,T123,T124,T125,T126,T127,T127b,T128,T129a,T129b,T129c,T130,T131,T132a,T132,T133a,T133d,T133c,T133b,T133e,T133f,T133g,T133h,T133i,T133j,T134,T134b,T135,T137,T138,T139,T140,T141,T142,T143,T144,T145,T146a,T146b,T146c,T148,T147,T149,T150,T151,T152,T153,T154,T155,T156a,T156b,T156c,T156d,T201a,T201b,T201c,T202,T203a,T203b,T204a,T204b,T205a,T205b,T205c,T205d,T206,T211a,T211b,T212a,T212b,T212c,T213,T213b,T213c,T214,T214b,T214c,T215,T215b,T215c,T216a,T216b,T216c,T216d,T301a,T301b,T301c,T301d,T301e,T301g,T301h,T301i,T301j,T302a,T302b,T302c,T302d,T302e,T302f,T302g,T302h,T303a,T303b,T304a,T304b,T304c,T304d,T304g,T304h,T304f,T304e,T304i,T304j,T304k,T305a,T305c,T305b,T306a,T403,T403b,T405,T406,T408,T408b,T407,T407b,T407c,T407d done
+  class T156e,T156f inprogress
 ```
 
 <!-- /tasks:generated -->
@@ -736,6 +742,8 @@ flowchart LR
 | T156b | Flake: T304k wall-time test | T304k | §6.5 | done | The wall-time test tells 'never invoked' from 'not cancelled' (signals instead of counters, a wall time that starts counting once the call is in), and a real leak, if found, is fixed in `Kernels.Call`. |
 | T156c | Flake: RPC crashed-peer conformance | T107 | §17 | done | 'a crashed peer fails pending calls and channels' (in-process, on CI) got the cancelled handler's reply (`request cancelled`, -32001) instead of `Disconnected`: a connection that failed sends no more answers, and the in-process Abort stops sending before reads fail; the loop passes 200 times. |
 | T156d | Flake: ledger export temp files vs `git add` | T302h | §12.5 | done | On Windows CI, 'the workspace's first anchored decision is followed over the next commit made outside lem' (LedgerGitTests) failed: `git add -A` listed the exporter's `.lem/ledger/<d>/.<name>.tmp` and it was renamed away before git read it (`unable to index file`). A person's `git add -A` while lem exports hits the same: the store's temporary files must be invisible to git. |
+| T156e | Flake: run/relaunch and run/fork protocol test | T215b | §19.3 | in-progress | On Windows CI (#209), 'run/relaunch and run/fork: a new root run from a finished workflow; a fork replays the steps before its step' (tests/Lem.Host.Tests/ProtocolTests.fs:3004) failed at 'a child run' (a `Result` that was an error, or not yet there). Find the timing assumption and make the test (or the host, if it is a real race) deterministic. |
+| T156f | Flake: replay guard-wait wall-time test | T304k, T156b | §6.5, §15 | in-progress | On Linux CI (main, 'tasks: T302h done'), Lem.Replay.Tests 'a cell's wall time on a fake clock: a wait in the guard shorter than a slice counts, and the cell is stopped (T304k)' failed with 'the call did not end' (SessionTests.fs:518, after 30 s). Find why the call can fail to end (fake clock advanced before the wait was registered, or a real leak) and fix it. |
 
 ### Phase 2 — Agent quality, UX, models, agents, goals, evals
 
