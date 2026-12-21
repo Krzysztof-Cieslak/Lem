@@ -1288,6 +1288,8 @@ let anchorTests =
                         (ok (run hb (LedgerService.openDecision hb.Ledger caller request))).Id
 
                     settle hb decision "a"
+                    // The export runs in the background: wait for its files before committing everything.
+                    handled hb decision
                     // The person edits the span's middle line and commits outside lem; a client reads.
                     b.Write("f.fs", textOf (code |> List.mapi (fun i l -> if i = 10 then "let x11 = 42" else l)))
                     commit b "edit the span"
