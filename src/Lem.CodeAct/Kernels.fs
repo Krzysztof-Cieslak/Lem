@@ -1016,12 +1016,31 @@ type SessionKernel<'K
             // Cancelled once the cell's answer is in (the wall clock's end).
             use answerIn = new CancellationTokenSource()
 
+            // Completes once the wall clock read its start and started its first delay (T304k): the cell
+            // is sent only then, so its wall time counts from before the kernel sees it. Otherwise a call
+            // of the cell could enter the guard before the wall clock's first round, and the time it spent
+            // there before that round read the clock would not count (T156f). Completed inline: nothing
+            // more is journaled.
+            let wallStarted = TaskCompletionSource<unit>()
+
+            // Completes once the cell was sent (`Kernel.run` noted it as running), or its answer is in:
+            // an interrupt decided before (a turn cancelled as the cell starts) stops it once it runs.
+            let sent = TaskCompletionSource<unit>()
+
             let answer: Eff<'K, Result<CellResult, KernelFailure>> =
                 eff {
                     try
-                        let! result = Kernel.run k cell
+                        do! fun (_: 'K) -> wallStarted.Task
+
+                        let! result =
+                            fun (env: 'K) ->
+                                let running = Kernel.run k cell env
+                                sent.TrySetResult() |> ignore
+                                running
+
                         return result
                     finally
+                        sent.TrySetResult() |> ignore
                         cancelled.TrySetResult CellStop.Answered |> ignore
                         lock gate (fun () -> state.Close())
                         answerIn.Cancel()
@@ -1104,7 +1123,7 @@ type SessionKernel<'K
                         try
                             let! started = Clock.monotonic
 
-                            let! slept =
+                            let sleep =
                                 Eff.catch (
                                     Eff.withScope
                                         (fun scope ->
@@ -1113,6 +1132,13 @@ type SessionKernel<'K
                                             })
                                         (Clock.sleep (max left TimeSpan.Zero))
                                 )
+
+                            // The cell is sent once the first delay started (`wallStarted`).
+                            let! slept =
+                                fun (env: 'K) ->
+                                    let sleeping = sleep env
+                                    wallStarted.TrySetResult() |> ignore
+                                    sleeping
 
 
                             // A call took this delay (or it was cancelled for one at once): none can
@@ -1166,9 +1192,14 @@ type SessionKernel<'K
                 }
 
             let wall: Eff<'K, unit> =
-                match wallMs with
-                | Some ms -> deadline ms
-                | None -> Eff.unit
+                eff {
+                    try
+                        match wallMs with
+                        | Some ms -> return! deadline ms
+                        | None -> ()
+                    finally
+                        wallStarted.TrySetResult() |> ignore
+                }
 
             let interrupt: Eff<'K, (CellStop * Interruption) option> =
                 eff {
@@ -1177,6 +1208,7 @@ type SessionKernel<'K
                     match stop with
                     | CellStop.Answered -> return None
                     | stop ->
+                        do! fun (_: 'K) -> sent.Task
                         let! how = Kernel.interrupt k
                         return Some(stop, how)
                 }

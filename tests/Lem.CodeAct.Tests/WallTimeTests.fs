@@ -9,6 +9,7 @@ open Expecto
 open Lem.Contracts
 open Lem.Effects
 open Lem.Kernel
+open Lem.Rpc
 open Lem.Variants
 open Lem.CodeAct
 open Lem.CodeAct.Tests.Support
@@ -195,6 +196,63 @@ let tests =
                         Expect.isTrue
                             (obj.ReferenceEquals(stopped, agents.Cancelled))
                             "the host call was invoked but not cancelled within 10 s"
+                    }
+                    |> fun t -> t.WaitAsync(TimeSpan.FromSeconds 120.0)
+
+                (f :> IDisposable).Dispose()
+            }
+
+            testTask "the wall clock starts before the kernel sees the cell (T156f)" {
+                // On the hands' fake clock, which never moves here: when the host sends the cell, the wall
+                // clock's first delay already waits for the whole wall time. Started after the cell, a call
+                // of the cell could enter the guard first, and time it spent there would not count.
+                let clock = Lem.Effects.Fakes.FakeClock.Create()
+                let wall = TimeSpan.FromMilliseconds 3000.0
+                let mutable armedAtSend: bool option = None
+
+                let watch (transport: Transport) : Transport =
+                    { transport with
+                        Send =
+                            fun frame cancellation ->
+                                match frame with
+                                | Frame.Text text when text.Contains "\"cell/run\"" ->
+                                    armedAtSend <- Some(clock.Waits wall)
+                                | _ -> ()
+
+                                transport.Send frame cancellation
+                    }
+
+                let f =
+                    createOn
+                        "wall-time-first"
+                        [ "codeact.cell.wallMs", Json.int (int wall.TotalMilliseconds) ]
+                        (fun root workspace cleanup ->
+                            let hands =
+                                localHands (fun _ -> scriptKernelOver watch kernelOptions) root workspace cleanup
+
+                            { hands with
+                                Env = { hands.Env with Clock = clock.Clock }
+                            })
+                        None
+                        (fun _ -> None)
+
+                do!
+                    task {
+                        f.Model.AddAll
+                            [
+                                Say.cell "// intent: write\ncall w = fs.write [\"a.txt\", \"hi\"]\nw"
+                                Say.finish "Wrote it"
+                            ]
+
+                        do! start f "s1"
+                        do! prompt f "s1" "p1" "Write it"
+                        let! _ = ended f "s1" 1
+
+                        match receipts f "s1" with
+                        | first :: _ -> Expect.isFalse first.IsError (text first)
+                        | other -> failtest $"receipts: {other}"
+
+                        Expect.equal armedAtSend (Some true) "the wall clock waited when the cell was sent"
                     }
                     |> fun t -> t.WaitAsync(TimeSpan.FromSeconds 120.0)
 
