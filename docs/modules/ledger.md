@@ -212,7 +212,9 @@ gives `None` without a `.lem/ledger` directory. Its store:
   and fail with `unable to index file` once it was moved away (T156d). Ignored files are never listed. A
   workspace opted in before the file existed gets it at its next export; a file a person changed is kept. The
   `.gitignore`, like the README, is not an event's file: `Read` and the host's fingerprint, `uncommitted` and
-  `locate` see only `<decision id>/<hex>.json`, and it changes the fingerprint only when it is created. It never
+  `locate` see only `<decision id>/<hex>.json`; like the README, it changes the fingerprint only when it is
+  created or a person edits it. Writing it is the one write before the rule exists: it goes through the host's
+  own temporary file once per workspace (at init, or at the first export of a workspace opted in earlier). It never
   overwrites: a file already at the name must hold the event, else the append is refused and the file stays.
   It keeps what it is given: choosing the prefix (`Export.exportable`) is the exporter's job (T302e), so the
   conformance suite's session and open decisions are kept too.
@@ -225,7 +227,7 @@ gives `None` without a `.lem/ledger` directory. Its store:
 - `Watch` wakes on its own appends and polls the directory every `LedgerGit.pollInterval` (2 s, on the
   extension's clock) for files a checkout or pull brought.
 
-**Export (T302e).** A workspace opts in with `lem ledger init`, which writes `.lem/repo.json` (the portable id)
+**Export (T302e).** A workspace opts in with `lem ledger init`, which writes `.lem/repo.json` (the portable id),
 `.lem/ledger/README.md` (the directory is the opt-in, D8) and `.lem/ledger/.gitignore` (the store's temporary
 files are never staged). `.lem/repo.json` is also written under a temporary name, in `.lem`, but only by
 `lem ledger init` and a person's first promotion when there is no file, never in the background, so it is not
