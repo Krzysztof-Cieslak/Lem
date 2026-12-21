@@ -9,6 +9,7 @@ open Expecto
 open Lem.Contracts
 open Lem.Effects
 open Lem.Kernel
+open Lem.Rpc
 open Lem.Variants
 open Lem.CodeAct
 open Lem.CodeAct.Tests.Support
@@ -199,6 +200,182 @@ let tests =
                     |> fun t -> t.WaitAsync(TimeSpan.FromSeconds 120.0)
 
                 (f :> IDisposable).Dispose()
+            }
+
+            testTask "the wall clock starts before the kernel sees the cell (T156f)" {
+                // On the hands' fake clock, which never moves here: when the host sends the cell, the wall
+                // clock's first delay already waits for the whole wall time. Started after the cell, a call
+                // of the cell could enter the guard first, and time it spent there would not count.
+                let clock = Lem.Effects.Fakes.FakeClock.Create()
+                let wall = TimeSpan.FromMilliseconds 3000.0
+                let mutable armedAtSend: bool option = None
+
+                let watch (transport: Transport) : Transport =
+                    { transport with
+                        Send =
+                            fun frame cancellation ->
+                                match frame with
+                                | Frame.Text text when text.Contains "\"cell/run\"" ->
+                                    armedAtSend <- Some(clock.Waits wall)
+                                | _ -> ()
+
+                                transport.Send frame cancellation
+                    }
+
+                let f =
+                    createOn
+                        "wall-time-first"
+                        [ "codeact.cell.wallMs", Json.int (int wall.TotalMilliseconds) ]
+                        (fun root workspace cleanup ->
+                            let hands =
+                                localHands (fun _ -> scriptKernelOver watch kernelOptions) root workspace cleanup
+
+                            { hands with
+                                Env = { hands.Env with Clock = clock.Clock }
+                            })
+                        None
+                        (fun _ -> None)
+
+                do!
+                    task {
+                        f.Model.AddAll
+                            [
+                                Say.cell "// intent: write\ncall w = fs.write [\"a.txt\", \"hi\"]\nw"
+                                Say.finish "Wrote it"
+                            ]
+
+                        do! start f "s1"
+                        do! prompt f "s1" "p1" "Write it"
+                        let! _ = ended f "s1" 1
+
+                        match receipts f "s1" with
+                        | first :: _ -> Expect.isFalse first.IsError (text first)
+                        | other -> failtest $"receipts: {other}"
+
+                        Expect.equal armedAtSend (Some true) "the wall clock waited when the cell was sent"
+                    }
+                    |> fun t -> t.WaitAsync(TimeSpan.FromSeconds 120.0)
+
+                (f :> IDisposable).Dispose()
+            }
+
+            testTask "a turn cancelled as its cell starts stops the cell once it is sent (T156f)" {
+                // On a fake clock that never moves: the interrupt is decided before the cell is sent (it
+                // waits for the wall clock), so it must wait until the kernel was asked to run the cell;
+                // asking to stop it earlier finds no cell (`Idle`), and the cell runs on. The kernel gets
+                // `cell/cancel` once the cell printed (it runs), so the cell stops (`Stopped`), and the
+                // grace (`ExitGrace`, on the fake clock) never decides it.
+                let clock = Lem.Effects.Fakes.FakeClock.Create()
+                let root = scratch "wall-time-cancelled"
+                let workspace = IO.Path.Combine(root, "workspace")
+                IO.Directory.CreateDirectory workspace |> ignore
+
+                let hands =
+                    localHands (fun _ -> scriptKernel kernelOptions) root workspace (ResizeArray())
+
+                let env = { hands.Env with Clock = clock.Clock }
+                let mutable cancels = 0
+
+                let setup: KernelSetup =
+                    {
+                        Versions = KernelProtocol.versions
+                        Global = Lem.Product.kernelGlobal
+                        Bindings = []
+                        ModuleBase = None
+                        Limits =
+                            {
+                                OutputChars = 1000
+                                Preview = Limits.defaults
+                                InlineBytes = 4096
+                                ArgumentBytes = Some 65536
+                                OverflowChars = Some 5000
+                            }
+                        Deterministic = false
+                    }
+
+                let script = Lem.Aot.Scenarios.Kernel.ScriptKernel.Kernel ignore
+                let frames = ConnectionLimits.frames kernelOptions.Limits
+                let clientEnd, serverEnd = InProcess.pair (1 <<< 20) frames frames
+
+                let serverEnv: Lem.Aot.Scenarios.Rpc.TestService.Env =
+                    {
+                        Clock = Lem.Effects.Live.SystemClock.clock
+                        Scope = Scope.root
+                    }
+
+                Eff.run serverEnv (Rpc.accept script.Service serverEnd) |> ignore
+
+                let printed =
+                    TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+
+                let watched =
+                    { clientEnd with
+                        Send =
+                            fun frame cancellation ->
+                                match frame with
+                                | Frame.Text text when text.Contains "\"cell/cancel\"" ->
+                                    cancels <- cancels + 1
+
+                                    task {
+                                        do! printed.Task
+                                        return! clientEnd.Send frame cancellation
+                                    }
+                                | _ -> clientEnd.Send frame cancellation
+                        Receive =
+                            fun cancellation ->
+                                task {
+                                    let! received = clientEnd.Receive cancellation
+
+                                    match received with
+                                    | Received.Frame(Frame.Text text) when text.Contains "\"cell/output\"" ->
+                                        printed.TrySetResult() |> ignore
+                                    | _ -> ()
+
+                                    return received
+                                }
+                    }
+
+                let terminate () =
+                    serverEnd.Abort()
+                    script.Kill()
+                    Task.FromResult()
+
+                let! connected =
+                    Eff.run env (Kernel.connect kernelOptions KernelHost.empty setup terminate watched)
+
+                let k =
+                    match connected with
+                    | Ok k -> k
+                    | Error e -> failtest $"{e}"
+
+                try
+                    let kernel = SessionKernel<HandsEnv>("s1")
+                    let turn = new CancellationTokenSource()
+                    turn.Cancel()
+
+                    let cell: CellRun =
+                        {
+                            CellId = "c1"
+                            Code = "// intent: wait\nprint started\nsleep"
+                            Intent = Some "wait"
+                            TimeoutMs = None
+                            Check = false
+                        }
+
+                    let! outcome =
+                        (Eff.run env (Eff.catch (kernel.Run(k, cell, Some 3000, turn.Token))))
+                            .WaitAsync(TimeSpan.FromSeconds 60.0)
+
+                    match outcome with
+                    | Error(e: exn) when (e :? OperationCanceledException) -> ()
+                    | other -> failtest $"{other}"
+
+                    Expect.equal cancels 1 "the cell was asked to stop once"
+
+                    // Stopped within the grace (the fake clock never ends it), not killed: the kernel lives.
+                    Expect.isFalse (Kernel.exited k).IsCompleted "the kernel lives on"
+                finally
+                    terminate () |> ignore
             }
 
             testTask "a call waiting in the guard (a person asked) pauses the wall clock (T304k)" {
